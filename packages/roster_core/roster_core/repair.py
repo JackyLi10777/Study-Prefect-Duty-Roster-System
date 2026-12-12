@@ -110,14 +110,14 @@ def repair_draft(draft, *, people=None, leaves=None, occupied=None, history=None
         pool_key = (key.duty_date, None if cp else key.business)
         if pool_key not in pools:
             pools[pool_key] = tuple(p for p in directory if (p.id,key.duty_date) not in excluded) if cp else tuple(
-                p for p in directory if _eligible(p,key,excluded,rotation=rotation_for_date(key.duty_date), policy=plan_policy(draft,key.duty_date)))
-    from .effective_availability import available_on, membership_allows_date
+                p for p in directory if _eligible(p,key,excluded,schedule=draft.schedule,rotation=rotation_for_date(key.duty_date), policy=plan_policy(draft,key.duty_date)))
+    from .effective_availability import available_for_seat, membership_allows_date
     from .external_duties import conflicts
     def eligible(key, person):
         continuing = original[key].prefect_id == person.id
         return (not conflicts(person, key, seed.schedule) and (not cp or (
             membership_allows_date(person, key.duty_date, continuing=continuing)
-            and available_on(person, key.duty_date, rule_profile="cp", continuing=continuing))))
+            and available_for_seat(person, key, seed.schedule, rule_profile="cp", continuing=continuing))))
     candidates = {key:tuple(person for person in pools[key.duty_date, None if cp else key.business]
                            if eligible(key, person)) for key in pending}
     if not cp:

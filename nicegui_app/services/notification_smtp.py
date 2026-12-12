@@ -144,6 +144,12 @@ class SmtpTlsTransport:
         self._client_factory = _connect if client_factory is None else client_factory
         self._context_factory = ssl.create_default_context if context_factory is None else context_factory
 
+    def _compose(self, message, payload):
+        # The existing notification path never includes notice or roster data.
+        message["Subject"] = "Service Weave notification"
+        message.set_content("There is a new notification in your private Service Weave inbox.\n\n"
+                            "Sign in to view it:\n" + self.config.private_inbox_url + "\n")
+
     def accept(self, key, payload):
         if type(key) is not str or not _KEY.fullmatch(key) or type(payload) is not str:
             raise SmtpDeliveryRejected("invalid_delivery_identity")
@@ -166,12 +172,9 @@ class SmtpTlsTransport:
         message_id = "<" + identity + "@service-weave.invalid>"
         message = EmailMessage(policy=SMTP)
         message["From"], message["To"] = self.config.sender, recipient
-        message["Subject"] = "Service Weave notification"
         message["Message-ID"] = message_id
         message["Date"] = format_datetime(datetime.now(timezone.utc))
-        # No roster details, person ID, command ID, action token or notice payload.
-        message.set_content("There is a new notification in your private Service Weave inbox.\n\n"
-                            "Sign in to view it:\n" + self.config.private_inbox_url + "\n")
+        self._compose(message, payload)
         wire = message.as_bytes()
         client, data_started, receipt, failure = None, False, None, None
         try:

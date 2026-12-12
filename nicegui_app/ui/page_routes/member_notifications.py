@@ -16,10 +16,10 @@ from nicegui_app.runtime import get_member_portal
 from nicegui_app.ui.member_surface import L, surface
 from nicegui_app.ui.workflow_navigation import render_page_shortcuts
 from nicegui_app.ui.person_notice import presentation
-from nicegui_app.ui.date_display import date_selection_text
-from nicegui_app.ui.business_labels import business_label
 from .member_exchanges import status_label
 from .member_reciprocal import obligation_status
+from nicegui_app.ui.date_display import date_selection_text
+from nicegui_app.ui.business_labels import business_label
 from .member_availability import _pager, _history_time
 
 
@@ -153,6 +153,16 @@ def _notification_empty_next(view):
         'needs_action': ('可到「我的當值」核對現行安排。', 'Check My duties for your current assignments.'),
         'archived': ('可切換「收件匣」查看未封存通知；封存不代表完成工作。', 'Switch to Inbox to check unarchived notifications. Archiving does not complete a task.'),
     }[view])
+
+
+def notification_presentation(item):
+    """Keep role labels and the private inbox aligned in practice and normal use."""
+    if item['scope'] == 'person':
+        return presentation(item['kind'])
+    if item['scope'] == 'reciprocal':
+        return obligation_status(item['kind']), None
+    return status_label(item['kind'], item['proposalKind'], awaiting_your_reply=item['needsAction']
+                        and item.get('needsActionReason') == 'exchange_response_required'), None
 
 
 def _action_label(item):
@@ -399,11 +409,9 @@ async def notifications():
                     with ui.column().classes('w-full gap-1 border-b py-3').props('data-testid=notification-item') as card:
                         reciprocal = item['scope'] == 'reciprocal'
                         personal = item['scope'] == 'person'
-                        heading, target = presentation(item['kind']) if personal else (None, None)
+                        heading, target = notification_presentation(item)
                         with ui.row().classes('w-full items-baseline justify-between'):
-                            title = ui.label(heading if personal else obligation_status(item['kind']) if reciprocal
-                                else status_label(item['kind'], item['proposalKind'], awaiting_your_reply=item['needsAction']
-                                    and item.get('needsActionReason') == 'exchange_response_required')).classes('text-lg font-semibold').style('overflow-wrap:anywhere')
+                            title = ui.label(heading).classes('text-lg font-semibold').style('overflow-wrap:anywhere')
                             with ui.row().classes('items-center gap-2 text-sm'):
                                 ui.label(L('未讀', 'Unread') if item['readAt'] is None else L('已讀', 'Read'))
                                 if item['archivedAt'] is not None:

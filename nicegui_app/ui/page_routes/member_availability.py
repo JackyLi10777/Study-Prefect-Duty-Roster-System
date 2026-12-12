@@ -9,7 +9,9 @@ from nicegui_app.runtime import get_member_portal
 from nicegui_app.services.workflow_types import WorkflowConflictError
 from nicegui_app.services.command_outcome import failure_outcome
 from nicegui_app.ui.search_suggestions import attach_suggestions
-from nicegui_app.ui.member_availability_editor import AvailabilityEditor, days_label, render_affected
+from nicegui_app.ui.member_availability_editor import (
+    AvailabilityEditor, days_label, render_affected, render_dated_impact, restriction_label,
+)
 from nicegui_app.ui.member_availability_coordination import CoordinationEditor
 from nicegui_app.ui.member_surface import L, surface
 from nicegui_app.ui.member_mutation import MemberMutation
@@ -54,16 +56,30 @@ def _history_time(value):
     return history_time_text(value)
 
 
+def _request_status(record):
+    state = record.get("restrictionState")
+    if state:
+        return {"active": L("已批准 · 限制生效中", "Approved · restriction in effect"),
+                "expired": L("已批准 · 限制已到期", "Approved · restriction ended"),
+                "released": L("已由本人解除限制", "Restriction lifted by member")}[state]
+    return _status(record["status"])
+
+
 def _record_details(record):
-    ui.label(_status(record["status"])).classes("font-medium")
+    ui.label(_request_status(record)).classes("font-medium")
     if record["origin"] == "head_maintenance":
-        ui.label(L("由 Head 更改；並非代你提交申請或表示同意。", "Changed by the Head; no request or consent was submitted on your behalf.")).classes("text-sm")
-    ui.label(L("申請減少：", "Requested reduction: ") + days_label(record["removals"]))
-    if record.get("scope"):
-        scope = record["scope"]
+        ui.label(L("由 Head 更改，並非代你提交申請或表示同意。", "Changed by the Head. No request or consent was submitted on your behalf.")).classes("text-sm")
+    scope = record.get("scope")
+    if scope:
         period = date_range_text(scope['start'], scope['end'])
-        ui.label(period + " · " + (L("常規週表", "Regular roster") if scope["ruleProfile"] == "weekly" else "CP Test Revision"))
-        ui.label(L("指定日期變更；恆常設定不變。", "Date-specific change; recurring availability is unchanged."))
+        if scope['start'] != scope['end']:
+            period += " · " + days_label(record["removals"])
+        profile = L("常規週表", "Regular roster") if scope["ruleProfile"] == "weekly" else "CP Test Revision"
+        ui.label(period + " · " + profile)
+        ui.label(restriction_label(record) if scope.get("restriction") else L("整日", "Whole day")).classes(
+            "font-semibold whitespace-pre-line").props("data-testid=availability-request-scope")
+    else:
+        ui.label(L("申請減少：", "Requested reduction: ") + days_label(record["removals"]))
     if record["reason"]:
         ui.label(record["reason"]).style("overflow-wrap:anywhere")
     with ui.row().classes("items-center gap-3 text-sm").props("data-testid=availability-history-details"):
@@ -139,7 +155,7 @@ async def availability_page():
                         pass
             dialogs.clear()
         lifetime = MemberMutation(main, receipt, describe=availability_receipt_summary, concise=True, describe_details=availability_receipt_details,
-            test_id="availability-lifetime", on_terminal=dispose_siblings)
+            test_id="availability-lifetime", validator=availability_receipt_matches, on_terminal=dispose_siblings)
         history_page, loading, history_sequence = 1, False, 0
 
         def refresh_recovery():
@@ -151,11 +167,27 @@ async def availability_page():
                     if original.get('state') != 'unknown':
                         continue
                     ui.label(L('原撤回結果未明。', 'Original withdrawal outcome unknown.'))
-                    ui.label(L('申請參考編號：', 'Request reference: ') + original['requestId']).style('overflow-wrap:anywhere')
+                    if original.get("createdAt"):
+                        ui.label(_history_time(original["createdAt"]))
                     ui.button(L('核對並重試原撤回指令', 'Review and retry original withdrawal'),
                         on_click=original['reopen']).classes('min-h-11').props('data-testid=availability-withdrawal-retry')
                     ui.label(L('歷史更新不會確認原指令。此入口只保留於本頁；重試可能完成撤回或取得收據。',
                         'Updated history does not settle the original command. This page-owned retry may complete withdrawal or return its receipt.'))
+
+        dated_editor = None
+
+        async def restored(_):
+            if dated_editor is not None and not dated_editor.unresolved():
+                dated_editor.invalidate()
+            await refresh_history()
+
+        async def release(record, sequence):
+            if lifetime.blocked() or loading or sequence != history_sequence:
+                return
+            await lifetime.submit(portal.release_duty_restriction, (record["id"],),
+                {"expected_version": record["version"], "command_id": f"restore-duty:{uuid4().hex}"},
+                expected={"kind": "release", "scope": record["scope"]},
+                after=restored, result_path=None)
 
         async def refresh_history(page=None):
             nonlocal history_page, loading, history_sequence
@@ -169,6 +201,7 @@ async def availability_page():
                 if not lifetime.alive() or history.is_deleted or sequence != history_sequence:
                     return
                 history_page = snapshot["page"]
+                lifetime.projection_loaded()
                 history.clear()
                 with history:
                     ui.separator()
@@ -176,6 +209,10 @@ async def availability_page():
                     for record in snapshot["items"]:
                         with ui.column().classes("w-full gap-1 py-2").props("data-testid=availability-request"):
                             _record_details(record)
+                            if record.get("restrictionState") == "active":
+                                ui.button(L("解除這項限制", "Lift this restriction"), icon="event_available",
+                                    on_click=lambda record=record: release(record, sequence)).props(
+                                        "outline no-caps data-testid=availability-lift-restriction").classes("min-h-11")
                             if record["status"] == "pending":
                                 def confirmation(record=record):
                                     if not lifetime.alive() or history.is_deleted:
@@ -187,7 +224,7 @@ async def availability_page():
                                         feedback = ui.label().props("role=status")
                                         # An unresolved original intent survives this dialog's closure on this page.
                                         intent = withdrawals.get(record['id']) or {
-                                            'requestId': record['id'], 'version': record['version'],
+                                            'requestId': record['id'], 'version': record['version'], 'createdAt': record.get('createdAt'),
                                             'command': f'availability-withdraw:{uuid4().hex}', 'busy': False}
                                         # Keep only the captured identity/version and opener; later history
                                         # replacement cannot remove this page-owned recovery affordance.
@@ -313,13 +350,27 @@ async def availability_page():
         with ui.expansion(L("指定日期請假／新增可當值日", "Request time off / add available dates")).classes("w-full").props("data-testid=dated-availability-open") as dated:
             dated_body = ui.column().classes("w-full gap-2")
         mounted = False
-        def mount_dated(event):
-            nonlocal mounted
-            if lifetime.alive() and event.value and not mounted:
-                from nicegui_app.ui.member_dated_availability import DatedAvailabilityEditor
+        async def mount_dated(event):
+            nonlocal mounted, dated_editor
+            if not lifetime.alive() or not event.value or mounted:
+                return
+            mounted = True
+            from nicegui_app.ui.member_dated_availability import DatedAvailabilityEditor
+            try:
+                options = await run.io_bound(portal.availability_post_options)
+            except PermissionError:
+                lifetime.deny()
+                return
+            except Exception:
+                mounted = False
+                if lifetime.alive():
+                    dated.set_value(False)
+                    lifetime.note(L("未能載入崗位，請重新展開。", "Duties could not load. Reopen to try again."))
+                return
+            if lifetime.alive() and not dated_body.is_deleted:
                 with dated_body:
-                    editors.append(DatedAvailabilityEditor(portal, on_saved=saved, owner=lifetime))
-                mounted = True
+                    dated_editor = DatedAvailabilityEditor(portal, on_saved=saved, post_options=options, owner=lifetime)
+                    editors.append(dated_editor)
         dated.on_value_change(mount_dated)
         history = ui.column().classes("w-full gap-3 member-availability-history")
         await refresh_history()
@@ -351,10 +402,8 @@ async def _render_head_availability(*, request_id=None):
             not mutation.alive() or state['saving'] or mutation.navigation_locked())
         render_page_shortcuts(((L("可當值日說明", "Availability help"), "/members/help#availability"),),
             label=L("可當值日相關入口", "Availability shortcuts"))
-        review_heading(L('可當值日審核與紀錄', 'Availability reviews and history'))
-        ui.label(L("申請新增已儲存。審核減少不代表其他人的互調同意。", "Requested additions are already saved. Reviewing a reduction does not give anyone else's exchange consent."))
         receipt = ui.label().props("role=status aria-live=polite tabindex=-1 data-testid=head-availability-receipt")
-        receipt_return = ui.row()
+        receipt_return = ui.row().classes("empty:hidden")
         with ui.element('div').classes('head-review-layout'):
             with ui.column().classes('head-review-queue'):
                 review_heading(L('申請列表', 'Requests'))
@@ -362,7 +411,7 @@ async def _render_head_availability(*, request_id=None):
             "approved": L("已批准", "Approved"), "rejected": L("未批准", "Declined"), "withdrawn": L("已撤回", "Withdrawn")},
                     value="pending", label=L("紀錄狀態", "Record status")).classes("w-full").props("data-testid=head-availability-filter")
                 queue = ui.column().classes("w-full gap-2")
-            panel = ui.column().classes("head-review-panel").props("data-testid=head-availability-panel")
+            panel = ui.column().classes("head-review-panel gap-2").props("data-testid=head-availability-panel")
         state = {"sequence": 0, "selected": None, "selected_version": None, "newer_version": None,
                  "reason": None, "saving": False, "opening": 0, "coordination": None, "update_button": None}
 
@@ -383,6 +432,14 @@ async def _render_head_availability(*, request_id=None):
                     state["update_button"]()
                 mutation.note(L("這份申請已有新版。原輸入保留，請重新核對現行紀錄。",
                     "This request has a newer version. Your input is retained. Review the current record again."))
+
+        def focus_review():
+            ui.context.client.run_javascript("""requestAnimationFrame(() => {
+                const title = document.querySelector('[data-testid="head-availability-person"]');
+                if (!title) return;
+                title.focus({preventScroll: true});
+                if (matchMedia("(max-width: 900px)").matches) title.scrollIntoView({block:"start"});
+            })""")
 
         async def open_review(record):
             if state["saving"] or mutation.blocked():
@@ -413,7 +470,7 @@ async def _render_head_availability(*, request_id=None):
             if state["saving"] or mutation.blocked() or opening != state["opening"]:
                 return
             if same_version and state["reason"] is not None:
-                state["reason"].run_method("focus")
+                focus_review()
                 return
             if state["coordination"] is not None:
                 state["coordination"].dispose()
@@ -421,9 +478,10 @@ async def _render_head_availability(*, request_id=None):
             state.update(selected=record["id"], selected_version=record["version"], newer_version=None,
                          reason=None, coordination=None, update_button=None)
             with panel:
-                ui.separator()
-                ui.label(record["name"]).classes("text-lg font-semibold")
+                ui.label(record["name"]).classes("text-lg font-semibold").props(
+                    "role=heading aria-level=2 tabindex=-1 data-testid=head-availability-person")
                 _record_details(record)
+                focus_review()
                 if preview is None:
                     return
                 review_heading(L('影響核對', 'Review impact'))
@@ -431,16 +489,21 @@ async def _render_head_availability(*, request_id=None):
                 def draw_evidence():
                     evidence.clear()
                     with evidence:
-                        effective_comparison(preview["current"], preview["after"], days_label)
-                        for item in preview.get("calendar", ()):
-                            ui.label(f"{date_range_text(item['date'], item['date'])} · " + (L("可值", "Available") if item["before"] else L("不可值", "Unavailable"))
-                                + " → " + (L("可值", "Available") if item["after"] else L("不可值", "Unavailable")))
-                        render_affected(preview["affected"], passive=False)
+                        if preview.get("scope"):
+                            render_dated_impact(preview)
+                        else:
+                            effective_comparison(preview["current"], preview["after"], days_label)
+                            render_affected(preview["affected"], passive=False)
                 draw_evidence()
                 review_heading(L('審批決定', 'Decision'))
-                choice = ui.radio({"approve": L("批准減少，保留現有發布安排", "Approve reduction; retain published duties"),
-                    "coordinate": L("逐項協調安排後批准", "Resolve affected duties and approve"),
-                    "reject": L("不批准減少", "Decline reduction")}, value=None).classes("w-full sy-member-review-choice").props("data-testid=head-availability-decision")
+                def choices():
+                    options = {"approve": L("批准，保留已發布的當值", "Approve and keep published duties")
+                                if preview["affected"] else L("批准", "Approve")}
+                    if preview["affected"]:
+                        options["coordinate"] = L("逐項協調安排後批准", "Resolve affected duties and approve")
+                    options["reject"] = L("不批准", "Decline")
+                    return options
+                choice = ui.radio(choices(), value=None).classes("w-full sy-member-review-choice").props("data-testid=head-availability-decision")
                 coordination_panel = ui.column().classes("w-full gap-3")
                 coordinated = None
                 reason = ui.textarea(L("決定原因（選填）", "Decision reason (optional)")).classes("w-full").props("autogrow maxlength=1000 data-testid=head-availability-reason")
@@ -455,8 +518,11 @@ async def _render_head_availability(*, request_id=None):
                             complete = complete and coordinated is not None and coordinated.intent() is not None and not any(row["loading"] for row in coordinated.rows)
                         except ValueError:
                             complete = False
-                        button.set_text(L("確認減少與同步調整", "Confirm reduction and corrections") if coordinated and coordinated.reviewed else
-                            L("核對整組協調", "Review all coordinated changes"))
+                        if coordinated and coordinated.reviewed:
+                            button.set_text(L("確認批准並更新更表", "Approve and update roster") if coordinated.reviewed["changedPublications"]
+                                            else L("確認批准並保留原安排", "Approve and keep existing duties"))
+                        else:
+                            button.set_text(L("核對整組協調", "Review all coordinated changes"))
                     else:
                         button.set_text(L("確認此決定", "Confirm this decision"))
                     button.set_enabled(complete and state["newer_version"] is None
@@ -497,6 +563,8 @@ async def _render_head_availability(*, request_id=None):
                         preview = latest
                         command.update(intent=None, id=None)
                         draw_evidence()
+                        options = choices()
+                        choice.set_options(options, value=choice.value if choice.value in options else None)
                         if coordinated:
                             coordinated.refresh(preview)
                         mutation.note(L("已更新核對資料；原因保留，尚未儲存決定。", "Review refreshed; reason retained and no decision saved."))
@@ -575,7 +643,6 @@ async def _render_head_availability(*, request_id=None):
                 reason.on_value_change(lambda _: reason_changed())
                 update_button()
                 ui.button(L("重新核對影響，保留原因", "Refresh impact, retain reason"), on_click=refresh_preview).props("flat data-testid=head-availability-refresh-preview")
-                reason.run_method("focus")
 
         async def show_queue(page=1, snapshot=None):
             if not mutation.alive() or mutation.unresolved():
@@ -602,7 +669,9 @@ async def _render_head_availability(*, request_id=None):
                     observe_new_version(row)
                     with ui.column().classes('head-review-record').props('data-testid=head-availability-record'):
                         request_context(row, days_label)
-                        ui.label(_status(row["status"])).classes('font-medium')
+                        if (row.get("scope") or {}).get("restriction"):
+                            ui.label(restriction_label(row)).classes("font-medium whitespace-pre-line")
+                        ui.label(_request_status(row)).classes('font-medium')
                         ui.button(L('核對申請', 'Review request'), on_click=lambda row=row: open_review(row)).props(
                             "outline data-testid=head-availability-open").classes("min-h-11")
                 if not result["items"]:

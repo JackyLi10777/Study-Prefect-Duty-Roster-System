@@ -16,7 +16,7 @@ from nicegui_app.persistence.models import (MemberExchangeRecord, ExchangeEventR
     MemberAccountRecord, ReciprocalObligationRecord, ReciprocalEventRecord)
 from nicegui_app.persistence.reciprocal import transition
 from nicegui_app.services.member_exchanges import MemberExchanges, digest, reason, utc
-from nicegui_app.services.member_exchange_validation import active_party, regular_publication, seat, seat_value
+from nicegui_app.services.member_exchange_validation import available_for_transfer, active_party, regular_publication, seat, seat_value
 from nicegui_app.services.member_reciprocal import verified_first_cover
 from nicegui_app.services.member_returns import verified_return, validate_bound_consent
 from nicegui_app.services import member_availability_coordination as publications
@@ -192,10 +192,9 @@ def prepare_reversal(workflow, session, current, document, *, request_id, comman
         identity = value.identity.value
         people, leaves, occupied = workflow._publication_inputs(session, value.plan, exclude=value.identity, publications=final)
         _, receivers = receiving_scopes(document)
-        from roster_core.effective_availability import available_on
         available = {person.id: person for person in people}
         needed = [item for item in receivers if item["scheduleId"] == identity and
-            (item["personId"] not in available or not available_on(available[item["personId"]], date.fromisoformat(item["date"])))]
+            (item["personId"] not in available or not available_for_transfer(available[item["personId"]], item))]
         if any(item not in document["oneOffRequested"] for item in needed):
             raise WorkflowConflictError("A new weekday exception needs fresh restoration consent.")
         grants = from_scopes(consent_scopes_for_schedule(document, identity), schedule_id=identity,
@@ -307,10 +306,9 @@ class MemberReversals(MemberExchanges):
         _, scopes = receiving_scopes(value)
         for publication in current:
             people, _, _ = self.workflow._publication_inputs(session, publication.plan, exclude=publication.identity)
-            from roster_core.effective_availability import available_on
             available = {person.id: person for person in people}
             value["oneOffRequested"].extend(item for item in scopes if item["scheduleId"] == publication.identity.value and
-                (item["personId"] not in available or not available_on(available[item["personId"]], date.fromisoformat(item["date"])) ))
+                (item["personId"] not in available or not available_for_transfer(available[item["personId"]], item) ))
         proposed = prepare_reversal(self.workflow, session, current, value,
             request_id="00000000-0000-0000-0000-000000000000", command_id="restoration-preview")
         from roster_core.member_workload import with_workload, assignment_weight

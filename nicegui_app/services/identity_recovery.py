@@ -45,7 +45,10 @@ def capture_security(session):
     _validate_readers(session)
     from nicegui_app.services.notification_delivery_recovery import capture_delivery_policy
     snapshot = {"delivery_policy": capture_delivery_policy(session)}
-    commands = set()
+    # A restore cannot unsend mail. Carry the irreversible intent and result
+    # together with the existing security frontier, even for an older roster.
+    commands = set(session.scalars(select(OperationCommandRecord.command_id).where(
+        OperationCommandRecord.operation_type.in_(('roster_mail_intent', 'roster_mail_result')))))
     for model in SECURITY_MODELS:
         rows = [{column.name: getattr(record, column.name) for column in model.__table__.columns}
                 for record in session.scalars(select(model)).all()]

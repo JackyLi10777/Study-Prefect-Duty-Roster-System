@@ -1,6 +1,6 @@
 # Professional Design System
 
-**Service Weave／服事經緯 · 2.4 · 2026-12-12**
+**Service Weave／服事經緯 · 2.6 · 2026-12-13**
 
 **Status:** Active design source of truth
 

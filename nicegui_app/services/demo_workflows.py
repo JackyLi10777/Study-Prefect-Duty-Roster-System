@@ -213,14 +213,18 @@ def invoke(registry, workspace, lease, operation, payload, command_id):
         if lease.role == "teacher":
             return {"reader": portal.teacher_readers().snapshot()}
         if lease.role == "head":
+            # A Demo hosts at most four ordinary weeks. Use its published index
+            # even after a lost acknowledgement or a replay of draft creation.
+            publications = portal.head_published_rosters()
+            published_weeks = {item["week"] for item in publications["items"]}
             drafts = []
             for item in workspace.drafts.values():
+                if item["week"] in published_weeks:
+                    continue
                 snapshot = portal.head_roster_draft(item["id"])
-                drafts.append({**item, "version": snapshot.version, "cells": [
-                    {"date": cell.key.duty_date.isoformat(), "post": cell.key.business.value, "seatIndex": cell.key.seat_index,
-                     "state": cell.state, "name": cell.prefect_name or ""} for cell in snapshot.draft.cells]})
+                drafts.append({**item, "version": snapshot.version, "plan": snapshot.draft})
             return {"openingPolicy": portal.head_roster_policy(workspace.fixture["yearStart"]), "drafts": drafts,
-                "publications": portal.head_published_rosters(), "availabilityRequests": portal.head_availability_request_page(),
+                "publications": publications, "availabilityRequests": portal.head_availability_request_page(),
                 "authority": portal.security().page()}
         if lease.role in _MEMBER_ROLES:
             return {"home": portal.home_snapshot(), "availability": portal.my_availability(),

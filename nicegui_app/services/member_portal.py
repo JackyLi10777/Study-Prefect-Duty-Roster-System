@@ -164,6 +164,10 @@ class MemberPortal(StudyWorkAccess):
         from nicegui_app.services.member_departures import MemberDepartures
         return MemberDepartures(self)
 
+    def roster_email(self):
+        from nicegui_app.services.roster_email import RosterEmail
+        return RosterEmail(self)
+
     def notification_delivery(self):
         from nicegui_app.services.notification_delivery import NotificationDelivery
         return NotificationDelivery(self)
@@ -509,13 +513,20 @@ class MemberPortal(StudyWorkAccess):
     def availability_calendar(self, start, end, *, rule_profile="weekly"):
         return self._availability_actions().calendar(start, end, rule_profile=rule_profile)
 
-    def preview_dated_availability(self, start, end, weekdays, *, allowed, expected_version, rule_profile="weekly"):
-        return self._availability_actions().preview_dated(start, end, weekdays, allowed=allowed,
-            expected_version=expected_version, rule_profile=rule_profile)
+    def availability_post_options(self):
+        return self._availability_actions().post_options()
 
-    def save_dated_availability(self, start, end, weekdays, *, allowed, expected_version, reason, command_id, rule_profile="weekly"):
+    def release_duty_restriction(self, request_id, *, expected_version, command_id):
+        return self._availability_actions().release_restriction(request_id,
+            expected_version=expected_version, command_id=command_id)
+
+    def preview_dated_availability(self, start, end, weekdays, *, allowed, expected_version, rule_profile="weekly", restriction=None):
+        return self._availability_actions().preview_dated(start, end, weekdays, allowed=allowed,
+            expected_version=expected_version, rule_profile=rule_profile, restriction=restriction)
+
+    def save_dated_availability(self, start, end, weekdays, *, allowed, expected_version, reason, command_id, rule_profile="weekly", restriction=None):
         return self._availability_actions().submit_dated(start, end, weekdays, allowed=allowed,
-            expected_version=expected_version, reason=reason, command_id=command_id, rule_profile=rule_profile)
+            expected_version=expected_version, reason=reason, command_id=command_id, rule_profile=rule_profile, restriction=restriction)
 
     def save_availability(self, desired, *, expected_version, reason, command_id):
         return self._availability_actions().submit(desired, expected_version=expected_version, reason=reason, command_id=command_id)

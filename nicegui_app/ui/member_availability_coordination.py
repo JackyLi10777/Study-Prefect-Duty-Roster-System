@@ -5,10 +5,18 @@ The two loaders are domain-specific read-only operations; no writes live here.
 from roster_policy.configurable import parse_business_id
 from nicegui_app.ui.date_display import date_range_text
 from nicegui import run, ui
-from roster_policy.configurable import BusinessId
 
 from nicegui_app.ui.business_labels import business_label
 from nicegui_app.ui.member_surface import L
+
+
+def affected_duty_label(row):
+    period = date_range_text(row['date'], row['date'])
+    if row.get("serviceTime"):
+        period += " · " + row["serviceTime"]
+    post = business_label(parse_business_id(row['post']), row.get('postLabel'), row.get('postLabelZh'))
+    separator = "\n" if row.get("serviceTime") else " · "
+    return f"{period}{separator}{post} #{row['seatIndex']} · v{row['version']}"
 
 
 class CoordinationEditor:
@@ -26,7 +34,7 @@ class CoordinationEditor:
         self.intent_generation = 0
         self.reviewed = None
         ui.add_css('.sy-member-coordination .q-radio, .sy-member-review-choice .q-radio { min-height: 44px; }')
-        ui.label(L("逐項決定這次減少影響的安排", "Resolve each assignment affected by this reduction")).classes("text-lg font-semibold")
+        ui.label(L("處理受影響的當值", "Resolve affected duties")).classes("text-lg font-semibold")
         ui.label(L("這是 Head 協調更正，不代表其他成員已同意互調。核對整組結果後才會一起生效。", "This is a Head correction, not another member's exchange consent. Nothing applies before full review and confirmation."))
         self.fields = ui.column().classes("w-full gap-3 sy-member-coordination")
         ui.button(L("清除本次協調選擇", "Clear these coordination choices"), on_click=self.clear).props("flat").classes("min-h-11")
@@ -78,7 +86,7 @@ class CoordinationEditor:
         with self.fields:
             for assignment in preview["affected"]:
                 with ui.column().classes("w-full gap-2 border-b pb-3").props("data-testid=coordination-assignment"):
-                    ui.label(f"{date_range_text(assignment['date'], assignment['date'])} · {business_label(parse_business_id(assignment['post']), assignment.get('postLabel'), assignment.get('postLabelZh'))} #{assignment['seatIndex']} · v{assignment['version']}").classes("font-medium").style("overflow-wrap:anywhere")
+                    ui.label(affected_duty_label(assignment)).classes("font-medium whitespace-pre-line").style("overflow-wrap:anywhere")
                     old_action, old_person, old_options = prior.get(self.identity(assignment), (None, None, {}))
                     action = ui.radio({"keep": L("保留本次安排", "Retain this duty"), "replace": L("選擇替補", "Choose a replacement"),
                         "vacant": L("明確留空", "Explicitly leave vacant")}, value=old_action).classes("min-h-11")
@@ -177,6 +185,12 @@ class CoordinationEditor:
             ui.label(L("整組核對：尚未提交", "Full review: not submitted")).classes("font-semibold")
             for item in reviewed["assignments"]:
                 after = item["afterName"] or L("明確空缺", "Explicit vacancy")
-                ui.label(f"{date_range_text(item['date'], item['date'])} · {business_label(parse_business_id(item['post']), item.get('postLabel'), item.get('postLabelZh'))} #{item['seatIndex']} · {item['serviceStart']}–{item['serviceEnd']}").style("overflow-wrap:anywhere")
+                post = business_label(parse_business_id(item['post']), item.get('postLabel'), item.get('postLabelZh'))
+                ui.label(f"{date_range_text(item['date'], item['date'])} · {item['serviceStart']}–{item['serviceEnd']}\n"
+                         f"{post} #{item['seatIndex']}").classes("whitespace-pre-line").style("overflow-wrap:anywhere")
                 ui.label(f"{item['beforeName']} → {after} · v{item['version']} → v{item['resultVersion']}").style("overflow-wrap:anywhere")
-            ui.label(L(f"確認後：減少可用日及 {reviewed['changedPublications']} 份週表調整一併生效；不是傳送或出席證明。", f"On confirmation: apply the availability reduction and {reviewed['changedPublications']} roster corrections together. This is not delivery or attendance evidence."))
+            count = reviewed["changedPublications"]
+            ui.label(L(f"確認後，申請與 {count} 份更表的修改會同時生效。",
+                       "Confirmation approves the request and updates one roster." if count == 1
+                       else f"Confirmation approves the request and updates {count} rosters.") if count
+                     else L("確認後，原有當值不變。", "Confirmation keeps the existing duties."))

@@ -110,7 +110,7 @@ async def panel(portal,parent, *, workbench=False, initial_identity=''):
             picker=ui.element('div').classes('head-desk-week-picker') if workbench else root
             with picker:
                 chooser=ui.select({},label=L('當值週','Duty week')).props('data-testid=head-registration-week').classes('w-full')
-                load_button=ui.button(L('載入本週','Load this week'),on_click=lambda:load_week()).props('outline data-testid=head-registration-load')
+                load_button=ui.button(L('重新載入','Reload'),on_click=lambda:load_week()).props('outline data-testid=head-registration-load')
             index_status=ui.label().props('role=status aria-live=polite data-testid=head-registration-index-status')
             pager=ui.row().classes('head-desk-week-pages')
             retry_index=ui.button(L('重新核對更表清單','Recheck published roster list'),
@@ -318,30 +318,24 @@ async def panel(portal,parent, *, workbench=False, initial_identity=''):
                     changed();selected.set_text('');canvas.clear()
                     with canvas:
                         from nicegui_app.ui.head_exports import open_head_exports
+                        from nicegui_app.ui.head_sharing import published_sharing
                         from nicegui_app.ui.head_publication_comparison import open_head_comparison
                         from nicegui_app.ui.nonservice_corrections import open_nonservice_corrections
-                        if workbench:
-                            with ui.row().classes('head-desk-publication-meta'):
-                                with ui.row().classes('head-desk-period'):
-                                    from nicegui_app.ui.date_display import date_selection_text
-                                    ui.label(date_selection_text(value.plan.schedule.dates)).style('white-space: pre-line')
-                                    ui.label(L('已發布', 'Published')+f' · v{value.version}').props('data-testid=head-registration-current')
-                                ui.button(L('匯出／下載','Export / download'),on_click=lambda:open_head_exports(
+                        with ui.row().classes('head-desk-publication-meta'):
+                            with ui.row().classes('head-desk-period'):
+                                from nicegui_app.ui.date_display import date_selection_text
+                                ui.label(date_selection_text(value.plan.schedule.dates)).style('white-space: pre-line')
+                                ui.label(L('已發布', 'Published')+f' · v{value.version}').props('data-testid=head-registration-current')
+                            with ui.row().classes('head-published-files'):
+                                ui.button(L('匯出／下載','Export / download'), icon='download', on_click=lambda:open_head_exports(
                                     portal,value.identity.value,value.version,mutation)).props('outline data-testid=head-registration-export')
-                                ui.button(L('比較版本','Compare versions'),on_click=lambda event:open_head_comparison(
-                                    portal,value.identity.value,mutation,return_focus_id=event.sender.id)).props('outline data-testid=head-publication-compare')
+                                published_sharing(portal, mutation, value)
+                            with ui.row().classes('head-published-review'):
+                                ui.button(L('比較版本','Compare versions'), icon='history', on_click=lambda event:open_head_comparison(
+                                    portal,value.identity.value,mutation,return_focus_id=event.sender.id)).props('flat data-testid=head-publication-compare')
                                 if value.plan.schedule.mode is ScheduleMode.WEEKLY:
-                                    ui.button(L('未當值更正','Non-service corrections'),on_click=lambda event:open_nonservice_corrections(
-                                        portal,value.identity.value,mutation,return_focus_id=event.sender.id)).props('outline data-testid=head-nonservice-corrections')
-                        else:
-                            ui.label(f'{value.plan.schedule.dates[0]} · v{value.version}').props('role=heading aria-level=3 data-testid=head-registration-current')
-                            ui.button(L('匯出／下載','Export / download'),on_click=lambda:open_head_exports(
-                                portal,value.identity.value,value.version,mutation)).props('outline data-testid=head-registration-export')
-                            ui.button(L('比較版本','Compare versions'),on_click=lambda event:open_head_comparison(
-                                portal,value.identity.value,mutation,return_focus_id=event.sender.id)).props('outline data-testid=head-publication-compare')
-                            if value.plan.schedule.mode is ScheduleMode.WEEKLY:
-                                ui.button(L('未當值更正','Non-service corrections'),on_click=lambda event:open_nonservice_corrections(
-                                    portal,value.identity.value,mutation,return_focus_id=event.sender.id)).props('outline data-testid=head-nonservice-corrections')
+                                    ui.button(L('未當值更正','Non-service corrections'), icon='person_off', on_click=lambda event:open_nonservice_corrections(
+                                        portal,value.identity.value,mutation,return_focus_id=event.sender.id)).props('flat data-testid=head-nonservice-corrections')
                         from nicegui_app.ui.weekly_output import render_weekly_preview
                         if not workbench:render_weekly_preview(value,
                             read_current=lambda: portal.head_roster_publication(identity),
@@ -514,6 +508,10 @@ async def panel(portal,parent, *, workbench=False, initial_identity=''):
                 state.update(publication=None,source=None,generation=state['generation']+1)
                 selected.set_text('');canvas.clear()
                 changed()
+                # Populating the list has its own initial read below. A deliberate
+                # week selection should not require a second click.
+                if chooser.value and not panel_busy():
+                    return load_week()
             chooser.on_value_change(lambda _:clear_week())
             if drag_swap:
                 editor.on('after-show',reveal_swap_review)

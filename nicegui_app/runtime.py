@@ -66,6 +66,11 @@ def get_admin_workflow() -> RosterWorkflow:
             backup_dir=profile.backup_dir,
             seed_path=None if profile.mode == "official" else PREFECT_SEED_PATH,
         )
+        if profile.mode == "official":
+            from nicegui import app
+            from nicegui_app.services.roster_email import configured_sender
+            if not getattr(app.state, 'service_weave_owner_trial', None):
+                _workflow.roster_mail = configured_sender()
         _workflow.bootstrap()
     return _workflow
 

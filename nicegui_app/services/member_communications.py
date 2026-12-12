@@ -5,11 +5,45 @@ stable Person IDs. No name matching, enrolment, message sending or database writ
 """
 import json
 import os
+from ipaddress import ip_address
 from pathlib import Path
+from urllib.parse import urlsplit
 import re
 
 from nicegui_app.services.workflow_types import WorkflowConflictError
 from roster_core.publication import PublicationError
+
+
+REMINDER_KINDS = frozenset({
+    "DIRECT", "ONE_WAY_COVER", "RECIPROCAL_COVER", "RECIPROCAL_RETURN",
+    "DRAFT_RECIPROCAL_RETURN", "RECIPROCAL_RECONFIRM",
+})
+
+
+def public_member_origin(value):
+    """Only an operator-configured HTTPS site can be included in an invitation."""
+    parsed = urlsplit(value)
+    host = parsed.hostname
+    if (parsed.scheme != "https" or not host or parsed.username is not None or parsed.password is not None
+            or parsed.path not in {"", "/"} or parsed.query or parsed.fragment
+            or "\\" in value or any(ch.isspace() for ch in value) or parsed.port == 0):
+        raise ValueError("Configure the canonical HTTPS website origin.")
+    try:
+        local = not ip_address(host).is_global
+    except ValueError:
+        local = "." not in host or host.rstrip(".").lower().endswith((".localhost", ".local"))
+    if local:
+        raise ValueError("Use a public site, not a local address.")
+    return value.rstrip("/")
+
+
+def configured_member_origin():
+    # The site's historical default also serves the maintenance page.
+    value = os.getenv("SING_YIN_PUBLIC_URL", "").strip()
+    try:
+        return public_member_origin(value) if value else None
+    except ValueError:
+        return None
 
 
 def contact_for(team_id, person_id):
@@ -53,7 +87,7 @@ def prepare_reminder(portal, identity):
         if request.status != "WAITING_RECIPIENT":
             return {"available": False, "status": request.status}
         document = json.loads(request.document)
-        if document.get("kind") not in {None, "DIRECT", "ONE_WAY_COVER", "RECIPROCAL_COVER"}:
+        if document.get("kind", "DIRECT") not in REMINDER_KINDS:
             return {"available": False, "status": "UNSUPPORTED_REMINDER"}
         now = portal._workflow._now()
         if request.reply_deadline and now >= request.reply_deadline:

@@ -653,6 +653,7 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
         locating_vacancies = False
         shortage_button = shortage_panel = None
         checking_shortages = False
+        share_draft = None
         saved_export_button = [None]
         export_owner = None
         if getattr(workflow, 'access_mode', None) is AccessMode.MEMBER:
@@ -827,6 +828,9 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
                 shortage_button.set_visibility(len(vacant_days) > len(set(vacant_days)) and not (
                     editor.saving or editor.recovery_pending or getattr(editor, '_published_source_readonly', False)))
             workspace.present(model())
+            if share_draft is not None:
+                share_draft.set_visibility(not editor.dirty and not getattr(editor, '_published_source_readonly', False))
+                share_draft.set_enabled(can_share_draft())
             if saved_export_button[0] is not None:
                 saved_export_button[0].set_enabled(not editor.dirty and not editor.saving and not editor.recovery_pending)
             current_preview = editor.snapshot if editor else snapshot
@@ -1206,7 +1210,7 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
                                 "The save receipt is available. Review the version or backup before opening publication confirmation."))
                             return
                     await render_publish(workflow, editor, entry, receipt, refresh, on_vacancies=show_vacancies,
-                        from_task=from_task, page=page)
+                        from_task=from_task, page=page, export_owner=export_owner)
                 finally:
                     reviewing_publication = False
                     if not publish_button.is_deleted:
@@ -1229,8 +1233,15 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
                         on_click=save_and_review, variant='secondary', test_id='dated-save-review')
                     saved_export_button[0] = render_action(L('下載已儲存草稿', 'Download saved draft'),
                         on_click=download_saved, variant='secondary', test_id='dated-draft-download')
+                    if export_owner is not None:
+                        from nicegui_app.ui.head_sharing import share_image_button
+                        def can_share_draft():
+                            return not (editor.dirty or editor.saving or editor.recovery_pending or reviewing_publication
+                                        or editor._intent is not None or getattr(editor, '_published_source_readonly', False))
+                        share_draft = share_image_button(workflow.portal, export_owner,
+                            lambda: (identity, editor.snapshot.version), draft=True, available=can_share_draft)
                     publish_button = render_action(L("核對並發布", "Review and publish"), on_click=review_publication,
-                        variant='secondary', test_id='dated-publish')
+                        variant='primary', test_id='dated-publish')
         @ui.refreshable
         def publication_actions():
             if editor:
@@ -1238,6 +1249,8 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
             if publication.status == "published":
                 ui.button(L("下載更表", "Download roster"), icon="download", on_click=download_saved).props("data-testid=dated-download")
                 if export_owner is not None:
+                    from nicegui_app.ui.head_sharing import published_sharing
+                    published_sharing(workflow.portal, export_owner, publication)
                     from nicegui_app.ui.head_publication_comparison import open_head_comparison
                     ui.button(L("比較版本", "Compare versions"),
                         on_click=lambda event: open_head_comparison(workflow.portal, publication.identity.value, export_owner,
@@ -1551,7 +1564,7 @@ async def _read_publish_reviews(workflow, reviewed, entry, *, reconcile=True):
     return return_review, initial_review
 
 
-async def render_publish(workflow, editor, entry, receipt, refresh, *, on_vacancies=None, from_task='', page=1):
+async def render_publish(workflow, editor, entry, receipt, refresh, *, on_vacancies=None, from_task='', page=1, export_owner=None):
     client = ui.context.client
     if editor.dirty or editor.saving or editor.recovery_pending:
         return
@@ -1566,10 +1579,10 @@ async def render_publish(workflow, editor, entry, receipt, refresh, *, on_vacanc
         return
     with client:
         _render_publish_dialog(workflow, editor, entry, receipt, reviewed, generation, reviews[0], refresh,
-                               on_vacancies=on_vacancies, from_task=from_task, page=page, initial_review=reviews[1])
+                               on_vacancies=on_vacancies, from_task=from_task, page=page, initial_review=reviews[1], export_owner=export_owner)
 
 def _render_publish_dialog(workflow, editor, entry, receipt, reviewed, generation, return_review, refresh, *,
-                           on_vacancies=None, from_task='', page=1, initial_review=None):
+                           on_vacancies=None, from_task='', page=1, initial_review=None, export_owner=None):
     receipt.props(remove='data-publish-blocked')
     vacancies = sum(cell.state == "vacant" for cell in reviewed.draft.cells)
     if vacancies and initial_review is None:
@@ -1990,6 +2003,10 @@ def _render_publish_dialog(workflow, editor, entry, receipt, reviewed, generatio
                     ui.button(L("查看已發布更表／下載", "View published roster / download"),
                         on_click=lambda: navigate_to(detail_destination(result.snapshot.identity.value,
                             from_task=from_task, page=page))).props("data-testid=dated-open-publication")
+                    if export_owner is not None and not editor.recovery_pending:
+                        from nicegui_app.ui.head_sharing import published_sharing
+                        with ui.row().classes('sy-published-sharing'):
+                            published_sharing(workflow.portal, export_owner, result.snapshot)
 
             def release():
                 busy[0] = editor.saving = False

@@ -183,8 +183,8 @@ TOPICS = (
     ("status", "member", ("從通知處理調更與查看結果", "Work from notifications and check the result"), (
         """1. **待你回覆：** 查看申請後選擇同意或不同意。若顯示「等待對方回覆」，就等候受邀人回覆。回覆前現行當值照舊。
 2. **等待 Head 審核：** Head 下一步處理；雙方同意不等於批准或生效。
-3. **已獲准，等待套用：** 如補當值安排仍在草稿內，要等 Head 發布更表後才生效。
-4. **已套用至有效週表：** 返回「我的當值」核對現行安排。舊收據和下載檔案可能是歷史版本。
+3. **已同意，等待套用**　申請人或對方核對後，按「確認更新更表」。如補當值安排仍在草稿內，要等 Head 發布更表後才生效。
+4. **調更已生效**　 返回「我的當值」核對現行安排。舊收據和下載檔案可能是歷史版本。
 5. **未獲同意／批准、已撤回、已過期、提案失效：** 本申請不能當作已生效。核對現行安排再決定下一步。
 
 **責任：** 調更生效前，請按原有更表當值。重新確認或豁免補當值後，請查看結果，核對更表有沒有改動。
@@ -194,8 +194,8 @@ TOPICS = (
 **失敗與備份：** 結果未明時留在原頁，用原操作的查回或重試入口確認。「已提交，備份待處理」已有收據；交由獲授權維護者處理備份，切勿重送。""",
         """1. **Your reply is needed:** read the request and choose whether to agree. If it says **Waiting for counterpart**, the invited member replies next. Keep your current duty while the reply is pending.
 2. **Awaiting Head review:** Head acts next. Bilateral consent is neither approval nor effectiveness.
-3. **Approved awaiting application:** use only the valid action offered. Draft return cover requires operator roster publication; members cannot publish drafts.
-4. **Applied to the effective roster:** return to **My duties**. Old receipts/downloads may describe historical versions.
+3. When a change is **Agreed** and awaiting application, the applicant or counterpart can select **Apply to current roster** after checking the details. A return duty on a draft takes effect when the Head publishes the roster.
+4. When you see **Duty change effective**, return to **My duties**. Old receipts/downloads may describe historical versions.
 5. **Declined, cancelled, expired or invalidated:** do not treat the request as an effective change. Review current duties before a new action.
 
 **Responsibility:** original duties remain until the change takes effect. Return-binding confirmation and obligation waiver do not necessarily change a roster; read their specific outcome.
@@ -203,25 +203,17 @@ TOPICS = (
 **Continue from notifications:** if you opened a swap, cover or return-cover task from **My notifications** in the same tab and have a confirmed receipt, use **Back to this inbox view** to return to its filter, sort and page. If **Open next task** is offered, it checks for another task under your current access. There may be none. Neither action marks the notice read or archives it.
 
 **Failure and backup:** if the outcome is unclear, stay on the page and check or retry the original action using the controls provided. If the receipt says **Committed, backup pending**, ask an authorised maintainer to resolve the backup without resubmitting.""")),
-    ("reminder", "member", ("提醒對方：WhatsApp 草稿與複製", "Remind the counterpart: WhatsApp draft and copy"), (
-        """**前提：** 你是仍待對方回覆的有效直接互調／代崗申請人。提醒不是新的邀請、同意或當值。
+    ("reminder", "member", ("用 WhatsApp 提醒對方", "Send a WhatsApp reminder"), (
+        """1. 在等候對方回覆的互調、代崗或補當值申請，按「用 WhatsApp 提醒」。
+2. 核對收件人和訊息。訊息不會列出姓名、原因或當值詳情。網站設有正式網址時，訊息會附上登入後查看申請的連結。
+3. 按「開啟 WhatsApp」。如沒有指定聯絡人，可按「選擇收件人」（視乎裝置支援），或按「複製訊息」貼到對話中。核對對方是誰後才傳送。
 
-1. 在申請選「核對並準備提醒訊息」。網站會重新核對身份、安排、資格、期限及申請狀態。
-2. 閱讀草稿中的姓名、雙方日期／時段／崗位／房間及網站連結。
-3. 有唯一有效通訊錄對應時，可選「在 WhatsApp 提醒」；只開啟指定對方的草稿，你仍須在 WhatsApp 親自核對及決定是否傳送。
-4. 或選「複製訊息」。若瀏覽器拒絕複製，文字會被選取，請使用系統複製操作。
-5. 沒有有效通訊錄對應時，仍可複製；請維護者按人員 ID 核對，不要按同名猜電話。
+對方須在網站回覆。開啟或複製訊息不會送出。離開視窗或斷線後，請重新準備訊息。""",
+        """1. On a swap, cover or return duty request awaiting a reply, select **Remind on WhatsApp**.
+2. Check the recipient and message. It omits names, reasons and duty details. A configured public website adds a link to the request, which requires sign-in.
+3. Select **Open WhatsApp**. If there is no linked contact, use **Choose recipient** on supported devices, or **Copy message** and paste it into the chat. Check who will receive it before sending.
 
-**結果：** 開啟、複製或取消分享都不記作已傳送、已讀、已同意或已生效。離開視窗／斷線會清除舊草稿；返回後重新準備，不會自動送出。WhatsApp 回覆不等於網站同意。""",
-        """**Before you start:** you are the applicant of a valid direct-swap/cover request still waiting for its recipient. A reminder is not a new invitation, consent or assignment.
-
-1. Choose **Review and prepare reminder**. The website rechecks identity, assignments, eligibility, deadlines and request state.
-2. Review names, dates, times, posts, rooms and the protected website link in the draft.
-3. With a unique valid directory mapping, choose **Remind on WhatsApp**. This opens a recipient-specific draft; review it and decide whether to send inside WhatsApp yourself.
-4. Alternatively choose **Copy message**. If clipboard access is denied, use the selected text and your system's copy control.
-5. Without a valid mapping, copy remains available. Ask the maintainer to check the Person ID mapping; never infer a phone number from matching names.
-
-**Result:** opening, copying or cancelling is not sending, delivery, reading, consent or effectiveness. Blur/offline clears the old draft; prepare it again on return. Nothing is sent automatically. A WhatsApp reply is not website consent.""")),
+The recipient must reply on the website. Opening or copying a message does not send it. Prepare it again if you leave the window or lose the connection.""")),
     ("return-cover", "member", ("代崗、補當值與恢復原安排", "Cover, return cover and restoration"), (
         """需要別人代崗、之後由你替對方當值，請選「申請代崗（須補當值）」。如只請對方代崗，請選「申請代崗（毋須補當值）」。
 
@@ -242,27 +234,19 @@ TOPICS = (
 
 **Changed arrangements:** inspect the same obligation and its history, then review current posts. Do not create duplicate debt or assume an old promise can still be applied directly.""")),
     ("availability", "member", ("恆常可當值日與指定日期變更", "Recurring availability and date-specific changes"), (
-        """**前提：** 已登入且有目前有效隊籍；更改可用日不等於改掉已發布當值。
-
-1. 從「我的當值」選「我的可當值日」。先看恆常設定及待處理申請。
-2. 分清更改恆常星期，還是在指定日期範圍新增／減少可用日；核對常規或 CP 規則範圍、起止日期及星期。
-3. 新增會在成功儲存後生效；減少須 Head 批准，等候時仍可被安排。
-4. 預覽受影響安排，填必要原因，再明確提交。不要把待審核變更當作免除現有當值。
-5. 重新查看收據與生效範圍。較後正式生效的變更只在它指定的日期／星期範圍優先；限期屆滿不會恢復過時的恆常設定。
-
-**若已有當值：** 按現有核對流程由 Head 明確保留或協調安排；不要僅修改可用日後自行缺席。""",
-        """**Before you start:** sign in with current membership. Changing availability does not silently change published duties.
-
-1. From **My duties**, open **My availability** and inspect the recurring availability and pending requests.
-2. Distinguish recurring weekdays from additions/reductions within explicit dates. Check the Regular/CP rule scope, inclusive start/end dates and weekdays.
-3. Additions take effect after successful saving. Reductions need Head approval; you remain eligible while waiting.
-4. Preview affected duties, enter required reasons and explicitly submit. A pending reduction does not release existing responsibility.
-5. Check the receipt and applicable scope. Later effective changes win only on their explicit dates/weekdays; expiry does not restore an obsolete recurring baseline.
-
-**Existing duties:** Head must explicitly retain or coordinate affected arrangements through the current review flow. Do not stop attending simply because you changed availability.""")),
+        """1. 在「我的可當值日」核對恆常安排。只改一日或幾日，展開「指定日期請假／新增可當值日」。
+2. 選「請假」或「新增可當值日」，再選常規週表或 CP。只改一日填「日期」即可。多日才填結束日期及勾選適用星期。
+3. 如要請假，選整日、指定時段、指定崗位或兩者，填寫原因。選「查看日期及變更預覽」，核對受影響的當值，再提交。
+4. 新增可當值日儲存後即時生效。請假須等候 Head 批准。已發布的當值由 Head 保留或另行安排，請核對最新更表。
+5. **恢復個別時段或崗位**　到「申請及調整紀錄」找出原申請，按「解除這項限制」。改回整日可當值會保留個別限制。其他重疊限制仍然適用。""",
+        """1. Check your recurring days in **My availability**. For specific dates, open **Request time off / add available dates**.
+2. Select **Request time off** or **Add available dates**, then Regular roster or CP. For one day, enter just the date. For several, add the end date and tick the relevant weekdays.
+3. For time off, choose a whole day, a time, a duty or both. Give a reason, select **Review dates and changes**, check the duties affected and submit.
+4. Added dates take effect when saved. Time off needs Head approval. Check the latest roster because the Head can keep or reassign published duties.
+5. To restore a time or duty, open **Requests and adjustments** and select **Lift this restriction** on the original request. A whole-day change keeps individual restrictions in place. Other overlapping restrictions still apply.""")),
     ("recovery", "member", ("斷線、舊畫面與重試", "Connection loss, stale screens and retry"), (
         """1. **正在輸入時資料更新：** 保留原因和選擇，但重新核對提案；舊預覽和同意會失效，不能直接提交。
-2. **連線中斷：** 留意上次資料提示，重新連線後手動核對。網站不會自動重送更改。
+2. **連線中斷：** 請留在原頁。短暫斷線後，按「重新核對」並核對雙方當值，再親自勾選同意。網站不會自動重送。
 3. **操作未確認：** 留在原頁，不要另建同樣申請。使用該頁提供的「查閱提交結果」或「重試原操作」；並非每頁都有兩者。最新列表或重新登入不能單獨證明原指令結果。離開或重新載入後，不保證仍保留原操作及未儲存輸入。
 4. **已逾期／安排被改動：** 回「我的當值」核對目前版本，再建立合適的新提案。
 5. **登入失效：** 受保護內容會移除。重新驗證，若仍無法使用，找受信任管理人員處理。
@@ -271,7 +255,7 @@ TOPICS = (
 
 **安全原則：** 儲存、批准、生效、備份完成是不同結果；以實際收據為準。不要用 WhatsApp 回覆替代網站上的必要同意。""",
         """1. **Data changes while typing:** retain your reason/selections, but review the proposal again. Stale previews and consent are invalidated.
-2. **Offline:** heed the previous-data warning, reconnect and refresh. Mutations are never automatically resubmitted.
+2. **Offline:** keep the form open. After a brief interruption, choose **Refresh**, check both duties and give consent again. The site will not resubmit for you.
 3. **Action unconfirmed:** stay on the original page; do not create a duplicate. Use its **Check submission result** or **Retry original action** when offered; not every page has both. The latest list or signing in again alone cannot establish the original command’s outcome. Leaving or reloading may lose the retained command and unsaved input.
 4. **Expired or changed assignment:** return to **My duties**, check the current version and create an appropriate new proposal.
 5. **Authorization lost:** protected content is removed. Verify again; ask the trusted maintainer if access remains unavailable.
@@ -393,7 +377,7 @@ Check the **Current** and **After swap** assignees for both duties, then choose 
 1. 在 Head 申請列表查看待處理項目，核對精確安排、雙方必要同意、原因及目前阻塞者。
 2. 緊急時段重新路由的申請按已設定政策處理。Head 可在自己參與的本隊申請直接使用真實 Head 權限，但不能偽造對方同意。
 3. 可按需要填寫決定原因。勾選「我已核對這份申請，確認以下決定」，再選頁面提供的批准／拒絕操作。核對處理結果。草稿內的補當值安排要到該份更表發布後才生效。
-4. 可用日審核選「逐項協調安排後批准」，為每項安排明確選保留或合資格替補，再按「核對整組協調」查看完整影響；預覽本身不是提交。資料變動時重新核對，不使用舊確認。
+4. 在「可當值日管理」核對請假日期、時段及崗位。若要更改已發布的安排，選「逐項協調安排後批准」，逐項決定保留、替補或留空。按「核對整組協調」，再按「確認批准並更新更表」。
 5. 離隊處理須分清「先結束隊籍、之後處理影響」與「結束隊籍並一併調整」；本隊的行政豁免須確認影響，並保留通知及歷史紀錄。原因可選填。Head 自己離隊交由 System Administrator 處理。
 
 隊伍管理操作的原因可選填。如果你以當事人身分提出自己的申請，仍須按該表單的要求填寫。
@@ -404,7 +388,7 @@ Check the **Current** and **After swap** assignees for both duties, then choose 
 1. Open pending Head requests; inspect exact arrangements, required bilateral consent, reasons and current blockers.
 2. Handle emergency re-routing under configured policy. A participating Head may use their truthful own-team authority, never fabricate counterpart consent.
 3. Add a decision reason if helpful. Check **I reviewed this exact proposal and explicitly confirm the action below**, then use the offered approval/decline action. Check the version receipt. Approved draft returns remain pending until the operator reviews and publishes that roster.
-4. For availability review, choose **Resolve affected duties and approve**. Explicitly choose **Retain this duty** or an eligible replacement for each impact, then inspect **Full review: not submitted**. A preview is not submission. Recheck changed data rather than reuse stale consent.
+4. Check the dates, times and duties under **Availability management**. To update published duties, select **Resolve affected duties and approve** and choose whether to retain, replace or leave each duty vacant. Review the changes, then select **Approve and update roster**.
 5. Distinguish ending membership now with later impact handling from atomic termination with adjustments. For an own-team departure waiver, confirm the impact and retain notices and history. The reason is optional. A departing Head needs System Administrator handling.
 
 Reasons are optional for team management actions. If you submit your own request as a participant, follow that form’s requirements.

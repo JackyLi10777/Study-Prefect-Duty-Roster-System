@@ -89,6 +89,8 @@ class RosterWorkflow(
         # Prospective projection only. This setting supplies no provider auth,
         # endpoint authority or permission to send. Default remains synthetic.
         self.notification_smtp_policy = notification_smtp_policy
+        # A separate, explicit Head action. Never dispatch the historical outbox.
+        self.roster_mail = None
         # Trusted host configuration, never an inventory-complete checkbox or
         # web-selected filesystem root. Missing scope makes disposal HOLD.
         self.data_lifecycle_scope = data_lifecycle_scope

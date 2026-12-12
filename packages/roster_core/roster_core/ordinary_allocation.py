@@ -39,6 +39,8 @@ class OrdinaryAssignmentFact:
 class OrdinaryHistory:
     facts: tuple[OrdinaryAssignmentFact, ...]
     complete_since: tuple[tuple[str, date], ...] = ()
+    # Stable person and dated seat within the single series under revision.
+    current_nonservice: tuple[tuple[str, str], ...] = ()
 
     def __post_init__(self):
         facts = tuple(self.facts)
@@ -57,23 +59,34 @@ class OrdinaryHistory:
                 or not item[0] or type(item[1]) is not date for item in coverage)
                 or len({item[0] for item in coverage}) != len(coverage)):
             raise ValueError("History coverage requires one actual start date per person.")
+        corrections = tuple(self.current_nonservice)
+        if any(type(pair) is not tuple or len(pair) != 2 or any(type(v) is not str or not v for v in pair)
+               for pair in corrections) or len(set(corrections)) != len(corrections):
+            raise ValueError("A non-service correction requires a unique person and seat.")
+        object.__setattr__(self, "current_nonservice", tuple(sorted(corrections)))
         object.__setattr__(self, "facts", facts)
         object.__setattr__(self, "complete_since", tuple(sorted(coverage)))
 
     def payload(self):
-        return {"facts": [[item.publication_id, item.publication_version, item.person_id,
+        result = {"facts": [[item.publication_id, item.publication_version, item.person_id,
                  [item.seat.duty_date.isoformat(), item.seat.business.value, item.seat.seat_index],
                  item.workload_weight] for item in self.facts],
                 "completeSince": [[identity, day.isoformat()] for identity, day in self.complete_since]}
 
+        # Preserve the canonical bytes of existing drafts and publications.
+        if self.current_nonservice:
+            result["currentNonservice"] = [list(pair) for pair in self.current_nonservice]
+        return result
+
     @classmethod
     def decode(cls, raw):
-        if type(raw) is not dict or set(raw) != {"facts", "completeSince"}:
+        if type(raw) is not dict or set(raw) - {"currentNonservice"} != {"facts", "completeSince"}:
             raise ValueError("Invalid ordinary history fields.")
         return cls(tuple(OrdinaryAssignmentFact(identity, version, person,
             SeatKey(date.fromisoformat(seat[0]), parse_business_id(seat[1]), seat[2]), weight)
             for identity, version, person, seat, weight in raw["facts"]),
-            tuple((identity, date.fromisoformat(day)) for identity, day in raw["completeSince"]))
+            tuple((identity, date.fromisoformat(day)) for identity, day in raw["completeSince"]),
+            tuple((person, cell) for person, cell in raw.get("currentNonservice", ())))
 
 
 class AllocationContext:
@@ -82,6 +95,7 @@ class AllocationContext:
         if not isinstance(history, OrdinaryHistory):
             raise ValueError("Configured allocation requires a dated ordinary history capture (which may be empty).")
         self.history = history
+        self.nonservice = frozenset(history.current_nonservice)
         self.year_start = year_start
         self.policy_for_date = policy_for_date
         if type(history_multiplier) not in (int, float):
@@ -96,6 +110,9 @@ class AllocationContext:
         self._settings = {}
         self._rotations = {}
         self._rotation_anchors = {}
+
+    def counts(self, seat, person_id):
+        return not self.nonservice or (person_id, seat.value) not in self.nonservice
 
     def settings(self, key):
         scope = (key.duty_date, key.business)
@@ -146,7 +163,7 @@ class AllocationContext:
                  for fact in self.facts(identity, start, key.duty_date - timedelta(days=1)) if belongs(fact.seat)), default=None)
         previous = self._rotation_anchors[marker]
         earlier_in_draft = (position(seat, owner.id) for seat, owner in assigned.items()
-            if owner.id in members and belongs(seat) and start <= seat.duty_date
+            if owner.id in members and belongs(seat) and self.counts(seat, owner.id) and start <= seat.duty_date
             and (seat.duty_date, seat.seat_index) < (key.duty_date, key.seat_index))
         latest_draft = max(earlier_in_draft, default=None)
         if latest_draft is not None and (previous is None or latest_draft > previous):
@@ -163,7 +180,7 @@ class AllocationContext:
         start, end = self.period(key)
         past = self.facts(person.id, start, key.duty_date - timedelta(days=1))
         own = [seat for seat, owner in assigned.items() if owner.id == person.id
-               and start <= seat.duty_date <= end and seat != key]
+               and start <= seat.duty_date <= end and seat != key and self.counts(seat, person.id)]
         workload = self.history_multiplier * sum(item.workload_weight for item in past) + sum(
             ordinary_duty_weight(seat.business, self.policy_for_date(seat.duty_date)) for seat in own)
         last = max([item.seat.duty_date for item in past]
@@ -182,9 +199,9 @@ class AllocationContext:
 
     def violations(self, key, person_id, assigned):
         settings = self.settings(key)
-        if settings is None or key.business is BusinessId.ASSIST_IN_CHARGE:
+        if settings is None or key.business is BusinessId.ASSIST_IN_CHARGE or not self.counts(key, person_id):
             return ()
-        own = [seat for seat, person in assigned.items() if person.id == person_id]
+        own = [seat for seat, person in assigned.items() if person.id == person_id and self.counts(seat, person_id)]
         reasons = []
         monday = key.duty_date - timedelta(days=key.duty_date.weekday())
         windows = (("weekly_limit", settings.max_duties_per_week, monday, monday + timedelta(days=6)),

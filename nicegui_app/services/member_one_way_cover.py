@@ -4,7 +4,7 @@ from roster_core.command_identity import normalize_command_id
 from roster_core.exchange_time import window
 from roster_core.publication import correct_publication, encode_publication
 from roster_core.weekday_consent import from_scopes
-from roster_core.effective_availability import available_on
+from roster_core.effective_availability import available_for_seat
 from nicegui_app.persistence.member_exchanges import assignment
 from nicegui_app.persistence.member_retention import current_retentions
 from nicegui_app.services.member_exchanges import digest, reason, utc
@@ -48,7 +48,7 @@ class MemberOneWayCover(MemberReciprocal):
         if receiver is None:
             raise ValueError("The chosen counterpart is no longer eligible.")
         scopes = []
-        if not available_on(receiver, source.duty_date):
+        if not available_for_seat(receiver, source, current.plan.schedule):
             scopes = [{**{key: old[key] for key in ("date", "post", "seatIndex", "room", "serviceStart", "serviceEnd")},
                 "personId": recipient_id, "party": "recipient"}]
         grants = from_scopes(scopes, schedule_id=identity, source_version=current.version,

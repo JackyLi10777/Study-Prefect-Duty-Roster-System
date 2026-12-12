@@ -620,7 +620,7 @@ export default {
       s.blockers.some(b => b.code === 'EXCHANGE_POLICY_REQUIRED') ? p(l.policy, {role: 'status'}) : null,
       ]),
       roster ? h('div', {class: 'member-roster-preview', 'data-testid': 'member-latest-roster'}, [
-        p(`${dutyPeriodText(roster.dates, this.labels.locale).replaceAll(' · ', '\n')}\nv${roster.version}`,
+        p(`${dutyPeriodText(roster.dates, this.labels.locale).replaceAll(' · ', '\n')} · ${l.version} v${roster.version}`,
           {class: 'member-live-muted', style: 'white-space: pre-line', 'data-testid': 'member-roster-period'}),
         h('details', {onToggle: event => {this.rosterOpen = event.target.open;}}, [
           h('summary', this.noticeRequested ? l.viewNoticeRoster : l.viewRoster),

@@ -32,7 +32,7 @@ def labels():
         ("calendarMon", "一", "Mon"), ("calendarTue", "二", "Tue"), ("calendarWed", "三", "Wed"),
         ("calendarThu", "四", "Thu"), ("calendarFri", "五", "Fri"), ("calendarSat", "六", "Sat"), ("calendarSun", "日", "Sun"),
         ("refresh", "重新核對", "Refresh"), ("checking", "正在核對…", "Checking…"),
-        ("stale", "連線中斷或未能核對；以下為上次資料，請重新核對後再確認。", "Unable to verify. Showing previous data; refresh before confirming."),
+        ("stale", "暫時未能核對。請保持本頁開啟，重連後再核對安排。", "Unable to check duties. Keep this page open and review the details when reconnected."),
         ("homeRefresh", "重新載入當值", "Refresh duties"),
         ("homeChecking", "正在讀取最新當值…", "Loading current duties…"),
         ("homeChecked", "資料截至", "Data as of"),

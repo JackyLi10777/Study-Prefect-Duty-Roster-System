@@ -27,7 +27,7 @@ from nicegui_app.persistence.models import (
     PublicationCurrentRecord, PublicationOccupancyRecord,
 )
 from nicegui_app.services.workflow_types import PrefectInput, WorkflowConflictError
-from nicegui_app.services.member_dated_availability import DatedAvailabilityMixin
+from nicegui_app.services.member_dated_availability import DatedAvailabilityMixin, restriction_start
 from nicegui_app.services.head_dated_availability import HeadDatedAvailabilityMixin
 from nicegui_app.services.member_authorization import member_business_time
 
@@ -125,7 +125,22 @@ class MemberAvailability(DatedAvailabilityMixin, HeadDatedAvailabilityMixin):
             "status": record.status, "reason": record.reason, "removals": intent["removals"],
             "added": intent["added"], "createdAt": record.created_at.isoformat(),
             "decision": json.loads(record.decision) if record.decision else None,
-            "origin": intent.get("origin", "member_request"), "scope": intent.get("scope")}
+            "origin": intent.get("origin", "member_request"), "scope": intent.get("scope"),
+            **{name: intent[name] for name in ("postLabel", "postLabelZh") if name in intent}}
+
+    @staticmethod
+    def _restriction_states(session, rows):
+        from nicegui_app.persistence.models import AvailabilityChangeRecord
+        selected = [row for row in rows if row["status"] == "approved" and (row["scope"] or {}).get("restriction")]
+        if selected:
+            released = set(session.scalars(select(AvailabilityChangeRecord.request_id).where(
+                AvailabilityChangeRecord.request_id.in_([row["id"] for row in selected]),
+                AvailabilityChangeRecord.allowed.is_(True))))
+            clock = member_business_time(session)
+            for row in selected:
+                row["restrictionState"] = ("released" if row["id"] in released else
+                                           "active" if restriction_start(row["scope"], clock) else "expired")
+        return rows
 
     def requests(self, *, head=False):
         return self.request_page(head=head, status="pending" if head else "all")["items"]
@@ -178,7 +193,7 @@ class MemberAvailability(DatedAvailabilityMixin, HeadDatedAvailabilityMixin):
             person = session.get(PersonRecord, record.prefect_id)
             if person is None:
                 raise WorkflowConflictError("The request has no current person record.")
-            return {**self._output(record), "name": person.name_zh}
+            return self._restriction_states(session, [{**self._output(record), "name": person.name_zh}])[0]
 
     def request_page(self, *, page=1, head=False, status="all"):
         self.portal._guard()
@@ -197,7 +212,8 @@ class MemberAvailability(DatedAvailabilityMixin, HeadDatedAvailabilityMixin):
             if status != "all":
                 query = query.where(AvailabilityReductionRecord.status == status)
             result = self._page(session, query.order_by(AvailabilityReductionRecord.created_at.desc(), AvailabilityReductionRecord.id), page)
-            result["items"] = tuple({**self._output(record), **({"name": name} if head else {})} for record, name in result["items"])
+            result["items"] = self._restriction_states(session, tuple(
+                {**self._output(record), **({"name": name} if head else {})} for record, name in result["items"]))
             return result
 
     def head_pending_count(self, session, year):
@@ -403,10 +419,16 @@ class MemberAvailability(DatedAvailabilityMixin, HeadDatedAvailabilityMixin):
                 PublicationOccupancyRecord.person_id == person_id,
                 PublicationOccupancyRecord.mode == (scope["ruleProfile"] if scope else "weekly"))
             .order_by(PublicationOccupancyRecord.duty_date, PublicationOccupancyRecord.schedule_id)).all()
+        from roster_core.effective_availability import DutyRestriction
+        restriction = DutyRestriction("impact", **scope["restriction"]) if scope and scope.get("restriction") else None
         result = [{"scheduleId": row.schedule_id, "version": row.version, "date": row.duty_date.isoformat(),
-            "post": row.business, "seatIndex": row.seat_index} for row in rows if row.duty_date.weekday() in days
+            "post": row.business, "seatIndex": row.seat_index,
+            **({"serviceTime": f"{row.start_minute//60:02d}:{row.start_minute%60:02d}–"
+                               f"{row.end_minute//60:02d}:{row.end_minute%60:02d}"} if restriction else {})}
+            for row in rows if row.duty_date.weekday() in days
             and (scope is not None or membership is not None and membership.starts_on <= row.duty_date < membership.ends_before)
-            and (scope is None or scope["start"] <= row.duty_date.isoformat() <= scope["end"])]
+            and (scope is None or scope["start"] <= row.duty_date.isoformat() <= scope["end"])
+            and (restriction is None or restriction.overlaps(row.business, row.start_minute, row.end_minute))]
         from nicegui_app.persistence.models import PublicationRevisionRecord
         from nicegui_app.services.dated_document import service_display_fields
         from roster_core.publication import decode_publication

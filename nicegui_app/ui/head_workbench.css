@@ -35,9 +35,25 @@
 .head-desk-publication-meta .head-desk-period {flex:1 1 270px;gap:4px 12px;align-items:baseline;justify-content:space-between;min-width:0;font-variant-numeric:tabular-nums}
 .head-desk-period > :first-child {font-weight:600}
 .head-desk-period [data-testid=head-registration-current] {color:var(--sy-muted);font-size:var(--sy-text-small);white-space:nowrap}
+.head-published-files,.head-published-review {display:flex;gap:6px;flex-wrap:wrap;min-width:0}
+.head-published-review {margin-inline-start:auto}
 @media(max-width:600px) {
-    .workbench-controls.member-surface .head-desk-publication-meta .q-btn {flex:1 1 auto;padding-inline:8px;font-size:var(--sy-text-small)}
-    .head-desk-publication-meta .head-desk-period {flex-basis:100%}
+    /* The roster grid has its own edges. Give the date and actions the full column. */
+    .workbench-controls.member-surface .head-desk-publication {border:0;padding:0;box-shadow:none;background:transparent}
+    .head-desk-publication-meta {gap:4px}
+    .head-desk-publication-meta .head-desk-period {flex-basis:100%;padding-bottom:6px}
+    .head-published-files,.head-published-review {width:100%}
+    .head-published-files {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,5.35rem),1fr));align-items:stretch}
+    .head-published-files .q-btn__content span {text-wrap:balance}
+    .workbench-controls.member-surface .head-desk-publication-meta .q-btn {padding-inline:4px;font-size:var(--sy-text-small)}
+    .head-published-files .q-btn__content {flex-direction:column;gap:4px}
+    .head-published-files .q-btn__content .q-icon {margin:0}
+    .head-published-review .q-btn {flex:auto}
+}
+@media(max-width:375px) {
+    .workbench-controls.member-surface .head-desk-week-picker {gap:6px}
+    .workbench-controls.member-surface .head-desk-week-picker .q-btn {padding-inline:8px;font-size:14px}
+    .head-desk-week-picker .q-field__native span {white-space:normal;overflow-wrap:anywhere;text-wrap:balance}
 }
 .head-desk-publication:empty {display:none}
 .head-desk-publication .weave-post strong {font-size:14px}

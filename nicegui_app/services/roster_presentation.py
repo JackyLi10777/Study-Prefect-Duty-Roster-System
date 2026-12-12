@@ -341,6 +341,23 @@ class RosterSchedulePresentation:
             ],
         }
 
+    def for_sharing(self, hidden_duties):
+        """Use the same dated visibility rule for a group image and a public view."""
+        if not hidden_duties:
+            return self
+        visible = []
+        for row in self.rows:
+            if not any((cell.duty_date, cell.post) in hidden_duties for cell in row.cells):
+                visible.append(row)
+                continue
+            cells = tuple(
+                RosterScheduleCell(cell.day, cell.post, cell.slot_index, RosterCellState.NOT_APPLICABLE, cell.duty_date)
+                if (cell.duty_date, cell.post) in hidden_duties else cell for cell in row.cells)
+            first = next((cell for cell in cells if cell.state is not RosterCellState.NOT_APPLICABLE), None)
+            if first is not None:
+                visible.append(RosterScheduleRow(first.context or row.spec, cells))
+        return replace(self, rows=tuple(visible))
+
     def to_public_dict(self, *, hidden_duties=frozenset()) -> dict[str, object]:
         """Return the existing minimum-data public-viewer matrix schema."""
 
@@ -348,20 +365,10 @@ class RosterSchedulePresentation:
             raise RosterPresentationError("CP and custom rosters do not use the regular public viewer.")
 
         rows: list[dict[str, object]] = []
-        for row in self.rows:
+        for row in self.for_sharing(hidden_duties).rows:
             spec = row.spec
-            if any((cell.duty_date, cell.post) in hidden_duties for cell in row.cells):
-                first_visible = next((cell for cell in row.cells
-                    if cell.state is not RosterCellState.NOT_APPLICABLE
-                    and (cell.duty_date, cell.post) not in hidden_duties), None)
-                if first_visible is None:
-                    continue
-                spec = first_visible.context or spec
             public_cells: list[dict[str, object]] = []
             for cell in row.cells:
-                if (cell.duty_date, cell.post) in hidden_duties:
-                    public_cells.append({"status": "not_applicable", "state": RosterCellState.NOT_APPLICABLE.value})
-                    continue
                 if cell.state is RosterCellState.ASSIGNED:
                     name_zh = str(cell.prefect_name or "").strip()
                     if not is_chinese_display_name(name_zh):

@@ -565,7 +565,8 @@ async def _reload_after_preference_change(change) -> bool:
     if not await confirm_native_page_leave(t('preference_reload_warning'), browser_handles_draft=False):
         return False
     change()
-    ui.navigate.reload()
+    # history.go(0) can leave WebKit on the same document after an in-page jump.
+    ui.run_javascript("window.location.reload()")
     return True
 
 

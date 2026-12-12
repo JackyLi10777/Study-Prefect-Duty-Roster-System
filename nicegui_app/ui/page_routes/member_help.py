@@ -15,10 +15,10 @@ _ILLUSTRATIONS = {
     "roster": ("home-help", ("核對日期及版本後，按「查看全隊常規更表」。", "Check the dates and version, then select View the team's weekly roster.")),
     "exchange": ("exchange-start", ("選「對方當值（必選）」並填寫調更原因，再按「核對調更提案」。", "Choose Counterpart duty (required), enter a reason and select Review exchange proposal.")),
     "respond": ("recipient-help", ("核對安排並勾選確認，再按「同意互調」或「不同意」。圖中尚未勾選。", "Review the proposal and tick the confirmation box before choosing Accept exchange or Decline. The example is unchecked.")),
-    "reminder": ("request-help", ("按「核對並準備提醒訊息」查看草稿，再按需要選「複製訊息」。這是使用示例網址的合成草稿，尚未傳送。", "Select Review and prepare reminder, then use Copy message if needed. This unsent synthetic draft uses an example website address.")),
-    "availability": ("availability-help", ("在「恆常可當值日」查看生效星期。展開「指定日期變更」可查看申請及調整紀錄。", "Check your effective recurring weekdays and open Date-specific changes to see the request and adjustment history.")),
+    "reminder": ("request-help", ("按「用 WhatsApp 提醒」核對收件人和訊息。也可按「複製訊息」，貼到 WhatsApp 再傳送。", "Select Remind on WhatsApp to review the recipient and message. You can also select Copy message and paste it into WhatsApp.")),
+    "availability": ("availability-help", ("選「請假」，再把「請假範圍」改為「指定時段」。核對哪一更受影響後，按「提交請假申請」。", "Select Request time off and choose Specific time. Review the affected duty, then select Submit time-off request.")),
     "security": ("security-help", ("在「個人設定與登入安全」核對「目前使用的登入」及其驗證狀態。", "Open Personal settings and sign-in security to check the sign-in you are using and its verification status.")),
-    "recovery": ("exchange-offline", ("斷線時會保留已填的調更原因，「核對調更提案」會停用。重新連線後，在原頁按「重新核對」。", "The reason stays in the form while offline. Review exchange proposal is disabled until you can recheck on the original page.")),
+    "recovery": ("exchange-offline", ("斷線期間不能送出。保持本頁開啟，重連後按「重新核對」，再核對安排並勾選同意。", "Submission is paused while offline. Keep this page open. After reconnecting, select Refresh, check both duties and give consent again.")),
 }
 
 
@@ -32,8 +32,8 @@ _ILLUSTRATIONS.update({
     ),
     "head": (
         ("head-review", ("1. 「決定原因（選填）」可留空。核對提案並勾選確認後，再按「Head 批准」或「Head 拒絕」。", "1. The decision reason is optional. Review the proposal and tick the confirmation box before choosing Head approve or Head reject.")),
-        ("head-approved-pending", ("2. 「已獲准，等待套用」表示當值安排仍維持原樣。留意畫面列出的下一步。", "2. Approved awaiting application means the current duties remain in place. Check the next action shown.")),
-        ("head-availability-impact", ("3. 在「整組核對：尚未提交」查看所有受影響的更表，確認無誤後按「確認減少與同步調整」。", "3. Review the effect on each roster in the preview before confirming the reduction and adjustments.")),
+        ("head-approved-pending", ("2. 「已同意，等待套用」表示當值未改變。申請人或對方仍須按「確認更新更表」。", "2. When the status is Agreed, awaiting application, the applicant or counterpart still needs to select Apply to current roster.")),
+        ("head-availability-impact", ("3. 在「整組核對：尚未提交」查看所有受影響的更表，確認無誤後按「確認批准並更新更表」。", "3. Check the replacement and version, then select Approve and update roster.")),
     ),
     "system-admin": (
         ("global-waiver-impact", ("1. 按原代崗日期及姓名選擇補當值安排，再按「核對影響」。核對預覽並勾選確認，才可提交行政豁免。原因可選填。", "1. Select the obligation and choose Review impact. Review the preview and tick the confirmation box before submitting the waiver. The reason is optional.")),

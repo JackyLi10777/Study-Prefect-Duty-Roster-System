@@ -20,7 +20,7 @@ from .dated_draft import RetainedWeekday, retained_assignments
 from .dated_draft import _preserved_generation
 from .effective_policy import OperationalEvent, operational_closures, validate_calendar_versions, validate_operational_events
 from .models import Prefect
-from .effective_availability import available_on, frozen_payload, frozen_fields, membership_allows_date
+from .effective_availability import available_for_seat, available_on, frozen_payload, frozen_fields, membership_allows_date
 from .policy_settings import _year, _revision
 from . import occupancy_exception as occupancy_rules
 from . import assignment_exception as assignment_rules
@@ -196,7 +196,8 @@ def generate_cp_draft(reference, *, start, end, selected_dates, rooms_confirmed,
         pools = {}
         for key in keys:
             if key.business not in pools:
-                pools[key.business] = tuple(person for person in candidates if not conflicts(person, key, schedule))
+                pools[key.business] = tuple(person for person in candidates
+                    if available_for_seat(person, key, schedule, rule_profile="cp") and not conflicts(person, key, schedule))
         owners, matched = {}, {}
         def claim(key, seen):
             options = pools[key.business]

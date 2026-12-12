@@ -183,6 +183,29 @@ def render(document, *, format, variant='whatsapp', language='en', page=1,
     return filename, value.media_type, value.content
 
 
+def share_document(document):
+    """Remove private assignments before rendering, while retaining the original source for authorization."""
+    from nicegui_app.services.dated_document import internal_only_duties
+    source = document.snapshot
+    plan = source.draft if hasattr(source, 'draft') else source.plan
+    return replace(document, presentation=document.presentation.for_sharing(internal_only_duties(plan)))
+
+
+def prepare_group_image(shared, options):
+    from nicegui_app.services.weekly_output import render_profile_file
+    if options.format != 'png' or options.variant != 'whatsapp':
+        raise ValueError('Share a roster PNG.')
+    from nicegui_app.services.roster_export_profile import built_in_profile
+    profile = options.profile or replace(built_in_profile(), dates_per_page=options.limit)
+    _, media, content = render_profile_file(shared, format='png', compact=True, profile=profile,
+        appearance=options.appearance, page=options.page, limit=options.limit)
+    # Neither the internal profile label nor the download token belongs in a group.
+    first = shared.presentation.week_start
+    prefix = 'DRAFT_' if shared.presentation.status == 'draft' else ''
+    name = f'{prefix}Duty_Roster_{first:%Y%m%d}_v{shared.presentation.version}_p{options.page}.png'
+    return PreparedHeadRosterExport(document_digest(shared), options, (name, media, content))
+
+
 def prepare(document, options):
     if type(options) is not HeadRosterExportOptions:
         raise ValueError('Use explicit, validated Head roster export choices.')

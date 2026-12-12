@@ -3,7 +3,6 @@
 Only selection, reviewed intent and recovery preview live here. Authority and
 transactions remain in MemberPortal; conflict recovery stages, never saves.
 """
-from roster_policy.configurable import parse_business_id
 from nicegui_app.ui.date_display import date_range_text
 from uuid import uuid4
 from copy import deepcopy
@@ -11,17 +10,15 @@ from copy import deepcopy
 from nicegui import run, ui
 from roster_core.member_availability import rebase_weekday_intent
 from roster_policy import SchoolDay
-from roster_policy.configurable import BusinessId
 
 from nicegui_app.services.workflow_types import WorkflowConflictError
-from nicegui_app.ui.business_labels import business_label
 from nicegui_app.ui.i18n import day_label
 from nicegui_app.ui.member_surface import L
 from nicegui_app.ui.member_mutation import MemberMutation
 from nicegui_app.ui.member_availability_outcomes import (
     availability_receipt_matches, availability_receipt_summary, availability_receipt_details,
 )
-from nicegui_app.ui.member_availability_coordination import CoordinationEditor
+from nicegui_app.ui.member_availability_coordination import CoordinationEditor, affected_duty_label
 
 
 def days_label(values):
@@ -29,13 +26,54 @@ def days_label(values):
         if day == "SUNDAY" else day_label(day) for day in values) or L("無", "None")
 
 
+def restriction_label(record):
+    rule = record["scope"]["restriction"]
+    parts = []
+    if rule.get("post"):
+        parts.append(L(record.get("postLabelZh") or record["postLabel"], record["postLabel"]))
+    if rule.get("start"):
+        parts.append(f"{rule['start']}–{rule['end']}")
+    return "\n".join(parts)
+
+
+def render_dated_impact(preview, *, member=False):
+    scope, calendar = preview["scope"], preview["calendar"]
+    if scope.get("restriction"):
+        if member:
+            ui.label(restriction_label(preview)).classes("text-base font-semibold whitespace-pre-line")
+            ui.label(f"{date_range_text(calendar[0]['date'], calendar[-1]['date'])} · {days_label(scope['weekdays'])}")
+        if not preview["affected"]:
+            ui.label(L("其他時段及崗位不受影響。", "Other times and duties are unaffected."))
+    else:
+        def dates(items):
+            for item in items:
+                before = L("可當值", "Available") if item["before"] else L("不可當值", "Unavailable")
+                after = L("可當值", "Available") if item["after"] else L("不可當值", "Unavailable")
+                if before == after:
+                    change = L(f"維持{after}", f"Unchanged · {after}")
+                else:
+                    change = f"{before} → {after}"
+                ui.label(f"{date_range_text(item['date'], item['date'])} · {change}")
+        dates(calendar[:5])
+        if len(calendar) > 5:
+            remaining = len(calendar) - 5
+            with ui.expansion(L(f"查看其餘 {remaining} 日", f"Show {remaining} more dates")).classes("w-full"):
+                dates(calendar[5:])
+        if any(item.get("restrictionCount") for item in calendar):
+            ui.label(L("已批准的個別時段或崗位限制仍然生效。", "Existing time and duty restrictions still apply.")).classes(
+                "font-medium").props("data-testid=availability-restrictions-retained")
+    if not preview.get("allowed"):
+        render_affected(preview["affected"], passive=False)
+
+
 def render_affected(rows, *, passive=True):
     if not rows:
-        ui.label(L("沒有相關的有效發布安排。", "No related effective published assignments."))
+        ui.label(L("沒有已發布的當值受影響。", "No published duties affected."))
     else:
-        ui.label(L("相關有效發布安排（包含歷史日期）", "Related effective publications (including past dates)"))
+        ui.label(L(f"涉及 {len(rows)} 項已發布的當值",
+                   f"Published duties affected · {len(rows)}")).classes("font-medium")
         for row in rows:
-            ui.label(f"{date_range_text(row['date'], row['date'])} · {business_label(parse_business_id(row['post']), row.get('postLabel'), row.get('postLabelZh'))} #{row['seatIndex']} · v{row['version']}").style("overflow-wrap:anywhere")
+            ui.label(affected_duty_label(row)).classes("whitespace-pre-line").style("overflow-wrap:anywhere")
     if passive:
         ui.label(L("此操作不會自行取消、移動或重新發布當值。", "This action does not cancel, move or republish duties."))
 

@@ -3,6 +3,7 @@ from pathlib import Path
 from urllib.parse import quote, urlencode
 from nicegui import ui
 from nicegui_app.ui.member_surface import L
+from nicegui_app.ui.date_display import date_range_text
 from nicegui_app.ui.member_workbench import member_chrome
 from nicegui_app.ui.workflow_navigation import render_page_shortcuts
 
@@ -55,10 +56,14 @@ def effective_comparison(current, after, days_label):
 
 def request_context(record, days_label):
     ui.label(record['name']).classes('font-semibold head-review-person-name')
-    ui.label(L('申請減少：', 'Requested reduction: ') + days_label(record['removals']))
     scope = record.get('scope')
     if scope:
-        period = scope['start'] if scope['start'] == scope['end'] else f"{scope['start']} → {scope['end']}"
-        ui.label(L('指定日期：', 'Dates: ') + period).classes('head-review-meta')
+        period = date_range_text(scope['start'], scope['end'])
+        if scope['start'] != scope['end']:
+            period += ' · ' + days_label(record['removals'])
+        ui.label(period).classes('head-review-meta')
+        if not scope.get("restriction"):
+            ui.label(L("整日", "Whole day"))
     else:
+        ui.label(L('申請減少：', 'Requested reduction: ') + days_label(record['removals']))
         ui.label(L('恆常可當值日', 'Recurring available weekdays')).classes('head-review-meta')

@@ -7,6 +7,14 @@
 .exchange-workbench .exchange-duty-time {font-variant-numeric:tabular-nums}
 .exchange-workbench .exchange-intro {max-width:78ch}
 .exchange-workbench .q-field {max-width:78ch}
+.exchange-workbench [data-testid=member-stale] {
+  padding:8px 12px;border-inline-start:3px solid var(--sy-role-action);background:var(--sy-role-action-soft)
+}
+/* Collapse the obsolete proposal so its empty space cannot hide the inputs. */
+.exchange-workbench:has([data-testid=member-stale]) :is([data-testid=exchange-stage],
+  [data-testid=exchange-preview],[data-testid=exchange-consent]) {display:none}
+/* The form already announces disconnection alongside the recovery action. */
+body:has(.exchange-workbench [data-testid=member-stale]) #popup.nicegui-error-popup {display:none}
 .exchange-workbench .exchange-arrangement-pair {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 32px;margin:0;padding:16px 0;border-bottom:1px solid var(--sy-line);width:100%}
 .exchange-workbench .exchange-arrangement-side {min-width:0;overflow-wrap:anywhere}
 .exchange-workbench .exchange-arrangement-label {font-size:14px;font-weight:600;margin-bottom:8px;color:var(--sy-ink)}

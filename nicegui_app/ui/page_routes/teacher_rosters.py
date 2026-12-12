@@ -101,11 +101,11 @@ async def teacher_rosters(identity: str | None = None):
                                 ui.label(span).classes('teacher-publication-dates').style('white-space: pre-line').props('data-testid=reader-period')
                             ui.label(L('已發布', 'Published') + f" · v{roster['version']}").classes(
                                 'teacher-publication-version').props('data-testid=reader-publication-status')
-                        from nicegui_app.ui.roster_workspace import RosterWorkspace, reader_workspace_model
+                        from nicegui_app.ui.roster_workspace import RosterWorkspace, reader_workspace_model, with_period_heading
                         def refuse_action(_event):
                             # A forged client action never obtains a workflow writer.
                             raise PermissionError('Published-roster reader controls are read-only.')
-                        RosterWorkspace(reader_workspace_model(roster), on_action=refuse_action).props('data-testid=reader-roster')
+                        RosterWorkspace(with_period_heading(reader_workspace_model(roster)), on_action=refuse_action).props('data-testid=reader-roster')
         async def initialize():
             if not alive() or state['loading']:
                 return

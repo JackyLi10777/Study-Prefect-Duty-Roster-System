@@ -10,6 +10,34 @@ from datetime import date
 import hashlib
 import json
 
+from .occupancy import minute_of_day
+
+
+@dataclass(frozen=True)
+class DutyRestriction:
+    """An approved exception on a date. Only its own release cancels it."""
+    request_id: str
+    post: str | None = None
+    start: str | None = None
+    end: str | None = None
+
+    def __post_init__(self):
+        if (not self.request_id or (self.post is None and self.start is None)
+                or (self.start is None) != (self.end is None)):
+            raise ValueError("Select a post, a service interval, or both.")
+        if self.post is not None:
+            from roster_policy.configurable import parse_business_id
+            parse_business_id(self.post)
+        if self.start is not None and minute_of_day(self.start) >= minute_of_day(self.end):
+            raise ValueError("End time must be later on the same day.")
+
+    def overlaps(self, post, start_minute, end_minute):
+        return (self.post is None or self.post == post) and (self.start is None or
+                (start_minute < minute_of_day(self.end) and minute_of_day(self.start) < end_minute))
+
+    def payload(self):
+        return [self.request_id, self.post, self.start, self.end]
+
 
 @dataclass(frozen=True)
 class AvailabilityChange:
@@ -22,6 +50,7 @@ class AvailabilityChange:
     start: date | None = None
     end: date | None = None
     recurring: bool = False
+    restriction: DutyRestriction | None = None
 
     def __post_init__(self):
         if (not self.person_id or type(self.weekday) is not int or not 0 <= self.weekday <= 6
@@ -30,6 +59,8 @@ class AvailabilityChange:
             raise ValueError("Invalid availability change contract.")
         if self.start is not None and (type(self.start) is not date or type(self.end) is not date or self.start > self.end):
             raise ValueError("Availability bounds must be inclusive ordered dates.")
+        if self.restriction and (self.request_id != self.restriction.request_id or self.start is None or self.recurring):
+            raise ValueError("A personal duty restriction needs its dated request.")
 
     def applies(self, day):
         return day.weekday() == self.weekday and (self.start is None or self.start <= day <= self.end)
@@ -48,6 +79,7 @@ class AvailabilityDecision:
     membership_version: int = 0
     blocker: str | None = None
     questionnaire_allowed: bool | None = None
+    restrictions: tuple[DutyRestriction, ...] = ()
 
     def __post_init__(self):
         if (type(self.person_id) is not str or not self.person_id or type(self.duty_date) is not date
@@ -67,13 +99,19 @@ class AvailabilityDecision:
                 or self.blocker == "questionnaire_continuing" and self.questionnaire_allowed is None):
             raise ValueError("Continuing questionnaire evidence requires its underlying availability.")
 
+    def permits(self, continuing):
+        return self.allowed or bool(continuing and self.blocker == "questionnaire_continuing"
+                                    and self.questionnaire_allowed)
+
     def payload(self):
         result = [self.person_id, self.duty_date.isoformat(), self.allowed, self.sequence,
                   self.command_id, self.request_id, self.preview]
-        if self.membership_id is not None or self.blocker is not None:
+        if self.membership_id is not None or self.blocker is not None or self.restrictions:
             result.extend((self.membership_id, self.membership_version, self.blocker))
-        if self.questionnaire_allowed is not None:
+        if self.questionnaire_allowed is not None or self.restrictions:
             result.append(self.questionnaire_allowed)
+        if self.restrictions:
+            result.append([rule.payload() for rule in self.restrictions])
         return result
 
 
@@ -115,20 +153,30 @@ def resolve_availability(*, team_id, rule_profile, baselines, dates, changes=(),
     for item in preview_changes:
         if not isinstance(item, AvailabilityChange) or item.person_id not in by_person:
             raise ValueError("Preview changes require known people.")
+    from .questionnaire_availability import winning_change
     decisions = []
     for identity in people:
         baseline = frozenset(baselines[identity])
         for day in dates:
             candidates = [item for item in by_person[identity] if item.applies(day)]
-            from .questionnaire_availability import winning_change
-            winning = winning_change(candidates, questionnaire_commands=questionnaire_commands)
             previews = [item for item in preview_changes if item.person_id == identity and item.applies(day)]
-            if previews:
-                winning = max(previews, key=lambda item: item.sequence)
+            winning = winning_change([item for item in candidates if not item.restriction],
+                                     questionnaire_commands=questionnaire_commands)
+            winning = max((item for item in previews if not item.restriction), key=lambda item: item.sequence,
+                          default=winning)
+            # A recurring or whole-day edit changes only the baseline. Independent
+            # overlapping approvals must each be restored by the person concerned.
+            latest = {}
+            for change in (*candidates, *previews):
+                if change.restriction:
+                    prior = latest.get(change.request_id)
+                    if prior is None or prior.sequence < change.sequence:
+                        latest[change.request_id] = change
+            restrictions = tuple(row.restriction for _, row in sorted(latest.items()) if not row.allowed)
             decisions.append(AvailabilityDecision(identity, day,
                 winning.allowed if winning else rule_profile == "cp" or day.weekday() in baseline,
                 winning.sequence if winning else 0, winning.command_id if winning else None,
-                winning.request_id if winning else None, bool(previews)))
+                winning.request_id if winning else None, bool(previews), restrictions=restrictions))
     revision = max(seen, default=0)
     payload = [team_id, rule_profile, revision, [item.payload() for item in decisions]]
     fingerprint = hashlib.sha256(json.dumps(payload, separators=(",", ":")).encode()).hexdigest()
@@ -138,10 +186,33 @@ def resolve_availability(*, team_id, rule_profile, baselines, dates, changes=(),
 def available_on(person, day, *, rule_profile="weekly", continuing=False):
     """Frozen projections fail closed outside their explicitly resolved horizon."""
     if person.dated_availability is not None:
-        return any(item.duty_date == day and (item.allowed or continuing
-            and item.blocker == "questionnaire_continuing" and item.questionnaire_allowed)
+        return any(item.duty_date == day and item.permits(continuing)
             for item in person.dated_availability)
     return rule_profile == "cp" or day.weekday() in person.available_days
+
+
+def available_for_duty(person, day, post, start, end, *, rule_profile="weekly", continuing=False):
+    if not available_on(person, day, rule_profile=rule_profile, continuing=continuing):
+        return False
+    return not any(rule.overlaps(post, minute_of_day(start), minute_of_day(end))
+                   for item in person.dated_availability or () if item.duty_date == day
+                   for rule in item.restrictions)
+
+
+def available_for_seat(person, key, schedule, *, rule_profile="weekly", continuing=False):
+    if not person.dated_availability:
+        return available_on(person, key.duty_date, rule_profile=rule_profile, continuing=continuing)
+    for item in person.dated_availability:
+        if item.duty_date == key.duty_date:
+            if not item.permits(continuing):
+                return False
+            if not item.restrictions:
+                return True
+            from roster_policy.configurable import row_for_seat
+            service = row_for_seat(schedule, key).service
+            return not any(rule.overlaps(key.business.value, minute_of_day(service.start), minute_of_day(service.end))
+                           for rule in item.restrictions)
+    return False
 
 
 def membership_allows_date(person, day, *, continuing=False):
@@ -167,8 +238,13 @@ def frozen_payload(person):
 def frozen_fields(raw):
     if "datedAvailability" not in raw:
         return {}
-    values = tuple(AvailabilityDecision(item[0], date.fromisoformat(item[1]), *item[2:])
-                   for item in raw["datedAvailability"])
+    def decode(item):
+        fields = list(item[2:])
+        if len(item) == 12:
+            fields[-1] = tuple(DutyRestriction(*rule) for rule in fields[-1])
+        return AvailabilityDecision(item[0], date.fromisoformat(item[1]), *fields)
+
+    values = tuple(decode(item) for item in raw["datedAvailability"])
     if (not values or any(item.person_id != raw["id"] or type(item.allowed) is not bool
             or type(item.sequence) is not int or item.sequence < 0 or item.preview for item in values)
             or len({item.duty_date for item in values}) != len(values)):

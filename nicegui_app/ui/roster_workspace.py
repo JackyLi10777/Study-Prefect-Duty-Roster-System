@@ -234,6 +234,17 @@ def workspace_model(draft, *, version, generation=0, pending=(), editable=False,
     return model
 
 
+def with_period_heading(model):
+    """An adjacent date and version heading already identifies this roster."""
+    rows = {row['id']: row for row in model['rows']}
+    times = {(cell.get('context') or rows[cell['row']])['time'] for cell in model['cells']
+             if cell['state'] != 'not_applicable'}
+    if len(times) == 1:
+        model['sharedServiceTime'] = next(iter(times))
+    model['showVersion'] = False
+    return model
+
+
 def reader_workspace_model(roster):
     """Reuse the date-keyed renderer with only the granted reader projection."""
     if set(roster) != {'id', 'version', 'status', 'mode', 'title', 'weekStart', 'days', 'rows'} or roster['status'] != 'published':

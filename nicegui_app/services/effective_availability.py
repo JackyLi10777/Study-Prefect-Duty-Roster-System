@@ -3,11 +3,11 @@ from dataclasses import replace
 from datetime import timedelta
 import hashlib
 import json
-from sqlalchemy import select
+from sqlalchemy import func, select
 
-from roster_core.effective_availability import AvailabilityChange, resolve_availability
+from roster_core.effective_availability import AvailabilityChange, DutyRestriction, resolve_availability
 from roster_policy import SchoolDay
-from nicegui_app.persistence.models import AvailabilityChangeRecord, PrefectAvailabilityRecord, TeamRecord, OperationCommandRecord, TeamMembershipRecord
+from nicegui_app.persistence.models import AvailabilityChangeRecord, AvailabilityReductionRecord, PrefectAvailabilityRecord, TeamRecord, OperationCommandRecord, TeamMembershipRecord
 from nicegui_app.services.operation_context import current_operation_actor
 
 STUDY_TEAM = "study_prefects"
@@ -17,14 +17,18 @@ def resolve(session, *, team_id, rule_profile, baselines, dates, preview_changes
     dates = tuple(dates)
     if session.get(TeamRecord, team_id) is None:
         raise ValueError("Unknown availability team scope.")
-    rows = session.scalars(select(AvailabilityChangeRecord).where(
+    # The immutable request owns the interval and service. Both the approval and
+    # its optional release reference that same request on the ordered ledger.
+    rule = func.json_extract(AvailabilityReductionRecord.intent, "$.scope.restriction")
+    rows = session.execute(select(AvailabilityChangeRecord, rule).outerjoin(AvailabilityReductionRecord,
+        AvailabilityChangeRecord.request_id == AvailabilityReductionRecord.id).where(
         AvailabilityChangeRecord.team_id == team_id, AvailabilityChangeRecord.rule_profile == rule_profile,
         AvailabilityChangeRecord.person_id.in_(tuple(baselines))).order_by(AvailabilityChangeRecord.sequence)).all()
     memberships = session.scalars(select(TeamMembershipRecord).where(
         TeamMembershipRecord.person_id.in_(tuple(baselines)), TeamMembershipRecord.team_id == team_id)).all()
     by_id = {row.membership_id: row for row in memberships}
     changes = []
-    for row in rows:
+    for row, restriction in rows:
         member = by_id.get(row.membership_id)
         if member is None or member.person_id != row.person_id:
             raise ValueError("Availability membership provenance is inconsistent.")
@@ -32,7 +36,8 @@ def resolve(session, *, team_id, rule_profile, baselines, dates, preview_changes
         end = min(member.ends_before - timedelta(days=1), row.end_date or member.ends_before - timedelta(days=1))
         if start <= end:
             changes.append(AvailabilityChange(row.person_id, row.weekday, row.allowed, row.sequence,
-                row.command_id, row.request_id, start, end, recurring=row.start_date is None))
+                row.command_id, row.request_id, start, end, recurring=row.start_date is None,
+                restriction=DutyRestriction(row.request_id, **json.loads(restriction)) if restriction is not None else None))
     from nicegui_app.persistence.models import AvailabilityApplicationRecord
     questionnaire_commands = set(session.scalars(select(AvailabilityApplicationRecord.command_id).where(
         AvailabilityApplicationRecord.status == 'applied',
@@ -65,7 +70,7 @@ def resolve(session, *, team_id, rule_profile, baselines, dates, preview_changes
             membership_version=member.membership_version if member else 0,
             preview=decision.preview or member is not None and member.membership_id in (membership_activity or {}),
             blocker="membership_not_effective" if not effective else None if eligible else "questionnaire_ineligible"))
-    revision = max((row.sequence for row in rows), default=0)
+    revision = max((row.sequence for row, _ in rows), default=0)
     fingerprint = hashlib.sha256(json.dumps([resolved.fingerprint, revision, [item.payload() for item in decisions]],
         separators=(",", ":")).encode()).hexdigest()
     return replace(resolved, decisions=tuple(decisions), revision=revision, fingerprint=fingerprint)

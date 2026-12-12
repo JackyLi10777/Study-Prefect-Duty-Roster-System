@@ -41,7 +41,8 @@
 .weave-table thead th:first-child {position:sticky;inset-inline-start:0;z-index:2;background:var(--weave-selected);box-shadow:1px 0 var(--weave-line)}
 .weave-table tbody tr+tr {border-top:1px solid var(--weave-line)}
 .weave-table td {border-left:1px solid var(--weave-line);padding:7px;vertical-align:middle}
-.weave-cell {width:100%;min-width:0;min-height:68px!important;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;text-align:left;padding:10px;position:relative;overflow-wrap:anywhere;font-weight:600!important}
+.weave-cell {width:100%;min-width:0;min-height:68px!important;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;text-align:left;padding:10px;position:relative;overflow-wrap:anywhere;font-weight:500!important}
+.weave-cell.assigned {font-size:1.0625rem;letter-spacing:.025em;font-synthesis:none}
 .weave-cell[aria-disabled=true] {cursor:default}
 .weave-cell small {font-size:11px;font-weight:500;color:var(--weave-blue);margin-top:4px}
 .weave-cell.is-pending {box-shadow:inset 3px 0 var(--weave-blue)}
@@ -50,16 +51,16 @@
 .body--dark .weave-cell.vacant {color:#f0cb77}
 .weave-cell.business_closed,.weave-cell.day_closed,.weave-cell.unavailable {color:var(--weave-muted);font-weight:400!important}
 .weave-post {display:flex;flex-direction:column;gap:2px;overflow-wrap:anywhere}
-.weave-post strong {font-size:14px;font-weight:650}
+.weave-post strong {font-size:15px;font-weight:550;line-height:1.32;text-wrap:balance}
 .weave-post>span,.weave-post small {font-size:12px;color:var(--weave-muted)}
 .weave-post small {font-variant-numeric:tabular-nums}
 .weave-datebar {display:flex;gap:4px;overflow-x:auto;padding-bottom:12px;scrollbar-width:thin}
 .weave-datebar button {flex:1 0 48px;display:flex;flex-direction:column;align-items:center;padding:8px 5px;color:var(--weave-muted)}
-.weave-datebar span {font-size:12px}
+.weave-datebar span {font-size:13px;line-height:1.35}
 .weave-datebar strong {font-weight:650;font-size:17px}
 .weave-datebar small {font-size:11px;line-height:1.35;max-width:90px;white-space:normal;overflow-wrap:anywhere}
 .weave-datebar [aria-pressed=true] {color:var(--weave-blue);background:var(--weave-selected)}
-.weave-day-row {display:grid;grid-template-columns:minmax(110px,.8fr) minmax(0,1.2fr);gap:12px;padding:12px 16px;align-items:center}
+.weave-day-row {display:grid;grid-template-columns:minmax(110px,1fr) minmax(0,1.15fr);gap:8px;padding:12px 16px;align-items:center}
 .weave-day-row+.weave-day-row {border-top:1px solid var(--weave-line)}
 .weave-day-row .weave-cell {padding-inline-end:28px}
 .weave-day-row .weave-swap-cell .weave-cell {padding-inline-end:48px}

@@ -307,7 +307,9 @@ def weekday_checkbox(proposal, party):
         value=False).classes("min-h-11").props("data-testid=exchange-weekday-consent")
 
 
-@ui.page("/members/exchanges/new")
+# Give a phone switching networks time to reclaim this form in memory.
+# MemberLive rechecks the source and clears any earlier consent on reconnect.
+@ui.page("/members/exchanges/new", reconnect_timeout=20)
 async def new_exchange(publication: str = "", date: str = "", post: str = "", index: int = 0, version: int = 0):
     title = t("member_request_swap")
     with surface(title) as protected:
@@ -315,6 +317,15 @@ async def new_exchange(publication: str = "", date: str = "", post: str = "", in
         receipt = ui.label().props("role=status aria-live=polite data-testid=exchange-receipt")
         mutation = MemberMutation(protected, receipt, describe=lambda value: status_label(value["status"], value.get("proposal", {}).get("kind")), test_id="exchange", retry_backup=True, receipt_feedback=True)
         mutation.result_link.props("data-testid=exchange-open-result")
+        reminder = ui.column().classes("w-full gap-0 empty:hidden")
+
+        def submitted(value):
+            from nicegui_app.ui.member_message import show_request_reminder
+            reminder.clear()
+            if value["backupStatus"] != "pending":
+                with reminder:
+                    show_request_reminder(portal, value, mutation)
+
         try:
             portal = get_member_portal()
             source = {"date": date, "post": post, "seatIndex": index}
@@ -404,7 +415,7 @@ async def new_exchange(publication: str = "", date: str = "", post: str = "", in
                     expected_version=choices["version"], preview_fingerprint=pending[0]["fingerprint"],
                     request_reason=reason.value, confirmed=True, command_id=pending[1],
                     one_off_confirmed=one_off.value if one_off is not None else False),
-                    expected={"kind": "submission", "proposal": pending[0]})
+                    expected={"kind": "submission", "proposal": pending[0]}, after=submitted)
             except PermissionError:
                 lost_access()
             except Exception:
@@ -714,6 +725,9 @@ async def request_detail(identity, *, head=False, phase="", group=""):
                     next_actor = next_actor_text(request, actions)
                     if next_actor:
                         ui.label(next_actor).props("data-testid=exchange-next-actor")
+                    if not head and request["role"] == "applicant":
+                        from nicegui_app.ui.member_message import show_request_reminder
+                        show_request_reminder(portal, request, mutation)
                 consented_scopes = tuple(scope for item in request["events"] if item["action"] in {"SUBMITTED", "ACCEPTED"}
                     for scope in item["evidence"].get("oneOffConsent", ()))
                 effective_at = None
@@ -761,11 +775,6 @@ async def request_detail(identity, *, head=False, phase="", group=""):
                 if request["status"] == "APPLIED" and request["proposal"].get("kind") not in {"RECIPROCAL_WAIVER", "RECIPROCAL_RECONFIRM"}:
                     ui.label(L("下載的圖片及 PDF 是當時版本的快照。請查看網站上的最新正式安排。",
                         "Downloaded images and PDFs are snapshots. Check the website for the latest official arrangement."))
-                if not head and request["role"] == "applicant" and request["status"] == "WAITING_RECIPIENT":
-                    from nicegui_app.ui.member_message import MemberMessage
-                    def denied():
-                        mutation.deny()
-                    MemberMessage(portal, identity, on_denied=denied).classes("w-full")
                 action_slot = ui.column().classes("w-full gap-3").props("data-testid=exchange-next-action")
                 ui.link(L("我的當值", "My duties"), "/members")
                 from nicegui_app.ui.lazy_sections import lazy_expansion

@@ -272,7 +272,7 @@ def _cell_style(profile, kind, row=0, column=0, row_count=0, columns=0):
                      profile.wrap_text and kind not in ('title','subtitle'))
 
 
-def layout_projection(projection, *, include_headers=True):
+def layout_projection(projection, *, include_headers=True, review_image=False):
     p = projection.profile
     widths = [p.label_width * 6, *([p.date_width * 6] * len(projection.dates))]
     width = sum(widths)
@@ -295,9 +295,14 @@ def layout_projection(projection, *, include_headers=True):
         subtitle = projection.subtitle
         if projection.practice:
             subtitle += '\nPRACTICE VERSION | FICTIONAL DATA | NOT FOR OFFICIAL DISTRIBUTION'
-        elif projection.draft:
+        elif projection.draft and not review_image:
             subtitle += '\n' + draft_notice
         row([subtitle],[_cell_style(p,'subtitle')],[width],p.subtitle_height)
+        if projection.draft and review_image and not projection.practice:
+            # Every exported image stands alone, even if the caption is dropped.
+            band = replace(_cell_style(p, 'subtitle'), bold=True, size=max(14, p.subtitle_size),
+                           background='#76420F', foreground='#FFFFFF')
+            row(['DRAFT · NOT PUBLISHED'], [band], [width], 25)
         heights.append(p.spacer_height);y+=p.spacer_height
         row([p.heading,*projection.headings],[_cell_style(p,'heading')]*len(widths),widths,p.heading_height)
     elif projection.draft:
@@ -431,7 +436,7 @@ def profile_date_limit(profile, limit=31):
     return count
 
 
-def _png(layout,profile,*,avatar=False,practice=False,background='white'):
+def _png(layout,profile,*,avatar=False,practice=False,background='white',compact=False):
     from PIL import Image,ImageDraw,ImageFont
     from nicegui_app.services.roster_image_export import _claim_png_render_slot
     page_width,page_height=_page_size(profile)
@@ -442,6 +447,13 @@ def _png(layout,profile,*,avatar=False,practice=False,background='white'):
     ratio=(1024 if avatar else 1600)/page_width
     offset_x=(page_width-layout.width*scale)/2;offset_y=top*72
     if avatar:offset_y=(page_height-layout.height*scale)/2
+    if compact:
+        # Group messages need the same cells without an A4 sheet around them.
+        # Bound both dimensions when there are many posts and just one date.
+        scale = 1
+        offset_x = offset_y = 12
+        page_width, page_height = layout.width + 24, layout.height + 24
+        ratio = min(1600 / page_width, 2400 / page_height)
     with _claim_png_render_slot(practice=practice):
         from math import ceil
         image=Image.new('RGB',(round(page_width*ratio),ceil(page_height*ratio)),background);draw=ImageDraw.Draw(image)
@@ -540,7 +552,7 @@ def render_context_file(document, *, appearance=None, practice=False, limit=31, 
 
 
 def render_profile_file(document, *, profile=None, format='pdf', page=1, limit=31, variant='whatsapp',
-                        appearance=None, practice=False, show_crest=False, show_footer_note=False):
+                        appearance=None, practice=False, show_crest=False, show_footer_note=False, compact=False):
     if appearance is not None and not isinstance(appearance, ExportAppearance):
         raise ValueError('Use a validated shared export appearance.')
     if appearance is not None:
@@ -567,7 +579,7 @@ def render_profile_file(document, *, profile=None, format='pdf', page=1, limit=3
     start=(page-1)*limit
     if start>=len(projection.dates):raise ValueError('Choose an existing date page.')
     section=_slice(projection,start,start+limit)
-    content=_png(layout_projection(section),p,avatar=variant=='avatar',practice=practice,
+    content=_png(layout_projection(section, review_image=True),p,avatar=variant=='avatar',practice=practice,compact=compact,
                  background=appearance.background if appearance is not None else 'white')
     if format=='jpg':
         from PIL import Image

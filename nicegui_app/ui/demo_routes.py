@@ -3,7 +3,8 @@ from nicegui_app.ui.date_display import date_range_text
 import asyncio
 from copy import deepcopy
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 from pathlib import Path
 import logging
 from uuid import uuid4
@@ -13,7 +14,8 @@ from nicegui import ui, run
 from nicegui_app.demo_contract import DemoLease, DemoUnavailable, DemoCapacityError, DemoTakeoverRequired, OWNER
 from nicegui_app.services.demo_workspace import DemoRegistry
 from nicegui_app.ui.member_mutation import MemberMutation
-from nicegui_app.ui.member_surface import L
+from nicegui_app.ui.member_surface import L, workbench_theme
+from nicegui_app.services.roster_presentation import DAY_TEXT, roster_location_label
 from nicegui_app.ui.business_labels import business_label
 from roster_policy.configurable import BusinessId
 from roster_policy.configurable import parse_business_id
@@ -21,6 +23,36 @@ from roster_policy.configurable import parse_business_id
 _ROLE_LABELS = {"head": "Head Study Prefect", "member": "成員甲 / Member A",
     "member_counterpart": "成員乙 / Member B", "teacher": "老師 / Teacher",
     "system_administrator": "System Administrator", "workspace": "演示工作區管理 / Demo workspace controls"}
+
+
+def _week_label(monday):
+    start = date.fromisoformat(monday)
+    return date_range_text(start, start + timedelta(days=4))
+
+
+def _weekdays(values):
+    return L("、", ", ").join(L(zh, en.title()) for zh, en in DAY_TEXT.values() if en in values)
+
+
+def _opening_rules(policy):
+    with ui.column().classes("w-full gap-1 sy-demo-rules").props("data-testid=demo-opening"):
+        for post in policy.businesses:
+            if post.archived:
+                continue
+            with ui.row().classes("w-full items-baseline justify-between gap-1"):
+                label = roster_location_label(post.business, post.display_name, post.room,
+                                              custom_display=bool(post.display_name), weekly=True)
+                ui.label(label)
+                if not post.enabled or not post.open_weekdays:
+                    ui.label(L("停開", "Closed")).classes("sy-demo-muted")
+                else:
+                    days = (L("週一至五", "Mon–Fri") if len(post.open_weekdays) == 5 else
+                            _weekdays([DAY_TEXT[d][1] for d in post.open_weekdays]))
+                    ui.label(days + L(f" · {post.capacity} 人", f" · {post.capacity}"))
+
+
+def _read_only(_event):
+    raise PermissionError("Demo previews remain read only.")
 
 
 class DemoMutation(MemberMutation):
@@ -146,7 +178,7 @@ class _DemoPage:
             self.mutation.dispose()
         self.frame.clear()
         with self.frame:
-            with ui.row().classes("w-full gap-3 items-end"):
+            with ui.row().classes("sy-demo-tools w-full gap-2 items-end"):
                 selector = ui.select(_ROLE_LABELS, value=self.lease.role, label=L("練習身份", "Practice role")).classes("min-w-48").props("data-testid=demo-role")
                 async def role_changed(event):
                     if not self.current(ticket):
@@ -164,7 +196,8 @@ class _DemoPage:
                         return
                     await self.render()
                 selector.on_value_change(role_changed)
-                ui.button(L("重新核對", "Refresh"), on_click=lambda: self.refresh(ticket)).classes("min-h-11").props("outline data-testid=demo-refresh")
+                self.role_selector = selector
+                ui.button(L("重新核對", "Refresh"), on_click=lambda: self.refresh(ticket)).classes("min-h-11").props("outline no-caps data-testid=demo-refresh")
                 async def stop_owned_context():
                     if not self.current(ticket):
                         return
@@ -177,10 +210,10 @@ class _DemoPage:
                         self.transitioning = False
                     if self.matches(ticket):
                         ticket.mutation.deny()
-                ui.button(L("停止演示", "Stop demo"), on_click=stop_owned_context).classes("min-h-11").props("outline data-testid=demo-stop")
+                ui.button(L("停止演示", "Stop demo"), on_click=stop_owned_context).classes("min-h-11").props("flat no-caps data-testid=demo-stop")
             protected = ui.column().classes("w-full gap-3")
             with protected:
-                receipt = ui.label().props("role=status aria-live=polite tabindex=-1 data-testid=demo-receipt")
+                receipt = ui.label().classes("workbench-receipt").props("role=status aria-live=polite tabindex=-1 data-testid=demo-receipt")
                 self.mutation = DemoMutation(protected, receipt, describe=_result_text, test_id="demo",
                     validator=DemoMutation.receipt_matches, concise=True)
                 self.body = ui.column().classes("w-full gap-3")
@@ -242,8 +275,9 @@ class _DemoPage:
             body.clear()
             with body:
                 description = self.registry.describe(lease)
-                ui.label(L("目前使用虛構名冊及練習更表。", "You are using a fictional directory and practice rosters.")).props("role=status data-testid=demo-fictional")
-                ui.label(L("演示剩餘時間：", "Demo time remaining: ") + str(description["remainingSeconds"] // 60) + L(" 分鐘", " minutes"))
+                until = datetime.now(ZoneInfo("Asia/Hong_Kong")) + timedelta(seconds=description["remainingSeconds"])
+                ui.label(L(f"虛構資料 · {until:%H:%M} 到期", f"Fictional data · expires at {until:%H:%M}")).classes(
+                    "sy-demo-muted").props("role=status data-testid=demo-fictional")
                 if lease.role == "head":
                     self.head(data, ticket)
                 elif lease.role in {"member", "member_counterpart"}:
@@ -264,14 +298,15 @@ class _DemoPage:
         finally:
             self.reading = False
 
-    def head(self, data, ticket):
-        ui.label(L("排表及發布", "Generate and publish")).props("role=heading aria-level=2")
-        ui.label(L("先核對草稿，確認後才會改變成員及老師看到的安排。", "Review the draft; only explicit publication changes what members and teachers see."))
+    def create_draft(self, data, ticket, weeks):
         policy = data["openingPolicy"]
-        week = ui.select({i: date_range_text(self.registry._scenario_start.date() + timedelta(weeks=i),
-                                          self.registry._scenario_start.date() + timedelta(weeks=i, days=4))
-            for i in range(self.registry.limits.maximum_weeks)}, value=0, label=L("當值週", "Duty week")).props("data-testid=demo-week")
-        agreed = ui.checkbox(L("我已核對本週開放規則", "I reviewed the opening rules"), value=False).props("data-testid=demo-generate-confirm")
+        week = ui.select(weeks, value=next(iter(weeks)), label=L("當值週", "Duty week")).classes(
+            "w-full").props("outlined data-testid=demo-week")
+        _opening_rules(policy.policy)
+        agreed = ui.checkbox(L("我已核對本週開放規則", "I reviewed the opening rules"), value=False).props(
+            "data-testid=demo-generate-confirm")
+        week.on_value_change(lambda: agreed.set_value(False))
+
         async def generate():
             if not self.current(ticket):
                 return
@@ -279,32 +314,53 @@ class _DemoPage:
                 ticket.mutation.note(L("請先確認開放規則。", "Confirm the opening rules first."))
                 return
             await self.write(ticket, "head.generate", {"weekIndex": week.value, "policyRevision": policy.revision, "confirmed": True})
-        ui.button(L("生成草稿", "Generate draft"), on_click=generate).classes("min-h-11").props("data-testid=demo-generate")
-        if not data["drafts"]:
-            ui.label(L("尚未建立草稿。", "No draft has been created."))
-        for draft in data["drafts"]:
-            with ui.column().classes("w-full gap-2 py-3 border-t"):
-                ui.label(date_range_text(draft["week"], draft["week"]) + f" · v{draft['version']}")
-                rows = [{**cell, "position": business_label(parse_business_id(cell["post"]), cell.get("postLabel"), cell.get("postLabelZh")) + " · " + str(cell["seatIndex"]),
-                    "date": date_range_text(cell["date"], cell["date"]),
-                    "name": cell["name"] or L("未安排", "Unassigned"), "key": str(i)} for i, cell in enumerate(draft["cells"])]
-                ui.table(columns=[{"name": "date", "label": L("日期", "Date"), "field": "date"},
-                    {"name": "position", "label": L("崗位", "Post"), "field": "position"},
-                    {"name": "name", "label": L("當值成員", "Assigned member"), "field": "name"}], rows=rows, row_key="key").classes("w-full")
+
+        ui.button(L("生成草稿", "Generate draft"), on_click=generate).props(
+            "no-caps data-testid=demo-generate").bind_enabled_from(agreed, "value")
+
+    def head(self, data, ticket):
+        from nicegui_app.ui.roster_workspace import RosterWorkspace, with_period_heading, workspace_model
+        published = data["publications"]["items"]
+        occupied = {item["week"] for item in (*published, *data["drafts"])}
+        weeks = {}
+        for index in range(self.registry.limits.maximum_weeks):
+            start = self.registry._scenario_start.date() + timedelta(weeks=index)
+            if start.isoformat() not in occupied:
+                weeks[index] = _week_label(start.isoformat())
+        if not occupied:
+            ui.label(L("建立第一份更表", "Create your first roster")).props("role=heading aria-level=2")
+            self.create_draft(data, ticket, weeks)
+        for draft in reversed(data["drafts"]):
+            with ui.column().classes("w-full gap-2"):
+                ui.label(L("核對草稿", "Review draft")).props("role=heading aria-level=2")
+                ui.label(_week_label(draft["week"]) + f" · v{draft['version']}")
+                model = workspace_model(draft["plan"], version=draft["version"])
+                model["readOnly"] = True
+                for cell in model["cells"]:
+                    cell.pop("person", None)
+                RosterWorkspace(with_period_heading(model), on_action=_read_only).props("data-testid=demo-draft-roster")
+                draft_id, version = draft["id"], draft["version"]
                 confirmed = ui.checkbox(L("我已核對這份草稿並確認發布", "I reviewed this draft and confirm publication"), value=False)
-                async def publish(draft=deepcopy(draft), confirmed=confirmed):
+                async def publish(draft_id=draft_id, version=version, confirmed=confirmed):
                     if not self.current(ticket):
                         return
                     if confirmed.value:
-                        await self.write(ticket, "head.publish", {"draftId": draft["id"], "expectedVersion": draft["version"], "confirmed": True})
+                        await self.write(ticket, "head.publish", {"draftId": draft_id, "expectedVersion": version, "confirmed": True})
                     else:
                         ticket.mutation.note(L("發布前請先核對並確認。", "Review and confirm before publishing."))
-                ui.button(L("確認發布", "Confirm publication"), on_click=publish).classes("min-h-11").props("data-testid=demo-publish")
-        if data["publications"]["items"]:
+                ui.button(L("確認發布", "Confirm publication"), on_click=publish).props(
+                    "no-caps data-testid=demo-publish").bind_enabled_from(confirmed, "value")
+        if published:
             ui.label(L("已發布更表", "Published rosters")).props("role=heading aria-level=2")
-            for publication in data["publications"]["items"]:
+            def open_member():
+                if self.current(ticket):
+                    self.role_selector.set_value("member")
+
+            ui.button(L("以成員甲查看當值", "View duties as Member A"), on_click=open_member).props(
+                "no-caps data-testid=demo-member-view")
+            for publication in published:
                 with ui.row().classes("w-full items-center justify-between gap-2"):
-                    ui.label(date_range_text(publication["week"], publication["week"]) + f" · v{publication['version']}")
+                    ui.label(_week_label(publication["week"]) + f" · v{publication['version']}")
                     button = ui.button(L("未當值更正", "Non-service corrections")).props("outline data-testid=demo-nonservice-open")
                     async def correct(publication=deepcopy(publication), button=button):
                         if not self.current(ticket):
@@ -313,9 +369,14 @@ class _DemoPage:
                         await open_nonservice_corrections(None, publication["identity"], ticket.mutation,
                             return_focus_id=button.id, service=_DemoCorrectionService(self.registry, ticket.lease))
                     button.on_click(correct)
-        ui.label(L("待處理可當值日申請", "Availability requests")).props("role=heading aria-level=2")
+        if occupied and weeks:
+            with ui.expansion(L("另排一週", "Create another week"), icon="date_range").classes("w-full").props(
+                    "data-testid=demo-another-week"):
+                self.create_draft(data, ticket, weeks)
+        if data["availabilityRequests"]["items"]:
+            ui.label(L("待處理可當值日申請", "Availability requests")).props("role=heading aria-level=2")
         for request in data["availabilityRequests"]["items"]:
-            ui.label(request.get("name", "") + " · " + ", ".join(request["removals"]))
+            ui.label(request.get("name", "") + " · " + _weekdays(request["removals"]))
             reason = ui.input(L("處理原因（選填）", "Decision reason (optional)"))
             async def approve(request=deepcopy(request), reason=reason):
                 if not self.current(ticket):
@@ -326,16 +387,33 @@ class _DemoPage:
                 await self.write(ticket, "head.availability.decide", {"requestId": request["id"], "expectedVersion": request["version"],
                     "approve": True, "reason": reason.value or "", "publishedAction": "KEEP_EXISTING", "fingerprint": preview["fingerprint"]})
             ui.button(L("批准減少；保留已發布安排", "Approve reduction; keep published duties"), on_click=approve).classes("min-h-11")
-        if not data["availabilityRequests"]["items"]:
-            ui.label(L("目前沒有待批申請。", "No request currently awaits approval."))
 
     def member(self, data, ticket):
-        ui.label(data["home"]["name"]).props("role=heading aria-level=2")
-        ui.label(L("我的恆常可當值日", "My recurring availability")).classes("font-semibold")
-        days = {day: ui.checkbox(label, value=day in data["availability"]["days"]) for day, label in
-            (("MONDAY", "星期一 / Monday"), ("TUESDAY", "星期二 / Tuesday"), ("WEDNESDAY", "星期三 / Wednesday"),
-             ("THURSDAY", "星期四 / Thursday"), ("FRIDAY", "星期五 / Friday"))}
-        reason = ui.textarea(L("減少原因（減少時必填）", "Reason (required for reductions)")).classes("w-full")
+        from nicegui_app.ui.page_routes.member_notifications import notification_presentation
+        ui.label(data["home"]["name"] + " · " + L("我的當值", "My duties")).props("role=heading aria-level=2")
+        for duty in data["home"]["ownDuties"]:
+            with ui.column().classes("w-full gap-1"):
+                ui.label(date_range_text(duty["date"], duty["date"]) + " · " + duty["serviceStart"] + "–" + duty["serviceEnd"])
+                ui.label(business_label(parse_business_id(duty["post"]), duty.get("postLabel"), duty.get("postLabelZh"))).classes("font-semibold")
+        if not data["home"]["ownDuties"]:
+            ui.label(L("目前沒有已發布給你的當值。草稿尚未生效。", "No published duty is currently assigned to you; drafts are not effective."))
+        if data["notifications"]["items"]:
+            ui.label(L("我的通知", "My notifications")).props("role=heading aria-level=2")
+        for notice in data["notifications"]["items"]:
+            heading, _ = notification_presentation(notice)
+            ui.label(heading + " · " + (L("已讀", "Read") if notice["readAt"] else L("未讀", "Unread")))
+        unread = [{key: item[key] for key in ("scope", "requestId", "version")} for item in data["notifications"]["items"] if item["readAt"] is None]
+        if unread:
+            ui.button(L("將本頁通知標為已讀", "Mark this page as read"), on_click=lambda: self.write(ticket,
+                "member.notifications.read", {"notifications": unread})).props("flat no-caps")
+        if not data["notifications"]["items"]:
+            ui.label(L("目前沒有通知。", "No notifications yet."))
+        self.exchanges(data, ticket)
+        ui.label(L("我的恆常可當值日", "My recurring availability")).props("role=heading aria-level=2")
+        with ui.row().classes("sy-demo-days w-full gap-1"):
+            days = {en: ui.checkbox(L(zh, en.title()), value=en in data["availability"]["days"])
+                    for zh, en in (DAY_TEXT[index] for index in range(5))}
+        reason = ui.textarea(L("減少原因（減少時必填）", "Reason (required for reductions)")).classes("w-full").props("autogrow")
         preview_label = ui.label().props("role=status data-testid=demo-availability-preview")
         consent = ui.checkbox(L("我已核對以上變更", "I reviewed these changes"), value=False)
         pending = [None]
@@ -357,28 +435,13 @@ class _DemoPage:
                 if review is None:
                     return
                 pending[0] = deepcopy(payload)
-                preview_label.set_text(L("新增：", "Added: ") + ", ".join(review["added"]) + L("；申請減少：", "; requested reduction: ") + ", ".join(review["removals"]))
+                preview_label.set_text(L("新增：", "Added: ") + (_weekdays(review["added"]) or L("無", "None")) + L("；申請減少：", "; requested reduction: ") + (_weekdays(review["removals"]) or L("無", "None")))
                 return
             if not consent.value:
                 ticket.mutation.note(L("請先核對並確認。", "Review and confirm first."))
                 return
             await self.write(ticket, "member.availability.save", {**pending[0], "reason": reason.value or ""})
         ui.button(L("預覽／確認儲存", "Preview / confirm and save"), on_click=save).classes("min-h-11").props("data-testid=demo-availability-save")
-        ui.label(L("我的當值", "My duties")).props("role=heading aria-level=2")
-        for duty in data["home"]["ownDuties"]:
-            ui.label(date_range_text(duty["date"], duty["date"]) + " · " + duty["serviceStart"] + "–" + duty["serviceEnd"] + " · " + business_label(parse_business_id(duty["post"]), duty.get("postLabel"), duty.get("postLabelZh")))
-        if not data["home"]["ownDuties"]:
-            ui.label(L("目前沒有已發布給你的當值。草稿尚未生效。", "No published duty is currently assigned to you; drafts are not effective."))
-        self.exchanges(data, ticket)
-        ui.label(L("我的通知", "My notifications")).props("role=heading aria-level=2")
-        for notice in data["notifications"]["items"]:
-            ui.label(notice.get("kind", "") + " · " + str(notice.get("readAt") or L("未讀", "Unread")))
-        unread = [{key: item[key] for key in ("scope", "requestId", "version")} for item in data["notifications"]["items"] if item["readAt"] is None]
-        if unread:
-            ui.button(L("將本頁通知標為已讀", "Mark this page as read"), on_click=lambda: self.write(ticket,
-                "member.notifications.read", {"notifications": unread})).classes("min-h-11")
-        if not data["notifications"]["items"]:
-            ui.label(L("目前沒有通知。", "No notifications yet."))
 
     def exchanges(self, data, ticket):
         from nicegui_app.ui.page_routes.member_exchanges import proposal_view, status_label, weekday_checkbox
@@ -386,9 +449,14 @@ class _DemoPage:
         ui.label(L("互調及單向代崗", "Exchanges and one-way cover")).props("role=heading aria-level=2")
         duties = [d for d in data["home"]["ownDuties"] if d.get("canSwap") and not d.get("reservation")]
         if duties:
-            own = ui.select({i: date_range_text(d["date"], d["date"]) + " · " + business_label(parse_business_id(d["post"]), d.get("postLabel"), d.get("postLabelZh")) + " #" + str(d["seatIndex"])
-                for i, d in enumerate(duties)}, value=0, label=L("我的當值", "My duty"))
-            mode = ui.select({"exchange": L("雙方互調", "Exchange two duties"), "cover": L("只需代崗，毋須補當值", "One-way cover, no return duty")}, value="exchange", label=L("安排類型", "Arrangement type"))
+            own = None
+            if len(duties) > 1 or len(duties) != len(data["home"]["ownDuties"]):
+                own = ui.select({i: date_range_text(d["date"], d["date"]) + " · " +
+                    business_label(parse_business_id(d["post"]), d.get("postLabel"), d.get("postLabelZh")) +
+                    L(f" · 第 {d['seatIndex']} 席", f" · Seat {d['seatIndex']}") for i, d in enumerate(duties)},
+                    value=0, label=L("我的當值", "My duty")).classes("w-full")
+            mode = ui.select({"exchange": L("雙方互調", "Exchange two duties"), "cover": L("只需代崗，毋須補當值", "One-way cover, no return duty")},
+                value="exchange", label=L("安排類型", "Arrangement type")).classes("w-full")
             area = ui.column().classes("w-full gap-2")
             choice_generation = [0]
             def source_changed():
@@ -396,14 +464,15 @@ class _DemoPage:
                     return
                 choice_generation[0] += 1
                 area.clear()
-            own.on_value_change(lambda _event: source_changed())
+            if own is not None:
+                own.on_value_change(lambda _event: source_changed())
             mode.on_value_change(lambda _event: source_changed())
             async def choose():
                 if not self.current(ticket):
                     return
                 stamp = choice_generation[0]
                 captured_mode = mode.value
-                duty = deepcopy(duties[own.value])
+                duty = deepcopy(duties[own.value if own is not None else 0])
                 source = {"date": duty["date"], "post": duty["post"], "seatIndex": duty["seatIndex"]}
                 prefix = "member." + captured_mode
                 choices = await self.read(ticket, prefix + ".choices", {"identity": duty["scheduleId"], "source": source})
@@ -491,15 +560,13 @@ class _DemoPage:
             ui.label(L("目前沒有互調或代崗申請。", "No exchange or cover requests yet."))
 
     def teacher(self, snapshot, ticket):
-        from nicegui_app.ui.roster_workspace import RosterWorkspace, reader_workspace_model
+        from nicegui_app.ui.roster_workspace import RosterWorkspace, reader_workspace_model, with_period_heading
         ui.label(L("已發布更表（唯讀）", "Published rosters (read only)")).props("role=heading aria-level=2")
         if not snapshot["publications"]:
             ui.label(L("目前沒有已發布更表；草稿不會顯示。", "No roster is currently published; drafts are not displayed."))
         for roster in snapshot["publications"]:
-            ui.label((roster["title"] or roster["mode"]) + f" · v{roster['version']}")
-            def refuse(_event):
-                raise PermissionError("Demo teacher roster controls remain read only.")
-            RosterWorkspace(reader_workspace_model(roster), on_action=refuse).props("data-testid=demo-teacher-roster")
+            ui.label(date_range_text(roster["days"][0], roster["days"][-1]) + f" · v{roster['version']}")
+            RosterWorkspace(with_period_heading(reader_workspace_model(roster)), on_action=_read_only).props("data-testid=demo-teacher-roster")
 
     def administrator(self, data, ticket):
         ui.label(L("老師閱表權", "Teacher reader access")).props("role=heading aria-level=2")
@@ -616,12 +683,14 @@ def install_demo_routes(app, registry: DemoRegistry):
         if type(owner) is not str or OWNER.fullmatch(owner) is None:
             ui.label("Local Demo admission is unavailable.").props("role=alert")
             return
+        workbench_theme()
         ui.add_css(Path(__file__).with_name("workbench_controls.css").read_text(encoding="utf8"))
-        with ui.column().classes("member-surface workbench-controls w-full max-w-5xl mx-auto p-4 gap-4"):
-            ui.label("服事經緯 · Service Weave").classes("text-sm")
-            ui.label(L("演示模式", "Demo mode")).props("role=heading aria-level=1").classes("text-2xl font-semibold")
-            ui.label(L("選擇身份，用虛構人名和更表練習各個崗位的操作。", "Choose a role and practise its workflows with fictional names and rosters."))
-            ui.label(L("練習資料與正式資料分開，停止、重設或逾時後清除。", "Practice data stays separate from official records and is cleared when you stop, reset or the session expires.")).props("role=status")
+        with ui.column().classes("member-surface workbench-controls sy-demo w-full max-w-5xl mx-auto p-4").props("role=main"):
+            with ui.row().classes("w-full items-baseline gap-3"):
+                ui.label(L("演示模式", "Demo mode")).props("role=heading aria-level=1").classes("text-2xl font-semibold")
+                ui.label("服事經緯").classes("sy-demo-brand")
+            ui.label(L("切換身份練習。停止、重設或逾時後，練習資料會清除。",
+                       "Switch roles to practise. Data clears on stop, reset or expiry.")).classes("sy-demo-muted")
             await _DemoPage(registry, owner, client).start()
 
     cleanup_task = [None]

@@ -62,6 +62,19 @@ def _watch_study_page(main, content, year):
     ui.context.client.on_connect(recheck)
 
 
+def workbench_theme():
+    from nicegui_app.ui.theme import theme_preference, current_theme, apply_quasar_palette, initial_theme_head_html
+    preference = theme_preference()
+    dark = current_theme() == "dark"
+    dark_mode = ui.dark_mode(value=None if preference == "system" else dark)
+    apply_quasar_palette(dark)
+    ui.add_head_html(initial_theme_head_html(preference) + '\n'
+        '<link rel="stylesheet" href="/assets/css/sing-yin-tokens-v1.css">'
+        '<link rel="stylesheet" href="/assets/css/sing-yin-base-v1.css">'
+        '<link rel="stylesheet" href="/assets/css/sing-yin-components-v1.css">')
+    return dark_mode
+
+
 def surface(title, *, home=False, on_language_toggle=None):
     from nicegui_app.ui.trial_navigation import navigation_context, render as render_role_navigation
     role_navigation = navigation_context()
@@ -70,15 +83,8 @@ def surface(title, *, home=False, on_language_toggle=None):
         # Authenticated role pages share one workbench foundation.
         # Loading the legacy shell here would reintroduce its !important
         # control overrides on every page except the lightweight Member home.
-        from nicegui_app.ui.theme import theme_preference, current_theme, apply_quasar_palette, initial_theme_head_html
-        preference = theme_preference()
-        dark = current_theme() == "dark"
-        dark_mode = ui.dark_mode(value=None if preference == "system" else dark)
-        apply_quasar_palette(dark)
-        ui.add_head_html(initial_theme_head_html(preference) + '\n'
-            '<link rel="stylesheet" href="/assets/css/sing-yin-tokens-v1.css">'
-            '<link rel="stylesheet" href="/assets/css/sing-yin-base-v1.css">'
-            '<link rel="stylesheet" href="/assets/css/sing-yin-components-v1.css">'
+        dark_mode = workbench_theme()
+        ui.add_head_html(
             '<script defer src="/assets/runtime/music/sing-yin-music-controller.js" '
             'data-sy-runtime="music-controller"></script>')
         if not home:

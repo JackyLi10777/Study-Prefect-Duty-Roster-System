@@ -90,13 +90,14 @@ progress 語意及 reduced-motion 後備；運行時不會載入 Uiverse 依賴�
 
 ## Public source selection / 公開檢閱版
 
-The source selection includes locally hosted Inter and Noto fonts. The licence
-texts are [OFL-Inter](nicegui_app/assets/fonts/OFL-Inter.txt) and
-[OFL-Noto-CJK](nicegui_app/assets/fonts/OFL-Noto-CJK.txt). The optional audio
-player and its import code are included without recordings. The practice
+The source selection includes locally hosted Source Sans 3 and Noto fonts. The licence
+texts are [OFL-Source-Sans](nicegui_app/assets/fonts/OFL-Source-Sans.txt) and
+[OFL-Noto-CJK](nicegui_app/assets/fonts/OFL-Noto-CJK.txt). The SWText builds are derived from Source Sans 3. The SWMark and SWReading builds
+use Noto Serif HK. These fonts remain under the SIL Open Font License.
+The optional audio player and its import code are included without recordings. The practice
 readings are original paraphrases with references. This selection omits the
 private reading library, school crest files and personal profile images.
 The software mark stands in for the crest in practice previews.
 
-此公開版本保留本機字型、相關授權及播放程式。經文示例為按經意另寫的練習文字。
+本機字型 SWText 源自 Source Sans 3，SWMark 和 SWReading 源自 Noto Serif HK，沿用 SIL Open Font License。經文示例為按經意另寫的練習文字。
 並無附帶錄音、原有經文資料庫、校徽檔案或個人照片。練習預覽以產品標誌代替校徽。

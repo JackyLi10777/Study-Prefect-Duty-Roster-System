@@ -97,15 +97,8 @@ def reveal(section, owner):
 
 
 def desk_roster_model(plan, *, version, generation):
-    from nicegui_app.ui.roster_workspace import workspace_model
-    model = workspace_model(plan, version=version, generation=generation)
-    rows = {row['id']: row for row in model['rows']}
-    times = {(cell.get('context') or rows[cell['row']])['time'] for cell in model['cells']
-             if cell['state'] != 'not_applicable'}
-    if len(times) == 1:
-        model['sharedServiceTime'] = next(iter(times))
-    model['showVersion'] = False
-    return model
+    from nicegui_app.ui.roster_workspace import with_period_heading, workspace_model
+    return with_period_heading(workspace_model(plan, version=version, generation=generation))
 
 
 class HeadDesk:

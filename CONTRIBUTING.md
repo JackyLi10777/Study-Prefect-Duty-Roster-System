@@ -22,7 +22,7 @@ python -B scripts/check_repository_hygiene.py
 git diff --check
 ```
 
-This selection includes the policy, codec, assignment modes and Git hygiene
+This selection includes the policy, codec, assignment modes, dated availability and Git hygiene
 tests. The source review excludes the private release toolchain, operational
 records and host-specific checks. The curated branch has no automated deploy
 step. See [README](README.md) to run the optional local practice app.

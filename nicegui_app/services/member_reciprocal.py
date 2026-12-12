@@ -144,8 +144,8 @@ class MemberReciprocal(MemberExchanges):
         # The publication validator checks the final state, including another
         # assignment on this date. No phantom later B duty is inserted.
         scopes = []
-        from roster_core.effective_availability import available_on
-        if not available_on(receiver, source.duty_date):
+        from roster_core.effective_availability import available_for_seat
+        if not available_for_seat(receiver, source, current.plan.schedule):
             scopes = [{**{key: old[key] for key in ("date", "post", "seatIndex", "room", "serviceStart", "serviceEnd")},
                 "personId": recipient_id, "party": "recipient"}]
         grants = from_scopes(scopes, schedule_id=identity, source_version=current.version,

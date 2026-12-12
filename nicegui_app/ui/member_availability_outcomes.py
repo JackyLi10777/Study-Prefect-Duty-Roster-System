@@ -52,6 +52,12 @@ def availability_receipt_matches(result, attempt):
                 and result['version'] >= 1):
             return False
         kind = expected['kind']
+        if kind == 'release':
+            return (result.get('requestId') == attempt['args'][0]
+                and result.get('requestVersion') == payload['expected_version']
+                and result.get('status') == 'restriction_released'
+                and result.get('baselineUnchanged') is True and _same(result.get('scope'), expected['scope'])
+                and expected['scope']['start'] <= result['effectiveFrom'] <= expected['scope']['end'])
         if kind == 'withdrawal':
             return (result.get('requestId') == attempt['args'][0]
                 and type(result.get('requestVersion')) is int
@@ -89,7 +95,8 @@ def availability_receipt_matches(result, attempt):
 
 
 def availability_receipt_text(result):
-    labels = {'saved': L('可當值日已儲存', 'Availability saved'), 'unchanged': L('可當值日沒有變更', 'Availability unchanged'),
+    labels = {'restriction_released': L('已解除這項限制', 'Restriction lifted'),
+        'saved': L('可當值日已儲存', 'Availability saved'), 'unchanged': L('可當值日沒有變更', 'Availability unchanged'),
         'pending_head': L('新增已儲存；減少申請待 Head 批准', 'Additions saved; reductions await Head approval'),
         'approved': L('已批准減少', 'Reduction approved'), 'rejected': L('未批准；新增日保留', 'Declined; additions retained'),
         'withdrawn': L('申請已撤回；新增日保留', 'Request withdrawn; additions retained')}
@@ -104,6 +111,8 @@ def availability_receipt_text(result):
 def availability_receipt_summary(result):
     """Concise presentation only; approved/pending semantics remain visible."""
     labels = {
+        'restriction_released': L('已解除這項限制。其他限制及已發布的當值不變。',
+            'Restriction lifted. Other restrictions and published duties remain unchanged.'),
         'saved': L('可當值日已儲存。', 'Availability saved.'),
         'unchanged': L('可當值日沒有變更。', 'Availability unchanged.'),
         'pending_head': L('變更已儲存；減少申請待 Head 批准。',

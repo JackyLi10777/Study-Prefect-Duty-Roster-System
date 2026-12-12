@@ -90,7 +90,7 @@ def render(snapshot, wording):
     if roster:
         parts += ['<div data-testid="member-latest-roster">',
                   '<p class="member-live-muted" style="white-space:pre-line" data-testid="member-roster-period">'
-                  + text(date_selection_text(roster["dates"], language=l["locale"])) + f'\nv{text(roster["version"])}</p>',
+                  + text(date_selection_text(roster["dates"], language=l["locale"])) + f' · {text(l["version"])} v{text(roster["version"])}</p>',
                   f'<details data-b-roster><summary>{text(l["viewRoster"])}</summary><p class="member-live-muted">{text(l["distribution"])}</p>',
                   f'<div class="member-live-table" tabindex="0" aria-label="{attr(l["roster"])}"><table>',
                   f'<caption>{text(l["version"])} v{text(roster["version"])}</caption><thead><tr><th scope="col">{text(l["post"])}</th>',

@@ -51,7 +51,7 @@
         "expressiveSlow": "420ms"
       },
       "typography": {
-        "ui": "\"Segoe UI Variable Text\",\"Segoe UI\",\"PingFang HK\",\"Microsoft JhengHei UI\",\"Microsoft JhengHei\",system-ui,sans-serif",
+        "ui": "\"Weave Text\",\"PingFang HK\",\"Noto Sans HK\",\"Microsoft JhengHei UI\",\"Microsoft JhengHei\",\"Noto Sans CJK HK\",\"Noto Sans TC\",system-ui,sans-serif",
         "body": "16px",
         "small": "14px",
         "section": "20px",
@@ -182,7 +182,7 @@
             "--sy-motion-expressive-slow": "{layers.primitive.motion.expressiveSlow}",
             "--sy-image-sidebar": "url('/assets/atmosphere/sidebar-stewardship-light-v1.webp')",
             "--sy-image-weekly-pulse": "url('/assets/atmosphere/weekly-pulse-light-v1.webp')",
-            "--sy-image-devotional": "url('/assets/atmosphere/devotional-sacred-light-v2.webp')",
+            "--sy-image-devotional": "url('/assets/atmosphere/devotional-sacred-light-v3.webp')",
             "--sy-image-weekly-operations": "url('/assets/atmosphere/weekly-operations-light-v1.webp')",
             "--sy-image-people-fairness": "url('/assets/atmosphere/people-fairness-light-v1.webp')",
             "--sy-image-administration-recovery": "url('/assets/atmosphere/administration-recovery-light-v1.webp')",
@@ -229,7 +229,7 @@
             "--sy-nav-ink": "#E8E6DF",
             "--sy-image-sidebar": "url('/assets/atmosphere/sidebar-stewardship-dark-v1.webp')",
             "--sy-image-weekly-pulse": "url('/assets/atmosphere/weekly-pulse-dark-v1.webp')",
-            "--sy-image-devotional": "url('/assets/atmosphere/devotional-sacred-dark-v2.webp')",
+            "--sy-image-devotional": "url('/assets/atmosphere/devotional-sacred-dark-v3.webp')",
             "--sy-image-weekly-operations": "url('/assets/atmosphere/weekly-operations-dark-v1.webp')",
             "--sy-image-people-fairness": "url('/assets/atmosphere/people-fairness-dark-v1.webp')",
             "--sy-image-administration-recovery": "url('/assets/atmosphere/administration-recovery-dark-v1.webp')",

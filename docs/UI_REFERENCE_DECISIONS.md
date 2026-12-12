@@ -2,6 +2,30 @@
 
 The [design system](../Professional_Design_System.md) owns the current language and the [frontend architecture](FRONTEND_ARCHITECTURE.md) locates the components. Use this document to record why a reference helped, changed or was set aside.
 
+## 13 December 2026 · A change of availability
+
+A prefect who can serve on Wednesday may still be in a lesson until 16:00. Preserve a time or duty restriction through a whole-day change. Show the exact affected duties before submission, then show the Head who will cover each duty and which versions would change. Let the member lift an approved restriction at its source.
+
+A single-line search input hid the selected name at 390 CSS pixels. Use wrapping text for the chosen duty and reserve the input for searching. Keep the reconnect message with the recovery action. Preserve inputs only while the original form survives. Clearing stale consent and checking the current arrangements are essential even after a brief interruption.
+
+## 13 December 2026 · Type for a bilingual roster
+
+A date, a room number and a name must be easy to distinguish while scanning down the same column. Read [Chinese Layout Requirements](https://www.w3.org/TR/clreq/) for region-specific character shapes and line breaking. Use Hong Kong Chinese fonts in the work area and keep the existing image and PDF font contract. In the reader, use a little more space around Scripture and keep punctuation with short phrases. The four-character wordmark gives the same family a small role in navigation.
+
+[Adobe Source Sans 3](https://github.com/adobe-fonts/source-sans/tree/87b37a2daaed80fcb8e8ccb0085c4d72ddade12e) has legible numerals, room for lowercase text and a range of weights. Compare “Room 406 Homework Completion room” with Chinese names and a date at phone width. A variable version appeared too light in the Windows WebKit view. Two locally built static weights total 40,024 bytes and have equal digit advances. The narrowest 320 px check also prompted removal of an outer desktop frame and keeping a date with its version. No font request leaves the host.
+
+The build input is `design_system/SourceSans3VF-Upright.ttf.woff2`. Retain the SIL Open Font License in `nicegui_app/assets/fonts/OFL-Source-Sans.txt` and the Noto licence. `scripts/build_web_font.py` uses fontTools to subset and rename the web fonts. Use `--check` after changing an input. Inspect actual glyphs, including names, on school devices when available. Browser emulation on a Windows host cannot establish font availability on an individual phone.
+
+## 13 December 2026 · A practice week
+
+In the 390 × 844 Chromium view the practice draft had 30 separate rows and its member column was off-screen. The new review opens the shared daily view with a week switch. The recorded document heights were 2,456 → 1,363 px with one draft and 2,536 → 844 px immediately after publication. The latter change also fixes the active draft list showing the published week. Measured with synthetic data in a separate local browser fixture. These figures describe layout, not task speed or installed acceptance.
+
+## 13 December 2026 · Reading and the next action
+
+- [W3C guidance on text presentation](https://www.w3.org/WAI/WCAG22/Understanding/visual-presentation.html) informed the reader’s line length, text enlargement and reflow. The window remains visible above the text at phone width. Tested reading, reflection and return with synthetic accounts. On WebKit a language switch after an in-page jump left a stale page. A document reload now applies the preference.
+- [GOV.UK confirmation pages](https://design-system.service.gov.uk/patterns/confirmation-pages/) helped keep the next action with the receipt. The post-publication choice stays optional. In a simulated email run, two personal messages followed by the team option required one further message for three reachable members.
+- [Web Share](https://www.w3.org/TR/web-share/) lets the user select a destination. A file preview must actually decode under the site's existing security policy. A download may work even when the preview is broken. Check cancellation, version expiry and the download path without treating a chooser hand-off as delivery.
+
 ## 12 December 2026 · Reduce the time to reach the task
 
 | Observed problem | Decision and result | Boundary |

@@ -1,5 +1,4 @@
 """Small date-bound member form; permanent settings remain a separate editor."""
-from nicegui_app.ui.date_display import date_range_text
 from roster_core.command_backup_policy import receipt_backup_valid
 from datetime import date
 from copy import deepcopy
@@ -9,12 +8,13 @@ from nicegui import run, ui
 from nicegui_app.services.member_dated_availability import DAY_CODES
 from nicegui_app.services.command_outcome import failure_outcome
 from nicegui_app.ui.member_surface import L
-from nicegui_app.ui.member_availability_editor import days_label, render_affected
+from nicegui_app.ui.member_availability_editor import days_label, render_dated_impact
 from nicegui_app.ui.member_availability_outcomes import availability_receipt_details
 
 
 class DatedAvailabilityEditor:
-    def __init__(self, portal, *, on_saved, owner=None):
+    def __init__(self, portal, *, on_saved, post_options, owner=None):
+        self.post_options = post_options
         self.portal, self.on_saved = portal, on_saved
         self.owner = owner
         self.pending = None
@@ -23,17 +23,25 @@ class DatedAvailabilityEditor:
         self.busy = self.disposed = False
         self.client = ui.context.client
         self.client.on_delete(self.dispose)
-        ui.label(L("只更改所選日期，恆常可當值日不變。請假須經 Head 批准；已發布的當值須另行協調。",
-            "Only the selected dates change; recurring weekdays stay the same. Time off needs Head approval. Published duties require separate arrangements."))
-        self.profile = ui.radio({"weekly": L("常規週表", "Regular roster"), "cp": "CP Test Revision"}, value="weekly").props("inline data-testid=dated-availability-profile")
+        self.kind = ui.radio({"remove": L("請假", "Request time off"), "add": L("新增可當值日", "Add available dates")},
+            value=None).props("inline data-testid=dated-availability-kind").classes("sy-member-review-choice")
+        self.profile = ui.radio({"weekly": L("常規週表", "Regular roster"), "cp": "CP Test Revision"},
+            value="weekly").props("inline data-testid=dated-availability-profile").classes("sy-member-review-choice")
         with ui.row().classes("w-full gap-2 flex-wrap"):
-            self.start = ui.input(L("開始日期（包括當日）", "Start date (inclusive)")).props("type=date data-testid=dated-availability-start").classes("w-full sm:flex-1 min-w-0")
-            self.end = ui.input(L("結束日期（包括當日）", "End date (inclusive)")).props("type=date data-testid=dated-availability-end").classes("w-full sm:flex-1 min-w-0")
+            self.start = ui.input(L("日期", "Date")).props("type=date stack-label data-testid=dated-availability-start").classes("w-full sm:flex-1 min-w-0")
+            self.end = ui.input(L("至（多日才填）", "Until (for multiple days)")).props("type=date stack-label clearable data-testid=dated-availability-end").classes("w-full sm:flex-1 min-w-0")
         self.checks = {}
-        with ui.row().classes("w-full gap-1 flex-wrap"):
+        with ui.row().classes("w-full gap-1 flex-wrap") as self.weekdays:
             for day in DAY_CODES:
                 self.checks[day] = ui.checkbox(days_label((day,))).classes("min-h-11").props(f"data-testid=dated-availability-{day}")
-        self.kind = ui.radio({"add": L("新增可當值日", "Add available dates"), "remove": L("申請指定日期請假", "Request time off on selected dates")}, value=None).props("data-testid=dated-availability-kind")
+        with ui.column().classes("w-full gap-2") as self.limits:
+            self.extent = ui.select({"day": L("整日", "Whole day"), "time": L("指定時段", "Specific time"),
+                "post": L("指定崗位", "Specific duty"), "both": L("指定崗位及時段", "Specific duty and time")},
+                value="day", label=L("請假範圍", "Time off")).classes("w-full").props("data-testid=dated-availability-extent")
+            self.post = ui.select(self.titles(), label=L("崗位", "Duty")).classes("w-full").props("data-testid=dated-availability-post")
+            with ui.row().classes("w-full gap-2") as self.times:
+                self.begin = ui.input(L("開始時間", "From")).props("type=time stack-label data-testid=dated-availability-from").classes("flex-1 min-w-0")
+                self.finish = ui.input(L("結束時間", "Until")).props("type=time stack-label data-testid=dated-availability-until").classes("flex-1 min-w-0")
         self.reason = ui.textarea(L("請假原因（必填）", "Reason for time off (required)")).props("autogrow maxlength=1000 data-testid=dated-availability-reason").classes("w-full")
         self.preview = ui.column().classes("w-full gap-1").props("data-testid=dated-availability-preview")
         self.feedback = ui.label().props("role=status aria-live=polite data-testid=dated-availability-receipt").style("overflow-wrap:anywhere")
@@ -47,9 +55,20 @@ class DatedAvailabilityEditor:
         self.confirm.set_visibility(False)
         self.retry = ui.button(L("重試原操作", "Retry original action"), on_click=self.retry_original).classes("min-h-11").props("data-testid=dated-availability-retry")
         self.retry.set_visibility(False)
-        for control in (self.profile, self.start, self.end, self.kind, self.reason, *self.checks.values()):
+        self.profile.on_value_change(self.change_profile)
+        for control in (self.start, self.end, self.kind, self.reason, self.extent, self.post, self.begin,
+                        self.finish, *self.checks.values()):
             control.on_value_change(self.invalidate)
         self.invalidate()
+
+    def titles(self):
+        return {key: L(value.get("postLabelZh") or value["postLabel"], value["postLabel"])
+                for key, value in self.post_options[self.profile.value].items()}
+
+    def change_profile(self):
+        if self.alive():
+            self.post.set_options(self.titles(), value=None)
+            self.invalidate()
 
     def dispose(self):
         self.disposed = True
@@ -69,23 +88,62 @@ class DatedAvailabilityEditor:
     def invalidate(self, _=None):
         if not self.alive():
             return
-        self.reason.set_visibility(self.kind.value == "remove" or bool(self.reason.value))
+        reducing = self.kind.value == "remove"
+        self.reason.set_visibility(reducing or bool(self.reason.value))
+        self.reason.set_enabled(reducing)
+        self.reason.label = (L("請假原因（必填）", "Reason for time off (required)") if reducing
+                             else L("原請假原因（不會提交）", "Previous reason (not submitted)"))
+        self.limits.set_visibility(self.kind.value == "remove")
+        self.post.set_visibility(self.extent.value in ("post", "both"))
+        self.times.set_visibility(self.extent.value in ("time", "both"))
+        self.weekdays.set_visibility(bool(self.end.value and self.end.value != self.start.value))
+        for day in DAY_CODES[5:]:
+            self.checks[day].set_visibility(self.profile.value == "cp")
         if self.busy:
             return
         self.pending = None
         self.preview.clear()
         self.confirm.set_visibility(False)
         self.review.set_visibility(True)
-        for day in DAY_CODES[5:]:
-            self.checks[day].set_visibility(self.profile.value == "cp")
+        if not self.unresolved():
+            self.feedback.set_text("")
 
     def intent(self):
         if self.kind.value not in {"add", "remove"}:
             raise ValueError("Choose an action.")
+        start = date.fromisoformat(self.start.value)
+        end = date.fromisoformat(self.end.value) if self.end.value else start
         days = DAY_CODES if self.profile.value == "cp" else DAY_CODES[:5]
-        return {"start": date.fromisoformat(self.start.value), "end": date.fromisoformat(self.end.value),
-            "weekdays": tuple(day for day in days if self.checks[day].value), "allowed": self.kind.value == "add",
-            "rule_profile": self.profile.value, "reason": self.reason.value or ""}
+        weekdays = (DAY_CODES[start.weekday()],) if start == end else tuple(day for day in days if self.checks[day].value)
+        result = {"start": start, "end": end, "weekdays": weekdays, "allowed": self.kind.value == "add",
+                  "rule_profile": self.profile.value, "reason": ""}
+        if not result["allowed"]:
+            result["reason"] = self.reason.value or ""
+            rule = {}
+            if self.extent.value in ("post", "both"):
+                rule["post"] = self.post.value
+            if self.extent.value in ("time", "both"):
+                rule.update(start=self.begin.value, end=self.finish.value)
+            if rule:
+                result["restriction"] = rule
+        return result
+
+    def input_hint(self):
+        if not self.kind.value:
+            return L("請選擇請假或新增可當值日。", "Choose time off or add available dates.")
+        if not self.start.value or self.end.value and self.end.value < self.start.value:
+            return L("請核對開始及結束日期。", "Check the start and end dates.")
+        if self.profile.value == "weekly" and (not self.end.value or self.end.value == self.start.value):
+            if date.fromisoformat(self.start.value).weekday() >= 5:
+                return L("常規週表只適用於星期一至五。", "Regular rosters run Monday to Friday.")
+        if self.kind.value == "remove":
+            if self.extent.value in ("post", "both") and not self.post.value:
+                return L("請選擇請假的崗位。", "Choose a duty.")
+            if self.extent.value in ("time", "both") and (not self.begin.value or not self.finish.value or self.finish.value <= self.begin.value):
+                return L("請填寫同一天的起止時間，結束時間須較後。", "Enter both times. The end must be later on the same day.")
+            if not (self.reason.value or "").strip():
+                return L("請填寫請假原因。", "Enter a reason for time off.")
+        return L("請選擇日期範圍內適用的星期，最多 366 日。", "Choose weekdays in the selected date range, up to 366 days.")
 
     async def inspect(self):
         if self.busy or not self.alive():
@@ -110,14 +168,9 @@ class DatedAvailabilityEditor:
                 return
             self.preview.clear()
             with self.preview:
-                ui.label(L("恆常設定保持不變", "Recurring availability stays unchanged")).classes("font-medium")
-                for item in preview["calendar"]:
-                    before = L("可值", "Available") if item["before"] else L("不可值", "Unavailable")
-                    after = L("可值", "Available") if item["after"] else L("不可值", "Unavailable")
-                    ui.label(f"{date_range_text(item['date'], item['date'])} · {before} → {after}").style("overflow-wrap:anywhere")
-                render_affected(preview["affected"])
+                render_dated_impact(preview, member=True)
             self.pending = (deepcopy(intent), current["version"], f"dated-availability:{uuid4().hex}", deepcopy(preview["scope"]))
-            self.feedback.set_text(L("儲存後，所選日期可安排當值。", "After saving, you can be assigned duties on these dates.") if intent["allowed"] else
+            self.feedback.set_text(L("只更改所選日期，恆常可當值日不變。", "Only the selected dates change. Recurring weekdays stay the same.") if intent["allowed"] else
                 L("提交後須等候 Head 批准，原有當值安排仍然有效。", "After submitting, wait for Head approval. Your existing duties remain in effect."))
             self.confirm.set_text(L("儲存新增可當值日", "Save additional available dates") if intent["allowed"] else
                 L("提交請假申請", "Submit time-off request"))
@@ -129,7 +182,7 @@ class DatedAvailabilityEditor:
         except (ValueError, TypeError):
             if not self.alive():
                 return
-            self.feedback.set_text(L("請選擇日期、適用星期及操作；減少時須填寫原因。", "Choose valid dates, weekdays and an action; reductions need a reason."))
+            self.feedback.set_text(self.input_hint())
         except Exception:
             if not self.alive():
                 return
@@ -228,6 +281,7 @@ class DatedAvailabilityEditor:
                     + (L(" 備份尚未完成；請勿重複提交。", " Backup pending; do not submit again.")
                         if result["backupStatus"] == "pending" else ""))
                 try:
+                    self.preview.clear()
                     self.feedback.set_text(message)
                     self.refresh_receipt_details()
                     self.confirm.set_visibility(False)

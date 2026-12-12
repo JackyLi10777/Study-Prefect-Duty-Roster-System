@@ -24,7 +24,7 @@ body:has([data-sy-workspace=true]) .sy-app-header {background:var(--sy-v2-rail)!
 body:has([data-sy-workspace=true]) .sy-app-header::before,body:has([data-sy-workspace=true]) .sy-app-header::after {content:none!important}
 [data-sy-workspace=true] .sy-dated-work {max-width:100%;gap:12px;--sy-accent:var(--sy-role-action);--q-primary:var(--sy-role-action)}
 [data-sy-workspace=true] .sy-weave-hub {max-width:760px;margin:10px auto;align-items:stretch}
-[data-sy-workspace=true] .sy-dated-dock .q-btn:not(.q-btn--flat) {background:var(--sy-button-primary-bg)!important;color:var(--sy-on-action)!important;border:0;box-shadow:none}
+[data-sy-workspace=true] .sy-dated-dock .q-btn:not(.q-btn--flat):not(.q-btn--outline) {background:var(--sy-button-primary-bg)!important;color:var(--sy-on-action)!important;border:0;box-shadow:none}
 [data-sy-workspace=true] .sy-dated-dock .q-btn::before {box-shadow:none}
 [data-sy-workspace=true] .sy-dated-receipt {font-size:12px;max-width:100%;margin-top:4px}
 [data-sy-workspace=true] .sy-dashboard-grid {max-width:960px;margin:0 auto;gap:24px}

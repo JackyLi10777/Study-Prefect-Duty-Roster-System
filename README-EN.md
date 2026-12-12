@@ -17,6 +17,10 @@ The Head builds duty rosters from availability, reviews exceptions and publishes
 
 Fairness counts published assignments and their weights. When the Head confirms that a duty was missed, a correction can remove its contribution without erasing the roster or correction history. See the [supervisor and scheduling modes](docs/ROSTER_POLICY_MODES.md).
 
+An approved Wednesday restriction from 15:30 to 16:00 stays in effect when the member makes Wednesdays available again. Only an explicit release by the member lifts that restriction. [See the scheduling example](tests/test_effective_availability.py).
+
+The Head can share a saved roster image marked as a draft. After publication, email is optional. A configured service can send a sign-in link to each team member or an individual schedule to each assigned prefect. Members can share a WhatsApp reminder asking a classmate to sign in and respond to a duty change. Keep practice messages away from live recipients.
+
 If a save succeeds but the backup is incomplete, check the saved version and the backup status before taking further action. Repeating a publication may produce another version.
 
 ## Source guide

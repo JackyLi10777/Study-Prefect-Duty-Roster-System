@@ -8,7 +8,9 @@ class ReferenceSearchSelect(Select):
         self._option_revision = 0
         self._option_keys = {}
         super().__init__(options, with_input=with_input, **kwargs)
-        self.props("option-label=display")
+        # Keep the person's full name and duty in wrapping text. Only the
+        # search query belongs in the single-line input.
+        self.props("option-label=display", remove="hide-selected fill-input").classes("sy-choice-wrap")
 
     def set_options(self, options, *, value=...):
         self._option_revision += 1

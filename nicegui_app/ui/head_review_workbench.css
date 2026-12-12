@@ -8,6 +8,9 @@
 .head-review-queue,.head-review-panel {width:100%;min-width:0;gap:12px}
 .head-review-panel {padding-top:16px}
 .head-review-panel:empty {display:none}
+[data-testid=head-availability-panel] {padding-block-start:16px;gap:8px}
+[data-testid=head-availability-person] {scroll-margin-block-start:calc(var(--sy-header-height,72px) + 12px)}
+[data-testid=head-availability-receipt]:empty {display:none}
 .head-review-record {width:100%;min-width:0;border-bottom:1px solid var(--sy-line);padding:16px 0;gap:6px}
 .head-review-person-name {font-size:1.125rem;line-height:1.45}
 .head-review-meta {font-size:.875rem;color:var(--sy-muted);overflow-wrap:anywhere}

@@ -10,23 +10,31 @@ from roster_policy.configurable import ScheduleMode
 
 def fairness_occupancy(publications, *, session=None):
     """Use effective assignments for fairness, applying recorded non-service."""
-    occupied = effective_occupancy(publications)
-    if session is None:
-        return occupied
-    from nicegui_app.services.nonservice_corrections import current_exclusions
-    exclusions = current_exclusions(session)
-    return tuple(item for item in occupied
+    exclusions = _nonservice(session)
+    return tuple(item for item in effective_occupancy(publications)
         if (item.schedule_id.value, item.person_id, item.seat.value) not in exclusions)
+
+
+def _nonservice(session):
+    if session is None:
+        return frozenset()
+    from nicegui_app.services.nonservice_corrections import current_exclusions
+    return current_exclusions(session)
 
 
 def capture_ordinary_history(publications, *, exclude=None, session=None):
     exclude = getattr(exclude, "value", exclude)
+    # The plan being revised is counted from its proposed cells, not its old
+    # occupancy. Carry its own corrections across this boundary as well.
+    exclusions = _nonservice(session)
+    own = tuple((person, cell) for series, person, cell in exclusions if series == exclude)
     current = tuple(item for item in publications if item.identity.value != exclude)
     plans = {item.identity: item.plan for item in current}
     return OrdinaryHistory(tuple(OrdinaryAssignmentFact(
         item.schedule_id.value, item.version, item.person_id, item.seat,
         ordinary_duty_weight(item.seat.business, plan_policy(plans[item.schedule_id], item.duty_date)))
-        for item in fairness_occupancy(current, session=session) if item.mode is ScheduleMode.WEEKLY))
+        for item in effective_occupancy(current) if item.mode is ScheduleMode.WEEKLY
+        and (item.schedule_id.value, item.person_id, item.seat.value) not in exclusions), current_nonservice=own)
 
 
 def ordinary_history_arguments(plan, publications, *, exclude=None, effective_policies=(), session=None):

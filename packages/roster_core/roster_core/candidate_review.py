@@ -4,7 +4,7 @@ from collections import defaultdict
 from roster_policy.configurable import BusinessId, ScheduleMode
 from .assist_seats import friday_ranks, plan_policy, plan_rotation, seat_qualification_failure, supervisor_thursday_friday, supervisor_substitute_rank
 from .models import Prefect
-from .effective_availability import available_on, membership_allows_date
+from .effective_availability import available_for_seat, membership_allows_date
 
 
 @dataclass(frozen=True)
@@ -54,7 +54,7 @@ def review_candidates(draft, seat, *, people=None, leaves=None, occupied=None, o
                 reasons.append(qualification)
         if not membership_allows_date(person, seat.duty_date):
             reasons.append("membership")
-        elif not available_on(person, seat.duty_date, rule_profile="cp" if cp else "weekly"):
+        elif not available_for_seat(person, seat, draft.schedule, rule_profile="cp" if cp else "weekly"):
             reasons.append("weekday")
         if (person.id, seat.duty_date) in leaves:
             reasons.append("leave")

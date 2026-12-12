@@ -187,6 +187,10 @@ def inbox_submission_options(inbox, mutation):
                 ui.run_javascript("document.body.dataset.syFormDirty = 'false'")
                 return_area.clear()
                 with return_area:
+                    if result["status"] == "WAITING_RECIPIENT":
+                        from nicegui_app.ui.member_message import show_request_reminder
+                        from nicegui_app.runtime import get_member_portal
+                        show_request_reminder(get_member_portal(), result, mutation)
                     render_inbox_receipt_return(inbox, result, picture_guide=True)
 
         return {"result_path": lambda identity: inbox.task("/members/exchanges/" + identity), "after": settled}

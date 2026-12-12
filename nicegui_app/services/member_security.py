@@ -53,8 +53,11 @@ class MemberSecurity:
             actor = resolve_actor(session, principal, require_team=False, allow_reader=True)
             logins = session.scalars(select(LoginIdentityRecord).where(LoginIdentityRecord.account_id == actor.account.id)
                 .order_by(LoginIdentityRecord.id)).all()
-            notices = session.scalars(select(PersonNoticeRecord).where(PersonNoticeRecord.person_id == actor.person.id)
-                .order_by(PersonNoticeRecord.created_at.desc()).limit(20)).all()
+            # Transfers and handovers notify both parties under one security event.
+            notices = session.scalars(select(PersonNoticeRecord)
+                .join(IdentitySecurityEventRecord, IdentitySecurityEventRecord.command_id == PersonNoticeRecord.command_id)
+                .where(PersonNoticeRecord.person_id == actor.person.id)
+                .order_by(PersonNoticeRecord.created_at.desc(), PersonNoticeRecord.event_id).limit(20)).all()
             merge = session.get(PersonMergeRecord, actor.person.id)
             from nicegui_app.services.identity_links import display_target
             canonical = display_target(session, actor.person.id)

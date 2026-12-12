@@ -56,7 +56,7 @@
   --sy-motion-expressive-slow: 420ms;
   --sy-image-sidebar: url('/assets/atmosphere/sidebar-stewardship-light-v1.webp');
   --sy-image-weekly-pulse: url('/assets/atmosphere/weekly-pulse-light-v1.webp');
-  --sy-image-devotional: url('/assets/atmosphere/devotional-sacred-light-v2.webp');
+  --sy-image-devotional: url('/assets/atmosphere/devotional-sacred-light-v3.webp');
   --sy-image-weekly-operations: url('/assets/atmosphere/weekly-operations-light-v1.webp');
   --sy-image-people-fairness: url('/assets/atmosphere/people-fairness-light-v1.webp');
   --sy-image-administration-recovery: url('/assets/atmosphere/administration-recovery-light-v1.webp');
@@ -126,7 +126,7 @@
   --sy-tactile-track-active: #35647C;
   --sy-tactile-inset: inset 0 3px 7px rgba(31,62,78,.30), inset 0 -1px 0 rgba(255,255,255,.72);
   --sy-tactile-thumb-shadow: 0 2px 5px rgba(31,62,78,.30), inset 0 1px 0 rgba(255,255,255,.88);
-  --sy-font-ui: "Segoe UI Variable Text","Segoe UI","PingFang HK","Microsoft JhengHei UI","Microsoft JhengHei",system-ui,sans-serif;
+  --sy-font-ui: "Weave Text","PingFang HK","Noto Sans HK","Microsoft JhengHei UI","Microsoft JhengHei","Noto Sans CJK HK","Noto Sans TC",system-ui,sans-serif;
   --sy-text-body: 16px;
   --sy-text-small: 14px;
   --sy-text-section: 20px;
@@ -183,7 +183,7 @@
   --sy-nav-ink: #E8E6DF;
   --sy-image-sidebar: url('/assets/atmosphere/sidebar-stewardship-dark-v1.webp');
   --sy-image-weekly-pulse: url('/assets/atmosphere/weekly-pulse-dark-v1.webp');
-  --sy-image-devotional: url('/assets/atmosphere/devotional-sacred-dark-v2.webp');
+  --sy-image-devotional: url('/assets/atmosphere/devotional-sacred-dark-v3.webp');
   --sy-image-weekly-operations: url('/assets/atmosphere/weekly-operations-dark-v1.webp');
   --sy-image-people-fairness: url('/assets/atmosphere/people-fairness-dark-v1.webp');
   --sy-image-administration-recovery: url('/assets/atmosphere/administration-recovery-dark-v1.webp');
@@ -252,7 +252,7 @@
   --sy-tactile-track-active: #47758B;
   --sy-tactile-inset: inset 0 3px 8px rgba(0,0,0,.58), inset 0 -1px 0 rgba(255,255,255,.08);
   --sy-tactile-thumb-shadow: 0 2px 6px rgba(0,0,0,.50), inset 0 1px 0 rgba(255,255,255,.20);
-  --sy-font-ui: "Segoe UI Variable Text","Segoe UI","PingFang HK","Microsoft JhengHei UI","Microsoft JhengHei",system-ui,sans-serif;
+  --sy-font-ui: "Weave Text","PingFang HK","Noto Sans HK","Microsoft JhengHei UI","Microsoft JhengHei","Noto Sans CJK HK","Noto Sans TC",system-ui,sans-serif;
   --sy-text-body: 16px;
   --sy-text-small: 14px;
   --sy-text-section: 20px;

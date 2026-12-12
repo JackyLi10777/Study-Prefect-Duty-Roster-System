@@ -33,7 +33,7 @@ def normalize_resolutions(values):
         raise ValueError("Provide explicit per-assignment resolutions.")
     result = []
     for item in values:
-        if type(item) is not dict or set(item) != FIELDS:
+        if type(item) is not dict or set(item) - {"serviceTime", "postLabel", "postLabelZh"} != FIELDS:
             raise ValueError("Each resolution must identify its exact reviewed assignment and action.")
         PublicationId(item["scheduleId"])
         SeatKey(date.fromisoformat(item["date"]), parse_business_id(item["post"]), item["seatIndex"])
@@ -45,7 +45,8 @@ def normalize_resolutions(values):
         if ((item["action"] == "replace" and (type(replacement) is not str or not 1 <= len(replacement) <= 64))
                 or (item["action"] != "replace" and replacement is not None)):
             raise ValueError("Only a replacement action can carry a selected person.")
-        result.append(dict(item))
+        # Preview text is never a command input. Validate authority against the live seat.
+        result.append({name: value for name, value in item.items() if name in FIELDS})
     if len({key(item) for item in result}) != len(result):
         raise ValueError("An assignment cannot have two resolutions.")
     return tuple(sorted(result, key=key))
@@ -75,6 +76,12 @@ def reviewed_people(people, person_id, preview):
             def change(item):
                 if scope and not scope["start"] <= item.duty_date.isoformat() <= scope["end"]:
                     return item
+                if scope and scope.get("restriction"):
+                    from roster_core.effective_availability import DutyRestriction
+                    restriction = DutyRestriction(preview["requestId"], **scope["restriction"])
+                    if item.duty_date.weekday() not in removals or restriction in item.restrictions:
+                        return item
+                    return replace(item, restrictions=(*item.restrictions, restriction), preview=True)
                 blocked = item.blocker in {"questionnaire_ineligible", "questionnaire_continuing"}
                 before = item.questionnaire_allowed if blocked else item.allowed
                 if blocked and before is None:

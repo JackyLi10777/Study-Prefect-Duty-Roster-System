@@ -407,10 +407,10 @@ def _excluded_dates(leaves, occupied, dates):
     }
 
 
-def _eligible(person, key, excluded, *, retained=False, rotation=None, policy=None):
-    from .effective_availability import available_on, membership_allows_date
+def _eligible(person, key, excluded, *, schedule=None, retained=False, rotation=None, policy=None):
+    from .effective_availability import available_for_seat, membership_allows_date
     return (seat_role_allowed(person, key, rotation, policy) and membership_allows_date(person, key.duty_date)
-            and (retained or available_on(person, key.duty_date))
+            and (retained or available_for_seat(person, key, schedule))
             and (person.id, key.duty_date) not in excluded)
 
 
@@ -763,7 +763,7 @@ def generate_draft(
         if key in preserved_keys and fixed[key].id == person.id:
             return True  # This exact seed already passed all bound-proof validators.
         return ((person.id, key) not in reserved
-                and _eligible(person, key, excluded, rotation=rotation_for_date(key.duty_date), policy=policy_for_date(key.duty_date))
+                and _eligible(person, key, excluded, schedule=schedule, rotation=rotation_for_date(key.duty_date), policy=policy_for_date(key.duty_date))
                 and not conflicts(person, key, schedule))
     solve = partial(_solve_regular, eligible=eligible, policy_for_date=policy_for_date,
                     **({'rotation_for_date': rotation_for_date} if policies else {}))
@@ -838,13 +838,13 @@ def generate_draft(
     prior = dict(previous)
     for week, keys in sorted(assist_weeks.items()):
         leave_days = defaultdict(set)
-        from .effective_availability import available_on
+        from .effective_availability import available_for_seat
         # Keep permanent ownership stable, but apply the actual week's dated
         # restrictions to the legacy solver's exclusion input. Do not flatten
         # different Custom weeks into one recurring weekday mask.
         for person in people:
             for key in keys:
-                if not available_on(person, key.duty_date) or conflicts(person, key, schedule) or (person.id, key) in reserved:
+                if not available_for_seat(person, key, schedule) or conflicts(person, key, schedule) or (person.id, key) in reserved:
                     leave_days[person.id].add(SchoolDay(key.duty_date.weekday()))
         for identity, duty_date in excluded:
             if week <= duty_date <= week+timedelta(days=4):
@@ -858,7 +858,7 @@ def generate_draft(
                 override_days=frozenset(SchoolDay(key.duty_date.weekday()) for key in keys if key in selections),
                 choice_seed=generation_seed,
                 candidate_prefects=[replace(person, available_days=frozenset(
-                    SchoolDay(key.duty_date.weekday()) for key in keys if available_on(person, key.duty_date) and not conflicts(person, key, schedule)
+                    SchoolDay(key.duty_date.weekday()) for key in keys if available_for_seat(person, key, schedule) and not conflicts(person, key, schedule)
                     and (person.id, key) not in reserved))
                     for person in people])
         except RosterGenerationError as error:

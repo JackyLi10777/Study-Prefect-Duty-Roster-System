@@ -10,7 +10,7 @@ from datetime import date
 
 from sqlalchemy import select
 from roster_core.dated_draft import WeeklyDraft
-from roster_core.effective_availability import available_on
+from roster_core.effective_availability import available_for_duty
 from roster_core.exchange_time import window
 from roster_core.publication import PublicationId, correct_publication
 from roster_core.weekday_consent import from_scopes
@@ -32,12 +32,17 @@ def seat_value(value):
     return {key: value[key] for key in ("date", "post", "seatIndex")}
 
 
+def available_for_transfer(person, duty):
+    return available_for_duty(person, date.fromisoformat(duty["date"]), duty["post"],
+                              duty["serviceStart"], duty["serviceEnd"])
+
+
 def requested_weekdays(before, people):
     available = {person.id: person for person in people}
     result = []
     for index, party in enumerate(("applicant", "recipient")):
         incoming, person = before[1-index], before[index]["personId"]
-        if person not in available or not available_on(available[person], date.fromisoformat(incoming["date"])):
+        if person not in available or not available_for_transfer(available[person], incoming):
             result.append({**{key: incoming[key] for key in ("date", "post", "seatIndex", "room", "serviceStart", "serviceEnd")},
                 "party": party, "personId": person})
     return result
@@ -147,7 +152,7 @@ def proposed_correction(workflow, session, request, current, document, *, comman
     _, scopes = receiving_scopes(document)
     available = {person.id: person for person in people}
     needed = [item for item in scopes if item["personId"] not in available
-        or not available_on(available[item["personId"]], date.fromisoformat(item["date"]))]
+        or not available_for_transfer(available[item["personId"]], item)]
     if any(item not in requested for item in needed):
         raise WorkflowConflictError("A newly needed weekday exception was never included in this proposal.")
     granted = from_scopes(requested, schedule_id=request.schedule_id, source_version=current.version,

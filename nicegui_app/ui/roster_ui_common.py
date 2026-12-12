@@ -29,6 +29,10 @@ def install_roster_styles():
     .sy-dated-dock {gap:6px;background:var(--sy-surface,#fff);border:1px solid var(--sy-border,#d5e0df);padding:.7rem;border-radius:12px;width:100%}
     .sy-dated-receipt {white-space:pre-line;overflow-wrap:anywhere;width:100%}
     .sy-dated-dock>.row {align-items:center;gap:6px}
+    @media(max-width:600px) {
+        .sy-dated-dock .sy-action {flex:1 1 auto;min-height:44px}
+        .sy-dated-dock [data-testid=dated-publish] {flex-basis:100%}
+    }
     """)
 
 

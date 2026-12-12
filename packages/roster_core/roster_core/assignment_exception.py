@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from roster_policy.configurable import ScheduleMode
 from .assist_seats import plan_policy, plan_rotation, seat_qualification_failure
 from .command_identity import normalize_command_id
-from .effective_availability import available_on
+from .effective_availability import available_for_seat
 from .external_duties import ExternalDuties, decode_interval, interval_payload
 from .occupancy_exception import OccupancyFact, fact_for
 
@@ -119,7 +119,7 @@ def violations(plan, cell, person, leaves, *, retained_availability=False, conti
         elif failure == "role":
             rules.add("qualification")
     profile = "cp" if plan.schedule.mode is ScheduleMode.CP else "weekly"
-    if not retained_availability and not available_on(person, cell.key.duty_date, rule_profile=profile, continuing=continuing):
+    if not retained_availability and not available_for_seat(person, cell.key, plan.schedule, rule_profile=profile, continuing=continuing):
         rules.add("availability")
     if (person.id, cell.key.duty_date) in leaves:
         rules.add("leave")

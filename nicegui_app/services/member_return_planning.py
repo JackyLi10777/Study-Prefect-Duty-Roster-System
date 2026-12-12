@@ -62,8 +62,8 @@ class MemberReturnPlanning(MemberReturns):
             raise WorkflowConflictError("A return must use an actual intended duty after the first cover.")
         people, leaves, occupied = self.workflow._publication_inputs(session, snapshot.draft)
         owing = next(person for person in people if person.id == ownership["people"][0])
-        from roster_core.effective_availability import available_on
-        oneoff = not available_on(owing, key.duty_date)
+        from roster_core.effective_availability import available_for_seat
+        oneoff = not available_for_seat(owing, key, snapshot.draft.schedule)
         source = DraftSource.capture(draft_id, snapshot.version, snapshot.draft)
         intent = DraftReturnIntent(identity, obligation.version, source, key, ownership["people"][1], owing.id, oneoff)
         prepared = prepare_draft_returns(source, snapshot.draft, (intent,), people=people, leaves=leaves, occupied=occupied,

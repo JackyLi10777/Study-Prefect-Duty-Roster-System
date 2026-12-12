@@ -90,6 +90,6 @@ than identifiers, retains captured retry outcomes and returns focus on closing.
 
 Period fairness trends, Supervisor rotation history for new drafts, and the
 Head's A/B comparison apply the same non-service correction. Withdrawal restores
-the contribution. Coverage, scheduled hours and the published roster still
-describe the issued arrangements. The period report puts the distinction
-beside the totals and offers the calculation details on demand.
+the contribution. When Head reopens a seat on the same published roster, the live candidate
+order, rotation, duty count, workload and caps also omit the corrected person
+and seat. This prevents a missed Monday duty from consuming the only weekly

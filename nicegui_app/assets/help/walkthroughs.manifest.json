@@ -1,22 +1,22 @@
 {
   "schemaVersion": 1,
-  "captureDate": "2026-11-24",
+  "captureDate": "2026-12-13",
   "files": [
     {
       "file": "head-review-zh.png",
       "locale": "zh",
       "theme": "light",
-      "width": 716,
-      "height": 580,
-      "sha256": "94a4d75c5f21703aa42e8a1d69b58ec66971364d2841d8536d40ae87041a78f4"
+      "width": 740,
+      "height": 614,
+      "sha256": "7912ac7c84bde9aeca0cecf14020bacc0494dd292a2d88b0805b98f91a1a41aa"
     },
     {
       "file": "head-review-en.png",
       "locale": "en",
       "theme": "light",
-      "width": 716,
-      "height": 588,
-      "sha256": "064629eea89dafb63586c6af52f9ab959fb3dd68fb7186c3ce47d92cd93ec45b"
+      "width": 740,
+      "height": 622,
+      "sha256": "d9fb191c18cd9ecb47c9a4c719a2d362cdcac0a477c7275217ecc2ee4c7483a9"
     }
   ]
 }

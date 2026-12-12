@@ -242,6 +242,13 @@ def _head_roster_panel(portal, protected, parent):
                     model = workspace_model(plan,version=snapshot.version)
                     if trial:model['readOnly'] = True
                     RosterWorkspace(model, on_action=refuse)
+                    if is_draft or snapshot.status == 'published':
+                        from nicegui_app.ui.head_sharing import share_image_button, published_sharing
+                        if is_draft:
+                            share_image_button(portal, mutation, lambda: (identity, snapshot.version), draft=True)
+                        else:
+                            with ui.row().classes('sy-published-sharing'):
+                                published_sharing(portal, mutation, snapshot)
                     documents = ui.expansion(L('文件與版本資料', 'Documents and version details')).classes('head-flow-technical w-full').props('data-testid=head-roster-documents') if trial else ui.column()
                     with documents:
                         if is_draft or snapshot.status=='published':

@@ -233,8 +233,8 @@ class MemberReturns(MemberReciprocal):
         people, leaves, occupied = self.workflow._publication_inputs(session, current.plan, exclude=current.identity)
         receiver = next(item for item in people if item.id == recipient.prefect_id)
         scopes = []
-        from roster_core.effective_availability import available_on
-        if not available_on(receiver, source.duty_date):
+        from roster_core.effective_availability import available_for_seat
+        if not available_for_seat(receiver, source, current.plan.schedule):
             scopes = [{**{k: old[k] for k in ("date", "post", "seatIndex", "room", "serviceStart", "serviceEnd")},
                 "personId": receiver.id, "party": "recipient"}]
         grants = from_scopes(scopes, schedule_id=schedule, source_version=current.version,

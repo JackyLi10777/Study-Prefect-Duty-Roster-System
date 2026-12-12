@@ -17,7 +17,7 @@ def render_head_availability_tasks(root, current, *, blocked, initial_year=None)
     ui.label(L('可當值日管理', 'Availability management')).classes('text-2xl font-semibold').props(
         'role=heading aria-level=1 data-testid=availability-hub-heading')
     description = {
-        'requests': L('審核減少申請，並查看既有決定。', 'Review reduction requests and existing decisions.'),
+        'requests': L('審核請假及可當值日變更。', 'Review time off and changes to availability.'),
         'collections': L('追蹤問卷收集及待套用回覆。', 'Track questionnaire collection and pending applications.'),
         'people': L('查找人員，核對或直接維護現行可當值日。', 'Find people to review or directly maintain their availability.'),
     }
