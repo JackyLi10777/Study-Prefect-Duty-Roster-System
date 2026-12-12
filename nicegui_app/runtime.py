@@ -12,6 +12,7 @@ from threading import RLock, Timer
 from typing import Any
 
 from nicegui import ui
+from sqlalchemy.exc import SQLAlchemyError
 
 from nicegui_app.access_context import AccessMode, PageContext
 from nicegui_app.application_mode import current_application_mode
@@ -33,6 +34,9 @@ from nicegui_app.services.guest_workspace import (
 )
 from nicegui_app.services.operation_context import PageContextWorkflowAdapter
 from nicegui_app.services.roster_workflow import RosterWorkflow
+from nicegui_app.services.member_sessions import (
+    MemberSessionStoreUnavailable, persistent_session_is_revoked, revoke_persistent_session,
+)
 
 
 _workflow: RosterWorkflow | None = None
@@ -120,7 +124,7 @@ def _purge_revoked_sessions_locked(now: datetime) -> None:
 
 
 def revoke_authenticated_session(context_or_principal: PageContext | Any) -> None:
-    """Immediately invalidate one verified gateway session in this process.
+    """Invalidate a verified gateway session; ADMIN/MEMBER denial is also durable.
 
     Cookie removal happens at the gateway, but existing NiceGUI callbacks may
     already hold a page context or workflow adapter. Keeping this short-lived
@@ -134,7 +138,7 @@ def revoke_authenticated_session(context_or_principal: PageContext | Any) -> Non
         else context_or_principal
     )
     if (
-        principal.mode not in {AccessMode.ADMIN, AccessMode.GUEST}
+        principal.mode not in {AccessMode.ADMIN, AccessMode.GUEST, AccessMode.MEMBER}
         or not principal.session_id
     ):
         raise OriginPrincipalError("only authenticated sessions may be revoked")
@@ -142,13 +146,23 @@ def revoke_authenticated_session(context_or_principal: PageContext | Any) -> Non
     with _runtime_lock:
         _purge_revoked_sessions_locked(now)
         _revoked_sessions[(principal.mode, principal.session_id)] = principal.expires_at
+    if principal.mode in {AccessMode.ADMIN, AccessMode.MEMBER}:
+        try:
+            revoke_persistent_session(get_admin_workflow(), principal)
+        except (SQLAlchemyError, OSError, RuntimeError) as error:
+            raise MemberSessionStoreUnavailable("Session revocation is temporarily unavailable.") from error
 
 
 def require_runtime_principal_active(principal: Any) -> None:
-    """Reject expired, rotated, epoch-stale, or process-revoked principals."""
+    """Reject expiry/rotation and revocation, including durable Admin/Member denial."""
 
+    from nicegui_app.release_access import require_origin_release_mode
+    try:
+        require_origin_release_mode(principal.mode.value, os.environ)
+    except (ValueError, PermissionError) as error:
+        raise OriginPrincipalError("release audience admission is unavailable") from error
     principal.require_active()
-    if principal.mode in {AccessMode.ADMIN, AccessMode.GUEST}:
+    if principal.mode in {AccessMode.ADMIN, AccessMode.GUEST, AccessMode.MEMBER}:
         if principal.auth_epoch != configured_auth_epoch(os.environ):
             raise OriginPrincipalError("the authenticated session has been revoked")
         if principal.key_id != configured_key_id(os.environ):
@@ -157,6 +171,13 @@ def require_runtime_principal_active(principal: Any) -> None:
         with _runtime_lock:
             _purge_revoked_sessions_locked(now)
             if (principal.mode, principal.session_id) in _revoked_sessions:
+                raise OriginPrincipalError("the authenticated session has been revoked")
+        if principal.mode in {AccessMode.ADMIN, AccessMode.MEMBER}:
+            try:
+                revoked = persistent_session_is_revoked(get_admin_workflow(), principal)
+            except (SQLAlchemyError, OSError, RuntimeError) as error:
+                raise OriginPrincipalError("session security status is unavailable") from error
+            if revoked:
                 raise OriginPrincipalError("the authenticated session has been revoked")
 
 
@@ -214,8 +235,9 @@ def _guest_capacity_script() -> str:
               <p lang="en">The demo workspace is temporarily busy or this guest session has too many open tabs. Close another trial tab, then retry. Official data is unaffected.</p>
               <div class="sy-guest-capacity-actions">
                 <button id="sy-guest-capacity-retry" type="button">重新嘗試 · Retry</button>
-                <button id="sy-guest-capacity-exit" type="button">離開示範 · Exit demo</button>
+                <button id="sy-guest-capacity-exit" type="button" aria-describedby="sy-guest-capacity-logout-status">離開示範 · Exit demo</button>
               </div>
+              <p id="sy-guest-capacity-logout-status" role="status" aria-live="polite"></p>
             </div>`;
           document.body.appendChild(state);
         }
@@ -224,9 +246,25 @@ def _guest_capacity_script() -> str:
           () => window.location.reload(),
           {once: true},
         );
-        document.getElementById('sy-guest-capacity-exit')?.addEventListener(
-          'click',
-          async () => {
+        const exit = document.getElementById('sy-guest-capacity-exit');
+        const message = document.getElementById('sy-guest-capacity-logout-status');
+        if (exit && !exit.dataset.syLogoutBound) {
+          exit.dataset.syLogoutBound = 'true';
+          let inFlight = false;
+          let completed = false;
+          const leave = () => {
+            try { window.location.replace('/'); }
+            catch {
+              if (message) message.textContent = '已登出，請再按「離開示範」返回首頁。 · Signed out. Choose Exit demo to return home.';
+            }
+          };
+          exit.addEventListener('click', async () => {
+            if (inFlight) return;
+            if (completed) { leave(); return; }
+            inFlight = true;
+            exit.disabled = true;
+            state.dataset.logout = 'pending';
+            if (message) message.textContent = '正在安全登出… · Signing out…';
             try {
               const response = await fetch('/auth/logout', {
                 method: 'POST',
@@ -235,13 +273,21 @@ def _guest_capacity_script() -> str:
                 headers: {'Accept': 'application/json'},
               });
               if (!response.ok) throw new Error(`logout ${response.status}`);
-              window.location.replace('/');
             } catch {
               state.dataset.logout = 'retry';
+              if (message) message.textContent = '登出尚未完成，請再按「離開示範」重試。 · Sign-out is not complete. Choose Exit demo to retry.';
+              return;
+            } finally {
+              inFlight = false;
+              exit.disabled = false;
+              if (state.dataset.logout === 'retry' && exit.isConnected) exit.focus();
             }
-          },
-          {once: true},
-        );
+            completed = true;
+            state.dataset.logout = 'complete';
+            if (message) message.textContent = '已安全登出，正在返回首頁… · Signed out. Returning home…';
+            leave();
+          });
+        }
         document.getElementById('sy-guest-capacity-retry')?.focus();
       };
       if (document.readyState === 'loading') {
@@ -268,10 +314,13 @@ def _finish_guest_cleanup(key: tuple[str, str], client_id: str) -> None:
         _active_guest_client_by_workspace.pop(key, None)
         _guest_snapshot_nonces.pop(key, None)
         _guest_adapters.pop(key, None)
-    get_guest_registry().cleanup_workspace(
-        session_id=session_id,
-        workspace_id=workspace_id,
-    )
+        # Keep removal atomic with the client-generation check. Reconnects
+        # already acquire runtime -> registry and must not bind into a
+        # workspace that this completed timer is about to remove.
+        get_guest_registry().cleanup_workspace(
+            session_id=session_id,
+            workspace_id=workspace_id,
+        )
 
 
 def _schedule_guest_cleanup(key: tuple[str, str], client_id: str) -> None:
@@ -617,6 +666,27 @@ def current_page_context() -> PageContext:
         return context
 
 
+def get_member_portal():
+    """Separate, non-forwarding member interface; never return the admin adapter."""
+    from nicegui_app.services.member_portal import MemberPortal
+    context = current_page_context()
+    if context.principal.mode not in {AccessMode.MEMBER, AccessMode.LOCAL_MAINTENANCE}:
+        raise OriginPrincipalError("member access requires its own verified identity")
+    if context.principal.mode is AccessMode.MEMBER and os.getenv("MEMBER_ACCESS_ENABLED", "0") != "1":
+        raise OriginPrincipalError("member access is disabled")
+    require_runtime_principal_active(context.principal)
+    client = _current_client()
+    if client is None or context.principal.mode is not AccessMode.MEMBER:
+        return MemberPortal(get_admin_workflow(), context, identity_guard=require_runtime_principal_active)
+    # Callbacks on this page retain the choice under which its controls were rendered.
+    with _runtime_lock:
+        portal = getattr(client, "_study_member_portal", None)
+        if portal is None or portal._context.principal != context.principal:
+            portal = MemberPortal(get_admin_workflow(), context, identity_guard=require_runtime_principal_active)
+            client._study_member_portal = portal
+        return portal
+
+
 def get_workflow() -> Any:
     """Resolve the official workflow or the isolated adapter for this client."""
 
@@ -629,8 +699,8 @@ def get_workflow() -> Any:
             PageContextWorkflowAdapter(get_admin_workflow(), context),
             context,
         )
-    if context.principal.mode is AccessMode.PUBLIC:
-        raise OriginPrincipalError("public traffic cannot resolve an application workflow")
+    if context.principal.mode in {AccessMode.PUBLIC, AccessMode.MEMBER}:
+        raise OriginPrincipalError("this identity cannot resolve an administrative application workflow")
     session_id = context.principal.session_id
     workspace_id = context.metadata.get("workspaceId", "")
     if not session_id or not workspace_id:

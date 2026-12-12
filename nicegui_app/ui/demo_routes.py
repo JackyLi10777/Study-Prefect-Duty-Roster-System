@@ -1,0 +1,652 @@
+"""Local-only Demo hub composed explicitly by the local-delivery launcher."""
+from nicegui_app.ui.date_display import date_range_text
+import asyncio
+from copy import deepcopy
+from dataclasses import dataclass
+from datetime import timedelta
+from pathlib import Path
+import logging
+from uuid import uuid4
+
+from starlette.responses import JSONResponse
+from nicegui import ui, run
+from nicegui_app.demo_contract import DemoLease, DemoUnavailable, DemoCapacityError, DemoTakeoverRequired, OWNER
+from nicegui_app.services.demo_workspace import DemoRegistry
+from nicegui_app.ui.member_mutation import MemberMutation
+from nicegui_app.ui.member_surface import L
+from nicegui_app.ui.business_labels import business_label
+from roster_policy.configurable import BusinessId
+from roster_policy.configurable import parse_business_id
+
+_ROLE_LABELS = {"head": "Head Study Prefect", "member": "成員甲 / Member A",
+    "member_counterpart": "成員乙 / Member B", "teacher": "老師 / Teacher",
+    "system_administrator": "System Administrator", "workspace": "演示工作區管理 / Demo workspace controls"}
+
+
+class DemoMutation(MemberMutation):
+    def deny(self):
+        if not self.alive():
+            return
+        self.denied = True
+        for child in tuple(self.children):
+            child.dispose()
+        self.protected.clear()
+        with self.protected:
+            ui.label(L("演示已到期、被接管或權限已撤銷；受保護內容已移除。離開不代表原操作沒有提交。",
+                "The Demo expired, was taken over or access was revoked. Protected content removed; leaving does not mean an action failed to commit.")).props("role=alert data-testid=demo-denied")
+            ui.link(L("返回演示模式", "Return to Demo mode"), "/demo")
+
+    @staticmethod
+    def receipt_matches(result, attempt):
+        from roster_core.command_backup_policy import receipt_backup_valid
+        lease, operation, _payload = attempt["args"]
+        return (type(result) is dict and result.get("commandId") == attempt["kwargs"]["command_id"]
+            and receipt_backup_valid(result) and type(result.get("replayed")) is bool
+            and result.get("demoBinding") == {"contextId": lease.context_id, "generation": lease.generation,
+                "role": lease.role, "operation": operation})
+
+
+def _result_text(result):
+    op = result["demoBinding"]["operation"]
+    if op == "head.generate":
+        return L(f"草稿已建立 · v{result['version']}。核對安排後可發布。",
+                 f"Draft v{result['version']} created. Review the duties before publishing.")
+    if op == "head.publish":
+        return L(f"更表已發布 · v{result['version']}。", f"Roster v{result['version']} published.")
+    if op == "member.availability.save":
+        return L("新增星期已儲存。減少申請等待 Head 批准。", "Added weekdays saved. Reductions await Head approval.") if result.get("requestId") else L("可當值日已儲存。", "Availability saved.")
+    if op.startswith("member.exchange.") or op.startswith("member.cover."):
+        from nicegui_app.ui.page_routes.member_exchanges import status_label
+        return status_label(result["status"], result.get("proposal", {}).get("kind"))
+    if op == "sa.reader.apply":
+        return L("老師閱表權已授予。", "Teacher reader access granted.") if result.get("active") else L("老師閱表權已撤銷。", "Teacher reader access revoked.")
+    return L("操作已儲存。請核對目前結果。", "Action saved. Check the current result.")
+
+
+@dataclass(frozen=True)
+class _DemoTicket:
+    lease: DemoLease
+    mutation: object
+    body: object
+
+
+class _DemoCorrectionService:
+    """Keep the shared correction dialog inside its captured Demo lease."""
+    def __init__(self, registry, lease):
+        self.registry, self.lease = registry, lease
+
+    def snapshot(self, publication_id):
+        return self.registry.call(self.lease, "head.nonservice.snapshot", {"publicationId": publication_id})
+
+    def record(self, publication_id, cell, person_id, *, publication_version,
+               expected_revision, not_served, reason, command_id):
+        return self.registry.call(self.lease, "head.nonservice.record", {
+            "publicationId": publication_id, "cell": cell, "personId": person_id,
+            "publicationVersion": publication_version, "expectedRevision": expected_revision,
+            "notServed": not_served, "reason": reason}, command_id=command_id)
+
+
+class _DemoPage:
+    def __init__(self, registry, owner, client):
+        self.registry, self.owner, self.client = registry, owner, client
+        self.lease = None
+        self.mutation = None
+        self.reading = self.disposed = self.transitioning = False
+        self._entry_token = None
+        self.frame = ui.column().classes("w-full gap-3")
+        self.body = None
+        client.on_delete(self.dispose)
+
+    def dispose(self):
+        self.disposed = True
+        if self.mutation is not None:
+            self.mutation.dispose()
+
+    def matches(self, ticket):
+        return (type(ticket) is _DemoTicket and not self.disposed and self.lease == ticket.lease
+            and self.mutation is ticket.mutation and self.body is ticket.body and ticket.mutation.alive())
+
+    def current(self, ticket):
+        return self.matches(ticket) and not self.transitioning and self.registry.alive(ticket.lease)
+
+    async def start(self):
+        entry = self._entry_token = object()
+        try:
+            self.lease = await run.io_bound(self.registry.open, self.owner, self.client.id)
+        except DemoTakeoverRequired:
+            with self.frame:
+                ui.label(L("另一個分頁正在使用你的演示工作區。接管會停用舊分頁的操作。", "Another page owns your Demo. Taking over disables actions on the previous page.")).props("role=status")
+                async def takeover():
+                    if self.disposed or self.lease is not None or self._entry_token is not entry or self.transitioning:
+                        return
+                    self.transitioning = True
+                    try:
+                        self.lease = await run.io_bound(self.registry.takeover, self.owner, self.client.id)
+                    except (DemoUnavailable, DemoCapacityError):
+                        ui.notify(L("目前未能接管，請待原操作完成後明確重試。", "Takeover is unavailable; explicitly retry after the current action settles."))
+                        return
+                    finally:
+                        self.transitioning = False
+                    self._entry_token = None
+                    await self.render()
+                ui.button(L("接管我的演示", "Take over my Demo"), on_click=takeover).classes("min-h-11").props("data-testid=demo-takeover")
+            return
+        except (DemoUnavailable, DemoCapacityError):
+            with self.frame:
+                ui.label(L("演示模式暫時不可用。請稍後重試。", "Demo mode is temporarily unavailable. Try again later.")).props("role=alert")
+                ui.link(L("重新開啟入口", "Reopen entry"), "/demo")
+            return
+        self._entry_token = None
+        await self.render()
+
+    async def render(self):
+        if self.disposed or self.lease is None:
+            return
+        if self.mutation is not None:
+            self.mutation.dispose()
+        self.frame.clear()
+        with self.frame:
+            with ui.row().classes("w-full gap-3 items-end"):
+                selector = ui.select(_ROLE_LABELS, value=self.lease.role, label=L("練習身份", "Practice role")).classes("min-w-48").props("data-testid=demo-role")
+                async def role_changed(event):
+                    if not self.current(ticket):
+                        return
+                    if event.value == ticket.lease.role:
+                        return
+                    if self.reading or ticket.mutation.busy or ticket.mutation.unresolved():
+                        selector.set_value(self.lease.role)
+                        self.mutation.note(L("請先核對原操作結果，再切換身份。", "Resolve the original action before switching role."))
+                        return
+                    try:
+                        self.lease = self.registry.select_role(ticket.lease, event.value)
+                    except (DemoUnavailable, DemoCapacityError):
+                        selector.set_value(self.lease.role)
+                        return
+                    await self.render()
+                selector.on_value_change(role_changed)
+                ui.button(L("重新核對", "Refresh"), on_click=lambda: self.refresh(ticket)).classes("min-h-11").props("outline data-testid=demo-refresh")
+                async def stop_owned_context():
+                    if not self.current(ticket):
+                        return
+                    self.transitioning = True
+                    try:
+                        await run.io_bound(self.registry.stop_context, ticket.lease)
+                    except DemoUnavailable:
+                        pass
+                    finally:
+                        self.transitioning = False
+                    if self.matches(ticket):
+                        ticket.mutation.deny()
+                ui.button(L("停止演示", "Stop demo"), on_click=stop_owned_context).classes("min-h-11").props("outline data-testid=demo-stop")
+            protected = ui.column().classes("w-full gap-3")
+            with protected:
+                receipt = ui.label().props("role=status aria-live=polite tabindex=-1 data-testid=demo-receipt")
+                self.mutation = DemoMutation(protected, receipt, describe=_result_text, test_id="demo",
+                    validator=DemoMutation.receipt_matches, concise=True)
+                self.body = ui.column().classes("w-full gap-3")
+        ticket = _DemoTicket(self.lease, self.mutation, self.body)
+        await self.refresh(ticket)
+
+    async def read(self, ticket, operation, payload=None):
+        if not self.current(ticket):
+            return None
+        lease, mutation, body = ticket.lease, ticket.mutation, ticket.body
+        try:
+            result = await run.io_bound(lambda: self.registry.call(lease, operation, payload))
+        except PermissionError:
+            if self.matches(ticket):
+                mutation.deny()
+            return None
+        except Exception as error:
+            logging.getLogger(__name__).warning("Local Demo read refused (%s)", type(error).__name__)
+            if self.matches(ticket):
+                mutation.note(L("未能核對這項操作；輸入保留，請明確重試。", "This action could not be checked; input retained. Explicitly retry."))
+                if operation == "view" and not body.is_deleted:
+                    body.clear()
+                    with body:
+                        ui.label(L("目前內容未能重新核對，請重新核對後再操作。", "Current content is unavailable; refresh before continuing.")).props("role=alert")
+            return None
+        return result if self.current(ticket) else None
+
+    async def write(self, ticket, operation, payload):
+        if not self.current(ticket):
+            return
+        lease, mutation, body = ticket.lease, ticket.mutation, ticket.body
+        if mutation.blocked():
+            return
+        mutation.note(L("正在核對及處理…", "Checking and processing…"))
+        body.props("inert aria-busy=true")
+        async def settled(_result):
+            await self.refresh(ticket)
+            if self.current(ticket):
+                await self.client.run_javascript("document.querySelector('[data-testid=demo-receipt]')?.focus({preventScroll:true})")
+        try:
+            await mutation.submit(self.registry.call, (lease, operation, deepcopy(payload)),
+                {"command_id": "demo-ui:" + uuid4().hex}, expected={}, after=settled, result_path=None)
+        finally:
+            if not body.is_deleted:
+                body.props(remove="inert aria-busy")
+
+    async def refresh(self, ticket):
+        if not self.current(ticket):
+            return
+        lease, mutation, body = ticket.lease, ticket.mutation, ticket.body
+        if self.reading or mutation.unresolved():
+            return
+        self.reading = True
+        try:
+            data = await self.read(ticket, "view")
+            if data is None or not self.current(ticket):
+                return
+            mutation.projection_loaded()
+            body.clear()
+            with body:
+                description = self.registry.describe(lease)
+                ui.label(L("目前使用虛構名冊及練習更表。", "You are using a fictional directory and practice rosters.")).props("role=status data-testid=demo-fictional")
+                ui.label(L("演示剩餘時間：", "Demo time remaining: ") + str(description["remainingSeconds"] // 60) + L(" 分鐘", " minutes"))
+                if lease.role == "head":
+                    self.head(data, ticket)
+                elif lease.role in {"member", "member_counterpart"}:
+                    self.member(data, ticket)
+                elif lease.role == "teacher":
+                    self.teacher(data["reader"], ticket)
+                elif lease.role == "system_administrator":
+                    self.administrator(data, ticket)
+                else:
+                    self.workspace(data, ticket)
+        except PermissionError:
+            if self.matches(ticket):
+                mutation.deny()
+        except Exception:
+            if not self.matches(ticket):
+                return
+            mutation.note(L("目前資料未能重新核對；已保存的操作收據保留。", "Current data could not refresh; saved action receipts remain visible."))
+        finally:
+            self.reading = False
+
+    def head(self, data, ticket):
+        ui.label(L("排表及發布", "Generate and publish")).props("role=heading aria-level=2")
+        ui.label(L("先核對草稿，確認後才會改變成員及老師看到的安排。", "Review the draft; only explicit publication changes what members and teachers see."))
+        policy = data["openingPolicy"]
+        week = ui.select({i: date_range_text(self.registry._scenario_start.date() + timedelta(weeks=i),
+                                          self.registry._scenario_start.date() + timedelta(weeks=i, days=4))
+            for i in range(self.registry.limits.maximum_weeks)}, value=0, label=L("當值週", "Duty week")).props("data-testid=demo-week")
+        agreed = ui.checkbox(L("我已核對本週開放規則", "I reviewed the opening rules"), value=False).props("data-testid=demo-generate-confirm")
+        async def generate():
+            if not self.current(ticket):
+                return
+            if not agreed.value:
+                ticket.mutation.note(L("請先確認開放規則。", "Confirm the opening rules first."))
+                return
+            await self.write(ticket, "head.generate", {"weekIndex": week.value, "policyRevision": policy.revision, "confirmed": True})
+        ui.button(L("生成草稿", "Generate draft"), on_click=generate).classes("min-h-11").props("data-testid=demo-generate")
+        if not data["drafts"]:
+            ui.label(L("尚未建立草稿。", "No draft has been created."))
+        for draft in data["drafts"]:
+            with ui.column().classes("w-full gap-2 py-3 border-t"):
+                ui.label(date_range_text(draft["week"], draft["week"]) + f" · v{draft['version']}")
+                rows = [{**cell, "position": business_label(parse_business_id(cell["post"]), cell.get("postLabel"), cell.get("postLabelZh")) + " · " + str(cell["seatIndex"]),
+                    "date": date_range_text(cell["date"], cell["date"]),
+                    "name": cell["name"] or L("未安排", "Unassigned"), "key": str(i)} for i, cell in enumerate(draft["cells"])]
+                ui.table(columns=[{"name": "date", "label": L("日期", "Date"), "field": "date"},
+                    {"name": "position", "label": L("崗位", "Post"), "field": "position"},
+                    {"name": "name", "label": L("當值成員", "Assigned member"), "field": "name"}], rows=rows, row_key="key").classes("w-full")
+                confirmed = ui.checkbox(L("我已核對這份草稿並確認發布", "I reviewed this draft and confirm publication"), value=False)
+                async def publish(draft=deepcopy(draft), confirmed=confirmed):
+                    if not self.current(ticket):
+                        return
+                    if confirmed.value:
+                        await self.write(ticket, "head.publish", {"draftId": draft["id"], "expectedVersion": draft["version"], "confirmed": True})
+                    else:
+                        ticket.mutation.note(L("發布前請先核對並確認。", "Review and confirm before publishing."))
+                ui.button(L("確認發布", "Confirm publication"), on_click=publish).classes("min-h-11").props("data-testid=demo-publish")
+        if data["publications"]["items"]:
+            ui.label(L("已發布更表", "Published rosters")).props("role=heading aria-level=2")
+            for publication in data["publications"]["items"]:
+                with ui.row().classes("w-full items-center justify-between gap-2"):
+                    ui.label(date_range_text(publication["week"], publication["week"]) + f" · v{publication['version']}")
+                    button = ui.button(L("未當值更正", "Non-service corrections")).props("outline data-testid=demo-nonservice-open")
+                    async def correct(publication=deepcopy(publication), button=button):
+                        if not self.current(ticket):
+                            return
+                        from nicegui_app.ui.nonservice_corrections import open_nonservice_corrections
+                        await open_nonservice_corrections(None, publication["identity"], ticket.mutation,
+                            return_focus_id=button.id, service=_DemoCorrectionService(self.registry, ticket.lease))
+                    button.on_click(correct)
+        ui.label(L("待處理可當值日申請", "Availability requests")).props("role=heading aria-level=2")
+        for request in data["availabilityRequests"]["items"]:
+            ui.label(request.get("name", "") + " · " + ", ".join(request["removals"]))
+            reason = ui.input(L("處理原因（選填）", "Decision reason (optional)"))
+            async def approve(request=deepcopy(request), reason=reason):
+                if not self.current(ticket):
+                    return
+                preview = await self.read(ticket, "head.availability.preview", {"requestId": request["id"], "expectedVersion": request["version"]})
+                if preview is None:
+                    return
+                await self.write(ticket, "head.availability.decide", {"requestId": request["id"], "expectedVersion": request["version"],
+                    "approve": True, "reason": reason.value or "", "publishedAction": "KEEP_EXISTING", "fingerprint": preview["fingerprint"]})
+            ui.button(L("批准減少；保留已發布安排", "Approve reduction; keep published duties"), on_click=approve).classes("min-h-11")
+        if not data["availabilityRequests"]["items"]:
+            ui.label(L("目前沒有待批申請。", "No request currently awaits approval."))
+
+    def member(self, data, ticket):
+        ui.label(data["home"]["name"]).props("role=heading aria-level=2")
+        ui.label(L("我的恆常可當值日", "My recurring availability")).classes("font-semibold")
+        days = {day: ui.checkbox(label, value=day in data["availability"]["days"]) for day, label in
+            (("MONDAY", "星期一 / Monday"), ("TUESDAY", "星期二 / Tuesday"), ("WEDNESDAY", "星期三 / Wednesday"),
+             ("THURSDAY", "星期四 / Thursday"), ("FRIDAY", "星期五 / Friday"))}
+        reason = ui.textarea(L("減少原因（減少時必填）", "Reason (required for reductions)")).classes("w-full")
+        preview_label = ui.label().props("role=status data-testid=demo-availability-preview")
+        consent = ui.checkbox(L("我已核對以上變更", "I reviewed these changes"), value=False)
+        pending = [None]
+        def changed():
+            if not self.current(ticket):
+                return
+            pending[0] = None
+            consent.set_value(False)
+            preview_label.set_text("")
+        for control in (*days.values(), reason):
+            control.on_value_change(lambda _event: changed())
+        async def save():
+            if not self.current(ticket):
+                return
+            desired = [day for day, element in days.items() if element.value]
+            payload = {"days": desired, "expectedVersion": data["availability"]["version"]}
+            if pending[0] is None:
+                review = await self.read(ticket, "member.availability.preview", payload)
+                if review is None:
+                    return
+                pending[0] = deepcopy(payload)
+                preview_label.set_text(L("新增：", "Added: ") + ", ".join(review["added"]) + L("；申請減少：", "; requested reduction: ") + ", ".join(review["removals"]))
+                return
+            if not consent.value:
+                ticket.mutation.note(L("請先核對並確認。", "Review and confirm first."))
+                return
+            await self.write(ticket, "member.availability.save", {**pending[0], "reason": reason.value or ""})
+        ui.button(L("預覽／確認儲存", "Preview / confirm and save"), on_click=save).classes("min-h-11").props("data-testid=demo-availability-save")
+        ui.label(L("我的當值", "My duties")).props("role=heading aria-level=2")
+        for duty in data["home"]["ownDuties"]:
+            ui.label(date_range_text(duty["date"], duty["date"]) + " · " + duty["serviceStart"] + "–" + duty["serviceEnd"] + " · " + business_label(parse_business_id(duty["post"]), duty.get("postLabel"), duty.get("postLabelZh")))
+        if not data["home"]["ownDuties"]:
+            ui.label(L("目前沒有已發布給你的當值。草稿尚未生效。", "No published duty is currently assigned to you; drafts are not effective."))
+        self.exchanges(data, ticket)
+        ui.label(L("我的通知", "My notifications")).props("role=heading aria-level=2")
+        for notice in data["notifications"]["items"]:
+            ui.label(notice.get("kind", "") + " · " + str(notice.get("readAt") or L("未讀", "Unread")))
+        unread = [{key: item[key] for key in ("scope", "requestId", "version")} for item in data["notifications"]["items"] if item["readAt"] is None]
+        if unread:
+            ui.button(L("將本頁通知標為已讀", "Mark this page as read"), on_click=lambda: self.write(ticket,
+                "member.notifications.read", {"notifications": unread})).classes("min-h-11")
+        if not data["notifications"]["items"]:
+            ui.label(L("目前沒有通知。", "No notifications yet."))
+
+    def exchanges(self, data, ticket):
+        from nicegui_app.ui.page_routes.member_exchanges import proposal_view, status_label, weekday_checkbox
+        from nicegui_app.services.member_request_actions import request_actions
+        ui.label(L("互調及單向代崗", "Exchanges and one-way cover")).props("role=heading aria-level=2")
+        duties = [d for d in data["home"]["ownDuties"] if d.get("canSwap") and not d.get("reservation")]
+        if duties:
+            own = ui.select({i: date_range_text(d["date"], d["date"]) + " · " + business_label(parse_business_id(d["post"]), d.get("postLabel"), d.get("postLabelZh")) + " #" + str(d["seatIndex"])
+                for i, d in enumerate(duties)}, value=0, label=L("我的當值", "My duty"))
+            mode = ui.select({"exchange": L("雙方互調", "Exchange two duties"), "cover": L("只需代崗，毋須補當值", "One-way cover, no return duty")}, value="exchange", label=L("安排類型", "Arrangement type"))
+            area = ui.column().classes("w-full gap-2")
+            choice_generation = [0]
+            def source_changed():
+                if not self.current(ticket):
+                    return
+                choice_generation[0] += 1
+                area.clear()
+            own.on_value_change(lambda _event: source_changed())
+            mode.on_value_change(lambda _event: source_changed())
+            async def choose():
+                if not self.current(ticket):
+                    return
+                stamp = choice_generation[0]
+                captured_mode = mode.value
+                duty = deepcopy(duties[own.value])
+                source = {"date": duty["date"], "post": duty["post"], "seatIndex": duty["seatIndex"]}
+                prefix = "member." + captured_mode
+                choices = await self.read(ticket, prefix + ".choices", {"identity": duty["scheduleId"], "source": source})
+                if choices is None or area.is_deleted or stamp != choice_generation[0]:
+                    return
+                values = choices["items"] if captured_mode == "cover" else [item for item in choices["targets"] if not item["reserved"]]
+                area.clear()
+                with area:
+                    if not values:
+                        ui.label(L("目前沒有符合條件的對方。", "No eligible counterpart is currently available."))
+                        return
+                    target = ui.select({i: item["name"] + (" · " + date_range_text(item["date"], item["date"]) if "date" in item else "")
+                        for i, item in enumerate(values)}, value=None, label=L("對方／對方當值", "Counterpart / counterpart's duty"))
+                    reason = ui.textarea(L("原因（雙方可見）", "Reason (visible to both parties)")).classes("w-full")
+                    preview_area = ui.column().classes("w-full gap-2")
+                    confirm = ui.checkbox(L("我已核對並同意以上提案", "I reviewed and consent to this proposal"), value=False)
+                    pending, sequence, weekday = [None], [0], [None]
+                    def invalidate():
+                        if not self.current(ticket):
+                            return
+                        sequence[0] += 1
+                        pending[0] = None
+                        confirm.set_value(False)
+                        if not preview_area.is_deleted:
+                            preview_area.clear()
+                    target.on_value_change(lambda _event: invalidate())
+                    reason.on_value_change(lambda _event: invalidate())
+                    async def preview_or_submit():
+                        if not self.current(ticket):
+                            return
+                        if target.value is None:
+                            return
+                        item = deepcopy(values[target.value])
+                        payload = {"identity": duty["scheduleId"], "source": source,
+                            "recipient" if captured_mode == "cover" else "target": item["id"] if captured_mode == "cover" else
+                                {key: item[key] for key in ("date", "post", "seatIndex")}, "expectedVersion": choices["version"]}
+                        if pending[0] is None:
+                            stamp = sequence[0]
+                            reviewed = await self.read(ticket, prefix + ".preview", payload)
+                            if reviewed is None or preview_area.is_deleted or stamp != sequence[0]:
+                                return
+                            pending[0] = (deepcopy(payload), reviewed)
+                            preview_area.clear()
+                            with preview_area:
+                                proposal_view(reviewed)
+                                weekday[0] = weekday_checkbox(reviewed, "applicant")
+                            return
+                        if not confirm.value:
+                            ticket.mutation.note(L("請先核對並同意提案。", "Review and consent to the proposal first."))
+                            return
+                        payload, reviewed = pending[0]
+                        extra = {} if captured_mode == "cover" else {"oneOffConfirmed": bool(weekday[0] and weekday[0].value)}
+                        await self.write(ticket, prefix + ".submit", {**payload, "fingerprint": reviewed["fingerprint"],
+                            "reason": reason.value or "", "confirmed": True, **extra})
+                    ui.button(L("預覽／確認邀請", "Preview / confirm invitation"), on_click=preview_or_submit).classes("min-h-11")
+            ui.button(L("核對可選對方", "Find eligible counterparts"), on_click=choose).classes("min-h-11")
+        for request in data["exchanges"]["items"]:
+            ui.label(status_label(request["status"], request["proposal"].get("kind")))
+            detail_area = ui.column().classes("w-full gap-2")
+            async def detail(request_id=request["id"], area=detail_area):
+                if not self.current(ticket):
+                    return
+                current = await self.read(ticket, "member.exchange.detail", {"id": request_id})
+                if current is None or area.is_deleted:
+                    return
+                area.clear()
+                with area:
+                    proposal_view(current["proposal"], status=current["status"])
+                    confirm = ui.checkbox(L("我已核對這項決定", "I reviewed this decision"), value=False)
+                    weekday = weekday_checkbox(current["proposal"], "recipient") if current["role"] == "recipient" and "accept" in request_actions(current) else None
+                    for action in request_actions(current):
+                        async def decide(action=action, current=deepcopy(current), confirm=confirm, weekday=weekday):
+                            if not self.current(ticket):
+                                return
+                            if not confirm.value:
+                                return
+                            await self.write(ticket, "member.exchange.act", {"id": current["id"], "expectedVersion": current["version"],
+                                "action": action, "proposalDigest": current["proposalDigest"], "confirmed": True,
+                                "oneOffConfirmed": bool(action == "accept" and weekday and weekday.value)})
+                        ui.button({"accept": L("同意提案", "Accept proposal"), "decline": L("不同意", "Decline"),
+                            "withdraw": L("撤回邀請", "Withdraw invitation"), "apply": L("確認套用", "Confirm application")}[action],
+                            on_click=decide).classes("min-h-11")
+            ui.button(L("核對申請及回覆", "Review request and reply"), on_click=detail).classes("min-h-11")
+        if not data["exchanges"]["items"]:
+            ui.label(L("目前沒有互調或代崗申請。", "No exchange or cover requests yet."))
+
+    def teacher(self, snapshot, ticket):
+        from nicegui_app.ui.roster_workspace import RosterWorkspace, reader_workspace_model
+        ui.label(L("已發布更表（唯讀）", "Published rosters (read only)")).props("role=heading aria-level=2")
+        if not snapshot["publications"]:
+            ui.label(L("目前沒有已發布更表；草稿不會顯示。", "No roster is currently published; drafts are not displayed."))
+        for roster in snapshot["publications"]:
+            ui.label((roster["title"] or roster["mode"]) + f" · v{roster['version']}")
+            def refuse(_event):
+                raise PermissionError("Demo teacher roster controls remain read only.")
+            RosterWorkspace(reader_workspace_model(roster), on_action=refuse).props("data-testid=demo-teacher-roster")
+
+    def administrator(self, data, ticket):
+        ui.label(L("老師閱表權", "Teacher reader access")).props("role=heading aria-level=2")
+        ui.label(L("此權限由 System Administrator 管理；Head 身份本身不足。", "System Administrator authority is required; Head-only authority is insufficient."))
+        for reader in data["readers"]:
+            ui.label(reader["name"] + " · " + (L("可閱表", "Reader active") if reader["active"] else L("已撤銷", "Revoked")))
+            async def change(reader=deepcopy(reader)):
+                if not self.current(ticket):
+                    return
+                review = await self.read(ticket, "sa.reader.preview", {"action": "revoke" if reader["active"] else "grant"})
+                if review is None:
+                    return
+                await self.write(ticket, "sa.reader.apply", {"review": review["review"], "fingerprint": review["fingerprint"], "confirmed": True})
+            ui.button(L("撤銷閱表權", "Revoke reader access") if reader["active"] else L("授予閱表權", "Grant reader access"),
+                on_click=change).classes("min-h-11").props("data-testid=demo-reader-change")
+
+    def workspace(self, data, ticket):
+        ui.label(L("演示工作區管理", "Demo workspace controls")).props("role=heading aria-level=2")
+        ui.label(L("這是合成資料準備工具，不代表學校的 System Administrator 擁有匯入權。", "These are fictional workspace preparation controls, not an import capability granted to the school's System Administrator."))
+        ui.label(data["scenarioTimeUtc"])
+        minutes = ui.number(L("推進情境的分鐘數", "Minutes to advance the scenario"), value=30, min=1, max=1440, precision=0)
+        async def advance():
+            if not self.current(ticket):
+                return
+            await self.read(ticket, "workspace.clock.advance", {"minutes": int(minutes.value)})
+            await self.refresh(ticket)
+        ui.button(L("推進演示時間", "Advance Demo time"), on_click=advance).classes("min-h-11")
+        ui.label(L("情境時間只影響練習中的流程。", "Scenario time applies to practice workflows."))
+        ui.label(L("請使用虛構資料練習匯入。", "Use fictional records to practise importing."))
+        text = ui.textarea(L("合成名冊（CSV／JSON）", "Fictional directory (CSV / JSON)")).classes("w-full").props("data-testid=demo-import-text")
+        review_area = ui.column().classes("w-full gap-2")
+        selected, pending = [], [None]
+        async def preview():
+            if not self.current(ticket):
+                return
+            choices = [control.value for control in selected] if selected else None
+            result = await self.read(ticket, "workspace.import.preview", {"text": text.value or "", "choices": choices})
+            if result is None:
+                return
+            pending[0] = {"text": text.value or "", "choices": deepcopy(choices), "fingerprint": result["fingerprint"]} if result["ready"] else None
+            selected.clear()
+            review_area.clear()
+            with review_area:
+                for row in result["rows"]:
+                    options = {"create": L("建立新合成人員", "Create a new fictional person"),
+                        **{p["id"]: p["nameZh"] for p in data["people"]}}
+                    selected.append(ui.select(options, label=row["name"], value=row["choice"]).classes("w-full"))
+                ui.label(L("請為每列選擇身份，再重新預覽。姓名相同不會自動合併。", "Choose an identity for each row, then preview again. Equal names are not automatically merged."))
+        def input_changed():
+            if not self.current(ticket):
+                return
+            pending[0] = None
+            selected.clear()
+            review_area.clear()
+        text.on_value_change(lambda _event: input_changed())
+        ui.button(L("預覽身份對應", "Preview identity mapping"), on_click=preview).classes("min-h-11")
+        confirmed = ui.checkbox(L("我確認以上為合成資料及所選身份對應", "I confirm the data are fictional and these identity choices are correct"), value=False)
+        async def commit():
+            if not self.current(ticket):
+                return
+            if pending[0] is None or not confirmed.value or pending[0]["choices"] != [control.value for control in selected]:
+                ticket.mutation.note(L("請重新預覽並確認身份。", "Preview again and confirm the identities."))
+                return
+            await self.write(ticket, "workspace.import.commit", {**pending[0], "confirmed": True})
+        ui.button(L("確認匯入", "Confirm import"), on_click=commit).classes("min-h-11").props("data-testid=demo-import-commit")
+        async def reset():
+            if not self.current(ticket):
+                return
+            if self.reading or ticket.mutation.busy or ticket.mutation.unresolved():
+                ticket.mutation.note(L("請先核對原操作結果，再重設。", "Resolve the original action before resetting."))
+                return
+            self.transitioning = True
+            try:
+                replacement = await run.io_bound(self.registry.reset, ticket.lease)
+            finally:
+                self.transitioning = False
+            if self.matches(ticket):
+                self.lease = replacement
+                await self.render()
+        ui.button(L("清除並重設演示", "Clear and reset demo"), on_click=reset).classes("min-h-11").props("outline data-testid=demo-reset")
+
+
+
+def install_demo_routes(app, registry: DemoRegistry):
+    """Explicit composition only; normal Product main/runtime never calls this."""
+    if (type(registry) is not DemoRegistry or registry.binding.validate(registry.root) != registry.root
+            or not callable(registry._owner_guard)):
+        raise ValueError("An admitted local Demo registry is required.")
+    if getattr(app.state, "service_weave_demo", None) is not None:
+        raise ValueError("Demo routes are already composed for this process.")
+    app.state.service_weave_demo = registry
+    expected_host = "127.0.0.1:" + str(registry.binding.port)
+    @app.middleware("http")
+    async def demo_boundary(request, call_next):
+        if request.url.path != "/demo":
+            return await call_next(request)
+        if (request.client is None or request.client.host != "127.0.0.1"
+                or request.headers.get("host") != expected_host
+                or request.headers.get("sec-fetch-site") not in {None, "none", "same-origin"}
+                or request.headers.get("origin") not in {None, "http://" + expected_host}):
+            return JSONResponse({"error": "Demo is available only at its fixed loopback address."}, status_code=403)
+        owner = getattr(request.state, "service_weave_local_demo_owner", None)
+        if type(owner) is not str or OWNER.fullmatch(owner) is None:
+            return JSONResponse({"error": "Authenticated local owner required."}, status_code=403)
+        request.state.service_weave_demo_owner = owner
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @ui.page("/demo", title="演示模式 · Service Weave")
+    async def demo_page():
+        client = ui.context.client
+        owner = getattr(client.request.state, "service_weave_demo_owner", None)
+        if type(owner) is not str or OWNER.fullmatch(owner) is None:
+            ui.label("Local Demo admission is unavailable.").props("role=alert")
+            return
+        ui.add_css(Path(__file__).with_name("workbench_controls.css").read_text(encoding="utf8"))
+        with ui.column().classes("member-surface workbench-controls w-full max-w-5xl mx-auto p-4 gap-4"):
+            ui.label("服事經緯 · Service Weave").classes("text-sm")
+            ui.label(L("演示模式", "Demo mode")).props("role=heading aria-level=1").classes("text-2xl font-semibold")
+            ui.label(L("選擇身份，用虛構人名和更表練習各個崗位的操作。", "Choose a role and practise its workflows with fictional names and rosters."))
+            ui.label(L("練習資料與正式資料分開，停止、重設或逾時後清除。", "Practice data stays separate from official records and is cleared when you stop, reset or the session expires.")).props("role=status")
+            await _DemoPage(registry, owner, client).start()
+
+    cleanup_task = [None]
+    async def expire_loop():
+        while True:
+            await asyncio.sleep(15)
+            await run.io_bound(registry.expire)
+    async def start_cleanup():
+        cleanup_task[0] = asyncio.create_task(expire_loop(), name="local-demo-expiry")
+    async def stop_cleanup():
+        task_error = None
+        if cleanup_task[0] is not None:
+            cleanup_task[0].cancel()
+            try:
+                await cleanup_task[0]
+            except asyncio.CancelledError:
+                pass
+            except Exception as error:
+                task_error = error
+        # NiceGUI's worker helper skips callbacks once the app is stopping.
+        # Shutdown must still await the actual workspace cleanup.
+        result = await asyncio.to_thread(registry.close)
+        if not result["cleanupComplete"]:
+            raise RuntimeError("Local Demo cleanup incomplete; retain its owned artifacts for review.") from task_error
+        if task_error is not None:
+            raise RuntimeError("Local Demo expiry worker failed; cleanup result was collected.") from task_error
+    app.on_startup(start_cleanup)
+    app.on_shutdown(stop_cleanup)

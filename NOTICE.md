@@ -1,12 +1,27 @@
-# Project notice / 專案聲明
+# Service Weave · 服事經緯
+
+## 原始碼授權 / Source licence
+
+**SPDX-License-Identifier: MIT** · [LICENSE](LICENSE)
+
+原創程式碼及隨附文件按 MIT 條款發布。再分發程式或其主要部分時，請連同版權及授權聲明一併保留。
+MIT 授權不涵蓋學生資料、運行紀錄、學校標誌的使用許可或另有授權的第三方素材。
+請在加入其他學校的資料前，按該校的程序另行取得授權。
+
+The MIT terms cover the project's original code and accompanying documentation.
+Keep the copyright and permission notices with copies or substantial portions.
+Rights to use school insignia, operational data and third-party works are separate.
+Consult the applicable licences and notices before redistributing those assets.
+
+## Project credits / 專案署名
 
 I am **LI Chuangjie Jacky (李創杰)**, Head Study Prefect for 2026–2027. I
-completed the current NiceGUI rebuild and formal release with Codex. Codex and
+worked with Codex on the NiceGUI rebuild and earlier releases. Codex and
 I are the only two co-creators. The work is presented under **Study Prefect
 Team · Service Weave co-creation**; this is a project credit, not a separate
 office, department, rank, or contractor team.
 
-我是 **李創杰**，2026–2027 年度首席導學風紀。本次 NiceGUI 重構及正式發布版本，
+我是 **李創杰**，2026–2027 年度首席導學風紀。過往的 NiceGUI 重構及已發布版本，
 **只由我與 Codex 兩位共創者共同完成**。作品以 **Study Prefect Team／導學風紀組 ·
 Service Weave 系統共創** 呈現；這是項目署名，不是另一個辦公室、部門、職級或外判團隊。
 
@@ -27,6 +42,10 @@ from its own localhost origin and does not depend on a runtime CDN request.
 本機互動層使用 GSAP 3.13.0，並依其公布的 Standard “no charge” license
 使用。版本化程式及 npm 套件資料保存在 `nicegui_app/assets/vendor/`；網站只從
 本機 localhost 載入，不會在運行時依賴 CDN。
+
+業務報表頁面用 Apache-2.0 授權的 Mozilla PDF.js 6.0.227 在瀏覽器內顯示 PDF。
+Business report previews use Mozilla PDF.js 6.0.227 under Apache-2.0.
+The local distribution, license and hashes are in `nicegui_app/assets/vendor/pdfjs/6.0.227/`.
 
 The professional-source native-port work records external design references in
 `design_system/external_design_sources.v1.json`. IBM Carbon (Apache-2.0) informs the
@@ -69,26 +88,15 @@ Flow Button，以及 JkHuger 的「little-falcon-22」載入元件。正式版�
 語意色彩變數、限定 Quasar／入口類別、鍵盤／觸控狀態、真實 busy／disabled／
 progress 語意及 reduced-motion 後備；運行時不會載入 Uiverse 依賴或遠端素材。
 
-The optional local YouTube audio-import adapter uses the hash-locked `yt-dlp`
-2026.7.4 Python wheel distributed under the Unlicense and the hash-locked Deno
-2.9.2 runtime under the MIT License. Its operation remains separate from roster
-data and does not relicense downloaded media.
+## Public source selection / 公開檢閱版
 
-選用的 YouTube 本機音訊匯入適配層使用已鎖定雜湊的 `yt-dlp` 2026.7.4
-Python wheel（Unlicense）及 Deno 2.9.2 runtime（MIT License）。它與排班資料
-完全分開，也不會改變下載媒體本身的授權。
+The source selection includes locally hosted Inter and Noto fonts. The licence
+texts are [OFL-Inter](nicegui_app/assets/fonts/OFL-Inter.txt) and
+[OFL-Noto-CJK](nicegui_app/assets/fonts/OFL-Noto-CJK.txt). The optional audio
+player and its import code are included without recordings. The practice
+readings are original paraphrases with references. This selection omits the
+private reading library, school crest files and personal profile images.
+The software mark stands in for the crest in practice previews.
 
-The platform quotes Acts 24:16 from the **Revised Chinese Union Version 2010,
-Traditional Script, Shen Edition** and the **New King James Version (NKJV)**.
-The displayed source links point to [RCUV 2010 on Bible.com](https://www.bible.com/bible/2625/ACT.24.16.%E5%92%8C%E5%90%88%E6%9C%AC2010%20-%20%E7%A5%9E%E7%89%88)
-and [NKJV on Bible.com](https://www.bible.com/bible/114/ACT.24.16.NKJV).
-Those Scripture translations and quotations retain the rights and terms of their
-respective translation owners. The project's MIT License covers project code and
-original project content; it does not relicense either Bible translation.
-
-平台引用《使徒行傳》24:16 的**和合本修訂版 2010（繁體神版）**及
-**新英王欽定本（NKJV）**，並分別連結至 Bible.com 的
-[和合本修訂版來源](https://www.bible.com/bible/2625/ACT.24.16.%E5%92%8C%E5%90%88%E6%9C%AC2010%20-%20%E7%A5%9E%E7%89%88)及
-[NKJV 來源](https://www.bible.com/bible/114/ACT.24.16.NKJV)。經文譯本及引文仍適用
-各譯本權利擁有者的條款；本專案的 MIT License 只涵蓋專案程式及原創內容，並不重新
-授權任何經文譯本。
+此公開版本保留本機字型、相關授權及播放程式。經文示例為按經意另寫的練習文字。
+並無附帶錄音、原有經文資料庫、校徽檔案或個人照片。練習預覽以產品標誌代替校徽。

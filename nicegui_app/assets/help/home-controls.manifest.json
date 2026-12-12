@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "captureDate": "2026-12-12",
+  "files": [
+    {
+      "file": "home-help-en.png",
+      "locale": "en",
+      "theme": "light",
+      "width": 390,
+      "height": 1273,
+      "sha256": "de9d8c3bf051c7afe8f9745d357ddde59b0d1275d8d1979e56dace4ba51a4903"
+    },
+    {
+      "file": "home-help-zh.png",
+      "locale": "zh",
+      "theme": "light",
+      "width": 390,
+      "height": 1271,
+      "sha256": "ac353f9eb7ae455dd83b259f1e4a856ebfbe829e06fe65ccf56132b86047ef92"
+    }
+  ]
+}

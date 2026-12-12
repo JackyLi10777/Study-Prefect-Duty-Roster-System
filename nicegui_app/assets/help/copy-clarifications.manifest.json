@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "captureDate": "2026-11-24",
+  "files": [
+    {
+      "file": "head-approved-pending-en.png",
+      "locale": "en",
+      "theme": "light",
+      "width": 716,
+      "height": 432,
+      "sha256": "fe0debbb5f6e5d215683c9a668363120b48edc985d6f830107e3a8bcb47b2368"
+    },
+    {
+      "file": "head-approved-pending-zh.png",
+      "locale": "zh",
+      "theme": "light",
+      "width": 716,
+      "height": 320,
+      "sha256": "9068b7356896ea517be52eb0fe85b9e1765844d81b73fdfce746040aa102d441"
+    }
+  ]
+}

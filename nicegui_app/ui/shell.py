@@ -25,7 +25,7 @@ from nicegui_app.ui.page_catalog import (
     page_definition,
     portal_pages_for,
 )
-from nicegui_app.ui.sound import play_interface_sound
+from nicegui_app.ui.sound import emit_interface_feedback
 from nicegui_app.ui.theme import (
     QUASAR_DARK_PALETTE,
     QUASAR_LIGHT_PALETTE,
@@ -85,6 +85,9 @@ def _sign_out() -> None:
     ui.run_javascript(
         """
         (() => {
+          try { window.SingYinInterfaceSound?.accountExit(); } catch {}
+          try { window.__syMemberPresentation?.invalidate('LOGOUT'); }
+          catch { console.error('Member presentation: logout cleanup failed'); }
           if (typeof window.__syInvalidateAuthSession === 'function') {
             window.__syInvalidateAuthSession();
             return;
@@ -333,6 +336,7 @@ def _install_auth_status_monitor(access_mode: AccessMode, expires_at) -> None:  
           };
 
           const clearTemporaryState = (broadcast = true) => {
+            try { window.SingYinInterfaceSound?.accountExit(); } catch {}
             try { sessionStorage.clear(); } catch {}
             document.querySelectorAll('audio, video').forEach(media => {
               try {
@@ -503,20 +507,70 @@ def _install_auth_status_monitor(access_mode: AccessMode, expires_at) -> None:  
     ui.run_javascript(script)
 
 
-async def _reload_after_preference_change(change) -> None:
-    dirty = await ui.run_javascript("document.body.dataset.syFormDirty === 'true'")
-    if dirty:
-        confirmed = await ui.run_javascript(
-            f"window.confirm({json.dumps(t('preference_reload_warning'), ensure_ascii=False)})"
-        )
-        if not confirmed:
-            return
+def _install_dirty_form_guard() -> None:
+    """Let preference reloads detect trusted edits on either page surface."""
+    # Install with the document, before fields are interactive. A queued socket
+    # script can otherwise arrive after the first real input or picker action.
+    ui.add_head_html(
+        """<script>
+        (() => {
+          if (window.__syDirtyGuardInstalled) return;
+          window.__syDirtyGuardInstalled = true;
+          document.addEventListener('compositionstart', event => {
+            if(event.isTrusted && event.target?.closest?.('#main-content'))document.body.dataset.syFormComposing='true';
+          }, true);
+          document.addEventListener('compositionend', event => {
+            if(event.isTrusted && event.target?.closest?.('#main-content'))document.body.dataset.syFormComposing='false';
+          }, true);
+          const browseOnly = target => !!target?.closest?.('[data-sy-browse-only]');
+          const markDirty = event => {
+            if (event.isTrusted && event.target?.closest?.('#main-content') && !browseOnly(event.target)) {
+              document.body.dataset.syFormDirty = 'true';
+            }
+          };
+          document.addEventListener('input', markDirty, true);
+          document.addEventListener('change', markDirty, true);
+          document.addEventListener('dragstart', markDirty, true);
+          // Quasar pickers emit Vue model updates rather than trusted DOM
+          // change events. Observe the user's selection, not server renders.
+          document.addEventListener('click', event => {
+            if (!event.isTrusted || browseOnly(event.target)) return;
+            const root = document.getElementById('main-content');
+            if (!root) return;
+            const toggle = event.target.closest('[role=checkbox],[role=radio],[role=switch],.weave-drag-handle');
+            const option = event.target.closest('[role=option]');
+            const ownOption = option && [...root.querySelectorAll('[role=combobox][aria-controls]')]
+              .some(box => !browseOnly(box) && box.getAttribute('aria-controls').split(/\\s+/)
+                .some(id => document.getElementById(id)?.contains(option)));
+            if (toggle && root.contains(toggle) || ownOption) {
+              document.body.dataset.syFormDirty = 'true';
+            }
+          }, true);
+          document.addEventListener('keydown', event => {
+            if (!event.isTrusted || !event.target.closest('#main-content') || browseOnly(event.target)) return;
+            const box = event.target.closest('[role=combobox]');
+            const toggle = event.target.closest('[role=checkbox],[role=radio],[role=switch]');
+            if (box?.getAttribute('aria-expanded') === 'true' && ['Enter','Tab'].includes(event.key)
+                || toggle && [' ','Enter','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(event.key)) {
+              document.body.dataset.syFormDirty = 'true';
+            }
+          }, true);
+        })();
+        </script>""", shared=False
+    )
+
+
+async def _reload_after_preference_change(change) -> bool:
+    from nicegui_app.ui.trial_navigation import confirm_native_page_leave
+    if not await confirm_native_page_leave(t('preference_reload_warning'), browser_handles_draft=False):
+        return False
     change()
     ui.navigate.reload()
+    return True
 
 
 def _navigate_with_sound(path: str) -> None:
-    play_interface_sound("navigation")
+    emit_interface_feedback("navigation")
     navigate_to(path)
 
 
@@ -545,20 +599,22 @@ async def _sync_preference_controls(
 
 async def _toggle_sound_feedback_with_preview(controls) -> None:  # type: ignore[no-untyped-def]
     """Update the preference in place so unfinished forms remain intact."""
-    toggle_sound_feedback()
-    enabled = sound_feedback_enabled()
-    label = t("disable_sound_feedback") if enabled else t("enable_sound_feedback")
-    await _sync_preference_controls(
-        controls,
-        icon="volume_up" if enabled else "volume_off",
-        label=label,
-        pressed=enabled,
-    )
-    if enabled:
-        play_interface_sound("success", force=True)
-        ui.notify(t("sound_feedback_on"), type="positive", timeout=2_500)
-    else:
-        ui.notify(t("sound_feedback_off"), type="info", timeout=2_500)
+    try:
+        enabled = (await ui.run_javascript("return window.SingYinInterfaceSound?.read().sound_feedback === true;")) is True
+        label = t("disable_sound_feedback") if enabled else t("enable_sound_feedback")
+        await _sync_preference_controls(
+            controls,
+            icon="volume_up" if enabled else "volume_off",
+            label=label,
+            pressed=enabled,
+        )
+        if enabled:
+            ui.notify(t("sound_feedback_on"), type="positive", timeout=2_500)
+        else:
+            ui.notify(t("sound_feedback_off"), type="info", timeout=2_500)
+        ui.run_javascript("window.SingYinInterfaceSound?.syncControls();")
+    except Exception:
+        pass  # The native preference owner already acted; no form depends on this cosmetic sync.
 
 
 def _current_theme_control(resolved_theme: str | None = None) -> tuple[str, str, bool]:
@@ -851,7 +907,9 @@ def _render_mobile_drawer_tools(
         with ui.expansion(t("mobile_quick_settings"), value=False).classes(
             "sy-mobile-preferences w-full"
         ).props("data-testid=mobile-preferences") as preferences:
-            content = ui.element("div").props("data-testid=mobile-preferences-content")
+            # The expansion aligns children at their intrinsic width. Keep
+            # shorter explicit-theme labels from shrinking every setting tile.
+            content = ui.element("div").classes("w-full").props("data-testid=mobile-preferences-content")
         mounted = False
 
         def mount_preferences(event: events.ValueChangeEventArguments) -> None:
@@ -874,6 +932,79 @@ def _render_mobile_drawer_tools(
                 root.querySelector('.q-expansion-item__container > .q-item')?.focus({{preventScroll:true}});
             }}
         }}""")
+
+
+def _render_maintenance_navigation(access_mode: AccessMode, active_path: str) -> None:
+    """Keep technical destinations discoverable without mounting them on work pages."""
+    pages = portal_pages_for(access_mode)
+    if not pages:
+        return
+    technical = tuple(page for page in pages if page.route != "/platform")
+
+    def render_link(page) -> None:
+        button = ui.button(
+            t(page.title_key), icon=page.icon,
+            on_click=lambda: _navigate_with_sound(page.route),
+        ).props("flat align=left").classes(
+            "sy-nav-control sy-nav-portal w-full justify-start"
+        ).style("color: var(--sy-nav-ink) !important")
+        if page.route == active_path:
+            button.classes("sy-nav-active").props("aria-current=page")
+
+    def return_focus_on_collapse(expansion) -> None:
+        expansion.on("before-hide", js_handler=f"""() => {{
+            const root = document.getElementById('c{expansion.id}');
+            const content = root?.querySelector('.q-expansion-item__content');
+            if (content?.contains(document.activeElement)) {{
+                root.querySelector('.q-expansion-item__container > .q-item')?.focus({{preventScroll:true}});
+            }}
+        }}""")
+
+    with ui.element("section").classes("sy-sidebar-portals w-full").props(
+        f'aria-label="{attr(t("nav_about_maintenance"))}" data-testid=sidebar-portals'
+    ):
+        with ui.expansion(
+            t("nav_about_maintenance"), icon="info_outline",
+            value=any(page.route == active_path for page in pages),
+        ).classes("w-full").props("data-testid=maintenance-navigation") as about:
+            content = ui.element("div").classes("w-full")
+        mounted = False
+
+        def mount_about() -> None:
+            nonlocal mounted
+            if mounted:
+                return
+            with content:
+                for page in pages:
+                    if page not in technical:
+                        render_link(page)
+                if technical:
+                    with ui.expansion(
+                        t("nav_technical_resources"),
+                        value=any(page.route == active_path for page in technical),
+                    ).classes("w-full").props("data-testid=technical-navigation") as details:
+                        links = ui.element("div").classes("w-full")
+                    details_mounted = False
+
+                    def mount_details() -> None:
+                        nonlocal details_mounted
+                        if details_mounted:
+                            return
+                        with links:
+                            for page in technical:
+                                render_link(page)
+                        details_mounted = True
+
+                    details.on_value_change(lambda event: mount_details() if event.value else None)
+                    return_focus_on_collapse(details)
+                    if details.value:
+                        mount_details()
+            mounted = True
+
+        about.on_value_change(lambda event: mount_about() if event.value else None)
+        return_focus_on_collapse(about)
+        if about.value:
+            mount_about()
 
 
 def _render_mobile_preference_controls(
@@ -914,7 +1045,8 @@ def _render_mobile_preference_controls(
             on_click=lambda: _toggle_sound_feedback_with_preview(sound_controls),
             pressed=sound_enabled,
             extra_props=(
-                "data-sy-sound-toggle data-sy-icon-motion-role=toggle "
+                f'data-sy-sound-toggle data-sy-sound-on="{attr(t("enable_sound_feedback"))}" '
+                f'data-sy-sound-off="{attr(t("disable_sound_feedback"))}" data-sy-icon-motion-role=toggle '
                 "data-sy-icon-story-category=persistent"
             ),
         )
@@ -985,8 +1117,8 @@ def _render_mobile_tabbar(
         more_label = t("mobile_more")
         if active_path not in primary_paths and active_definition is not None:
             more_label = f'{more_label}: {t(active_definition.title_key)}'
-        more = ui.button(t("mobile_more"), icon="menu", on_click=drawer.toggle).props(
-            f'flat no-caps aria-label="{attr(more_label)}" aria-controls=main-navigation-drawer '
+        more = ui.button(t("mobile_more"), icon="menu").props(
+            f'flat no-caps :ripple=false aria-label="{attr(more_label)}" aria-controls=main-navigation-drawer '
             f'aria-expanded=false data-testid=mobile-more data-sy-drawer-trigger=toggle '
             f'data-sy-drawer-open-label="{attr(more_label)}" '
             f'data-sy-drawer-close-label="{attr(t("close_navigation"))}" '
@@ -996,7 +1128,7 @@ def _render_mobile_tabbar(
             more.classes("sy-mobile-tab--active")
 
 
-def _install_mobile_drawer_accessibility() -> None:
+def _install_mobile_drawer_accessibility(drawer: ui.left_drawer) -> None:
     """Synchronise drawer state, keyboard escape and focus in the rendered browser."""
 
     ui.run_javascript(
@@ -1009,6 +1141,14 @@ def _install_mobile_drawer_accessibility() -> None:
           window.__syDrawerA11yCleanup?.();
           const controller = new AbortController();
           let settleFrame = 0;
+          let focusFrame = 0;
+          const moveFocus = target => {
+            if (focusFrame) cancelAnimationFrame(focusFrame);
+            focusFrame = requestAnimationFrame(() => {
+              focusFrame = 0;
+              if (!controller.signal.aborted && target?.isConnected && !target.closest('[inert]')) target.focus({preventScroll:true});
+            });
+          };
           let syncFrame = 0;
           let breakpointFrame = 0;
           let requestedOpen = null;
@@ -1028,22 +1168,21 @@ def _install_mobile_drawer_accessibility() -> None:
             return backdrop.getClientRects().length > 0 && style.display !== 'none' &&
               style.visibility !== 'hidden' && Number.parseFloat(style.opacity || '1') > .01;
           };
-          const isOpen = () => {
-            if (!isMobile()) return false;
-            const drawer = currentDrawer();
-            if (!drawer) return false;
-            const bounds = drawer.getBoundingClientRect();
-            const style = getComputedStyle(drawer);
-            return style.visibility !== 'hidden' && bounds.width > 0 &&
-              bounds.right > Math.min(44, bounds.width * .25) && backdropVisible();
-          };
           const isDrawerVisible = () => {
             const drawer = currentDrawer();
             if (!drawer) return false;
+            // CSS makes an unrequested phone drawer non-visible regardless of
+            // QDrawer's desktop model. Avoid forcing initial page layout merely
+            // to rediscover that invariant during the cold mount.
+            if (isMobile() && !root.classList.contains('sy-mobile-drawer-intent-open')) return false;
             const bounds = drawer.getBoundingClientRect();
             const style = getComputedStyle(drawer);
             return style.visibility !== 'hidden' && style.display !== 'none' &&
               bounds.width > 0 && bounds.right > Math.min(44, bounds.width * .25);
+          };
+          const isOpen = () => isMobile() && isDrawerVisible() && backdropVisible();
+          const setAttributeIfChanged = (element, name, value) => {
+            if (element.getAttribute(name) !== value) element.setAttribute(name, value);
           };
           const focusable = () => {
             const drawer = currentDrawer();
@@ -1063,12 +1202,17 @@ def _install_mobile_drawer_accessibility() -> None:
             backgroundElements().forEach(element => {
               const keyboardOwnsTabbar = element.matches('.sy-mobile-tabbar')
                 && document.documentElement.classList.contains('sy-mobile-keyboard-open');
-              if (inert || keyboardOwnsTabbar) {
-                element.inert = true;
-                element.setAttribute('aria-hidden', 'true');
+              // Closing/reconciling the drawer must not release a terminal
+              // Guest-capacity or sign-out surface's separate main-content lock.
+              const terminalOwnsMain = element.id === 'main-content'
+                && (document.body.dataset.syGuestCapacity === 'busy'
+                  || document.getElementById('sy-auth-exit-state') !== null);
+              if (inert || keyboardOwnsTabbar || terminalOwnsMain) {
+                if (!element.inert) element.inert = true;
+                setAttributeIfChanged(element, 'aria-hidden', 'true');
               } else {
-                element.inert = false;
-                element.removeAttribute('aria-hidden');
+                if (element.inert) element.inert = false;
+                if (element.hasAttribute('aria-hidden')) element.removeAttribute('aria-hidden');
               }
             });
           };
@@ -1092,55 +1236,72 @@ def _install_mobile_drawer_accessibility() -> None:
           const sync = (focusDrawer = false) => {
             observeShell();
             const wasOpen = button.getAttribute('aria-expanded') === 'true';
-            const renderedOpen = isOpen();
             const renderedVisible = isDrawerVisible();
-            const renderedState = isMobile() ? renderedOpen : renderedVisible;
+            const renderedState = renderedVisible && (!isMobile() || backdropVisible());
             const transitionOpen = typeof requestedOpen === 'boolean'
               ? requestedOpen
               : renderedState;
             const open = renderedState;
             drawerButtons().forEach(trigger => {
               const closeOnly = trigger.matches('[data-sy-drawer-trigger="close"]');
-              trigger.setAttribute('aria-expanded', String(open));
+              setAttributeIfChanged(trigger, 'aria-expanded', String(open));
               const openLabel = trigger.dataset.syDrawerOpenLabel;
               const closeLabel = trigger.dataset.syDrawerCloseLabel;
               const accessibleLabel = open ? closeLabel : openLabel;
               if (!closeOnly && accessibleLabel) {
-                trigger.setAttribute('aria-label', accessibleLabel);
-                trigger.setAttribute('title', accessibleLabel);
+                setAttributeIfChanged(trigger, 'aria-label', accessibleLabel);
+                setAttributeIfChanged(trigger, 'title', accessibleLabel);
               }
               const previous = trigger.dataset.syDrawerVisualOpen;
-              window.__syIconMotion?.setPersistentGlyph(
+              const glyph = closeOnly || transitionOpen ? 'close' : 'menu';
+              const icon = trigger.querySelector('.q-icon');
+              if ((previous !== String(transitionOpen) || icon?.textContent !== glyph) && !window.__syIconMotion?.setPersistentGlyph(
                 trigger,
-                closeOnly || transitionOpen ? 'close' : 'menu',
+                glyph,
                 {animate: !closeOnly && previous !== undefined && previous !== String(transitionOpen)}
-              );
-              trigger.dataset.syDrawerVisualOpen = String(transitionOpen);
+              )) {
+                if (icon && icon.textContent !== glyph) icon.textContent = glyph;
+              }
+              if (previous !== String(transitionOpen)) {
+                trigger.dataset.syDrawerVisualOpen = String(transitionOpen);
+              }
             });
             const modalOpen = isMobile() && open;
+            // Opening always exposes the dedicated close control. Avoid a
+            // geometry scan of every navigation item after writing aria/inert.
+            const initialFocus = focusDrawer && modalOpen
+              ? currentDrawer()?.querySelector('[data-testid="mobile-drawer-close"]')
+              : null;
             setBackgroundInert(modalOpen);
             document.documentElement.classList.toggle('sy-mobile-drawer-open', modalOpen);
             if (focusDrawer && renderedState) {
-              const first = focusable()[0];
-              first?.focus({preventScroll: true});
+              const first = initialFocus || focusable()[0];
+              // Visibility/ARIA remain based on rendered state. Focus follows
+              // those writes in the next frame instead of forcing their layout.
+              moveFocus(first);
             }
-            if (wasOpen && !open && requestedOpen === null) button.focus({preventScroll: true});
+            if (isMobile() && wasOpen && !open && requestedOpen === null) moveFocus(button);
             return renderedState;
           };
           const scheduleSync = (focusDrawer = false) => {
-            if (syncFrame) cancelAnimationFrame(syncFrame);
+            // The transition loop already performs one read/write pass per
+            // frame. Mutation callbacks must not add a second layout pass.
+            if (settleFrame || syncFrame) return;
             syncFrame = requestAnimationFrame(() => {
               syncFrame = 0;
               sync(focusDrawer);
             });
           };
           const settle = (expectedOpen, focusDrawer = false) => {
+            if (focusFrame) cancelAnimationFrame(focusFrame);
+            focusFrame = 0;
             if (settleFrame) cancelAnimationFrame(settleFrame);
-            const returnFocusTarget = expectedOpen === false && isMobile() && isOpen()
+            if (syncFrame) cancelAnimationFrame(syncFrame);
+            syncFrame = 0;
+            const returnFocusTarget = expectedOpen === false && isMobile() && button.getAttribute('aria-expanded') === 'true'
               ? button
               : null;
             requestedOpen = typeof expectedOpen === 'boolean' ? expectedOpen : null;
-            sync(false);
             const startedAt = performance.now();
             const tick = () => {
               if (controller.signal.aborted) return;
@@ -1150,19 +1311,26 @@ def _install_mobile_drawer_accessibility() -> None:
                   setMobileDrawerIntent(false);
                 }
                 requestedOpen = null;
-                sync(focusDrawer && expectedOpen === true);
-                if (expectedOpen === false && returnFocusTarget?.isConnected) {
-                  returnFocusTarget.focus({preventScroll: true});
-                }
                 settleFrame = 0;
+                scheduleSync(false);
+                if (expectedOpen === false && returnFocusTarget?.isConnected) {
+                  moveFocus(returnFocusTarget);
+                }
                 return;
               }
               settleFrame = requestAnimationFrame(tick);
             };
             settleFrame = requestAnimationFrame(tick);
           };
-          drawerButtons().forEach(trigger => {
-            trigger.addEventListener('click', () => {
+          // QDrawer can recreate its content when crossing the breakpoint.
+          // Delegate so the newly rendered close control retains its action.
+          document.addEventListener('click', event => {
+              const trigger = event.target instanceof Element
+                ? event.target.closest('[aria-controls="main-navigation-drawer"]')
+                : null;
+              if (!(trigger instanceof HTMLElement)) return;
+              // A choice made during a breakpoint change supersedes its queued reset.
+              mobileViewport = isMobile();
               const currentIntent = typeof requestedOpen === 'boolean'
                 ? requestedOpen
                 : trigger.getAttribute('aria-expanded') === 'true';
@@ -1171,15 +1339,31 @@ def _install_mobile_drawer_accessibility() -> None:
                 : !currentIntent;
               settle(expectedOpen, trigger === button && expectedOpen);
               setMobileDrawerIntent(expectedOpen);
-            }, {signal: controller.signal});
-          });
+              // QDrawer owns navigation locally; a late WebSocket echo must
+              // never replay a toggle or replace the user's newer choice.
+              runMethod(__DRAWER_ID__, expectedOpen ? 'show' : 'hide', []);
+          }, {signal: controller.signal});
           document.addEventListener('click', event => {
             if (!(event.target instanceof Element) || !event.target.closest('.q-drawer__backdrop')) return;
             settle(false, false);
             setMobileDrawerIntent(false);
           }, {capture: true, signal: controller.signal});
+          document.addEventListener('sy:drawer-settled', event => {
+            if (event.detail?.id !== __DRAWER_ID__) return;
+            if (!event.detail.open) {
+              // QDrawer may finish entering mobile mode after an explicit open.
+              // Apply that still-pending choice now; Escape/close clear it first.
+              if (requestedOpen === true && isMobile()) {
+                setMobileDrawerIntent(true);
+                runMethod(__DRAWER_ID__, 'show', []);
+                return;
+              }
+              setMobileDrawerIntent(false);
+            }
+            scheduleSync(false);
+          }, {signal: controller.signal});
           document.addEventListener('keydown', event => {
-            if (!isOpen()) return;
+            if (!isOpen() && !(event.key === 'Escape' && requestedOpen === true)) return;
             if (event.key === 'Escape') {
               event.preventDefault();
               const close = document.querySelector('[data-testid="mobile-drawer-close"]');
@@ -1207,8 +1391,10 @@ def _install_mobile_drawer_accessibility() -> None:
               const viewportChanged = nextMobileViewport !== mobileViewport;
               const enteredMobileViewport = nextMobileViewport && !mobileViewport;
               mobileViewport = nextMobileViewport;
-              requestedOpen = null;
-              if (viewportChanged) setMobileDrawerIntent(false);
+              if (viewportChanged) {
+                requestedOpen = null;
+                setMobileDrawerIntent(false);
+              }
               if (enteredMobileViewport) {
                 const close = document.querySelector('[data-testid="mobile-drawer-close"]');
                 if (close instanceof HTMLElement) close.click();
@@ -1220,6 +1406,8 @@ def _install_mobile_drawer_accessibility() -> None:
           };
           window.addEventListener('resize', reconcileBreakpoint, {passive: true, signal: controller.signal});
           window.__syDrawerA11yCleanup = () => {
+            if (focusFrame) cancelAnimationFrame(focusFrame);
+            focusFrame = 0;
             if (settleFrame) cancelAnimationFrame(settleFrame);
             if (syncFrame) cancelAnimationFrame(syncFrame);
             if (breakpointFrame) cancelAnimationFrame(breakpointFrame);
@@ -1238,7 +1426,7 @@ def _install_mobile_drawer_accessibility() -> None:
           };
           settle(undefined, false);
         })();
-        """
+        """.replace("__DRAWER_ID__", str(drawer.id))
     )
 
 
@@ -1254,6 +1442,8 @@ def _install_mobile_viewport_accessibility() -> None:
           const controller = new AbortController();
           const root = document.documentElement;
           let revealTimer = 0;
+          let viewportFrame = 0;
+          let pendingReveal = false;
           const isMobile = () => matchMedia('(max-width: 900px)').matches;
           const activeField = () => {
             const target = document.activeElement;
@@ -1289,32 +1479,58 @@ def _install_mobile_viewport_accessibility() -> None:
             }, 120);
           };
           const sync = (reveal = false) => {
-            const open = keyboardOpen();
+            // Reading VisualViewport after each inherited CSS-variable write
+            // forces repeated whole-page layouts. Capture every metric first.
+            const metrics = {
+              layoutHeight: window.innerHeight,
+              height: visualViewport.height,
+              top: visualViewport.offsetTop,
+              width: visualViewport.width,
+              left: visualViewport.offsetLeft,
+            };
+            const open = isMobile() && activeField() !== null
+              && metrics.layoutHeight - metrics.height > 132;
             root.classList.toggle('sy-mobile-keyboard-open', open);
-            root.style.setProperty('--sy-layout-viewport-height', `${Math.round(window.innerHeight)}px`);
-            root.style.setProperty('--sy-visual-viewport-height', `${Math.round(visualViewport.height)}px`);
-            root.style.setProperty('--sy-visual-viewport-offset-top', `${Math.round(visualViewport.offsetTop)}px`);
-            root.style.setProperty('--sy-visual-viewport-width', `${Math.round(visualViewport.width)}px`);
-            root.style.setProperty('--sy-visual-viewport-offset-left', `${Math.round(visualViewport.offsetLeft)}px`);
-            root.style.setProperty(
-              '--sy-visual-viewport-bottom-inset',
-              `${Math.max(0, Math.round(window.innerHeight - visualViewport.height - visualViewport.offsetTop))}px`
-            );
+            const variables = {
+              '--sy-layout-viewport-height': metrics.layoutHeight,
+              '--sy-visual-viewport-height': metrics.height,
+              '--sy-visual-viewport-offset-top': metrics.top,
+              '--sy-visual-viewport-width': metrics.width,
+              '--sy-visual-viewport-offset-left': metrics.left,
+              '--sy-visual-viewport-bottom-inset': Math.max(0, metrics.layoutHeight - metrics.height - metrics.top),
+            };
+            for (const [name, value] of Object.entries(variables)) {
+              const pixels = `${Math.round(value)}px`;
+              if (root.style.getPropertyValue(name) !== pixels) root.style.setProperty(name, pixels);
+            }
             setTabbarUnavailable(open);
             if (open && reveal) scheduleReveal(activeField());
+          };
+          const scheduleSync = (reveal = false) => {
+            pendingReveal ||= reveal;
+            if (viewportFrame) return;
+            viewportFrame = requestAnimationFrame(() => {
+              viewportFrame = 0;
+              const revealField = pendingReveal;
+              pendingReveal = false;
+              sync(revealField);
+            });
           };
           const revealFocusedField = event => {
             const target = event.target;
             if (!(target instanceof HTMLElement) || !target.matches('input, textarea, select, [contenteditable="true"]')) return;
             scheduleReveal(target);
           };
-          visualViewport.addEventListener('resize', () => sync(true), {passive: true, signal: controller.signal});
-          visualViewport.addEventListener('scroll', () => sync(false), {passive: true, signal: controller.signal});
+          visualViewport.addEventListener('resize', () => scheduleSync(true), {passive: true, signal: controller.signal});
+          visualViewport.addEventListener('scroll', () => scheduleSync(false), {passive: true, signal: controller.signal});
           document.addEventListener('focusin', revealFocusedField, {signal: controller.signal});
-          window.addEventListener('orientationchange', () => sync(true), {passive: true, signal: controller.signal});
+          window.addEventListener('orientationchange', () => scheduleSync(true), {passive: true, signal: controller.signal});
           window.__syMobileViewportCleanup = () => {
             controller.abort();
             window.clearTimeout(revealTimer);
+            if (viewportFrame) cancelAnimationFrame(viewportFrame);
+            viewportFrame = 0;
+            pendingReveal = false;
             setTabbarUnavailable(false);
             root.classList.remove('sy-mobile-keyboard-open');
             root.style.removeProperty('--sy-layout-viewport-height');
@@ -1324,7 +1540,7 @@ def _install_mobile_viewport_accessibility() -> None:
             root.style.removeProperty('--sy-visual-viewport-offset-left');
             root.style.removeProperty('--sy-visual-viewport-bottom-inset');
           };
-          sync(false);
+          scheduleSync(false);
         })();
         """
     )
@@ -1332,47 +1548,41 @@ def _install_mobile_viewport_accessibility() -> None:
 
 def _install_route_focus_management() -> None:
     """Move keyboard and screen-reader context to the new page after navigation."""
+    from nicegui_app.ui.navigation import install_route_focus_management
+    install_route_focus_management()
 
-    ui.run_javascript(
-        """
-        (() => {
-          window.__syRouteFocusCleanup?.();
-          const key = 'sy:route-focus';
-          const shouldFocus = sessionStorage.getItem(key) === 'main';
-          sessionStorage.removeItem(key);
-          window.__syRouteFocusCleanup = () => {};
-          if (!shouldFocus || location.hash) return;
-          requestAnimationFrame(() => requestAnimationFrame(() => {
-            const main = document.getElementById('main-content');
-            if (main) main.focus({preventScroll: true});
-          }));
-        })();
-        """
-    )
+
+def _prefer_domain_page_heading(content, context_heading) -> None:
+    """Keep the original page's H1; the shared title is then context only."""
+    for element in content.descendants():
+        if element is context_heading:
+            continue
+        if element.tag == 'h1' or (element.props.get('role') == 'heading'
+                and str(element.props.get('aria-level')) == '1'):
+            context_heading.props(remove='role aria-level')
+            if 'trial-operator-heading' in context_heading.classes:
+                context_heading.classes('text-sm font-semibold text-[var(--sy-muted)]',
+                                        remove='trial-operator-heading')
+            return
 
 
 @contextmanager
-def page_shell(active_path: str) -> Iterator[None]:
+def page_shell(active_path: str, *, compact: bool = True, workspace: bool = True) -> Iterator[None]:
     page_context = current_page_context()
+    if active_path in {"/", "/rosters"}:
+        from nicegui_app.ui.bootstrap_hint import add_quasar_bootstrap_hint
+        add_quasar_bootstrap_hint()
+    from nicegui_app.ui.preferences import install_browser_audio_preferences
+    install_browser_audio_preferences()
     adopt_verified_theme_handoff(page_context)
     dark_mode = apply_theme()
+    if workspace:
+        from pathlib import Path
+        ui.add_css(Path(__file__).with_name("workbench.css").read_text(encoding="utf-8"))
+        ui.add_css(Path(__file__).with_name("workbench_controls.css").read_text(encoding="utf-8"))
     document_language = "en" if current_locale() == "en" else "zh-Hant-HK"
     ui.run_javascript(f"document.documentElement.lang = {document_language!r};")
-    ui.run_javascript(
-        """
-        (() => {
-          if (window.__syDirtyGuardInstalled) return;
-          window.__syDirtyGuardInstalled = true;
-          const markDirty = event => {
-            if (event.isTrusted && event.target?.closest?.('#main-content')) {
-              document.body.dataset.syFormDirty = 'true';
-            }
-          };
-          document.addEventListener('input', markDirty, true);
-          document.addEventListener('change', markDirty, true);
-        })();
-        """
-    )
+    _install_dirty_form_guard()
     application_mode = current_application_mode()
     access_mode = page_context.principal.mode
     active_page = page_definition(active_path)
@@ -1389,17 +1599,75 @@ def page_shell(active_path: str) -> Iterator[None]:
     page_slug = _page_slug(active_path)
     _install_guest_snapshot_bridge(access_mode)
     _install_auth_status_monitor(access_mode, page_context.principal.expires_at)
+    # The explicit local synthetic operator uses the same role-page shell.
+    # Route/capability checks above and the original guarded workflow remain
+    # authoritative; this branch changes presentation, never the access mode.
+    from nicegui_app.ui.trial_navigation import navigation_context, render as render_role_navigation
+    role_navigation = navigation_context() if access_mode is AccessMode.ADMIN else None
+    if role_navigation is not None and role_navigation['role'] == 'operator':
+        if not workspace:
+            from pathlib import Path
+            ui.add_css(Path(__file__).with_name("workbench_controls.css").read_text(encoding="utf-8"))
+        ui.add_head_html(f"<script>document.documentElement.lang = {document_language!r};</script>", shared=False)
+        ui.context.client.content.parent_slot.parent.props('role=presentation')
+        role_navigation = {**role_navigation, 'musicContext': resolved_music_context}
+        maintenance = get_workflow().maintenance_status()
+        with ui.column().classes('member-surface workbench-controls trial-operator-shell w-full') as frame:
+            render_role_navigation(frame, t(title_key), dark_mode=dark_mode, context=role_navigation)
+            with ui.element('main').props('id=main-content tabindex=-1').props(
+                f'data-sy-page="{page_slug}" data-sy-page-kind="{page_kind}" '
+                f'data-sy-mode="{access_mode.value}" data-sy-workspace="{str(workspace).lower()}"'
+            ).classes(
+                f'trial-page-content sy-main sy-page-shell sy-page-{page_slug} '
+                f'sy-page-kind-{page_kind} sy-page-domain-{chapter:02d} '
+                f'sy-mode-{access_mode.value} w-full'
+            ) as operator_content:
+                context_heading = ui.label(t(title_key)).classes('trial-operator-heading').props(
+                    'role=heading aria-level=1 data-testid=operator-page-title')
+                if application_mode.is_practice:
+                    with ui.element('section').classes('trial-operator-status').props(
+                            'role=status data-testid=practice-mode-banner'):
+                        ui.label(t('practice_mode_title')).classes('font-semibold')
+                        ui.label(t('practice_mode_body'))
+                if maintenance.active:
+                    with ui.element('section').classes('trial-operator-status').props(
+                            'role=alert data-testid=maintenance-mode-banner'):
+                        ui.label(t('maintenance_mode_title')).classes('font-semibold')
+                        ui.label(t('maintenance_recovery_body') if maintenance.recovery_required
+                            else t('maintenance_mode_body'))
+                yield
+                _prefer_domain_page_heading(operator_content, context_heading)
+            with ui.element('footer').classes('trial-page-footer').props(
+                    'role=contentinfo data-testid=page-copyright'):
+                ui.label(t('copyright_notice'))
+        ui.element('div').props(
+            f'id=sy-route-progress role=status aria-live=polite aria-hidden=true '
+            f'aria-label="{attr(t("route_loading"))}" data-active=false'
+        ).classes('sy-route-progress')
+        install_route_progress_runtime()
+        _install_mobile_viewport_accessibility()
+        _install_route_focus_management()
+        return
     theme_controls = {"buttons": [], "busy": False}
     sound_controls = []
     drawer = ui.left_drawer(value=False, bordered=False).props(
-        f'show-if-above breakpoint=900 width={DESKTOP_DRAWER_WIDTH_PX} role=navigation '
-        f'id=main-navigation-drawer aria-label="{attr(t("main_navigation"))}"'
+        f'show-if-above breakpoint=900 :width="Quasar.Screen.width <= 900 ? Math.min(320, Quasar.Screen.width * .88) : {208 if workspace else DESKTOP_DRAWER_WIDTH_PX}" role=navigation '
+        f'id=main-navigation-drawer aria-label="{attr(t("main_navigation"))}" '
+        ':model-value="null"'
     ).classes("sy-sidebar bg-[var(--sy-surface)]")
+    # Null selects QDrawer's own browser state. NiceGUI's mirrored Python value
+    # is not authoritative for navigation, so delayed server renders cannot
+    # reopen a closed drawer. Use public QDrawer methods and lifecycle events.
+    for event_name, opened in (("show", "true"), ("hide", "false")):
+        drawer.on(event_name, js_handler=(
+            "() => document.dispatchEvent(new CustomEvent('sy:drawer-settled', "
+            f"{{detail: {{id: {drawer.id}, open: {opened}}}}}))"
+        ))
     with drawer:
         with ui.column().classes("sy-sidebar-body w-full gap-1 p-4"):
             with ui.element("section").classes("sy-sidebar-brand"):
-                ui.button(icon="close", on_click=drawer.hide).props(
-                    f'flat round aria-label="{attr(t("close_navigation"))}" '
+                ui.button(icon="close").props(
+                    f'flat round :ripple=false aria-label="{attr(t("close_navigation"))}" '
                     f'title="{attr(t("close_navigation"))}" aria-controls=main-navigation-drawer '
                     'aria-expanded=false data-testid=mobile-drawer-close data-sy-drawer-trigger=close '
                     'data-sy-icon-motion-role=menu data-sy-icon-story-category=static'
@@ -1407,16 +1675,12 @@ def page_shell(active_path: str) -> Iterator[None]:
                 with ui.row().classes("sy-brand-lockup items-center gap-3 mb-2"):
                     render_service_weave_mark(context="navigation", test_id="navigation-product-mark")
                     with ui.column().classes("sy-brand-copy gap-0 min-w-0"):
-                        ui.label(t("service_weave_name")).classes("sy-brand-eyebrow")
-                        ui.label(t("app_name")).classes("text-base font-bold leading-tight sy-fg-stable")
-                ui.label(t("service_principle")).classes("sy-brand-principle text-xs italic text-[var(--sy-muted)] mb-5")
+                        ui.label("服事經緯" if workspace else t("service_weave_name")).classes("sy-brand-eyebrow")
+                        ui.label("Service Weave" if workspace else t("app_name")).classes("text-base font-bold leading-tight sy-fg-stable")
+                if not workspace:
+                    ui.label(t("service_principle")).classes("sy-brand-principle text-xs italic text-[var(--sy-muted)] mb-5")
             with ui.element("div").classes("sy-sidebar-navigation"):
-                for group_index, (group_key, pages) in enumerate(
-                    navigation_groups_for(access_mode), start=1
-                ):
-                    ui.label(t(group_key)).classes("sy-nav-section").props(
-                        f'data-sy-section="{group_index:02d}"'
-                    )
+                def links(pages):
                     for page in pages:
                         button = ui.button(
                             t(page.title_key),
@@ -1427,24 +1691,31 @@ def page_shell(active_path: str) -> Iterator[None]:
                         ).style("color: var(--sy-nav-ink) !important")
                         if page.route == active_path:
                             button.classes("sy-nav-active").props("aria-current=page")
-                portal_pages = portal_pages_for(access_mode)
-                if portal_pages:
-                    with ui.element("section").classes("sy-sidebar-portals").props(
-                        f'aria-label="{attr(t("nav_trust_resources"))}" data-testid=sidebar-portals'
-                    ):
-                        ui.label(t("nav_trust_resources")).classes("sy-nav-section").props(
-                            'data-sy-section="07"'
-                        )
-                        for page in portal_pages:
-                            button = ui.button(
-                                t(page.title_key),
-                                icon=page.icon,
-                                on_click=lambda target=page.route: _navigate_with_sound(target),
-                            ).props("flat align=left").classes(
-                                "sy-nav-control sy-nav-portal w-full justify-start"
-                            ).style("color: var(--sy-nav-ink) !important")
-                            if page.route == active_path:
-                                button.classes("sy-nav-active").props("aria-current=page")
+                if workspace:
+                    primary = mobile_navigation_for(access_mode)
+                    primary_paths = {page.route for page in primary}
+                    links(primary)
+                    with ui.expansion("更多功能" if current_locale() != "en" else "More tools",
+                            value=active_path not in primary_paths).classes("w-full").props("data-testid=workbench-more-tools") as more_tools:
+                        secondary = ui.column().classes("w-full gap-1")
+                    mounted = [False]
+                    def mount_secondary(event=None):
+                        if (event is not None and not event.value) or mounted[0]:
+                            return
+                        mounted[0] = True
+                        primary_paths = {page.route for page in primary}
+                        with secondary:
+                            for _, pages in navigation_groups_for(access_mode):
+                                links(tuple(page for page in pages if page.route not in primary_paths))
+                            _render_maintenance_navigation(access_mode, active_path)
+                    more_tools.on_value_change(mount_secondary)
+                    if more_tools.value:
+                        mount_secondary()
+                else:
+                    for group_index, (group_key, pages) in enumerate(navigation_groups_for(access_mode), start=1):
+                        ui.label(t(group_key)).classes("sy-nav-section").props(f'data-sy-section="{group_index:02d}"')
+                        links(pages)
+                    _render_maintenance_navigation(access_mode, active_path)
                 _render_mobile_drawer_tools(dark_mode, theme_controls, sound_controls)
             with ui.element("div").classes("sy-sidebar-footer"):
                 ui.label(t("copyright_notice")).classes("sy-sidebar-footer-copy")
@@ -1458,7 +1729,7 @@ def page_shell(active_path: str) -> Iterator[None]:
         )
         with ui.row().classes("sy-header-bar w-full items-center justify-between"):
             with ui.row().classes("sy-header-leading items-center gap-2"):
-                ui.button(icon="menu", on_click=drawer.toggle).props(
+                ui.button(icon="menu").props(
                     f'flat round aria-label="{attr(t("open_navigation"))}" aria-controls=main-navigation-drawer '
                     f'aria-expanded=true data-testid=desktop-drawer-trigger data-sy-drawer-trigger=toggle '
                     f'data-sy-drawer-open-label="{attr(t("open_navigation"))}" '
@@ -1467,10 +1738,12 @@ def page_shell(active_path: str) -> Iterator[None]:
                 ).classes("sy-icon-control sy-desktop-drawer-trigger").style("color: var(--sy-nav-ink) !important")
                 with ui.column().classes("sy-header-context gap-0 min-w-0"):
                     ui.label(f"{chapter:02d} · {t(navigation_group_key)}").classes("sy-header-eyebrow")
-                    ui.label(t(title_key)).classes("sy-header-title text-lg font-semibold").props("role=heading aria-level=1")
+                    context_heading = ui.label(t(title_key)).classes("sy-header-title text-lg font-semibold").props("role=heading aria-level=1")
             with ui.row().classes("sy-header-tools items-center gap-1"):
                 if resolved_music_context:
                     render_page_music_control(resolved_music_context)
+                from nicegui_app.ui.site_appearance import render_site_appearance
+                render_site_appearance()
                 with ui.row().classes("sy-desktop-header-controls items-center gap-1"):
                     if access_mode is AccessMode.ADMIN:
                         ui.badge(t("access_admin_signed_in"), color="positive").props(
@@ -1516,7 +1789,9 @@ def page_shell(active_path: str) -> Iterator[None]:
                     ).props(
                         f'flat round aria-label="{attr(sound_tooltip)}" title="{attr(sound_tooltip)}" '
                         f'aria-pressed={"true" if sound_feedback_enabled() else "false"} data-testid=sound-control '
-                        'data-sy-sound-toggle data-sy-icon-motion-role=toggle data-sy-icon-story-category=persistent'
+                        f'data-sy-sound-toggle data-sy-sound-on="{attr(t("enable_sound_feedback"))}" '
+                        f'data-sy-sound-off="{attr(t("disable_sound_feedback"))}" '
+                        'data-sy-icon-motion-role=toggle data-sy-icon-story-category=persistent'
                     ).classes(_header_control_classes("sound"))
                     with sound_button:
                         sound_tooltip_element = ui.tooltip(sound_tooltip)
@@ -1578,18 +1853,19 @@ def page_shell(active_path: str) -> Iterator[None]:
                         ).classes("sy-practice-banner-copy")
     with ui.element("main").props("id=main-content tabindex=-1").props(
         f'data-sy-page="{page_slug}" data-sy-page-kind="{page_kind}" '
-        f'data-sy-mode="{access_mode.value}"'
+        f'data-sy-mode="{access_mode.value}" data-sy-workspace="{str(workspace).lower()}"'
     ).classes(
         f"sy-main sy-page-shell sy-page-{page_slug} "
         f"sy-page-kind-{page_kind} sy-page-domain-{chapter:02d} "
         f"sy-mode-{access_mode.value} w-full gap-6"
-    ):
-        with ui.element("div").classes("sy-page-context").props("aria-hidden=true"):
-            ui.label(f"{chapter:02d}").classes("sy-page-context-index")
-            ui.icon(active_icon).classes("sy-page-context-icon")
-            ui.label(t(navigation_group_key)).classes("sy-page-context-label")
-            ui.element("span").classes("sy-page-context-line")
-        if active_page.atmosphere_presentation == "shell":
+    ) as content:
+        if not compact:
+            with ui.element("div").classes("sy-page-context").props("aria-hidden=true"):
+                ui.label(f"{chapter:02d}").classes("sy-page-context-index")
+                ui.icon(active_icon).classes("sy-page-context-icon")
+                ui.label(t(navigation_group_key)).classes("sy-page-context-label")
+                ui.element("span").classes("sy-page-context-line")
+        if not compact and active_page.atmosphere_presentation == "shell":
             with ui.element("div").classes(
                 "sy-page-atmosphere"
             ).props(
@@ -1604,12 +1880,12 @@ def page_shell(active_path: str) -> Iterator[None]:
                         ui.label(t(navigation_group_key)).classes("sy-page-atmosphere-kicker")
                         ui.label(t(title_key)).classes("sy-page-atmosphere-title")
         yield
+    _prefer_domain_page_heading(content, context_heading)
     with ui.element("footer").props("role=contentinfo data-testid=page-copyright").classes("sy-page-footer"):
-        with ui.element("div").classes("sy-page-footer-principles"):
-            ui.label(t("footer_service_direction")).classes("sy-page-footer-principle")
-            ui.label(t("footer_service_conscience")).classes("sy-page-footer-principle")
+        if not compact:
+            ui.link(t("devotional"), "/devotional").classes("min-h-11 inline-flex items-center").props("data-testid=optional-reading")
         ui.label(t("copyright_notice")).classes("sy-page-footer-copyright")
     _render_mobile_tabbar(drawer, active_path, access_mode)
-    _install_mobile_drawer_accessibility()
+    _install_mobile_drawer_accessibility(drawer)
     _install_mobile_viewport_accessibility()
     _install_route_focus_management()

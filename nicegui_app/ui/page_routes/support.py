@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import asyncio
 from datetime import datetime, timezone
 import json
 import os
@@ -10,17 +11,17 @@ from pathlib import Path
 import platform
 import re
 import sys
-from urllib.parse import urlencode
+from uuid import uuid4
 
-from nicegui import events, ui
+from nicegui import events, ui, run
 
 from nicegui_app.access_context import AccessMode, Capability
 from nicegui_app.application_mode import current_application_mode
 from nicegui_app.config import POLICY_VERSION
-from nicegui_app.contact import FEEDBACK_EMAIL
+from nicegui_app.contact import FEEDBACK_EMAIL, mailto_href
 from nicegui_app.observability import new_operation_reference, record_operator_failure
 from nicegui_app.release_evidence import release_source_fingerprint
-from nicegui_app.runtime import current_page_context
+from nicegui_app.runtime import current_page_context, get_member_portal
 from nicegui_app.services.support_incidents import (
     ALLOWED_ROUTE_CATEGORIES,
     ALLOWED_WORKFLOW_ACTIONS,
@@ -42,6 +43,7 @@ from nicegui_app.ui.i18n import current_locale, t
 from nicegui_app.ui.page_shared import _OPERATION_FAILED, _run_with_progress
 from nicegui_app.ui.shell import page_shell
 from nicegui_app.ui.lazy_sections import lazy_expansion
+from nicegui_app.ui.member_surface import surface, L
 
 
 @dataclass
@@ -195,19 +197,31 @@ def _render_guest_support(source_path: str) -> None:
     ui.html(_guest_report_markup(source_path), sanitize=False).classes("w-full")
 
 
+async def _download_incident_bundle(incident_id: str) -> None:
+    current_page_context().require(Capability.PERSISTENT_WRITE)
+    content = await run.io_bound(lambda: SupportInbox().export_bundle_bytes(incident_id))
+    current_page_context().require(Capability.PERSISTENT_WRITE)
+    deliver_generated_download(content, f"{incident_id}.zip", media_type="application/zip")
+
+
 def _render_admin_support(source_path: str) -> None:
     context = current_page_context()
     context.require(Capability.PERSISTENT_WRITE)
     attachments: list[AttachmentInput] = []
     route_default, action_default = _support_defaults(source_path)
+    state = dict(phase='editing', operation=None, receipt=None, uploads=0)
+    receipts = []
+    controls = []
+    detail_controls = {}
 
-    with ui.element("section").classes("sy-operations-panel sy-support-admin w-full"):
+    with ui.element("section").classes("sy-operations-panel sy-support-admin w-full") as form_owner:
         status(t("support_local_first"), "stable")
         ui.label(t("support_admin_body")).classes("sy-reading-measure text-sm leading-6 text-[var(--sy-muted)]")
         with ui.element("div").classes("sy-support-form-grid w-full"):
             expected = ui.textarea(label=t("support_expected")).props("maxlength=4000 autogrow").classes("w-full")
             actual = ui.textarea(label=t("support_actual")).props("maxlength=4000 autogrow").classes("w-full")
             reproduction = ui.textarea(label=t("support_reproduction")).props("maxlength=6000 autogrow").classes("w-full")
+        controls.extend((expected, actual, reproduction))
         details = _SupportDetails(route_default, action_default)
         attachment_summary = None
 
@@ -215,23 +229,23 @@ def _render_admin_support(source_path: str) -> None:
             nonlocal attachment_summary
             current_page_context().require(Capability.PERSISTENT_WRITE)
             with ui.element("div").classes("sy-support-form-grid w-full"):
-                ui.select(
+                detail_controls['route'] = ui.select(
                     label=t("support_route_category"),
                     options={value: _option_label(value) for value in sorted(ALLOWED_ROUTE_CATEGORIES)},
                     value=route_default,
                 ).bind_value(details, "route").classes("w-full")
-                ui.select(
+                detail_controls['workflow_action'] = ui.select(
                     label=t("support_workflow_action"),
                     options={value: _option_label(value) for value in sorted(ALLOWED_WORKFLOW_ACTIONS)},
                     value=action_default,
                 ).bind_value(details, "workflow_action").classes("w-full")
-                ui.textarea(label=t("support_impact") + f" ({t('optional')})").bind_value(details, "impact").props("maxlength=4000 autogrow").classes("w-full")
-                ui.input(label=t("support_frequency") + f" ({t('optional')})").bind_value(details, "frequency").props("maxlength=500").classes("w-full")
-                ui.input(label=t("support_last_good") + f" ({t('optional')})").bind_value(details, "last_good").props("maxlength=1000").classes("w-full")
-                ui.input(label=t("support_operation_reference") + f" ({t('optional')})").bind_value(details, "operation_reference").props(
+                detail_controls['impact'] = ui.textarea(label=t("support_impact") + f" ({t('optional')})").bind_value(details, "impact").props("maxlength=4000 autogrow").classes("w-full")
+                detail_controls['frequency'] = ui.input(label=t("support_frequency") + f" ({t('optional')})").bind_value(details, "frequency").props("maxlength=500").classes("w-full")
+                detail_controls['last_good'] = ui.input(label=t("support_last_good") + f" ({t('optional')})").bind_value(details, "last_good").props("maxlength=1000").classes("w-full")
+                detail_controls['operation_reference'] = ui.input(label=t("support_operation_reference") + f" ({t('optional')})").bind_value(details, "operation_reference").props(
                     "maxlength=11 autocomplete=off"
                 ).classes("w-full")
-                ui.input(label=t("support_request_reference") + f" ({t('optional')})").bind_value(details, "request_reference").props(
+                detail_controls['request_reference'] = ui.input(label=t("support_request_reference") + f" ({t('optional')})").bind_value(details, "request_reference").props(
                     "maxlength=12 autocomplete=off"
                 ).classes("w-full")
 
@@ -241,8 +255,16 @@ def _render_admin_support(source_path: str) -> None:
                 current_page_context().require(Capability.PERSISTENT_WRITE)
                 suffix = Path(event.file.name).suffix.lower()
                 media_type = _ATTACHMENT_MEDIA_TYPES.get(suffix)
-                content = await event.file.read()
+                if state['phase'] != 'editing':
+                    return
+                state['uploads'] += 1
+                try:
+                    content = await event.file.read()
+                finally:
+                    state['uploads'] -= 1
                 current_page_context().require(Capability.PERSISTENT_WRITE)
+                if state['phase'] != 'editing':
+                    return
                 if media_type is None or len(content) > MAX_ATTACHMENT_BYTES or len(attachments) >= MAX_ATTACHMENTS:
                     ui.notify(t("support_attachment_rejected"), type="negative")
                     return
@@ -261,7 +283,7 @@ def _render_admin_support(source_path: str) -> None:
 
             ui.label(t("support_attachments")).classes("font-semibold mt-2")
             ui.label(t("support_attachment_rules")).classes("sy-reading-measure text-xs leading-5 text-[var(--sy-muted)]")
-            ui.upload(
+            uploader = ui.upload(
                 label=t("support_attachments"),
                 multiple=True,
                 max_file_size=MAX_ATTACHMENT_BYTES,
@@ -271,18 +293,24 @@ def _render_admin_support(source_path: str) -> None:
                 on_rejected=lambda: ui.notify(t("support_attachment_rejected"), type="negative"),
                 auto_upload=True,
             ).props("accept=.txt,.json,.png").classes("w-full")
+            controls.extend((*detail_controls.values(), uploader))
+            for control in (*detail_controls.values(), uploader):
+                control.set_enabled(state['phase'] == 'editing')
 
         lazy_expansion(t("support_add_details"), icon="add_circle_outline",
                        test_id="support-progressive-details", render=render_details).classes("sy-support-details")
         result_area = ui.column().classes("w-full")
         consent = ui.checkbox(t("support_consent"))
-        with ui.dialog() as preview_dialog, ui.card().classes("sy-dialog w-full max-w-xl p-6"):
+        save_status = ui.label().classes('w-full whitespace-pre-line break-words').props(
+            'role=status aria-live=polite data-testid=support-save-result')
+        controls.append(consent)
+        with ui.dialog().props('persistent data-testid=support-save-preview') as preview_dialog, ui.card().classes("sy-dialog w-full max-w-xl p-6"):
             ui.label(t("support_preview_title")).classes("sy-dialog-title")
             ui.label(t("support_preview_body")).classes("sy-dialog-description")
             preview_summary = ui.label().classes("text-sm leading-6")
             preview_consent = ui.checkbox(t("support_consent"))
             with ui.row().classes("w-full justify-end gap-3 mt-4"):
-                action(t("cancel"), icon="close", on_click=preview_dialog.close, variant="quiet")
+                cancel_preview = action(t("cancel"), icon="close", on_click=preview_dialog.close, variant="quiet")
                 save_button = action(t("support_save_action"), icon="save", variant="primary", test_id="save-support-incident")
 
         def validate_form() -> tuple[str, ...] | None:
@@ -299,6 +327,8 @@ def _render_admin_support(source_path: str) -> None:
             return steps
 
         def open_preview() -> None:
+            if state['phase'] != 'editing':
+                return
             steps = validate_form()
             if steps is None:
                 return
@@ -321,6 +351,11 @@ def _render_admin_support(source_path: str) -> None:
             preview_dialog.open()
 
         async def save_incident() -> None:
+            if state['phase'] != 'editing':
+                return
+            if state['uploads']:
+                ui.notify(t('support_upload_pending'), type='warning')
+                return
             if not preview_consent.value:
                 ui.notify(t("support_consent_error"), type="negative")
                 return
@@ -391,66 +426,154 @@ def _render_admin_support(source_path: str) -> None:
                     attachments=attachment_snapshot,
                 )
 
+            state.update(phase='in_flight', operation=operation_id, receipt=None)
+            set_form_locked(True)
+            save_status.set_text(t('support_save_pending', reference=operation_id))
+            settled = [False]
+
+            def retain_receipt(summary):
+                if settled[0]:
+                    return
+                settled[0] = True
+                # This service has no command deduplication. Never resend an
+                # unacknowledged create, even after its waiting caller ends.
+                state['receipt'] = summary
+                state['phase'] = 'unknown' if summary is _OPERATION_FAILED else 'saved'
+                if summary is not _OPERATION_FAILED:
+                    receipts.append(summary)
+                    attachments.clear()
+                if form_owner.is_deleted:
+                    return
+                with form_owner:
+                    try:
+                        if summary is _OPERATION_FAILED:
+                            save_status.set_text(t('support_save_unknown', reference=operation_id))
+                            preview_dialog.close()
+                            return
+                        preview_dialog.close()
+                        if attachment_summary is not None:
+                            attachment_summary.clear()
+                        ui.notify(t("support_saved"), type="positive")
+                        save_status.set_text(t('support_saved')+'\n'+summary.incident_id)
+                        new_button.enable()
+                        readback_button.enable()
+                        render_saved_receipts()
+                    except Exception as error:
+                        reference = record_operator_failure(error, action='support_result_presentation')
+                        if state['phase'] == 'saved':
+                            save_status.set_text(t('support_saved_view_failed', incident=summary.incident_id, reference=reference))
+                            new_button.enable()
+                            readback_button.enable()
+                        else:
+                            save_status.set_text(t('support_save_unknown', reference=operation_id))
+
             summary = await _run_with_progress(
                 create_incident,
                 title_key="progress_support_save_title",
                 working_key="progress_support_save_working",
                 icon="support_agent",
+                on_settled=retain_receipt,
             )
-            if summary is _OPERATION_FAILED:
-                preview_dialog.close()
+            # A progress UI error may return before the worker has settled.
+            if summary is not _OPERATION_FAILED:
+                retain_receipt(summary)
+
+        def set_form_locked(locked):
+            for control in (*controls, preview_consent, cancel_preview, save_button, preview_button):
+                control.set_enabled(not locked)
+
+        def render_saved_receipts():
+            result_area.clear()
+            with result_area:
+                for summary in receipts:
+                    with ui.element("section").classes("sy-support-result w-full").props("role=status aria-live=polite"):
+                        status(t("support_saved"), "stable")
+                        ui.label(t("support_incident_id")).classes("text-sm text-[var(--sy-muted)]")
+                        ui.label(summary.incident_id).classes("text-xl font-semibold font-mono").props("data-testid=support-incident-id")
+                        with ui.row().classes("w-full gap-3 flex-wrap"):
+                            action(
+                                t("support_copy_id"),
+                                icon="content_copy",
+                                variant="secondary",
+                                on_click=lambda summary=summary: ui.run_javascript(
+                                    f"navigator.clipboard.writeText({json.dumps(summary.incident_id)})"
+                                ),
+                            )
+                            action(
+                                t("support_download_bundle"),
+                                icon="archive",
+                                variant="secondary",
+                                on_click=lambda summary=summary: _download_incident_bundle(summary.incident_id),
+                            )
+                            if FEEDBACK_EMAIL:
+                                subject = f"Incident {summary.incident_id} / 事件報告"
+                                mailto = mailto_href(FEEDBACK_EMAIL, subject=subject, body=summary.incident_id)
+                                action(
+                                    t("support_email_action"),
+                                    icon="mail_outline",
+                                    variant="quiet",
+                                    motion_role="forward",
+                                    icon_story_to="forward_to_inbox",
+                                    icon_story_category="preview",
+                                    on_click=lambda mailto=mailto: ui.run_javascript(f"window.location.href={json.dumps(mailto)}"),
+                                )
+
+        def read_saved_receipts():
+            current_page_context().require(Capability.PERSISTENT_WRITE)
+            if receipts:
+                render_saved_receipts()
+
+        def new_report():
+            current_page_context().require(Capability.PERSISTENT_WRITE)
+            if state['phase'] != 'saved':
                 return
-            preview_dialog.close()
-            consent.value = True
+            state.update(phase='editing', operation=None, receipt=None)
+            for control in (expected, actual, reproduction):
+                control.set_value('')
+            defaults = _SupportDetails(route_default, action_default)
+            for name, value in vars(defaults).items():
+                setattr(details, name, value)
+                if name in detail_controls:
+                    detail_controls[name].set_value(value)
+            consent.set_value(False)
+            preview_consent.set_value(False)
             attachments.clear()
             if attachment_summary is not None:
                 attachment_summary.clear()
-            ui.notify(t("support_saved"), type="positive")
-            result_area.clear()
-            with result_area:
-                with ui.element("section").classes("sy-support-result w-full").props("role=status aria-live=polite"):
-                    status(t("support_saved"), "stable")
-                    ui.label(t("support_incident_id")).classes("text-sm text-[var(--sy-muted)]")
-                    ui.label(summary.incident_id).classes("text-xl font-semibold font-mono").props("data-testid=support-incident-id")
-                    with ui.row().classes("w-full gap-3 flex-wrap"):
-                        action(
-                            t("support_copy_id"),
-                            icon="content_copy",
-                            variant="secondary",
-                            on_click=lambda: ui.run_javascript(
-                                f"navigator.clipboard.writeText({json.dumps(summary.incident_id)})"
-                            ),
-                        )
-                        action(
-                            t("support_download_bundle"),
-                            icon="archive",
-                            variant="secondary",
-                            on_click=lambda: deliver_generated_download(
-                                SupportInbox().export_bundle_bytes(summary.incident_id),
-                                f"{summary.incident_id}.zip",
-                                media_type="application/zip",
-                            ),
-                        )
-                        subject = f"Incident {summary.incident_id} / 事件報告"
-                        mailto = f"mailto:{FEEDBACK_EMAIL}?{urlencode({'subject': subject, 'body': summary.incident_id})}"
-                        action(
-                            t("support_email_action"),
-                            icon="mail_outline",
-                            variant="quiet",
-                            motion_role="forward",
-                            icon_story_to="forward_to_inbox",
-                            icon_story_category="preview",
-                            on_click=lambda: ui.run_javascript(f"window.location.href={json.dumps(mailto)}"),
-                        )
+            set_form_locked(False)
+            new_button.disable()
+            save_status.set_text(t('support_new_report_ready'))
 
         save_button.on("click", save_incident)
-        action(
+        preview_button = action(
             t("support_preview_action"),
             icon="preview",
             on_click=open_preview,
             variant="primary",
             test_id="preview-support-incident",
         ).classes("mt-2")
+        with ui.row().classes('w-full gap-3 flex-wrap'):
+            readback_button = action(t('support_read_saved_receipt'), icon='receipt_long',
+                on_click=read_saved_receipts, variant='secondary', test_id='read-saved-support-receipts')
+            new_button = action(t('support_new_report'), icon='add', on_click=new_report,
+                variant='secondary', test_id='new-support-report')
+            readback_button.disable()
+            new_button.disable()
+
+    from nicegui_app.ui.trial_navigation import confirm_native_page_leave, register_page_leave_guard
+    async def leave_report():
+        def blocked():
+            return state['phase'] in {'in_flight', 'unknown'} or state['uploads'] > 0
+        if blocked():
+            ui.notify(L('請先核對原報告的提交結果或等待附件完成；不要離頁另建相同報告。',
+                'Reconcile the original report or wait for its attachment before leaving; do not create a duplicate.'), type='warning')
+            return False
+        if state['phase'] == 'saved' and state['receipt'] is not None:
+            return True  # Locked fields describe the committed report.
+        if not await confirm_native_page_leave():
+            return False
+        return not form_owner.is_deleted and not blocked()
+    register_page_leave_guard(leave_report)
 
     def render_lookup() -> None:
         current_page_context().require(Capability.PERSISTENT_WRITE)
@@ -483,7 +606,8 @@ def _render_admin_support(source_path: str) -> None:
                 working_key="progress_support_lookup_working",
                 icon="manage_search",
             )
-            if summary is _OPERATION_FAILED:
+            current_page_context().require(Capability.PERSISTENT_WRITE)
+            if summary is _OPERATION_FAILED or lookup_result.is_deleted:
                 return
             if summary is None:
                 ui.notify(t("support_lookup_not_found"), type="warning")
@@ -506,11 +630,7 @@ def _render_admin_support(source_path: str) -> None:
                         t("support_download_bundle"),
                         icon="archive",
                         variant="secondary",
-                        on_click=lambda incident_id=summary.incident_id: deliver_generated_download(
-                            SupportInbox().export_bundle_bytes(incident_id),
-                            f"{incident_id}.zip",
-                            media_type="application/zip",
-                        ),
+                        on_click=lambda incident_id=summary.incident_id: _download_incident_bundle(incident_id),
                     )
 
         action(
@@ -523,6 +643,236 @@ def _render_admin_support(source_path: str) -> None:
 
     lazy_expansion(t("support_lookup_title"), icon="manage_search",
                    test_id="support-history-lookup", render=render_lookup).classes("sy-operations-panel sy-support-lookup")
+
+
+@ui.page("/members/support")
+async def member_support_page():
+    """Authenticated text support has its own narrow service, not admin access."""
+    with surface(L("問題回報與我的收據", "Report a problem and my receipts")) as protected:
+        ui.label(L("問題回報與我的收據", "Report a problem and my receipts")).classes(
+            "text-2xl font-semibold").props("role=heading aria-level=1")
+        ui.label(L("文字報告只保存於本機支援收件箱，不會寄出電郵。請勿填寫學生個人資料、密碼或驗證碼。",
+            "Text reports stay in the local support inbox; no email is sent. Do not include student details, passwords or verification codes.")).classes("text-sm")
+        try:
+            support = get_member_portal().support()
+            receipts = list(await run.io_bound(support.receipts))
+        except PermissionError:
+            if not protected.is_deleted:
+                ui.label(L("目前身份未能使用問題回報，請重新登入或聯絡管理人員。",
+                    "This identity cannot use support now. Sign in again or contact an administrator.")).props("role=alert data-testid=member-support-denied")
+            return
+        except Exception as error:
+            reference = new_operation_reference()
+            record_operator_failure(error, action="member_support_read", reference=reference)
+            if not protected.is_deleted:
+                ui.label(L("本機支援收據暫時未能讀取；請保留原報告，不要重複提交。參考：",
+                    "Local support receipts are temporarily unavailable. Keep the original report and do not submit it again. Reference: ")
+                    + reference).props("role=alert data-testid=member-support-unavailable")
+            return
+        if protected.is_deleted:
+            return
+        state = {"phase": "editing", "intent": None, "inflight": False, "receipt": None, "receiptVersion": 0,
+                 "readSequence": 0, "denied": False}
+        with ui.column().classes("w-full gap-3").props("id=member-support-form"):
+            category = ui.select({key: _option_label(key) for key in sorted(ALLOWED_ROUTE_CATEGORIES)},
+                value="other", label=L("問題所在", "Area")).classes("w-full").props("data-testid=member-support-category")
+            expected = ui.textarea(L("原本預期怎樣", "What you expected")).classes("w-full").props("maxlength=1200 data-testid=member-support-expected")
+            actual = ui.textarea(L("實際發生甚麼", "What happened")).classes("w-full").props("maxlength=1200 data-testid=member-support-actual")
+            steps = ui.textarea(L("重現步驟（每行一步）", "Steps to reproduce (one per line)")).classes("w-full").props("maxlength=1600 data-testid=member-support-steps")
+            impact = ui.textarea(L("影響（選填）", "Impact (optional)")).classes("w-full").props("maxlength=800 data-testid=member-support-impact")
+            for control in (expected, actual, steps, impact):
+                control.on("compositionstart", js_handler="e => { e.target.dataset.supportComposing = 'true'; }")
+                control.on("compositionend", js_handler="e => { delete e.target.dataset.supportComposing; }")
+            consent = ui.checkbox(L("我同意將以上文字保存於本機供管理人員跟進。",
+                "I agree to store this text locally for an administrator to follow up.")).props("data-testid=member-support-consent")
+            message = ui.label().props("role=status aria-live=polite tabindex=-1 data-testid=member-support-result")
+
+            def alive():
+                return not state["denied"] and not protected.is_deleted
+
+            def deny():
+                if not alive():
+                    return
+                state["denied"] = True
+                protected.clear()
+                with protected:
+                    ui.label(L("登入或權限已失效；請重新登入核對原提交。",
+                        "Sign-in or access changed. Sign in again to check the original submission.")).props(
+                            "role=alert data-testid=member-support-denied")
+                    ui.link(L("重新登入", "Sign in again"), "/auth/member")
+
+            def sync():
+                if not alive():
+                    return
+                editing = state["phase"] == "editing"
+                for control in (category, expected, actual, steps, impact, consent, submit):
+                    control.set_enabled(editing)
+                retry.set_enabled(state["phase"] == "unresolved" and not state["inflight"])
+                new.set_enabled(state["phase"] == "saved" and not state["inflight"])
+
+            def show_receipts():
+                if not alive():
+                    return
+                history.clear()
+                with history:
+                    for receipt in receipts:
+                        with ui.column().classes("w-full gap-1 py-3 border-b"):
+                            ui.label(receipt["incidentId"]).props("data-testid=member-support-incident-id").classes("font-mono")
+                            ui.label(receipt["createdAt"] + " · " + receipt["status"])
+                            ui.label(L("已保存於本機；未對外傳送。", "Stored locally; not sent externally."))
+
+            async def readback():
+                if not alive():
+                    return
+                state["readSequence"] += 1
+                sequence, version, intent = state["readSequence"], state["receiptVersion"], state["intent"]
+
+                def is_current():
+                    return (alive() and state["readSequence"] == sequence
+                            and state["receiptVersion"] == version and state["intent"] is intent)
+
+                original_id = intent["id"] if intent and state["phase"] in {"submitting", "unresolved"} else None
+                options = {"original_submission": original_id} if original_id is not None else {}
+                try:
+                    current = await run.io_bound(support.receipts, **options)
+                except PermissionError:
+                    deny()
+                    return
+                except Exception:
+                    if is_current():
+                        message.set_text(L("未能讀回；原提交與輸入已保留，請勿另建相同報告。",
+                            "Readback failed. The original submission and input are retained; do not create the same report again."))
+                    return
+                if not is_current():
+                    return
+                receipts[:] = current[:20]
+                if original_id is not None:
+                    match = next((row for row in current if row["submissionId"] == original_id), None)
+                    if match is not None:
+                        state.update(receipt=match, phase="saved")
+                show_receipts()
+                if state["receipt"]:
+                    message.set_text(L("原提交已保存：", "Original submission saved: ") + state["receipt"]["incidentId"])
+                sync()
+
+            async def dispatch():
+                if (not alive() or state["inflight"] or state["intent"] is None
+                        or state["phase"] not in {"capturing", "unresolved"}):
+                    return
+                intent = state["intent"]
+                state.update(phase="submitting", inflight=True)
+                sync()
+
+                def settled(result):
+                    # Retain the authoritative outcome before touching the page.
+                    state["inflight"] = False
+                    if result is _OPERATION_FAILED:
+                        state["phase"] = "saved" if state["receipt"] else "unresolved"
+                    else:
+                        state["receiptVersion"] += 1
+                        state.update(receipt=result, phase="saved")
+                        receipts[:] = [result, *(row for row in receipts if row["incidentId"] != result["incidentId"])]
+                    if not alive():
+                        return
+                    try:
+                        with protected:
+                            message.set_text((L("已保存：", "Saved: ") + state["receipt"]["incidentId"])
+                                if state["receipt"] else L("結果尚未確認。可讀回我的收據，或明確重試同一份提交；不要另建副本。",
+                                    "The result is unresolved. Read your receipts or explicitly retry this same submission; do not create a duplicate."))
+                            show_receipts()
+                            sync()
+                    except Exception as error:
+                        record_operator_failure(error, action="member_support_presentation", reference=intent["reference"])
+
+                result = await _run_with_progress(
+                    lambda: support.submit(intent["payload"], submission_id=intent["id"]),
+                    title_key="progress_support_save_title", working_key="progress_support_save_working",
+                    icon="save", on_settled=settled)
+                # A progress UI failure can return before the worker settles.
+                # Only the actual settlement callback releases this attempt.
+                if result is _OPERATION_FAILED and state["inflight"] and alive():
+                    message.set_text(L("提交仍在處理或結果不明；已鎖定原提交，請先讀回我的收據。",
+                        "The submission is still processing or unresolved. The original submission is locked; read your receipts first."))
+
+            async def save():
+                if not alive() or state["phase"] != "editing":
+                    return
+                state["phase"] = "capturing"
+                submit.disable()
+                try:
+                    snapshot = await ui.run_javascript("""(() => {
+                        const root = document.getElementById('member-support-form');
+                        const read = id => {
+                            const element = root.querySelector('[data-testid="member-support-'+id+'"]');
+                            return element?.matches('textarea') ? element : element?.querySelector('textarea');
+                        };
+                        const fields = ['expected','actual','steps','impact'].map(read);
+                        if (fields.some(e => !e || e.dataset.supportComposing === 'true')) return null;
+                        const consent = root.querySelector('[data-testid="member-support-consent"]');
+                        return {expected_behavior:fields[0].value, actual_behavior:fields[1].value,
+                            reproduction_steps:fields[2].value, impact:fields[3].value,
+                            consent:consent?.getAttribute('role') === 'checkbox'
+                                && consent.getAttribute('aria-checked') === 'true'};
+                    })()""")
+                    if not alive():
+                        return
+                    if not isinstance(snapshot, dict) or snapshot.pop("consent", False) is not True:
+                        raise ValueError("Confirm the text after finishing text input.")
+                    payload = dict(snapshot, route_category=category.value)
+                    from nicegui_app.services.member_support import report_from_member_payload
+                    report_from_member_payload(payload)
+                except asyncio.CancelledError:
+                    # No worker exists during native capture; retain editable text.
+                    state["phase"] = "editing"
+                    sync()
+                    raise
+                except Exception:
+                    state["phase"] = "editing"
+                    if alive():
+                        message.set_text(L("請完成文字輸入、填寫三項必填內容，並確認本機保存同意。",
+                            "Finish text input, fill the three required fields and confirm local storage consent."))
+                        sync()
+                    return
+                state["intent"] = {"id": uuid4().hex, "payload": payload, "reference": new_operation_reference()}
+                await dispatch()
+
+            def new_report():
+                if not alive() or state["phase"] != "saved" or state["inflight"]:
+                    return
+                state.update(phase="editing", intent=None, receipt=None)
+                for control in (expected, actual, steps, impact):
+                    control.set_value("")
+                consent.set_value(False)
+                message.set_text(L("新報告尚未提交；原收據保留在下方。", "The new report has not been submitted; previous receipts remain below."))
+                sync()
+
+            with ui.row().classes("gap-3 flex-wrap"):
+                submit = action(L("保存問題報告", "Save problem report"), on_click=save, test_id="member-support-submit")
+                retry = action(L("重試原提交", "Retry original submission"), on_click=dispatch, variant="secondary", test_id="member-support-retry")
+                new = action(L("建立新報告", "New report"), on_click=new_report, variant="secondary", test_id="member-support-new")
+                action(L("讀回我的收據", "Read my receipts"), on_click=readback, variant="secondary", test_id="member-support-readback")
+            ui.label(L("我的近期收據", "My recent receipts")).classes("text-lg font-semibold")
+            history = ui.column().classes("w-full").props("data-testid=member-support-receipts")
+            show_receipts()
+            sync()
+
+        from nicegui_app.ui.trial_navigation import confirm_native_page_leave, register_page_leave_guard
+        async def leave_report():
+            if state['denied']:
+                return True
+
+            def blocked():
+                return state['inflight'] or state['phase'] in {'capturing', 'submitting', 'unresolved'}
+            if blocked():
+                ui.notify(L('請留在原報告核對提交結果，再離開此頁；不要另建相同報告。',
+                    'Reconcile the original submission before leaving; do not create a duplicate report.'), type='warning')
+                return False
+            if state['phase'] == 'saved' and state['receipt'] is not None:
+                return True  # The disabled form and receipt describe a saved report.
+            if not await confirm_native_page_leave():
+                return False
+            return not protected.is_deleted and not blocked()
+        register_page_leave_guard(leave_report)
 
 
 @ui.page("/support")

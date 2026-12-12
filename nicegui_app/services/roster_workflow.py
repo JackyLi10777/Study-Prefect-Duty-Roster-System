@@ -2,8 +2,15 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
+from threading import Lock
+
 from nicegui_app.services.policy_workflow import PolicyWorkflowMixin
 from nicegui_app.services.dated_draft_workflow import DatedDraftWorkflowMixin
+from nicegui_app.services.export_profiles import ExportProfileWorkflowMixin
+from nicegui_app.services.policy_calendars import PolicyCalendarWorkflowMixin
+from nicegui_app.services.publication_workflow import PublicationWorkflowMixin
+from nicegui_app.services.period_report import ReportingWorkflowMixin
 from nicegui_app.services.workflow_dependencies import (
     DEFAULT_BACKUP_DIR,
     DEFAULT_DATABASE_PATH,
@@ -11,7 +18,6 @@ from nicegui_app.services.workflow_dependencies import (
     MaintenanceStatus,
     Path,
     PrefectRecord,
-    RosterWeekRecord,
     Session,
     create_session_factory,
     func,
@@ -24,15 +30,12 @@ from nicegui_app.services.workflow_parts import (
     PeopleWorkflowMixin,
     PersistenceWorkflowMixin,
     RecoveryWorkflowMixin,
-    ReportingWorkflowMixin,
-    RosterLifecycleMixin,
 )
 from nicegui_app.services.workflow_types import (
     BackupResult,
     CommittedWriteBackupError,
     FLEXIBLE_WEEKLY,
     LEGACY_FIXED_WEEKDAY,
-    PeriodSummaryReport,
     PREFECT_PATCH_FIELDS,
     PrefectInput,
     PrefectPatch,
@@ -47,7 +50,6 @@ __all__ = [
     "CommittedWriteBackupError",
     "FLEXIBLE_WEEKLY",
     "LEGACY_FIXED_WEEKDAY",
-    "PeriodSummaryReport",
     "PREFECT_PATCH_FIELDS",
     "PrefectInput",
     "PrefectPatch",
@@ -59,12 +61,14 @@ __all__ = [
 
 
 class RosterWorkflow(
+    ReportingWorkflowMixin,
+    PublicationWorkflowMixin,
     DatedDraftWorkflowMixin,
     PolicyWorkflowMixin,
+    ExportProfileWorkflowMixin,
+    PolicyCalendarWorkflowMixin,
     ExternalShareOutboxMixin,
-    RosterLifecycleMixin,
     PeopleWorkflowMixin,
-    ReportingWorkflowMixin,
     RecoveryWorkflowMixin,
     PersistenceWorkflowMixin,
 ):
@@ -74,14 +78,29 @@ class RosterWorkflow(
         database_path: Path = DEFAULT_DATABASE_PATH,
         backup_dir: Path = DEFAULT_BACKUP_DIR,
         seed_path: Path | None = None,
+        notification_smtp_policy: str | None = None,
+        data_lifecycle_scope=None,
     ) -> None:
         self.database_path = database_path
         self.backup_dir = backup_dir
         self.seed_path = seed_path
+        if notification_smtp_policy not in (None, "identity-notice-v1", "local-synthetic-smtp-v1"):
+            raise ValueError("Choose an explicit versioned SMTP projection policy.")
+        # Prospective projection only. This setting supplies no provider auth,
+        # endpoint authority or permission to send. Default remains synthetic.
+        self.notification_smtp_policy = notification_smtp_policy
+        # Trusted host configuration, never an inventory-complete checkbox or
+        # web-selected filesystem root. Missing scope makes disposal HOLD.
+        self.data_lifecycle_scope = data_lifecycle_scope
         self.sessions: sessionmaker[Session] | None = None
         self.maintenance = maintenance_coordinator(database_path)
         self.backup_repair_error: str | None = None
         self.diagnostic_only = False
+        # Display hints only. Restore/admission always verify actual snapshot bytes.
+        self._backup_display_evidence = OrderedDict()
+        self._backup_display_generation = 0
+        self._backup_display_lock = Lock()
+        self._backup_scan_lock = Lock()
 
     def maintenance_status(self) -> MaintenanceStatus:
         return self.maintenance.status()
@@ -104,44 +123,17 @@ class RosterWorkflow(
             raise WorkflowMaintenanceError(
                 "The system is in recovery maintenance mode and cannot accept writes."
             )
+        with self._session() as session:
+            from nicegui_app.persistence.backup_policy import backup_policy_is_valid
+            if not backup_policy_is_valid(session.connection().connection.driver_connection):
+                raise WorkflowMaintenanceError("Command backup policy evidence is inconsistent; recovery review is required.")
         if self.pending_backup_obligation_count() == 0:
             return
-        self._raise_terminal_write_error(
-            operation_name,
-            arguments,
-            keyword_arguments or {},
-        )
         raise WorkflowMaintenanceError(
             "A committed operation still needs a verified recovery snapshot. "
             "The system is read-only until recovery repair succeeds."
         )
 
-    def _raise_terminal_write_error(
-        self,
-        method_name: str,
-        arguments: tuple[object, ...],
-        keyword_arguments: dict[str, object],
-    ) -> None:
-        """Preserve an already-final business result while recovery is pending.
-
-        A failed automatic snapshot correctly makes the application read-only,
-        but retrying a publication which already committed is not a new write.
-        Report that terminal roster state instead of implying that publication
-        may be attempted again after recovery; the fairness ledger remains
-        untouched either way.
-        """
-
-        if method_name != "publish":
-            return
-        raw_roster_id = arguments[0] if arguments else keyword_arguments.get("roster_week_id")
-        try:
-            roster_week_id = int(raw_roster_id)
-        except (TypeError, ValueError):
-            return
-        with self._session() as session:
-            week = session.get(RosterWeekRecord, roster_week_id)
-            if week is not None and week.status == "published":
-                raise WorkflowError("This roster is already published.")
 
     def bootstrap(self) -> None:
         # Any pre-existing maintenance marker freezes the database exactly as
@@ -171,6 +163,10 @@ class RosterWorkflow(
                     self.backup_repair_error = None
                 except Exception as error:  # keep read-only diagnostics available
                     self.backup_repair_error = type(error).__name__
+                # Serialized startup reconciliation never resends a previous
+                # SMTP claim, even if its lease has not yet expired.
+                from nicegui_app.services.notification_delivery_recovery import reconcile_smtp_startup
+                reconcile_smtp_startup(self)
         except MaintenanceModeError:
             self.sessions = None
             self.diagnostic_only = True

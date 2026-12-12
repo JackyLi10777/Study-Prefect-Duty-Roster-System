@@ -1,0 +1,146 @@
+"""Synthetic integration console, not a real external-team connection."""
+from nicegui_app.ui.backup_presentation import backup_label
+import json
+from uuid import uuid4
+from nicegui import ui, run
+from nicegui_app.runtime import get_member_portal
+from nicegui_app.ui.member_surface import surface, L
+
+
+def coverage_label(code):
+    return {
+        "fresh_complete": L("僅所列日期及類型完整", "Complete only for declared dates and statuses"),
+        "partial": L("部分資料；省略不代表取消", "Partial; omission is not cancellation"),
+        "stale": L("資料已過期；已知當值仍保留", "Stale; known duties remain recorded"),
+        "future_observation": L("觀測時間在未來，需核對來源時鐘", "Future observation; reconcile source clock"),
+        "timezone_mismatch": L("時區不符，需核對設定", "Timezone mismatch; reconcile configuration"),
+        "missing": L("未提供覆蓋資料", "Coverage not provided"),
+    }[code]
+
+
+@ui.page("/members/security/coordination")
+async def phase_b():
+    with surface(L("跨隊伍資料核對", "Cross-team source review")) as protected:
+        ui.label(L("跨隊伍資料核對", "Cross-team source review")).classes("text-2xl font-semibold")
+        if not getattr(protected, '_trial_navigation_enabled', False):
+            ui.link(L("系統管理", "System administration"), "/members/security/manage").classes("min-h-11")
+        try:
+            service = get_member_portal().phase_b()
+            initial = await run.io_bound(service.page)
+        except Exception:
+            ui.label(L("需要獨立授予的 System Administrator 權限。", "A separate System Administrator grant is required.")).props("role=alert data-testid=phase-b-denied")
+            return
+        ui.label(L("目前只有隔離合成介面；尚未實作真實來源連接器。沒有資料不代表全校沒有衝突。",
+            "Synthetic interface only; no real provider adapter is implemented. Missing data is not school-wide clearance.")).props("role=status")
+        state = {"review": None, "batch": None, "bindings": None, "command": None, "busy": False}
+        listing = ui.column().classes("w-full gap-2")
+        def show(data):
+            listing.clear()
+            with listing:
+                if not data["sources"]:
+                    ui.label(L("尚無已提交來源。", "No committed source yet."))
+                for item in data["sources"]:
+                    with ui.column().classes("w-full py-3 gap-1 border-b").props("data-testid=phase-b-source"):
+                        ui.label(f"{item['namespace']} · v{item['revision']}").style("overflow-wrap:anywhere")
+                        ui.label(coverage_label(item["coverageState"]))
+                        ui.label(f"{item['coverage']['start']} — {item['coverage']['end']} · {item['coverage']['timezone']}")
+                        ui.label(L("有效當值 / 暫留：", "Hard duties / soft reservations: ")+f"{len(item['hard'])} / {len(item['soft'])}")
+                        ui.label(L("未匹配身份：", "Unmapped assignments: ")+str(len(item["unmatchedAssignments"])))
+                        count = {key: sum(row["resolution"] == key for row in item["conflicts"])
+                                 for key in ("needs_coordination", "administrator_exception", "soft_warning")}
+                        ui.label(L("待協調／已確認行政例外／暫留提示", "Needs coordination / accepted exceptions / soft warnings")
+                                 + f" · {count['needs_coordination']} / {count['administrator_exception']} / {count['soft_warning']}")
+                        if item["conflicts"]:
+                            with ui.expansion(L("查看確切重疊", "View exact overlaps")).classes("w-full"):
+                                from nicegui_app.ui.external_overlap import render_overlaps
+                                labels = {
+                                    "needs_coordination": L("待協調", "Needs coordination"),
+                                    "administrator_exception": L("已確認行政例外，兩邊當值仍有效", "Administrative exception confirmed; both duties remain effective"),
+                                    "soft_warning": L("暫留提示", "Soft warning"),
+                                }
+                                for conflict in item["conflicts"]:
+                                    ui.label(labels[conflict["resolution"]] + f" · v{conflict['version']}").classes("font-medium")
+                                    status = conflict["status"]
+                                    render_overlaps([{**conflict, status: [conflict["external"]],
+                                                      "soft" if status == "hard" else "hard": []}])
+                        if item["missingConfiguration"]:
+                            ui.label(L("尚缺已確認的協作時區設定。", "Confirmed coordination timezone is missing.")).props("role=alert")
+        show(initial)
+        async def reload():
+            if state["busy"]:
+                return
+            try:
+                show(await run.io_bound(service.page))
+            except Exception:
+                status.set_text(L("來源暫時無法核對，原有安排未改變。", "Source review unavailable; existing duties are unchanged."))
+        ui.button(L("重新核對狀態", "Refresh source status"), on_click=reload).props("outline data-testid=phase-b-refresh")
+        ui.separator()
+        ui.label(L("合成來源測試控制台", "Synthetic source test console")).classes("text-lg font-medium")
+        ui.label(L("只接收 service-weave.phase-b/1；不下載網址、不建立帳戶、不傳送資料。現有身份映射須經身份更正流程修改。",
+            "Accepts service-weave.phase-b/1 only. No URL fetch, account creation or outbound delivery. Existing identity mappings require audited correction."))
+        def invalidate():
+            if state["busy"]:
+                return
+            state.update(review=None, batch=None, bindings=None, command=None)
+            confirm.set_value(False)
+            commit.disable()
+            impact.clear()
+        raw = ui.textarea(L("來源契約 JSON", "Source contract JSON"), on_change=lambda _: invalidate()).classes("w-full").props("data-testid=phase-b-contract maxlength=500000")
+        bindings = ui.textarea(L("新身份映射 JSON（sourceKey、personId）", "New identity mappings JSON (sourceKey, personId)"), value="[]",
+            on_change=lambda _: invalidate()).classes("w-full").props("data-testid=phase-b-bindings maxlength=200000")
+        impact = ui.column().classes("w-full gap-1")
+        confirm = ui.checkbox(L("已核對合成來源、身份及已知衝突；不更改現有發布安排", "I reviewed the synthetic source, identities and known conflicts; existing publications stay unchanged"))
+        confirm.props("data-testid=phase-b-confirm")
+        status = ui.label().classes("w-full").style("overflow-wrap:anywhere").props("role=status aria-live=polite tabindex=-1 data-testid=phase-b-status")
+        def busy(value):
+            state["busy"] = value
+            for control in (raw, bindings, confirm, review_button):
+                control.set_enabled(not value)
+            commit.set_enabled(not value and state["review"] is not None and bool(confirm.value))
+        async def review():
+            if state["busy"]:
+                return
+            busy(True)
+            try:
+                values = await ui.run_javascript("['phase-b-contract','phase-b-bindings'].map(id=>{const e=document.querySelector('[data-testid='+id+']');return e?.value ?? e?.querySelector('textarea')?.value})")
+                parsed, mapping = json.loads(values[0]), json.loads(values[1])
+                result = await run.io_bound(lambda: service.preview(parsed, bindings=mapping))
+                state.update(review=result, batch=parsed, bindings=mapping, command="phase-b:"+uuid4().hex)
+                impact.clear()
+                with impact:
+                    ui.label(coverage_label(result["coverageState"]))
+                    ui.label(L("已發布安排保持不變；已知衝突需另行協調。", "Published duties stay unchanged; known conflicts need separate coordination."))
+                    ui.label(L("有效 / 暫留 / 未匹配：", "Hard / soft / unmapped: ")+f"{len(result['hard'])} / {len(result['soft'])} / {len(result['unmatchedAssignments'])}")
+                    for conflict in result["conflicts"]:
+                        ui.label(f"{conflict['seat']} · {conflict['status']} · {conflict['personId']}").style("overflow-wrap:anywhere")
+                confirm.set_value(False)
+                status.set_text(L("影響已核對，尚未提交。", "Impact reviewed; not committed."))
+            except (ValueError, KeyError, TypeError):
+                state["review"] = None
+                status.set_text(L("契約或身份不完整，請核對輸入。", "Contract or identity is incomplete; review the input."))
+            except Exception:
+                state["review"] = None
+                status.set_text(L("來源或權限已變更，請重新核對。", "Source or authority changed; review again."))
+            finally:
+                busy(False)
+        async def apply():
+            if state["busy"] or state["review"] is None or not confirm.value:
+                return
+            busy(True)
+            try:
+                result = await run.io_bound(lambda: service.receive(state["batch"], bindings=state["bindings"],
+                    fingerprint=state["review"]["fingerprint"], confirmed=True, command_id=state["command"]))
+                status.set_text(L("合成來源已提交；通知已記錄。", "Synthetic source committed; notifications recorded.")+
+                    f" v{result['revision']} · {result['commandId']} · "+(backup_label(result, L("備份已核對", "Backup verified"), L("備份待修復", "Backup repair pending"))))
+                state["review"] = None
+                confirm.set_value(False)
+                show(await run.io_bound(service.page))
+                await ui.run_javascript("document.querySelector('[data-testid=phase-b-status]')?.focus()")
+            except Exception:
+                status.set_text(L("未收到完成確認；輸入及重試編號保留。", "Completion not confirmed; input and retry identity retained."))
+            finally:
+                busy(False)
+        review_button = ui.button(L("核對來源影響", "Review source impact"), on_click=review).props("outline data-testid=phase-b-review")
+        commit = ui.button(L("確認保存合成資料", "Confirm synthetic intake"), on_click=apply).props("data-testid=phase-b-submit")
+        commit.disable()
+        confirm.on_value_change(lambda _: commit.set_enabled(not state["busy"] and state["review"] is not None and bool(confirm.value)))

@@ -2,14 +2,11 @@
 
 from __future__ import annotations
 
-from roster_policy import is_room_open
 from roster_core.command_identity import CommandIdentityError, normalize_command_id, operation_fingerprint
 
 from nicegui_app.services.workflow_dependencies import (
-    Assignment,
     AuditEventRecord,
     BackupObligationRecord,
-    DutyPost,
     FairnessDiscrepancy,
     FairnessLedgerRecord,
     FairnessReconciliationReport,
@@ -24,37 +21,94 @@ from nicegui_app.services.workflow_dependencies import (
     PrefectRecord,
     PrefectRole,
     ROLE_CODES,
-    RosterAssignmentRecord,
-    RosterDayClosureRecord,
-    RosterSlotExceptionRecord,
-    RosterWeekRecord,
     SchoolDay,
     Session,
     WorkflowConflictError,
     WorkflowError,
     WorkflowMaintenanceError,
-    can_assign_role,
     contextmanager,
     current_operation_actor,
     date,
     datetime,
     defaultdict,
     delete,
-    duty_weight,
     func,
-    hashlib,
     is_chinese_display_name,
     json,
     parse_prefect_role,
     select,
     timezone,
     uuid4,
-    validate_assignments,
 )
 
 
 class PersistenceWorkflowMixin:
+    @staticmethod
+    def _new_command_backup_policy_version():
+        """Fixed application policy; synthetic legacy fixtures may patch this seam."""
+        return 2
+
+    def _command_backup_version(self, session, command_id):
+        from roster_core.command_backup_policy import policy_version
+        command = session.get(OperationCommandRecord, command_id)
+        if command is None:
+            raise WorkflowError("The command backup policy was not found.")
+        try:
+            version = policy_version(command.backup_policy_version)
+        except ValueError as error:
+            raise WorkflowError(str(error)) from error
+        if command.status not in ("pending", "committed"):
+            raise WorkflowError("The command state is invalid.")
+        obligation = session.scalar(select(BackupObligationRecord).where(BackupObligationRecord.command_id == command_id))
+        if command.status == "committed" and ((version == 1 and (obligation is None or obligation.operation_type != command.operation_type))
+                or (version == 2 and obligation is not None)):
+            raise WorkflowError("The recorded command backup policy and obligation do not reconcile.")
+        return version
+
+    def _command_backup_fields(self, command_id, status="pending"):
+        from roster_core.command_backup_policy import receipt_fields
+        with self._session() as session:
+            version = self._command_backup_version(session, command_id)
+        return receipt_fields(version, "not_required" if version == 2 else status)
+
+    def _settle_command_backup(self, command_id):
+        from roster_core.command_backup_policy import BackupDisposition
+        with self._session() as session:
+            if session.get(OperationCommandRecord, command_id) is None or session.get(OperationCommandRecord, command_id).status != "committed":
+                raise WorkflowError("Cannot settle a command before authoritative commit.")
+            version = self._command_backup_version(session, command_id)
+        if version == 2:
+            return BackupDisposition(2, "not_required")
+        return BackupDisposition(1, "verified", self._fulfill_backup_obligation(command_id))
+
+    def _read_command_backup(self, command_id):
+        from roster_core.command_backup_policy import BackupDisposition
+        with self._session() as session:
+            if session.get(OperationCommandRecord, command_id) is None or session.get(OperationCommandRecord, command_id).status != "committed":
+                raise WorkflowError("Cannot report a command before authoritative commit.")
+            version = self._command_backup_version(session, command_id)
+            if version == 2:
+                return BackupDisposition(2, "not_required")
+            row = session.scalar(select(BackupObligationRecord).where(BackupObligationRecord.command_id == command_id))
+            path = Path(row.backup_path) if row.status == "completed" and row.backup_path else None
+        if path and path.is_file() and self.verify_backup(path).get("valid") is True:
+            return BackupDisposition(1, "verified", path)
+        return BackupDisposition(1, "pending")
+
+    def _settle_child_backups(self, disposition, command_ids):
+        with self._session() as session:
+            versions = {self._command_backup_version(session, command) for command in command_ids}
+        if not versions:
+            return
+        if versions != {disposition.version}:
+            raise WorkflowError("Parent and child command backup policies differ.")
+        if disposition.version == 1:
+            if disposition.path is None:
+                raise WorkflowError("Legacy children require an actual verified snapshot.")
+            self._complete_backup_obligations_with_snapshot(disposition.path, command_ids=tuple(command_ids))
+
     def _seed_prefects(self, session: Session) -> None:
+        from nicegui_app.services.directory_identity import school_year_fields
         raw_data = json.loads(self.seed_path.read_text(encoding="utf-8"))
         now = self._now()
         for raw in raw_data["prefects"]:
@@ -62,6 +116,7 @@ class PersistenceWorkflowMixin:
             history_weight = float(raw.get("historyWeight", 0))
             history_duties = int(raw.get("historyDuties", 0))
             record = PrefectRecord(
+                **school_year_fields(now.date()),
                 id=raw["id"],
                 name_zh=raw["name"],
                 form=raw["form"],
@@ -81,11 +136,13 @@ class PersistenceWorkflowMixin:
             session.add(record)
             session.flush()
             for day in raw.get("availableDays", []):
-                session.add(PrefectAvailabilityRecord(prefect_id=record.id, day=day))
+                session.add(PrefectAvailabilityRecord(prefect_id=record.id, membership_id=record.membership_id, day=day))
 
     def _new_prefect_record(self, prefect_input: PrefectInput) -> PrefectRecord:
+        from nicegui_app.services.directory_identity import school_year_fields
         now = self._now()
         return PrefectRecord(
+            **school_year_fields(now.date(), prefect_input.year_start),
             id=f"prefect-{uuid4().hex[:12]}",
             name_zh=prefect_input.name_zh.strip(),
             name_en=prefect_input.name_en.strip() if prefect_input.name_en else None,
@@ -105,11 +162,23 @@ class PersistenceWorkflowMixin:
             updated_at=now,
         )
 
-    def _replace_availability(self, session: Session, prefect_id: str, available_days: Iterable[str]) -> None:
-        session.execute(delete(PrefectAvailabilityRecord).where(PrefectAvailabilityRecord.prefect_id == prefect_id))
+    def _replace_availability(self, session: Session, prefect_id: str, available_days: Iterable[str], *, reduction_id: str | None = None, touched_days=(), command_id=None, membership_id=None) -> None:
+        from nicegui_app.services.member_directory_guard import require_reviewed_reduction
+        available_days = tuple(available_days)
+        membership_id = membership_id or session.get(PrefectRecord, prefect_id).membership_id
+        from nicegui_app.services.questionnaire_availability import reject_recurring_write
+        reject_recurring_write(session, membership_id, None if touched_days else available_days)
+        changed = require_reviewed_reduction(session, prefect_id, available_days, reduction_id=reduction_id, membership_id=membership_id)
+        from nicegui_app.services.effective_availability import record_baseline
+        record_baseline(session, prefect_id, available_days, now=self._now(), request_id=reduction_id,
+                        touched_days=touched_days, command_id=command_id, membership_id=membership_id)
+        if changed:
+            from nicegui_app.persistence.member_exchanges import mark_recheck_people
+            mark_recheck_people(session, (prefect_id,))
+        session.execute(delete(PrefectAvailabilityRecord).where(PrefectAvailabilityRecord.membership_id == membership_id))
         session.flush()
         for day in available_days:
-            session.add(PrefectAvailabilityRecord(prefect_id=prefect_id, day=day))
+            session.add(PrefectAvailabilityRecord(prefect_id=prefect_id, membership_id=membership_id, day=day))
         session.flush()
 
     @staticmethod
@@ -171,9 +240,32 @@ class PersistenceWorkflowMixin:
         command_id: str,
         payload: dict[str, object],
     ) -> tuple[OperationCommandRecord, dict[str, object] | None]:
+        from nicegui_app.services.operation_context import head_roster_scope
+        scope = head_roster_scope(self)
+        if scope is not None:
+            if operation_type not in scope[3]:
+                actor = current_operation_actor()
+                parent = session.get(OperationCommandRecord, actor.command_id)
+                exact_child = (operation_type == 'member_exchange_action'
+                    and scope[5].get(command_id) == (operation_type, payload)
+                    and payload.get('parentPublicationCommand') == actor.command_id
+                    and parent is not None and parent.status == 'pending'
+                    and parent.operation_type == 'publication_published'
+                    and parent.operation_type in scope[3]
+                    and session.info.get('head_roster_parent_command') == actor.command_id)
+                if not exact_child:
+                    raise PermissionError('This Head entry does not permit that workflow operation.')
+            authority = scope[1](session)
+            payload = {**payload, 'headActor': current_operation_actor().subject}
+            if scope[4] is not None:
+                payload = {**payload, 'headRegistration': scope[4]}
         fingerprint = self._operation_fingerprint(operation_type, payload)
         existing = session.get(OperationCommandRecord, command_id)
+        if scope is not None and scope[4] is not None and existing is None:
+            from nicegui_app.services.publication_transfer import validate_head_registration
+            validate_head_registration(self, session, scope[4])
         if existing is not None:
+            self._command_backup_version(session, command_id)
             if (
                 existing.operation_type != operation_type
                 or existing.request_fingerprint != fingerprint
@@ -185,6 +277,13 @@ class PersistenceWorkflowMixin:
                 raise WorkflowConflictError(
                     "This command is still being recovered. Refresh after the system is ready."
                 )
+            if scope is not None and current_operation_actor().command_id == command_id:
+                audit = session.scalar(select(AuditEventRecord).where(AuditEventRecord.command_id == command_id,
+                    AuditEventRecord.event_type == operation_type))
+                prior = json.loads(audit.metadata_json).get("headAuthority", {}) if audit else {}
+                authority_key = "globalGrantVersion" if authority["role"] == "system_administrator" else "membershipId"
+                if any(prior.get(key) != authority[key] for key in ("role", "teamId", "yearStart", "accountId", "identityId", authority_key)):
+                    raise PermissionError("The original command belongs to a different Study authority.")
             return existing, self._decode_operation_receipt(existing.result_json)
 
         now = self._now()
@@ -196,9 +295,14 @@ class PersistenceWorkflowMixin:
             result_json="{}",
             created_at=now,
             completed_at=None,
+            backup_policy_version=self._new_command_backup_policy_version(),
         )
         session.add(record)
         session.flush()
+        if scope is not None and operation_type == 'publication_published':
+            # Return applications are children of this newly claimed parent in
+            # this exact transaction, before the parent's final commit receipt.
+            session.info['head_roster_parent_command'] = command_id
         return record, None
 
     def _commit_operation_command(
@@ -219,6 +323,11 @@ class PersistenceWorkflowMixin:
             default=str,
         )
         record.completed_at = now
+        from nicegui_app.persistence.notification_outbox import register
+        register(session, record.command_id)
+        from roster_core.command_backup_policy import policy_version
+        if policy_version(record.backup_policy_version) == 2:
+            return
         session.add(
             BackupObligationRecord(
                 command_id=record.command_id,
@@ -271,7 +380,7 @@ class PersistenceWorkflowMixin:
                     obligation.completed_at = None
                     session.commit()
 
-            backup = self._create_and_record_backup(operation_type, roster_week_id)
+            backup = self._create_and_record_backup(operation_type, roster_week_id, _legacy_command_id=command_id)
             if backup.success and backup.path is not None:
                 self._complete_backup_obligations_with_snapshot(
                     backup.path,
@@ -355,18 +464,9 @@ class PersistenceWorkflowMixin:
             raise first_error
         return repaired
 
-    def _assert_name_available(self, session: Session, name_zh: str, *, exclude_prefect_id: str | None = None) -> None:
-        statement = select(PrefectRecord).where(
-            PrefectRecord.name_zh == name_zh.strip(),
-            PrefectRecord.active.is_(True),
-        )
-        existing = session.scalar(statement)
-        if existing is not None and existing.id != exclude_prefect_id:
-            raise WorkflowError("A prefect with this Chinese name already exists.")
-
     def _prefect_output(self, session: Session, record: PrefectRecord) -> dict[str, object]:
         days = session.scalars(
-            select(PrefectAvailabilityRecord.day).where(PrefectAvailabilityRecord.prefect_id == record.id)
+            select(PrefectAvailabilityRecord.day).where(PrefectAvailabilityRecord.membership_id == record.membership_id)
         ).all()
         return self._prefect_output_from_days(record, days)
 
@@ -378,6 +478,10 @@ class PersistenceWorkflowMixin:
         """Render an already-loaded prefect without issuing another query."""
         return {
             "id": record.id,
+            "membershipId": record.membership_id,
+            "membershipVersion": record.membership_version,
+            "teamId": record.team_id,
+            "yearStart": record.year_start,
             "nameZh": record.name_zh,
             "nameEn": record.name_en,
             "form": record.form,
@@ -407,8 +511,8 @@ class PersistenceWorkflowMixin:
             raise WorkflowError("Class is required.")
         if prefect_input.role_code not in ROLE_CODES:
             raise WorkflowError("Role is not recognized.")
-        if not prefect_input.available_days:
-            raise WorkflowError("At least one available day is required.")
+        # A verified membership can await the questionnaire without invented days.
+        # Scheduling admission is a separate, date-scoped service decision.
         if any(day not in SchoolDay.__members__ for day in prefect_input.available_days):
             raise WorkflowError("Availability contains an invalid weekday.")
         if len(set(prefect_input.available_days)) != len(prefect_input.available_days):
@@ -455,43 +559,26 @@ class PersistenceWorkflowMixin:
                 "Another active Assistant Head Study Prefect already owns this fixed weekday."
             )
 
-    def _store_assignments(
-        self,
-        session: Session,
-        roster_week_id: int,
-        assignments: Iterable[Assignment],
-        prefects: list[Prefect],
-        *,
-        unavailable_slots: Iterable[tuple[SchoolDay, DutyPost, int]] = (),
-    ) -> None:
-        role_by_id = {prefect.id: prefect.role for prefect in prefects}
-        slot_counts: dict[tuple[str, str], int] = defaultdict(int)
-        unavailable = set(unavailable_slots)
-        for assignment in assignments:
-            key = (assignment.day.name, assignment.post.name)
-            slot_counts[key] += 1
-            while (
-                assignment.day,
-                assignment.post,
-                slot_counts[key],
-            ) in unavailable:
-                slot_counts[key] += 1
-            session.add(
-                RosterAssignmentRecord(
-                    roster_week_id=roster_week_id,
-                    day=assignment.day.name,
-                    post_code=assignment.post.name,
-                    slot_index=slot_counts[key],
-                    prefect_id=assignment.prefect_id,
-                    prefect_name_snapshot=assignment.prefect_name,
-                    prefect_role_snapshot=role_by_id[assignment.prefect_id].value,
-                    weight=assignment.weight,
-                    status="active",
-                )
-            )
 
-    def _active_prefects(self, session: Session) -> list[Prefect]:
-        availability = self._availability_by_prefect(session)
+    def _active_prefects(self, session: Session, *, dates=None, membership_activity=None) -> list[Prefect]:
+        from nicegui_app.persistence.models import DatedPersonRecord
+        from nicegui_app.services.directory_identity import school_year_fields
+        if dates is None:
+            records = self._active_prefect_records(session)
+        else:
+            years = {school_year_fields(day)["year_start"] for day in dates}
+            if len(years) != 1:
+                raise WorkflowError("A roster must use one explicit school-year membership profile.")
+            statement = select(DatedPersonRecord).where(DatedPersonRecord.team_id == "study_prefects",
+                DatedPersonRecord.year_start == next(iter(years)))
+            if not membership_activity:
+                statement = statement.where(DatedPersonRecord.active.is_(True))
+            records = session.scalars(statement).all()
+            records = [row for row in records if (membership_activity or {}).get(row.membership_id, row.active)]
+        availability = defaultdict(set)
+        for membership_id, day in session.execute(select(PrefectAvailabilityRecord.membership_id, PrefectAvailabilityRecord.day)
+                .where(PrefectAvailabilityRecord.membership_id.in_([row.membership_id for row in records]))):
+            availability[membership_id].add(SchoolDay[day])
         return [
             Prefect(
                 id=record.id,
@@ -499,14 +586,14 @@ class PersistenceWorkflowMixin:
                 form=record.form,
                 class_name=record.class_name,
                 role=PrefectRole(record.role_code),
-                available_days=frozenset(availability.get(record.id, set())),
+                available_days=frozenset(availability.get(record.membership_id, set())),
                 history_weight=record.history_weight,
                 history_duties=record.history_duties,
                 needs_mentoring=record.needs_mentoring,
                 fixed_general_duty=record.fixed_general_duty,
                 remarks=record.remarks,
             )
-            for record in self._active_prefect_records(session)
+            for record in records
         ]
 
     def _active_prefect_records(self, session: Session) -> list[PrefectRecord]:
@@ -516,7 +603,7 @@ class PersistenceWorkflowMixin:
         availability: dict[str, set[SchoolDay]] = defaultdict(set)
         rows = session.execute(
             select(PrefectAvailabilityRecord.prefect_id, PrefectAvailabilityRecord.day)
-            .join(PrefectRecord, PrefectRecord.id == PrefectAvailabilityRecord.prefect_id)
+            .join(PrefectRecord, PrefectRecord.membership_id == PrefectAvailabilityRecord.membership_id)
             .where(PrefectRecord.active.is_(True))
         ).all()
         for prefect_id, day in rows:
@@ -524,6 +611,11 @@ class PersistenceWorkflowMixin:
         return availability
 
     def _leave_days_for_week(self, session: Session, week_start: date) -> dict[str, set[SchoolDay]]:
+        from nicegui_app.services.publication_types import leave_days_with_publications
+        return leave_days_with_publications(self._declared_leave_days_for_week(session, week_start),
+                                            week_start, self._current_publications(session))
+
+    def _declared_leave_days_for_week(self, session: Session, week_start: date) -> dict[str, set[SchoolDay]]:
         leave_days: dict[str, set[SchoolDay]] = defaultdict(set)
         rows = session.scalars(
             select(LeaveDeclarationRecord).where(
@@ -535,37 +627,6 @@ class PersistenceWorkflowMixin:
             leave_days[row.prefect_id].add(SchoolDay[row.day])
         return leave_days
 
-    def _required_legacy_assist_owners(
-        self,
-        session: Session,
-        *,
-        week_start: date,
-    ) -> dict[str, str]:
-        """Return fixed Assist owners who are genuinely eligible this week.
-
-        Legacy ownership is a long-term preference, not an instruction to
-        schedule someone through an availability conflict or registered leave.
-        The generator uses the same distinction: it locks an available fixed
-        owner and uses a temporary substitute only for an unavailable owner.
-        """
-
-        availability = self._availability_by_prefect(session)
-        leave_days = self._leave_days_for_week(session, week_start)
-        owners: dict[str, str] = {}
-        for record in self._active_prefect_records(session):
-            day_code = str(record.fixed_general_duty or "NONE")
-            if (
-                record.role_code != PrefectRole.ASSISTANT_HEAD.value
-                or day_code not in SchoolDay.__members__
-            ):
-                continue
-            day = SchoolDay[day_code]
-            if day not in availability.get(record.id, set()):
-                continue
-            if day in leave_days.get(record.id, set()):
-                continue
-            owners[day_code] = record.id
-        return owners
 
     @staticmethod
     def _leave_declaration_output(declaration: LeaveDeclarationRecord, prefect: PrefectRecord) -> dict[str, object]:
@@ -581,250 +642,15 @@ class PersistenceWorkflowMixin:
             "updatedAt": declaration.updated_at,
         }
 
-    def _validate_persisted_assignments(
-        self,
-        session: Session,
-        rows: list[RosterAssignmentRecord],
-        *,
-        week_start: date,
-        closed_days: Iterable[SchoolDay] = (),
-        unavailable_slots: Iterable[tuple[SchoolDay, DutyPost, int]] = (),
-        require_complete: bool = True,
-    ) -> None:
-        prefects = self._active_prefects(session)
-        domain_rows: list[Assignment] = []
-        for row in rows:
-            if (row.prefect_id is None or row.status != "active") and require_complete:
-                raise WorkflowError("A draft with missing assignments cannot be published.")
-            if row.prefect_id is None or row.status != "active":
-                continue
-            domain_rows.append(
-                Assignment(
-                    day=SchoolDay[row.day],
-                    post=DutyPost[row.post_code],
-                    prefect_id=row.prefect_id,
-                    prefect_name=row.prefect_name_snapshot,
-                    weight=row.weight,
-                )
-            )
-        validate_assignments(
-            domain_rows,
-            prefects,
-            leave_days=self._leave_days_for_week(session, week_start),
-            closed_days=closed_days,
-            unavailable_slots=unavailable_slots,
-            require_complete=require_complete,
-        )
-
-    @staticmethod
-    def _closed_days(
-        session: Session,
-        roster_week_id: int,
-    ) -> tuple[SchoolDay, ...]:
-        codes = session.scalars(
-            select(RosterDayClosureRecord.day)
-            .where(RosterDayClosureRecord.roster_week_id == roster_week_id)
-            .order_by(RosterDayClosureRecord.day)
-        ).all()
-        return tuple(sorted((SchoolDay[code] for code in codes), key=int))
-
-    @staticmethod
-    def _closed_days_by_week(
-        session: Session,
-        roster_week_ids: Iterable[int],
-    ) -> dict[int, tuple[SchoolDay, ...]]:
-        week_ids = tuple(dict.fromkeys(int(value) for value in roster_week_ids))
-        if not week_ids:
-            return {}
-        rows = session.execute(
-            select(
-                RosterDayClosureRecord.roster_week_id,
-                RosterDayClosureRecord.day,
-            ).where(RosterDayClosureRecord.roster_week_id.in_(week_ids))
-        ).all()
-        grouped: dict[int, list[SchoolDay]] = defaultdict(list)
-        for roster_week_id, day_code in rows:
-            grouped[int(roster_week_id)].append(SchoolDay[str(day_code)])
-        return {
-            week_id: tuple(sorted(grouped.get(week_id, []), key=int))
-            for week_id in week_ids
-        }
-
-    @staticmethod
-    def _closure_outputs(
-        session: Session,
-        roster_week_id: int,
-    ) -> list[dict[str, object]]:
-        rows = session.scalars(
-            select(RosterDayClosureRecord)
-            .where(RosterDayClosureRecord.roster_week_id == roster_week_id)
-            .order_by(RosterDayClosureRecord.day)
-        ).all()
-        return [
-            {
-                "day": row.day,
-                "reasonCode": row.reason_code,
-                "note": row.note,
-            }
-            for row in sorted(rows, key=lambda item: int(SchoolDay[item.day]))
-        ]
-
-    @staticmethod
-    def _unavailable_slots(
-        session: Session,
-        roster_week_id: int,
-    ) -> tuple[tuple[SchoolDay, DutyPost, int], ...]:
-        rows = session.scalars(
-            select(RosterSlotExceptionRecord)
-            .where(RosterSlotExceptionRecord.roster_week_id == roster_week_id)
-            .order_by(
-                RosterSlotExceptionRecord.day,
-                RosterSlotExceptionRecord.post_code,
-                RosterSlotExceptionRecord.slot_index,
-            )
-        ).all()
-        return tuple(
-            sorted(
-                (
-                    (SchoolDay[row.day], DutyPost[row.post_code], int(row.slot_index))
-                    for row in rows
-                ),
-                key=lambda item: (int(item[0]), item[1].name, item[2]),
-            )
-        )
-
-    @staticmethod
-    def _slot_exception_outputs(
-        session: Session,
-        roster_week_id: int,
-    ) -> list[dict[str, object]]:
-        rows = session.scalars(
-            select(RosterSlotExceptionRecord).where(
-                RosterSlotExceptionRecord.roster_week_id == roster_week_id
-            )
-        ).all()
-        return [
-            {
-                "cellKey": f"{row.day}:{row.post_code}:{row.slot_index}",
-                "day": row.day,
-                "postCode": row.post_code,
-                "slotIndex": int(row.slot_index),
-                "kind": row.kind,
-                "reasonCode": row.reason_code,
-                "note": row.note,
-            }
-            for row in sorted(
-                rows,
-                key=lambda item: (
-                    int(SchoolDay[item.day]),
-                    item.post_code,
-                    int(item.slot_index),
-                ),
-            )
-        ]
-
-    def _assignment_rows(self, session: Session, roster_week_id: int) -> list[RosterAssignmentRecord]:
-        rows = session.scalars(
-            select(RosterAssignmentRecord)
-            .where(RosterAssignmentRecord.roster_week_id == roster_week_id)
-        ).all()
-        post_rank = {
-            "ASSIST_IN_CHARGE": 0,
-            "ROOM_302": 1,
-            "ROOM_303": 2,
-            "ROOM_202": 3,
-        }
-        return sorted(
-            rows,
-            key=lambda row: (int(SchoolDay[row.day]), post_rank[row.post_code], row.slot_index),
-        )
-
-    def _eligible_assignment_candidates(
-        self,
-        session: Session,
-        week: RosterWeekRecord,
-        assignment: RosterAssignmentRecord,
-        *,
-        include_same_day_assigned: bool = False,
-        allow_vacant: bool = False,
-    ) -> list[dict[str, object]]:
-        active = assignment.status == "active" and assignment.prefect_id is not None
-        vacant = assignment.status == "vacant" and assignment.prefect_id is None
-        if not active and not (allow_vacant and vacant):
-            raise WorkflowError("Only an active assignment can be changed manually.")
-        day = SchoolDay[assignment.day]
-        post = DutyPost[assignment.post_code]
-        if allow_vacant:
-            if week.status != "published":
-                raise WorkflowError("Vacancy recovery requires a published roster.")
-            if not is_room_open(post, day) or day in self._closed_days(session, week.id):
-                raise WorkflowError("A closed duty cannot be adjusted.")
-            if (day, post, assignment.slot_index) in self._unavailable_slots(session, week.id):
-                raise WorkflowError("An unavailable duty slot cannot be adjusted.")
-        assigned_rows = self._assignment_rows(session, week.id)
-        assigned_today = {
-            str(row.prefect_id): row
-            for row in assigned_rows
-            if row.id != assignment.id and row.status == "active" and row.day == assignment.day and row.prefect_id
-        }
-        other_days: dict[str, set[SchoolDay]] = defaultdict(set)
-        for row in assigned_rows:
-            if row.id != assignment.id and row.status == "active" and row.prefect_id:
-                other_days[row.prefect_id].add(SchoolDay[row.day])
-        availability = self._availability_by_prefect(session)
-        leave_days = self._leave_days_for_week(session, week.week_start)
-        candidates = []
-        for prefect in self._active_prefect_records(session):
-            if prefect.id == assignment.prefect_id:
-                continue
-            if prefect.id in assigned_today and not include_same_day_assigned:
-                continue
-            if day not in availability.get(prefect.id, set()):
-                continue
-            if day in leave_days.get(prefect.id, set()):
-                continue
-            if not can_assign_role(PrefectRole(prefect.role_code), post):
-                continue
-            if any(abs(int(existing_day) - int(day)) == 1 for existing_day in other_days[prefect.id]):
-                continue
-            candidates.append(prefect)
-        candidates.sort(key=lambda candidate: (candidate.history_weight, self._form_rank(candidate.form), candidate.history_duties, candidate.name_zh))
-        outputs: list[dict[str, object]] = []
-        for candidate in candidates:
-            output: dict[str, object] = {
-                "id": candidate.id,
-                "nameZh": candidate.name_zh,
-                "form": candidate.form,
-                "className": candidate.class_name,
-                "historyWeight": candidate.history_weight,
-            }
-            occupied = assigned_today.get(candidate.id)
-            if include_same_day_assigned:
-                output["requiresSwap"] = occupied is not None
-                output["occupiedCellKey"] = (
-                    f"{occupied.day}:{occupied.post_code}:{occupied.slot_index}"
-                    if occupied is not None
-                    else None
-                )
-            outputs.append(output)
-        return outputs
-
-    def _week_or_error(self, session: Session, roster_week_id: int) -> RosterWeekRecord:
-        from nicegui_app.services.dated_draft_types import reject_dated_draft
-        reject_dated_draft(roster_week_id)
-        week = session.get(RosterWeekRecord, roster_week_id)
-        if week is None:
-            raise WorkflowError("Roster week was not found.")
-        return week
-
-    def _assignment_or_error(self, session: Session, roster_week_id: int, assignment_id: int) -> RosterAssignmentRecord:
-        assignment = session.get(RosterAssignmentRecord, assignment_id)
-        if assignment is None or assignment.roster_week_id != roster_week_id:
-            raise WorkflowError("Roster assignment was not found.")
-        return assignment
 
     def _audit(self, session: Session, event_type: str, roster_week_id: int | None, metadata: dict[str, object]) -> None:
         actor = current_operation_actor()
+        from nicegui_app.services.operation_context import head_roster_scope
+        scope = head_roster_scope(self)
+        if scope is not None:
+            metadata = {**metadata, 'headAuthority': scope[1](session)}
+            if scope[4] is not None:
+                metadata = {**metadata, 'headRegistration': scope[4]}
         session.add(
             AuditEventRecord(
                 event_type=event_type,
@@ -845,11 +671,19 @@ class PersistenceWorkflowMixin:
         try:
             with self.maintenance.operation():
                 with self.sessions() as session:
+                    session.info["business_date"] = self._now().date()
+                    # Member authorization resolves this clock inside its own
+                    # transaction; generic scheduling keeps its existing date.
+                    session.info["member_utc_clock"] = self._now
+                    session.info["notification_smtp_policy"] = getattr(self, "notification_smtp_policy", None)
                     yield session
         except MaintenanceModeError as error:
             raise WorkflowMaintenanceError(str(error)) from error
 
     def _dispose_database_connections(self) -> None:
+        with self._backup_display_lock:
+            self._backup_display_generation += 1
+            self._backup_display_evidence.clear()
         if self.sessions is None:
             return
         engine = self.sessions.kw.get("bind")

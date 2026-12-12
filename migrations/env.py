@@ -33,6 +33,10 @@ def _validated_database_url() -> str:
                 "Alembic requires an absolute SQLite URL. "
                 "Use the application migration command or set sqlalchemy.url explicitly."
             )
+        if not context.is_offline_mode() and Path(parsed.database).exists():
+            from nicegui_app.persistence.database import database_availability
+            if database_availability(Path(parsed.database)) != "ok":
+                raise RuntimeError("Keep the old database with its matching bundle; use a separate fresh baseline path.")
     return raw_url
 
 

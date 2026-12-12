@@ -984,8 +984,9 @@
   let bootAttempts = 0;
   const boot = () => {
     if (disposed) return;
-    if (!window.gsap && reducedMotion()) {
-      document.documentElement.dataset.syMotion = 'reduced';
+    if (!window.gsap && (reducedMotion() || !window.matchMedia(FINE_POINTER_QUERY).matches)) {
+      // Touch pages deliberately do not request GSAP; do not poll for it.
+      document.documentElement.dataset.syMotion = reducedMotion() ? 'reduced' : 'static';
       hydrateMotion();
       hydrateMotionPatterns();
       hydrateIconMotion();

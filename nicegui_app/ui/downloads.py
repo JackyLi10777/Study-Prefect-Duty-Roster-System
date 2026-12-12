@@ -40,6 +40,7 @@ class DownloadFailureTarget:
 
     element_id: str
     generation: str
+    options_revision: str | None = None
 
 
 def single_use_download_script(
@@ -54,13 +55,15 @@ def single_use_download_script(
 
     target = None if failure_target is None else {
         "id": failure_target.element_id, "generation": failure_target.generation,
+        "optionsRevision": failure_target.options_revision,
     }
     return (
         "(async() => {"
         "let objectUrl='';"
         f"const feedbackTarget={json.dumps(target)};"
         "const activeTarget=()=>{const node=feedbackTarget?document.getElementById(feedbackTarget.id):null;"
-        "return node?.closest('dialog')?.open&&node.dataset.exportGeneration===feedbackTarget.generation?node:null;};"
+        "return node?.closest('dialog')?.open&&node.dataset.exportGeneration===feedbackTarget.generation"
+        "&&(feedbackTarget.optionsRevision===null||(node.dataset.exportOptionsRevision||'0')===feedbackTarget.optionsRevision)?node:null;};"
         "try {"
         "if(feedbackTarget&&!activeTarget())return;"
         f"const expectedType=String({json.dumps(expected_media_type)}).split(';',1)[0].trim().toLowerCase();"

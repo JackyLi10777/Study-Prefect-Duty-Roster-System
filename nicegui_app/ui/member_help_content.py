@@ -1,0 +1,432 @@
+"""Current reader-facing help. Source-owned bilingual text, not historical evidence.
+
+Each topic keeps prerequisites, exact controls, outcome and recovery together.
+Screenshots supplement these instructions; no live-provider verification implied.
+"""
+
+# Asset, step title, instruction and image alternative, each in zh-HK and English.
+GUIDED_STEPS = {
+    "head-calendar": (
+        ("guide-head-calendar-rules",
+         ("先儲存要使用的規則", "Save the rules to use"),
+         ("在「崗位與排班規則」完成修改，按「儲存學年規則」，再開啟「規則生效日期」。圖中沒有未儲存修改，所以儲存按鈕停用；日期安排只可選已儲存版本。",
+          "Finish editing Posts and scheduling rules, select Save year rules, then Rule effective dates. The example has no unsaved edits, so Save is disabled. Date periods can only use saved versions."),
+         ("規則設定底部的儲存學年規則及規則生效日期按鈕。",
+          "Save year rules and Rule effective dates in the settings actions.")),
+        ("guide-head-calendar-dates",
+         ("指定期間與規則版本", "Choose the dates and rule version"),
+         ("先選「其餘日期使用的規則」。按「新增期間」後填開始、結束日期及「使用規則」，再按「儲存生效日期」。圖中星期三至五使用 v2，其餘日期用 v1；日期包括首尾兩日，期間不可重疊。完成後按「返回規則設定」，再返回排更。",
+          "Choose Rules outside these periods. Use Add period, fill Start date and End date, and select Use rules. Select Save effective dates. This example uses v2 on Wednesday–Friday and v1 otherwise. Both dates are included; periods must not overlap. Choose Back to rule settings, then return to the roster."),
+         ("生效日期視窗：基準 v1，12月23日至25日使用 v2，下面有儲存及返回按鈕。",
+          "Effective dates: baseline v1 and v2 for 23–25 December, followed by Save and Back controls.")),
+        ("guide-head-calendar-review",
+         ("核對日期摘要，再生成草稿", "Review the dates before generating"),
+         ("返回建立草稿頁，核對星期一、二使用 v1，星期三至五使用 v2。確認符合本週安排後才按「生成草稿」。此步建立草稿，尚未發布。",
+          "Back on Create a draft, check that Monday–Tuesday use v1 and Wednesday–Friday use v2. Select Generate draft only after checking this week's arrangement. This creates a draft, not a publication."),
+         ("建立草稿頁的分段日期規則摘要，以及生成草稿按鈕。",
+          "The date-grouped rule summary and Generate draft button.")),
+    ),
+    "head-rosters": (
+        ("guide-head-draft",
+         ("建立並儲存草稿", "Create and save a draft"),
+         ("在「排表與發布」開啟已有草稿，或選好週次後按「生成草稿」。編輯後按「儲存修改」；需要立即核對時，可按「儲存並核對發布」。儲存後核對草稿版號及待儲存項目。",
+          "In Prepare and publish, open a saved draft or choose a week and select Generate draft. After editing, choose Save changes, or Save and review publication to review now. Check the saved draft version and unsaved count."),
+         ("待儲存一項，下面有儲存修改和儲存並核對發布的按鈕。",
+          "One unsaved change above the Save changes and Save and review publication buttons.")),
+        ("guide-head-publish",
+         ("核對並親自發布", "Review and confirm publication"),
+         ("從已儲存草稿按「核對並發布」。核對日期、草稿版號及例外。未勾選「我已核對安排及上述例外」時，「確認發布」按鈕會停用。補齊畫面列出的項目並勾選後，按「確認發布」一次。收到正式版號才算發布完成。",
+          "Choose Review and publish from the saved draft. Check dates, draft version and exceptions. Publish stays disabled while “I have reviewed the assignments and exceptions” is unchecked. Complete any listed requirements, tick the box, then select Publish once. Check the published version in the receipt."),
+         ("發布確認框顯示草稿版號和整表核對項目，確認發布尚未啟用。",
+          "Publication confirmation shows the draft version and review checkbox. The final action is still disabled.")),
+        ("guide-head-download",
+         ("下載這個版本", "Download this version"),
+         ("在「已發布更表」選對週次及版本，按「匯出／下載」，選擇格式及款式。PDF 可按「預覽款式」核對實際頁面，再按「下載此 PDF」；其他格式按「下載此版本」。更表預設使用英文；草稿亦可預覽及下載。",
+          "In Published rosters, check the week and version, then select Export / download and choose a format and style. For PDF, use Preview style to review the actual pages and Download this PDF to save that file. For other formats, use Download this version. English is the default; saved drafts can also be previewed and downloaded."),
+         ("下載視窗顯示週次、正式版號、English 和格式選項。",
+          "The export dialog shows the week, published version, English and format options.")),
+    ),
+    "status": (
+        ("guide-member-inbox",
+         ("從「我的通知」進入待辦", "Open a task from My notifications"),
+         ("選「待處理」，再按通知中的操作，例如「回覆代崗與補當值條件」。在同一分頁處理，完成後可返回原來的清單。",
+          "Choose Needs action and use the task link on the notice, such as Respond to cover and return terms. Continue in the same tab to return to this inbox view afterwards."),
+         ("已選「待處理」，可在通知下方按「回覆代崗與補當值條件」。",
+          "Needs action is selected and the notice has a link to respond to cover and return terms.")),
+        ("guide-member-review",
+         ("核對提案後才回覆", "Review the proposal before responding"),
+         ("核對日期、原安排、建議安排、期限和條件，再回覆是否同意。提交後查看最新狀態。等候審核期間，仍按原更表當值。",
+          "Check dates, current and proposed assignments, deadlines and terms for the swap, one-way cover or return duty. Confirm the exact proposal, then choose the applicable accept or decline action. Check the result; a change awaiting review has yet to take effect."),
+         ("代崗及補當值申請的確認框，下方可選同意或不同意。",
+          "A cover-and-return example with the exact-proposal checkbox and accept or decline actions.")),
+        ("guide-member-receipt",
+         ("從收據接續", "Continue from the receipt"),
+         ("收到已確認的結果後，可按「返回原通知檢視」回到原篩選、排序及頁次。有「處理下一項」時可繼續，系統會重新查找仍可處理的待辦。結果未明或備份待修時，留在原頁處理原操作。",
+          "Once the result is confirmed, use Back to this inbox view to keep your filter, sort and page. If Open next task is offered, it checks for another task you can act on. For an unknown outcome or pending backup repair, stay with the original action."),
+         ("已確認的拒絕收據，以及返回原通知檢視和處理下一項。",
+          "A confirmed decline receipt with Back to this inbox view and Open next task.")),
+    ),
+}
+
+
+# key, reader role, (Traditional Chinese title, English title), (ZH text, EN text)
+TOPICS = (
+    ("quick-start", "member", ("第一次使用：登入與找到工作", "First visit: sign in and find your task"), (
+        """**目標：** 成員找到自己的當值和需要回覆的申請。須先有已核對的身份綁定；學校信箱本身不會建立隊籍或 Head 權限。
+
+1. 開啟「成員登入」，選「繼續至信箱驗證」。正式入口仍未啟用；真實 Access 寄碼及信箱畫面尚未實測，這裏不模擬它們。
+2. 驗證後，只有符合已核對身份及隊籍的人可啟用自己的帳戶。若由調更連結進入，成功登入後會返回該申請；仍須另行核對及同意。
+3. 在「我的當值」先看「下一次／進行中的當值」的日期、時段、房間及崗位。
+4. 選「調更申請與回覆」查看進度及下一步。
+
+**完成標誌：** 你能指出自己要在哪裏、甚麼時間當值。沒有當值不等於登入失敗。
+
+**遇到問題：** 選「登入協助」。身份不相符須由受信任管理人員核對，不要建立另一個身份或把登入資料交給同學。""",
+        """**Goal:** find your own duty and requests needing a reply. A reviewed identity binding is required; a school mailbox alone creates neither membership nor Head authority.
+
+1. Open **Member sign-in**, then **Verify mailbox**. Live Access/OTP is still disabled and unverified; this guide does not simulate provider screens.
+2. After verification, activate only your matched account when offered. A supported exchange link returns to that request after sign-in; signing in does not accept it.
+3. On **My duties**, read **Next / current duty**: date, time, room and post.
+4. Check **My Requests** and open the relevant request to find whose action is needed next.
+
+**Success:** you can identify where and when you are responsible. An empty duty list is not necessarily a login failure.
+
+**Recovery:** use **Sign-in help**. Ask the trusted maintainer to resolve unmatched identity; do not create another identity or share credentials.""")),
+    ("questionnaire", "member", ("學年問卷：填寫、修改與查閱", "Annual questionnaire: submit, correct and check"), (
+        """1. 從「我的當值」開啟「學年可當值日問卷」，選學年。先核對姓名、班別及該學年隊籍；資料有誤或沒有問卷，請聯絡 Head。學校信箱不會自動授予隊籍。
+2. 回答該學年是否首次擔任導學風紀，選可當值日或「暫無可當值日」，簡述未能當值／特殊情況。只有全週均可且無其他情況才填「無」或「N/A」。
+3. 按「提交資料」一次，核對儲存及可用日狀態。收集中可修改；儲存後若要再改，先按「核對目前版本（保留輸入）」，比較後「儲存修改」。暫停收集後仍可查看已儲存資料。
+
+**怎樣看結果：**
+- **資料已儲存、不另建備份：** 本次提交已儲存；此操作依政策不要求備份，不是備份已核實。
+- **已收到、備份已核實：** 舊政策操作已儲存，所需備份已完成。
+- **資料已儲存、備份待處理：** 保留收據，交由維護者處理；不要重複提交。
+- **此次資料未儲存：** 依提示修正或「核對目前版本（保留輸入）」，比較後再儲存。
+- **暫時未能確認：** 留在本頁用「查閱提交結果」核對原提交，不要另送一筆。重新查看最新回覆不能單獨證明原提交的結果。
+
+**可用日：**「已生效」用於常規／Assist. in charge 排班；「待 Head 跟進」保留原可用日，不會直接更改已公布當值。CP 另選日子；若「暫無可當值日」已生效，常規、Assist. in charge 及 CP 均不能排班。
+
+**注意：** 未儲存輸入只保留在目前頁面，不保證離開後可找回。權限失效不表示原提交已取消。""",
+        """1. From **My duties**, open **Annual availability questionnaires** and select the academic year. Check your name, class and verified membership for that year. Ask Head about incorrect details or a missing questionnaire; a school mailbox does not grant membership.
+2. Answer whether the selected academic year is your first year as a Study Prefect, select available weekdays or **No available weekday**, and briefly explain unavailable days or special circumstances. Use “None” or “N/A” only when available all week with nothing else to add.
+3. Choose **Submit details** once and check both the save outcome and availability status. Corrections are allowed while collection is open. After a save, **Check current version (keep input)** and compare before **Save changes**. Saved responses remain readable when collection closes.
+
+**Read the outcome:**
+- **Saved, no additional backup required:** this submission is saved under a policy that does not require a backup. This is not a verified backup.
+- **Received, backup verified:** a legacy-policy submission is saved and its required backup is complete.
+- **Saved, backup repair pending:** keep the receipt and ask the maintainer to resolve the backup; do not submit again.
+- **Not saved:** correct the indicated issue or **Check current version (keep input)**, compare, then save.
+- **Cannot yet confirm:** stay on this page and **Check submission result** for the original command; do not send another submission. Reading the latest response alone does not establish that command's outcome.
+
+**Availability:** **Applied** sets Regular/Assist. in charge availability. **Head follow-up needed** keeps previous availability; published duties are not changed directly. CP days are selected separately. Applied **No available weekday** prevents Regular, Assist. in charge and CP scheduling.
+
+**Remember:** unsaved input belongs to the current page; recovery after leaving is not guaranteed. Losing access does not mean a submission was cancelled.""")),
+    ("roster", "member", ("自己的當值、整隊週表與最新版本", "Your duty, the team roster and current versions"), (
+        """**前提：** 已登入；查看整隊週表須有目前有效的本隊隊籍。
+
+1. 先在「下一次／進行中的當值」核對自己的責任。若提示學校時區未設定，不要猜測哪一班是下一次。
+2. 核對顯示的日期及版本，再按「查看全隊常規更表」。這裏顯示本隊現有最新一份仍有效的常規週表。要找指定週次，先看日期。
+3. 選「重新載入當值」取得目前資料。這頁在前景時每 30 秒檢查更新，返回分頁或重新連線也會檢查。
+4. 若顯示未能取得最新當值，先選「重新載入當值」，取得最新資料後再確認安排。
+
+**記住：** PDF／圖片是下載時的快照，網站最新正式安排才是依據。星期六中午十二時只結束 Head 在群組例行更新圖片；全週調更流程及原有審批規則不變。""",
+        """**Before you start:** sign in. Full-team roster viewing requires current membership in the authorized team.
+
+1. Read your responsibility under **Next / current duty**. If the school timezone is missing, do not guess which duty comes next.
+2. Check the date range and version, then select **View the team's weekly roster**. This opens the team's latest effective Regular roster. Check the dates if you need a particular week.
+3. Choose **Refresh duties** to read current data. The page also checks every 30 seconds in the foreground, when you return to the tab or when the connection recovers.
+4. If the page could not load current duties, choose **Refresh duties** and check the latest information before confirming an arrangement.
+
+**Remember:** PDF/images are versioned snapshots; current official website duties are authoritative. Saturday noon only ends routine Head image reposting to the group. The same swap workflow and existing approval rules apply all week.""")),
+    ("exchange", "member", ("申請交換自己的當值", "Request a swap from your own duty"), (
+        """**前提：** 你有可互調的有效常規當值；對方安排及資格仍有效。此入口不表示 CP／自訂互調已支援。
+
+1. 在自己的當值選「申請互調」。從你想互調的當值開始。
+2. 選擇可用的對方安排，填寫原因，然後核對提案。
+3. 逐一看「目前安排 → 提議安排」：日期、時段、房間、崗位和雙方姓名。也核對本次編排負擔；服務分鐘不是出席紀錄，公平權重不是分鐘。
+4. 如需單次星期例外，親自核對指定當值，再明確勾選相關同意。其他資格、請假及衝突限制仍適用。
+5. 明確確認並提交一次，等候真實收據，再查看申請狀態。
+
+**下一步：** 等待對方在網站回覆；必要時再由 Head 審核。送出申請不等於互調生效。
+
+**若資料改變：** 保留原因，重新核對最新提案及同意；不要重用舊預覽或反覆送出新指令。""",
+        """**Before you start:** you own an eligible effective Regular duty; the counterpart duty and eligibility must remain current. This entry does not imply CP/Custom swap support.
+
+1. On the duty you want to swap, choose **Request a swap**.
+2. Select an available counterpart assignment, enter the reason and review the proposal.
+3. Inspect each **Current → proposed arrangement**: date, times, room, post, seat and both names. Review affected workload; scheduled minutes are not attendance, and fairness weights are not minutes.
+4. Personally review any exact one-off weekday exception and give its separate consent. Other qualifications, leave and conflict restrictions remain.
+5. Explicitly confirm and submit once. Wait for a real receipt, then read the request state.
+
+**Next actor:** the counterpart replies on the website; Head review may follow under the existing policy. Submission is not effectiveness.
+
+**If data changes:** retain your reason, review the current proposal and renew consent. Do not reuse stale previews or repeatedly submit new commands.""")),
+    ("respond", "member", ("回覆對方的調更申請", "Respond to a swap request"), (
+        """**前提：** 你是此申請的對方；其他已登入成員仍無權查看私人申請。
+
+1. 從「我的申請」或對方提供的網站連結開啟申請。若需登入，完成驗證後返回原申請；連結及登入都不會代你同意。
+2. 看目前狀態、雙方提議安排、原因及必要的補當值／例外條件。
+3. 明確勾選「我已核對這份申請，確認以下決定」。單次星期例外須另行同意；不同意例外仍可拒絕整個申請。
+4. 選「同意互調」或「不同意」（其他類型會顯示相應的確切操作），等候收據。
+5. 再看狀態：等待 Head 或等待套用都不是已生效。已套用後，回「我的當值」核對結果。
+
+**失效或逾期：** 不要在 WhatsApp 當作已同意；回最新當值重新核對，需要時提出新申請。""",
+        """**Before you start:** you are this request's counterpart. Other signed-in members cannot read the private request.
+
+1. Open **My Requests** or the website link from the applicant. If sign-in is required, return to the protected request afterward. Neither opening the link nor signing in gives consent.
+2. Read the state, both proposed duties, reason and required return/exception terms.
+3. Check **I reviewed this exact proposal and explicitly confirm the action below**. A one-off weekday exception needs separate consent; you may still decline the exchange.
+4. Choose **Accept exchange** or **Decline** (other request kinds name their exact action), then wait for the receipt.
+5. Read the resulting state. Waiting for Head or application is not effective. After application, return to **My duties** and check the result.
+
+**Expired or invalidated:** a WhatsApp reply cannot substitute for website consent. Review current duties and submit a new proposal if appropriate.""")),
+    ("status", "member", ("從通知處理調更與查看結果", "Work from notifications and check the result"), (
+        """1. **待你回覆：** 查看申請後選擇同意或不同意。若顯示「等待對方回覆」，就等候受邀人回覆。回覆前現行當值照舊。
+2. **等待 Head 審核：** Head 下一步處理；雙方同意不等於批准或生效。
+3. **已獲准，等待套用：** 如補當值安排仍在草稿內，要等 Head 發布更表後才生效。
+4. **已套用至有效週表：** 返回「我的當值」核對現行安排。舊收據和下載檔案可能是歷史版本。
+5. **未獲同意／批准、已撤回、已過期、提案失效：** 本申請不能當作已生效。核對現行安排再決定下一步。
+
+**責任：** 調更生效前，請按原有更表當值。重新確認或豁免補當值後，請查看結果，核對更表有沒有改動。
+
+**從通知接續：** 在同一分頁從「我的通知」進入互調、代崗或補當值並取得已確認的收據後，可用「返回原通知檢視」回到原篩選、排序及頁次。若有「處理下一項」，點按後會按當前權限重新尋找後續待辦，可能已無下一項。兩個入口都不會把通知標記已讀或封存。
+
+**失敗與備份：** 結果未明時留在原頁，用原操作的查回或重試入口確認。「已提交，備份待處理」已有收據；交由獲授權維護者處理備份，切勿重送。""",
+        """1. **Your reply is needed:** read the request and choose whether to agree. If it says **Waiting for counterpart**, the invited member replies next. Keep your current duty while the reply is pending.
+2. **Awaiting Head review:** Head acts next. Bilateral consent is neither approval nor effectiveness.
+3. **Approved awaiting application:** use only the valid action offered. Draft return cover requires operator roster publication; members cannot publish drafts.
+4. **Applied to the effective roster:** return to **My duties**. Old receipts/downloads may describe historical versions.
+5. **Declined, cancelled, expired or invalidated:** do not treat the request as an effective change. Review current duties before a new action.
+
+**Responsibility:** original duties remain until the change takes effect. Return-binding confirmation and obligation waiver do not necessarily change a roster; read their specific outcome.
+
+**Continue from notifications:** if you opened a swap, cover or return-cover task from **My notifications** in the same tab and have a confirmed receipt, use **Back to this inbox view** to return to its filter, sort and page. If **Open next task** is offered, it checks for another task under your current access. There may be none. Neither action marks the notice read or archives it.
+
+**Failure and backup:** if the outcome is unclear, stay on the page and check or retry the original action using the controls provided. If the receipt says **Committed, backup pending**, ask an authorised maintainer to resolve the backup without resubmitting.""")),
+    ("reminder", "member", ("提醒對方：WhatsApp 草稿與複製", "Remind the counterpart: WhatsApp draft and copy"), (
+        """**前提：** 你是仍待對方回覆的有效直接互調／代崗申請人。提醒不是新的邀請、同意或當值。
+
+1. 在申請選「核對並準備提醒訊息」。網站會重新核對身份、安排、資格、期限及申請狀態。
+2. 閱讀草稿中的姓名、雙方日期／時段／崗位／房間及網站連結。
+3. 有唯一有效通訊錄對應時，可選「在 WhatsApp 提醒」；只開啟指定對方的草稿，你仍須在 WhatsApp 親自核對及決定是否傳送。
+4. 或選「複製訊息」。若瀏覽器拒絕複製，文字會被選取，請使用系統複製操作。
+5. 沒有有效通訊錄對應時，仍可複製；請維護者按人員 ID 核對，不要按同名猜電話。
+
+**結果：** 開啟、複製或取消分享都不記作已傳送、已讀、已同意或已生效。離開視窗／斷線會清除舊草稿；返回後重新準備，不會自動送出。WhatsApp 回覆不等於網站同意。""",
+        """**Before you start:** you are the applicant of a valid direct-swap/cover request still waiting for its recipient. A reminder is not a new invitation, consent or assignment.
+
+1. Choose **Review and prepare reminder**. The website rechecks identity, assignments, eligibility, deadlines and request state.
+2. Review names, dates, times, posts, rooms and the protected website link in the draft.
+3. With a unique valid directory mapping, choose **Remind on WhatsApp**. This opens a recipient-specific draft; review it and decide whether to send inside WhatsApp yourself.
+4. Alternatively choose **Copy message**. If clipboard access is denied, use the selected text and your system's copy control.
+5. Without a valid mapping, copy remains available. Ask the maintainer to check the Person ID mapping; never infer a phone number from matching names.
+
+**Result:** opening, copying or cancelling is not sending, delivery, reading, consent or effectiveness. Blur/offline clears the old draft; prepare it again on return. Nothing is sent automatically. A WhatsApp reply is not website consent.""")),
+    ("return-cover", "member", ("代崗、補當值與恢復原安排", "Cover, return cover and restoration"), (
+        """需要別人代崗、之後由你替對方當值，請選「申請代崗（須補當值）」。如只請對方代崗，請選「申請代崗（毋須補當值）」。
+
+1. **申請代崗**　選「代崗成員（必選）」，填寫原因和你可補當值的日期、時段及崗位，再按「核對代崗與補當值條件」。核對後，勾選「我同意這次代崗及以上補當值條件」，再確認邀請。
+2. **等待生效**　雙方同意後，按頁面顯示的狀態跟進審核。代崗生效前，原有當值維持不變。
+3. **選一更補當值**　代崗生效後，到「補當值安排與進度」。曾替人代崗的一方可按「選一更讓對方接替」，從自己已發布的當值選一更。須補當值的一方收到提案後，核對日期、崗位和時段，按需要回覆。
+4. **如果選的是草稿**　先核對雙方同意的安排。顯示「待更表發布」時，由 Head 核對並發布。發布後到「我的當值」查看實際安排。
+5. **核對進度**　已安排的補當值在時段結束後，系統才按更表和 Head 的例外紀錄更新完成狀態。實際出席須另行核對。
+
+如要恢復原安排或豁免補當值，請從同一項紀錄提出並重新確認。「撤回邀請」只適用於尚可撤回的邀請。""",
+        """**Before you start:** choose **Request cover with a return duty** to arrange a separate return duty after the initial cover takes effect.
+
+1. Select **Covering member (required)**, enter a reason and the dates, times and posts you can take in return, then choose **Review cover and return terms**. The preview is not submitted. Review it personally before checking **I explicitly consent to the cover and return terms above**, then use the offered confirmation.
+2. Both parties review/consent, then follow the current review/application policy. The linked obligation starts only when first cover actually takes effect.
+3. Open the linked return under **Return duty arrangements and progress**. Choose an upcoming published duty, or look for a duty in a draft roster. Check the date, post and both names in the preview and see whether the other prefect needs to agree again.
+4. When return cover awaits publication, the operator acts next; members cannot publish. After publication, check the effective return and the same obligation. Effective is not settled. Automatic deemed fulfilment after service ends is not attendance verification; recorded Head exceptions remain.
+5. Restoring assignments or waiving an obligation requires its distinct review/consent path. Withdrawing an invitation does not cancel a published duty.
+
+**Changed arrangements:** inspect the same obligation and its history, then review current posts. Do not create duplicate debt or assume an old promise can still be applied directly.""")),
+    ("availability", "member", ("恆常可當值日與指定日期變更", "Recurring availability and date-specific changes"), (
+        """**前提：** 已登入且有目前有效隊籍；更改可用日不等於改掉已發布當值。
+
+1. 從「我的當值」選「我的可當值日」。先看恆常設定及待處理申請。
+2. 分清更改恆常星期，還是在指定日期範圍新增／減少可用日；核對常規或 CP 規則範圍、起止日期及星期。
+3. 新增會在成功儲存後生效；減少須 Head 批准，等候時仍可被安排。
+4. 預覽受影響安排，填必要原因，再明確提交。不要把待審核變更當作免除現有當值。
+5. 重新查看收據與生效範圍。較後正式生效的變更只在它指定的日期／星期範圍優先；限期屆滿不會恢復過時的恆常設定。
+
+**若已有當值：** 按現有核對流程由 Head 明確保留或協調安排；不要僅修改可用日後自行缺席。""",
+        """**Before you start:** sign in with current membership. Changing availability does not silently change published duties.
+
+1. From **My duties**, open **My availability** and inspect the recurring availability and pending requests.
+2. Distinguish recurring weekdays from additions/reductions within explicit dates. Check the Regular/CP rule scope, inclusive start/end dates and weekdays.
+3. Additions take effect after successful saving. Reductions need Head approval; you remain eligible while waiting.
+4. Preview affected duties, enter required reasons and explicitly submit. A pending reduction does not release existing responsibility.
+5. Check the receipt and applicable scope. Later effective changes win only on their explicit dates/weekdays; expiry does not restore an obsolete recurring baseline.
+
+**Existing duties:** Head must explicitly retain or coordinate affected arrangements through the current review flow. Do not stop attending simply because you changed availability.""")),
+    ("recovery", "member", ("斷線、舊畫面與重試", "Connection loss, stale screens and retry"), (
+        """1. **正在輸入時資料更新：** 保留原因和選擇，但重新核對提案；舊預覽和同意會失效，不能直接提交。
+2. **連線中斷：** 留意上次資料提示，重新連線後手動核對。網站不會自動重送更改。
+3. **操作未確認：** 留在原頁，不要另建同樣申請。使用該頁提供的「查閱提交結果」或「重試原操作」；並非每頁都有兩者。最新列表或重新登入不能單獨證明原指令結果。離開或重新載入後，不保證仍保留原操作及未儲存輸入。
+4. **已逾期／安排被改動：** 回「我的當值」核對目前版本，再建立合適的新提案。
+5. **登入失效：** 受保護內容會移除。重新驗證，若仍無法使用，找受信任管理人員處理。
+
+**怎樣看收據：**「不另建備份」表示此操作依政策不要求備份，不是「備份已核實」；舊政策的「備份待處理」仍表示已儲存，不應重送。
+
+**安全原則：** 儲存、批准、生效、備份完成是不同結果；以實際收據為準。不要用 WhatsApp 回覆替代網站上的必要同意。""",
+        """1. **Data changes while typing:** retain your reason/selections, but review the proposal again. Stale previews and consent are invalidated.
+2. **Offline:** heed the previous-data warning, reconnect and refresh. Mutations are never automatically resubmitted.
+3. **Action unconfirmed:** stay on the original page; do not create a duplicate. Use its **Check submission result** or **Retry original action** when offered; not every page has both. The latest list or signing in again alone cannot establish the original command’s outcome. Leaving or reloading may lose the retained command and unsaved input.
+4. **Expired or changed assignment:** return to **My duties**, check the current version and create an appropriate new proposal.
+5. **Authorization lost:** protected content is removed. Verify again; ask the trusted maintainer if access remains unavailable.
+
+**Read the receipt:** **No additional backup required** means the policy does not require a backup, not **Backup verified**. Legacy **Backup pending** still means saved; do not resubmit.
+
+**Safety:** saved, approved, effective and backup-complete are different outcomes. Read the actual receipt. WhatsApp replies never replace required website consent.""")),
+    ("security", "member", ("帳戶與登入安全", "Account and sign-in safety"), (
+        """1. 從頁首開啟「個人設定」，只核對自己的登入身份；管理他人的帳戶及權限須另有 System Administrator 授權。
+2. 停用一個登入方式不會釋放它的信箱綁定；暫停整個帳戶會阻擋所有登入，但不會取消隊籍或當值。
+3. 更換信箱、轉移綁定或修正身份須由獲授權管理者核對，再按流程完成真正的身份驗證；不要自動合併同名者。
+4. 共用裝置使用完畢後明確登出。登出會撤銷這次會話，包括已開啟的操作頁面。
+
+**協助：** 回「登入協助」。不要公開真實信箱、驗證碼、私人的申請原因或系統密鑰。此操作手冊不代表真實 OTP 已啟用。""",
+        """1. Open **Personal settings** from the page header and review only your own sign-in identity. Managing other accounts and access requires a separate System Administrator grant.
+2. Disabling one login does not release its email binding. Account-wide suspension blocks every login but does not cancel membership or duties.
+3. Email transfer or identity correction requires authorized review and genuine verification. Identical names must not be automatically merged.
+4. Explicitly sign out after using a shared device. Sign-out revokes this session, including already-open work pages.
+
+**Recovery:** use **Sign-in help**. Never publish real addresses, verification codes, private request reasons or secrets. This guide does not mean live OTP is enabled.""")),
+    ("head-calendar", "head", ("Head：規則生效日期", "Head: rule effective dates"), (
+        "已有草稿保留原設定。要改用新安排，展開「規則與重新生成」，按「核對並採用目前規則」，核對差異後按「確認重新生成」。儲存生效日期不會改變已發布更表。",
+        "Existing drafts retain their saved settings. Open Rules and regeneration, choose Review and adopt current rules, check the differences, then Regenerate. Saving effective dates does not change published rosters.")),
+    ("head-rosters", "head", ("Head：排表、發布與調換", "Head: prepare, publish and adjust rosters"), (
+        """**前提：** 目前有效的本隊 Head 權限。從 [完整排表工作區](/members/head/rosters)開始；草稿與已發布安排是兩個不同階段。
+
+### 已有草稿：直接繼續核對
+
+在完整排表工作區選正確模式，再到「草稿與歷史」選該份表的「查看」。先核對實際日期、模式及草稿版本，不需要重新生成。同為 v1 的不同週表仍是不同安排，不能只靠版本號辨認。舊核對頁仍可選「開啟完整排表工作區」，繼續同一份已儲存草稿。
+
+### 新建一週草稿
+
+1. 選「常規週表」及「建立草稿」，填寫「週一日期」。需要時展開「停開日與生成選項」，勾選本週要停開的日期；沒有額外停開日就不選。更改週次後須重新核對原有每日選擇。
+2. 核對本次週日期、停開日期、規則版本及每日選擇摘要。要修改規則，可選「崗位與排班規則」；儲存規則不會自動重排、採用或發布既有草稿。
+3. 選「生成草稿」，完成後選「核對草稿」。這只建立待核對版本，成員不會把它當作已發布當值。CP／自訂模式會先要求核對日期、房間、人手與時段，再明確生成。
+
+### 常規週表：從指定日期改用另一套規則
+
+- 先在「崗位與排班規則」儲存要使用的規則版本，再開啟「規則生效日期」。尚未儲存的編輯不會成為可選版本。
+- 「其餘日期使用的規則」是沒有指定期間時採用的基準。按「新增期間」，填寫包括首尾兩日在內的開始及結束日期，再選「使用規則」。期間須在同一學年內，互不重疊；沒有期間時，所有日期使用基準規則。
+- 例如星期三至五改用新房間，就為這三日指定新版本，星期一、二仍用基準。按「儲存生效日期」，返回排更後核對各日期的規則摘要，再按「生成草稿」。
+- 已有草稿會保留原設定。要改用新安排，在草稿展開「規則與重新生成」，選「核對並採用目前規則」，核對受影響日期及差異後按「確認重新生成」。單純重新生成會保留草稿原有規則；已發布更表不會因儲存生效日期而改變。
+
+### 核對後明確發布
+
+4. 在「按日操作」或「整週概覽」核對人選、日期、房間、時段、空缺及停開。選「儲存修改」繼續編輯，或選「儲存並核對發布」。後者在確認本次儲存版本、沒有新修改且備份無阻後開啟發布確認框。已儲存的草稿可預覽、下載，或稍後選「核對並發布」。
+5. 在確認框核對日期、模式及草稿版號。若有空缺，先回原班格處理。有適用的待審補當值時，可逐筆按「核對補當值安排」。批准、拒絕或申請失效取得原收據，且備份狀態允許後，同一框會更新餘下待辦和發布條件。等候對方同意時，按畫面所示處理。若無法更新，保留輸入及收據，再按「重新核對此草稿的發布」。
+6. 有停開的當值安排時，須填寫「批准來源」；「停開原因」可選填。已有同意的補當值可一併發布時，核對替換並另行勾選。若核對依據已變，須重新確認適用項目。最後親自勾選「我已核對安排及上述例外」，按「確認發布」一次。收到正式版號後，選「查看已發布更表／下載」核對日期和版本。
+
+### 已發布後的同表互調
+
+先與相關成員議定安排，再在「已發布更表」選正確週次。可按來源旁的互調按鈕，再點選要互調的當值。「整週概覽」亦可拖曳來源旁的把手。伺服器核對後才有互調預覽。亦可從「登記已議定調更」選「同表互調」及另一項當值。
+
+核對雙方的「目前當值」與「互調後」安排，按「確認互調」發布新版本。「返回調整」會保留所選當值；「撤回修改」會清除本次選擇並返回更表。須先與雙方議定才確認。遇到鎖定、衝突或版本過期，請重新核對最新安排。
+
+**按收據接續：**「草稿已儲存」可繼續編輯或核對發布。「已發布」可查看正式更表及版號。「已提交、備份待修復」請保留操作收據，循原入口核對備份，或交由獲授權維護者修復，勿重送。若只儲存了審核路由，修復後仍須回原草稿重新核對並親自發布。結果未明時留在原頁，用現有的查回或原操作重試；重新整理未必保留原操作。""",
+        """**Before you start:** current Head authority for this team. Open the [full roster workspace](/members/head/rosters). A draft and a published roster are different stages.
+
+### Continue an existing draft
+
+Choose the correct mode in the full workspace, then **Drafts and history → View** for the saved roster. Check its actual dates, mode and draft version; do not generate it again. Two weeks can both be v1, so version alone does not identify the roster. The older review page can also **Open full roster workspace** for that same saved draft.
+
+### Create a new weekly draft
+
+1. Select **Regular roster → Create a draft**, then its **Monday**. Expand **Closures and generation options** when needed and select this week's closed dates. Leave all unselected if there are no additional closures. Recheck any retained daily choices after changing the week.
+2. Check the displayed week, closed dates, rules revision and daily choices. Use **Posts and scheduling rules** when rules need editing. Saving rules does not automatically adopt them, regenerate or publish an existing draft.
+3. Choose **Generate draft**, then **Review draft** when it finishes. This creates a reviewable version, not a published roster. CP/custom modes first require review of dates, rooms, staffing and hours before explicit generation.
+
+### Regular rosters: use different rules from a chosen date
+
+- Save the required version in **Posts and scheduling rules**, then open **Rule effective dates**. Unsaved rule edits are not available for selection.
+- **Rules outside these periods** is the baseline. Choose **Add period**, enter its inclusive start and end dates, and select **Use rules**. Periods must stay within the school year and must not overlap. With no periods, every date uses the baseline.
+- For example, assign a new room's rule version to Wednesday–Friday while Monday and Tuesday keep the baseline. Choose **Save effective dates**, return to the roster and review the rules shown for each date before choosing **Generate draft**.
+- Existing drafts retain their saved settings. To use the new arrangement, open **Rules and regeneration → Review and adopt current rules**, check the affected dates and differences, then choose **Regenerate**. Ordinary regeneration preserves the draft's original rules. Saving effective dates does not change published rosters.
+
+### Review and explicitly publish
+
+4. Use **Daily view** or **Period overview** to review assignees, dates, rooms, hours, vacancies and closures. Choose **Save changes** to keep editing, or **Save and review publication** to open confirmation once the exact saved version is verified, there are no new edits and backup is clear. You can preview or download a saved draft, or choose **Review and publish** later.
+5. In the confirmation dialog, verify the dates, mode and draft version. Resolve vacancies in the original seats. For a pending return-cover review, choose **Review return cover here** and handle each request individually. Once an approval, rejection or invalidation has a confirmed receipt and backup permits it, the same dialog refreshes remaining requests and publishing requirements. Follow the on-screen instructions if the counterpart still needs to consent. If refresh fails, keep the receipt and inputs and choose **Review publication for this draft again**.
+6. For closed seats, enter the **Approval source**. The **Closure reason** is optional. Review and separately confirm any agreed return-cover replacements that can be included. Confirm the applicable items again if what you reviewed has changed. Personally tick **I have reviewed the assignments and exceptions**, then select **Publish** once. Once the receipt shows a published version, use **View published roster / download** to verify dates and version.
+
+### Swap duties after publication
+
+Agree the arrangement with the affected members first, then select the correct published week. Choose a swap source, then select a marked seat. In **Period overview** you can also drag the handle beside the source. The server checks the pair before showing a preview. You can also choose **Swap within this roster** and select the second duty under **Record an agreed change**.
+
+Check the **Current** and **After swap** assignees for both duties, then choose **Confirm swap** to publish a new version. **Back to edit** keeps the selected duties. **Discard changes** clears the selection and returns to the roster. Confirm only once both members have agreed. If a duty is locked, there is a conflict, or the version has changed, review the latest roster.
+
+**Follow the receipt:** a saved draft can still be edited or reviewed for publication. A published roster can be opened and checked against its official version. If the action committed and backup repair is pending, keep the receipt and command. Check its backup through the original action or ask an authorised maintainer to repair it. If only the review routing was saved, return to the same draft after repair, review it again and publish yourself. If the outcome is unclear, stay on the original page and use the available lookup or retry for that command. Reloading may lose the original command.""")),
+    ("head-questionnaire", "head", ("Head：管理學年問卷", "Head: manage annual questionnaires"), (
+        """**前提：** 有效的本隊 Head 權限；先核對所選學年的名冊及登入綁定。
+
+1. 開啟[學年問卷管理](/members/head/availability-collections)，在「學年起始年份」填 2026，建立 2026/27 問卷。「建立問卷（先暫停收集）」不會立即開放。
+2. 進入問卷，核對學年，再按「開放收集」並確認。使用頁面的「成員填寫連結」。
+3. 查看「應填／已收到／待核對／名冊外歷史」，用姓名或班別「搜尋／核對」，再「查看回覆」。分清尚未提交、暫無可當值日已生效、可用日待處理及常規／Assist. in charge 可用日已生效；收到回覆不等於已套用。
+4. 對待處理回覆按「重新核對待處理可用日」，比較目前及要求日子。須先按既有流程處理列出的安排；只有核對通過才可「確認套用這份回覆」。這不會取消安排、代替批准或直接修改已公布當值。
+5. 收集完成後按「暫停收集」並確認；停止新提交及修改，保留所有回覆。已儲存回覆仍可重新核對待處理可用日。
+
+**未能確認建立或開關結果：** 先重新核對列表或狀態；問卷已存在或已達到所需狀態，就不要再建立或切換。只可在原頁仍保留原操作時重試同一未改動的意圖；重新載入或離開頁面不會保留原操作。已儲存但備份待處理時保留畫面的結果訊息，交由維護者處理，不要重做已確認的操作；此管理頁沒有成員表單的「查閱提交結果」功能。
+
+**套用結果：** 已提交時分清備份已核實或待處理，不要重做。明確未提交時重新核對；結果未知時，本頁可「重試原套用指令」，可能回傳原收據或完成尚未提交的工作，不會自動重試。不要另建指令；離開或重新載入後不保證保留原指令。
+
+**權限：** 問卷答案不能代替隊籍核對、授權、現有安排的處理或排班流程。""",
+        """**Before you start:** active Head authority for this team; verify the selected year's roster and login bindings.
+
+1. Open [annual collection management](/members/head/availability-collections). Enter 2026 under **Academic year starting in** for 2026/27, then **Create closed collection**. Creation does not open submissions.
+2. Open the collection, check the year, then **Open collection** and confirm. Use its **Member form link**.
+3. Review expected, received, clarification and historical counts. **Search / refresh** by name or class, then **View response**. Distinguish awaiting response, no availability applied, availability pending and Regular/Assist. in charge availability applied. A received response is not necessarily applied.
+4. **Review pending availability**, comparing current and requested days. Resolve the listed arrangements through existing workflows first. Only a successful review enables **Apply this reviewed response**. This does not cancel assignments, replace approval or directly change published duties.
+5. When finished, **Close collection** and confirm. New submissions and corrections stop; existing responses remain. Pending availability can still be reviewed for a saved response.
+
+**Unconfirmed creation or state change:** refresh the list or state first. If the collection exists or already has the intended state, do not create or toggle again. Retry only the unchanged original action while its command remains on the same page; reload or navigation does not retain that command. If saved with backup repair pending, retain the displayed result and ask the maintainer to resolve it; do not repeat a confirmed operation. This management page has no Member-form **Check submission result** control.
+
+**Application outcome:** distinguish committed with verified backup from committed with backup repair pending; do not repeat either. After confirmed non-commit, review again. For an unknown outcome, this page offers **Retry original application**, which may return its receipt or complete work not yet committed; it never retries automatically. Do not create another command. Reload or navigation does not guarantee retention of the original command.
+
+**Authority:** questionnaire answers do not replace verified membership, authorization, existing-arrangement resolution or scheduling workflows.""")),
+    ("head", "head", ("Head：審核與發布交接", "Head: review and publication handoff"), (
+        """**前提：** 目前有效的本隊 Head 權限；一般技術 Admin 或學校信箱不會授予它。
+
+1. 在 Head 申請列表查看待處理項目，核對精確安排、雙方必要同意、原因及目前阻塞者。
+2. 緊急時段重新路由的申請按已設定政策處理。Head 可在自己參與的本隊申請直接使用真實 Head 權限，但不能偽造對方同意。
+3. 可按需要填寫決定原因。勾選「我已核對這份申請，確認以下決定」，再選頁面提供的批准／拒絕操作。核對處理結果。草稿內的補當值安排要到該份更表發布後才生效。
+4. 可用日審核選「逐項協調安排後批准」，為每項安排明確選保留或合資格替補，再按「核對整組協調」查看完整影響；預覽本身不是提交。資料變動時重新核對，不使用舊確認。
+5. 離隊處理須分清「先結束隊籍、之後處理影響」與「結束隊籍並一併調整」；本隊的行政豁免須確認影響，並保留通知及歷史紀錄。原因可選填。Head 自己離隊交由 System Administrator 處理。
+
+隊伍管理操作的原因可選填。如果你以當事人身分提出自己的申請，仍須按該表單的要求填寫。
+
+**範圍：** 星期六中午只結束例行群組圖片更新，沒有新審批政策。不要用電話對應或信箱綁定授予權限；真實設定及復原演練另需授權。""",
+        """**Before you start:** current Head authority for this team. Technical Admin access or a school mailbox does not grant it.
+
+1. Open pending Head requests; inspect exact arrangements, required bilateral consent, reasons and current blockers.
+2. Handle emergency re-routing under configured policy. A participating Head may use their truthful own-team authority, never fabricate counterpart consent.
+3. Add a decision reason if helpful. Check **I reviewed this exact proposal and explicitly confirm the action below**, then use the offered approval/decline action. Check the version receipt. Approved draft returns remain pending until the operator reviews and publishes that roster.
+4. For availability review, choose **Resolve affected duties and approve**. Explicitly choose **Retain this duty** or an eligible replacement for each impact, then inspect **Full review: not submitted**. A preview is not submission. Recheck changed data rather than reuse stale consent.
+5. Distinguish ending membership now with later impact handling from atomic termination with adjustments. For an own-team departure waiver, confirm the impact and retain notices and history. The reason is optional. A departing Head needs System Administrator handling.
+
+Reasons are optional for team management actions. If you submit your own request as a participant, follow that form’s requirements.
+
+**Boundary:** Saturday noon ends routine group-image posting only. Contacts and mailbox bindings do not grant authority. Real configuration and supervised recovery require separate authorization.""")),
+    ("system-admin", "system-admin", ("System Administrator：例外與安全復原", "System Administrator: exceptions and recovery"), (
+        """**前提：** 另行授予的有效全域權限；不是技術 ADMIN、登入成功或一般 Head。
+
+1. 開啟「補當值豁免審核」，在「選擇補當值安排」按原代崗日期及雙方姓名找出紀錄。按「核對影響」查看原崗位及受影響的申請。
+2. 核對身分、隊籍、現行當值、補當值安排及通知；同名、雙帳戶及合併後歸屬不明時須明確處置，不自動合併憑證或權限。
+3. 全域例外原因可留空，但影響確認、交易時重核、結構完整性及真實行為者證據不可省略。
+4. 勾選「我確認以全局管理權限豁免，不代表對方同意」，按「確認行政豁免」一次，核對收據與通知。若顯示備份待修復，操作已提交；保留指令 ID 及版本收據，交由獲授權維護者處理，不另建重複指令。圖中保留的影響預覽是提交前資料，不是尚未提交的證明；教學未執行復原，也沒有虛構的復原按鈕。通知接受不等於送達或同意；對外電郵須先完成獲授權的設定及啟用。
+5. 復原舊業務資料不能復活較新的停權／登入撤銷／綁定／授權決定。有未能核對的安全證據時交由受控復原審查，不直接恢復存取。
+
+**未授權事項：** 不在本機教學中配置真實聯絡人、啟用 OTP、授予真實全域權限或部署。維護者專用的首次信箱設定不是一般 Head／Member 權限。""",
+        """**Before you start:** a separate active global grant—not technical ADMIN, ordinary Head status or successful sign-in.
+
+1. On global obligation administration, select the exact target in **Choose a return duty**, then **Review impact** to create a version-bound preview.
+2. Review identities, memberships, duties, obligations and notifications. Explicitly resolve duplicate names, two-account conflicts and ambiguous post-merge attribution; never automatically combine credentials or privileges.
+3. Global-override reasons are optional. Impact confirmation, transaction-time checks, structural integrity and truthful actor evidence remain mandatory.
+4. Check **I am waiving this return duty as an administrator. This does not record consent from the other member.**, then choose **Confirm administrative waiver** once. Inspect the receipt and notices. **Backup repair pending** means committed: retain the command ID/version receipt and ask the authorized maintainer to repair the backup; do not create a duplicate command. The retained impact panel is pre-commit history, not proof of an unsubmitted operation. No recovery was performed in this tutorial and no restore button is implied. Transport acceptance is not delivery or consent; external email requires authorized configuration and activation before sending.
+5. Restoring older business data must not resurrect newer suspension, revocation, binding or grant decisions. Unreconciled security evidence requires controlled recovery review.
+
+**Outside local tutorials:** no real contact configuration, live OTP, real global grants or deployment. Maintainer-only initial mailbox setup is not an ordinary Head/Member capability.""")),
+)

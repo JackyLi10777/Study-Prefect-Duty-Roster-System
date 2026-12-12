@@ -20,6 +20,10 @@ class MaintenanceModeError(RuntimeError):
     """Raised when a normal operation is attempted during maintenance."""
 
 
+class CalculationBusyError(RuntimeError):
+    """Another process is already calculating for this database."""
+
+
 @dataclass(frozen=True)
 class MaintenanceStatus:
     active: bool
@@ -45,12 +49,15 @@ class MaintenanceCoordinator:
         self.serialized_operation_path = database_path.with_name(
             f".{database_path.name}.serialized-operations.sqlite3"
         )
+        self.calculation_path = database_path.with_name(f".{database_path.name}.calculation.sqlite3")
         self._condition = Condition()
         self._active_operations = 0
         self._operation_depths: dict[int, int] = {}
         self._maintenance_owner: int | None = None
         self._maintenance_name: str | None = None
         self._preserve_marker = False
+        self._local_restore_token = None
+        self._local_restore_guard = None
         self._serialized_owner: int | None = None
         self._serialized_depth = 0
         self._serialized_connection: sqlite3.Connection | None = None
@@ -71,6 +78,27 @@ class MaintenanceCoordinator:
                 and self._maintenance_owner is None
                 and (explicit_recovery or not external_owner_alive),
             )
+
+    @contextmanager
+    def calculation(self) -> Iterator[None]:
+        """Bound CPU concurrency without locking the business database.
+
+        Like the write/snapshot mutex, this payload-free host lock is released
+        on process exit. It does not serialize unrelated business writes.
+        """
+        with self.operation():
+            self.calculation_path.parent.mkdir(parents=True, exist_ok=True)
+            connection = sqlite3.connect(str(self.calculation_path), timeout=0)
+            try:
+                try:
+                    connection.execute("BEGIN IMMEDIATE")
+                except sqlite3.OperationalError as error:
+                    if getattr(error, "sqlite_errorcode", None) in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}:
+                        raise CalculationBusyError("A roster is already being calculated. Wait for its result before generating again.") from error
+                    raise
+                yield
+            finally:
+                connection.close()
 
     @contextmanager
     def operation(self) -> Iterator[None]:
@@ -219,6 +247,61 @@ class MaintenanceCoordinator:
                 self._maintenance_owner = None
                 self._maintenance_name = None
                 self._condition.notify_all()
+
+    @contextmanager
+    def local_installed_maintenance(self):
+        """One actual fence/owner token for the admitted local operation seam.
+
+        Caller authorization belongs to LocalOperations before entering here.
+        A generic maintenance tag does not create this private restore token.
+        """
+        with self.maintenance("local_installed_operation"):
+            token = object()
+            with self._condition:
+                if self._maintenance_owner != get_ident() or self._local_restore_token is not None:
+                    raise MaintenanceModeError("The installed operation does not own this fence.")
+                stamp = self.marker_path.stat()
+                raw = self.marker_path.read_bytes()
+                payload = json.loads(raw)
+                if (payload.get("pid") != os.getpid() or payload.get("operation") != "local_installed_operation"
+                        or set(payload) != {"operation", "pid", "startedAt"} or self._preserve_marker):
+                    raise MaintenanceModeError("The actual installed maintenance marker changed.")
+                self._local_restore_token = token
+                self._local_restore_guard = (token, get_ident(), self.marker_path.resolve(),
+                    (stamp.st_dev, stamp.st_ino, stamp.st_ctime_ns), raw)
+            try:
+                yield token
+            finally:
+                with self._condition:
+                    if self._local_restore_token is token:
+                        self._local_restore_token = None
+                        self._local_restore_guard = None
+
+    @contextmanager
+    def restore_scope(self):
+        """Reuse only the same live typed fence; normal restore stays unchanged."""
+        with self._condition:
+            guard = self._local_restore_guard
+            borrowed = (guard is not None and self._local_restore_token is guard[0]
+                and guard[1] == get_ident() == self._maintenance_owner
+                and self._maintenance_name == "local_installed_operation")
+            if borrowed:
+                try:
+                    stamp = self.marker_path.stat()
+                    valid = (self.marker_path.resolve() == guard[2]
+                        and (stamp.st_dev, stamp.st_ino, stamp.st_ctime_ns) == guard[3]
+                        and self.marker_path.read_bytes() == guard[4] and not self._preserve_marker)
+                except OSError:
+                    valid = False
+                if not valid:
+                    raise MaintenanceModeError("The original installed restore fence is no longer intact.")
+        if borrowed:
+            yield
+        else:
+            # Other thread, untyped/generic tag, ordinary restore, and released
+            # token all take the original non-reentrant admission path.
+            with self.maintenance("restore"):
+                yield
 
     def require_recovery_review(self, *, reason_code: str) -> None:
         """Keep the durable marker when automatic rollback cannot be proven safe."""

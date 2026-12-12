@@ -9,8 +9,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
-from enum import Enum
+from enum import Enum, IntEnum
 from typing import Iterable, Literal, Mapping
+from roster_policy.configurable import BusinessId
 
 from roster_policy import (
     DUTY_SERVICE_TIME_WINDOWS,
@@ -30,13 +31,89 @@ DAY_ORDER: tuple[SchoolDay, ...] = (
     SchoolDay.FRIDAY,
 )
 
-DAY_TEXT: dict[SchoolDay, tuple[str, str]] = {
+class CalendarDay(IntEnum):
+    MONDAY = 0
+    TUESDAY = 1
+    WEDNESDAY = 2
+    THURSDAY = 3
+    FRIDAY = 4
+    SATURDAY = 5
+    SUNDAY = 6
+
+
+DAY_TEXT: dict[int, tuple[str, str]] = {
     SchoolDay.MONDAY: ("星期一", "MONDAY"),
     SchoolDay.TUESDAY: ("星期二", "TUESDAY"),
     SchoolDay.WEDNESDAY: ("星期三", "WEDNESDAY"),
     SchoolDay.THURSDAY: ("星期四", "THURSDAY"),
     SchoolDay.FRIDAY: ("星期五", "FRIDAY"),
+    CalendarDay.SATURDAY: ("星期六", "SATURDAY"),
+    CalendarDay.SUNDAY: ("星期日", "SUNDAY"),
 }
+
+
+ROSTER_TITLE = "Study Prefect Duty Roster"
+DUTY_LOCATION_HEADING = "Duty / Location"
+
+# Public names follow the official roster. Policy and snapshot spellings stay versioned.
+SERVICE_NAMES = {
+    BusinessId.ASSIST_IN_CHARGE: "Assist. in charge",
+    BusinessId.STUDY_ROOM: "Study Room",
+    BusinessId.HOMEWORK_COMPLETION: "Homework Completion room",
+    BusinessId.FORM_1_STUDY_GROUP: "F1 Study Group",
+    BusinessId.CP_FORM_1: "CP Test Revision - Form 1",
+    BusinessId.CP_FORM_2: "CP Test Revision - Form 2",
+    BusinessId.CP_FORM_3: "CP Test Revision - Form 3",
+}
+
+_SERVICE_ALIASES = {
+    BusinessId.ASSIST_IN_CHARGE: {"助理首席"},
+    BusinessId.STUDY_ROOM: {"自修室", "溫習室", "Study room", "Room 302 Study Room"},
+    BusinessId.HOMEWORK_COMPLETION: {"功課班", "功課完成班", "Homework Completion", "Homework Completion Room", "Homework completion room"},
+    BusinessId.FORM_1_STUDY_GROUP: {"中一溫習小組", "Form 1 Study Group"},
+    BusinessId.CP_FORM_1: {"CP Test Revision · 中一", "CP Test Revision · Form 1"},
+    BusinessId.CP_FORM_2: {"CP Test Revision · 中二", "CP Test Revision · Form 2"},
+    BusinessId.CP_FORM_3: {"CP Test Revision · 中三", "CP Test Revision · Form 3"},
+}
+
+
+def display_business_name(business, original=None, *, custom_display=False):
+    """Prefer the saved custom label and normalize known labels on standard seats."""
+    if custom_display and original is not None:
+        return original
+    if business not in SERVICE_NAMES and original is None:
+        raise ValueError('A custom service needs its saved display name.')
+    if original is None or original in _SERVICE_ALIASES.get(business, ()):
+        return SERVICE_NAMES[business]
+    return original
+
+
+def standard_weekly_label(post, label, *, custom_display):
+    """Share the weekly default across the editor, current readers and exports."""
+    if post == BusinessId.ASSIST_IN_CHARGE and not custom_display and label == "Assist. in charge":
+        return "Duty Supervisor"
+    return label
+
+
+def draft_post_title(row, *, weekly):
+    title = display_business_name(row.business, row.business_name, custom_display=row.custom_display)
+    return standard_weekly_label(row.business, title, custom_display=row.custom_display) if weekly else title
+
+
+def service_search_terms(business, original=None):
+    """Former labels remain searchable without being displayed as service names."""
+    return " ".join((display_business_name(business, original), *sorted(_SERVICE_ALIASES.get(business, ()))))
+
+
+def roster_location_label(post, business_name, room, *, custom_display=False, weekly=False):
+    """Keep real rooms and seat aliases in the version that supplied them."""
+    if custom_display:
+        title = display_business_name(post, business_name, custom_display=True)
+        return f"{title} · {room}" if room is not None else title
+    title = SERVICE_NAMES.get(post, business_name)
+    if weekly:
+        title = standard_weekly_label(post, title, custom_display=False)
+    return f"Room {room} {title}" if room is not None else title
 
 
 class RosterPresentationError(ValueError):
@@ -51,15 +128,20 @@ class RosterCellState(str, Enum):
     ROOM_CLOSED = "room_closed"
     DAY_CLOSED = "day_closed"
     UNAVAILABLE = "unavailable"
+    NOT_APPLICABLE = "not_applicable"
 
 
 @dataclass(frozen=True)
 class RosterRowSpec:
-    post: DutyPost
+    post: DutyPost | BusinessId
     slot_index: int
     display_label: str
     opening_time_window: tuple[str, str] | None = None
     service_time_window: tuple[str, str] | None = None
+    room: str | None = None
+    business_name: str | None = None
+    custom_display: bool = False
+    base_room: str | None = None
 
     @property
     def label_zh(self) -> str:
@@ -84,11 +166,21 @@ class RosterRowSpec:
         return self.service_time_window or DUTY_SERVICE_TIME_WINDOWS[self.post]
 
 
+def _cell_context_dict(spec: RosterRowSpec) -> dict[str, object]:
+    """Display-only dated context; policy references stay in the frozen source."""
+    return {
+        "labelZh": spec.label_zh, "labelEn": spec.label_en,
+        "businessName": spec.business_name, "room": spec.room,
+        "openingTime": _time_dict(spec.opening_time),
+        "serviceTime": _time_dict(spec.service_time),
+    }
+
+
 ROSTER_ROWS: tuple[RosterRowSpec, ...] = (
     RosterRowSpec(DutyPost.ASSIST_IN_CHARGE, 1, "Assist. in charge"),
     RosterRowSpec(DutyPost.ROOM_302, 1, "Room 302 Study Room"),
-    RosterRowSpec(DutyPost.ROOM_303, 1, "Homework Completion Room - 1"),
-    RosterRowSpec(DutyPost.ROOM_303, 2, "Homework Completion Room - 2"),
+    RosterRowSpec(DutyPost.ROOM_303, 1, "Homework Completion room - 1"),
+    RosterRowSpec(DutyPost.ROOM_303, 2, "Homework Completion room - 2"),
     RosterRowSpec(DutyPost.ROOM_202, 1, "Room 202 F1 Study Group - 1"),
     RosterRowSpec(DutyPost.ROOM_202, 2, "Room 202 F1 Study Group - 2"),
 )
@@ -112,7 +204,7 @@ def roster_display_label(post_code: str | DutyPost, slot_index: int = 1) -> str:
 
 @dataclass(frozen=True)
 class RosterScheduleDay:
-    day: SchoolDay
+    day: SchoolDay | CalendarDay
     duty_date: date | None
     state: Literal["open", "day_closed"] = "open"
 
@@ -127,8 +219,8 @@ class RosterScheduleDay:
 
 @dataclass(frozen=True)
 class RosterScheduleCell:
-    day: SchoolDay
-    post: DutyPost
+    day: SchoolDay | CalendarDay
+    post: DutyPost | BusinessId
     slot_index: int
     state: RosterCellState
     duty_date: date | None = None
@@ -137,6 +229,21 @@ class RosterScheduleCell:
     prefect_id: str | None = None
     prefect_name: str | None = None
     editable: bool = False
+    occupancy_exception: bool = False
+    assignment_exception: bool = False
+    context: RosterRowSpec | None = None
+
+    def __post_init__(self) -> None:
+        if self.context is not None and (
+            not isinstance(self.context, RosterRowSpec)
+            or (self.context.post, self.context.slot_index) != (self.post, self.slot_index)
+        ):
+            raise RosterPresentationError("A dated cell context must retain its duty identity.")
+        if self.state is RosterCellState.NOT_APPLICABLE and (
+            self.assignment_id is not None or self.prefect_id is not None or self.prefect_name is not None
+            or self.editable or self.occupancy_exception or self.assignment_exception
+        ):
+            raise RosterPresentationError("A non-applicable position cannot contain or edit an assignment.")
 
     @property
     def status(self) -> str:
@@ -146,6 +253,8 @@ class RosterScheduleCell:
             return "active"
         if self.state is RosterCellState.VACANT:
             return "vacant"
+        if self.state is RosterCellState.NOT_APPLICABLE:
+            return "not_applicable"
         return "closed"
 
 
@@ -159,12 +268,29 @@ class RosterScheduleRow:
 class RosterSchedulePresentation:
     """Canonical weekly matrix with private and public-safe projections."""
 
-    roster_week_id: int | None
+    roster_week_id: int | str | None
     week_start: date
     version: int
     status: str
     days: tuple[RosterScheduleDay, ...]
     rows: tuple[RosterScheduleRow, ...]
+    mode: Literal["weekly", "cp", "custom"] = "weekly"
+    custom_title: str | None = None
+    output_style: str | None = None
+
+    @property
+    def export_title(self) -> str:
+        if self.custom_title is not None:
+            return self.custom_title
+        return "Sing Yin CP Test Revision Duty Roster" if self.mode == "cp" else ROSTER_TITLE
+
+    def date_pages(self, limit: int = 10) -> tuple["RosterSchedulePresentation", ...]:
+        """Slice real dates and matching cells together; never reconstruct a week."""
+        if type(limit) is not int or not 1 <= limit <= 10:
+            raise RosterPresentationError("Choose one to ten dates per page.")
+        return tuple(replace(self, days=self.days[start:start + limit],
+            rows=tuple(replace(row, cells=row.cells[start:start + limit]) for row in self.rows))
+            for start in range(0, len(self.days), limit))
 
     def to_dict(self) -> dict[str, object]:
         """Serialize the full local presentation contract, including stable IDs."""
@@ -204,6 +330,9 @@ class RosterSchedulePresentation:
                             "prefectId": cell.prefect_id,
                             "prefectName": cell.prefect_name,
                             "editable": cell.editable,
+                            **({"occupancyException": True} if cell.occupancy_exception else {}),
+                            **({"assignmentException": True} if cell.assignment_exception else {}),
+                            **({"context": _cell_context_dict(cell.context)} if cell.context is not None else {}),
                         }
                         for cell in row.cells
                     ],
@@ -212,13 +341,27 @@ class RosterSchedulePresentation:
             ],
         }
 
-    def to_public_dict(self) -> dict[str, object]:
+    def to_public_dict(self, *, hidden_duties=frozenset()) -> dict[str, object]:
         """Return the existing minimum-data public-viewer matrix schema."""
+
+        if self.mode != "weekly":
+            raise RosterPresentationError("CP and custom rosters do not use the regular public viewer.")
 
         rows: list[dict[str, object]] = []
         for row in self.rows:
-            public_cells: list[dict[str, str]] = []
+            spec = row.spec
+            if any((cell.duty_date, cell.post) in hidden_duties for cell in row.cells):
+                first_visible = next((cell for cell in row.cells
+                    if cell.state is not RosterCellState.NOT_APPLICABLE
+                    and (cell.duty_date, cell.post) not in hidden_duties), None)
+                if first_visible is None:
+                    continue
+                spec = first_visible.context or spec
+            public_cells: list[dict[str, object]] = []
             for cell in row.cells:
+                if (cell.duty_date, cell.post) in hidden_duties:
+                    public_cells.append({"status": "not_applicable", "state": RosterCellState.NOT_APPLICABLE.value})
+                    continue
                 if cell.state is RosterCellState.ASSIGNED:
                     name_zh = str(cell.prefect_name or "").strip()
                     if not is_chinese_display_name(name_zh):
@@ -230,12 +373,16 @@ class RosterSchedulePresentation:
                             "status": "assigned",
                             "state": RosterCellState.ASSIGNED.value,
                             "nameZh": name_zh,
+                            **({"occupancyException": True} if cell.occupancy_exception else {}),
+                            **({"assignmentException": True} if cell.assignment_exception else {}),
                         }
                     )
                 elif cell.state is RosterCellState.VACANT:
                     public_cells.append(
                         {"status": "vacant", "state": RosterCellState.VACANT.value}
                     )
+                elif cell.state is RosterCellState.NOT_APPLICABLE:
+                    public_cells.append({"status": "not_applicable", "state": cell.state.value})
                 else:
                     # Keep the v1 ``status`` value for deployed viewers while
                     # exposing the additive semantic state required to
@@ -244,13 +391,15 @@ class RosterSchedulePresentation:
                     public_cells.append(
                         {"status": "closed", "state": cell.state.value}
                     )
+                if cell.context is not None:
+                    public_cells[-1]["context"] = _cell_context_dict(cell.context)
             rows.append(
                 {
-                    "postCode": row.spec.post.name,
-                    "slotIndex": row.spec.slot_index,
-                    "labelZh": row.spec.label_zh,
-                    "labelEn": row.spec.label_en,
-                    "dutyTime": _time_dict(row.spec.service_time),
+                    "postCode": spec.post.name,
+                    "slotIndex": spec.slot_index,
+                    "labelZh": spec.label_zh,
+                    "labelEn": spec.label_en,
+                    "dutyTime": _time_dict(spec.service_time),
                     "cells": public_cells,
                 }
             )

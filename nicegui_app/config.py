@@ -47,6 +47,17 @@ def _boolean_environment(name: str, *, default: bool = False) -> bool:
     return default
 
 
+def member_home_renderer() -> str:
+    """Select presentation from server configuration, without granting access.
+
+    Explicit process environment keeps the existing .env precedence. Missing
+    or unrecognised values use A; request headers, cookies and query values are
+    never inputs. Authorization remains in the existing Member route/services.
+    """
+    value = os.getenv("SING_YIN_MEMBER_RENDERER", "A").strip().upper()
+    return value if value in {"A", "B"} else "A"
+
+
 SQLITE_BUSY_TIMEOUT_MS = _bounded_int_environment(
     "SING_YIN_SQLITE_BUSY_TIMEOUT_MS",
     default=10_000,
@@ -63,10 +74,10 @@ SLOW_SQL_MS = _bounded_int_environment(
 BRAND_ASSET_DIR = PROJECT_ROOT / "nicegui_app" / "assets" / "brand"
 SERVICE_WEAVE_ASSET_DIR = BRAND_ASSET_DIR / "service-weave"
 MUSIC_DIR = PROJECT_ROOT / "music"
-FAVICON_CREST_PATH = BRAND_ASSET_DIR / "sing-yin-crest-favicon.png"
-NAVIGATION_CREST_PATH = BRAND_ASSET_DIR / "sing-yin-crest-navigation.png"
-DISPLAY_PRINT_CREST_PATH = BRAND_ASSET_DIR / "sing-yin-crest-display-print.png"
-DISPLAY_WEB_CREST_PATH = BRAND_ASSET_DIR / "sing-yin-crest-display-web.png"
+FAVICON_CREST_PATH = SERVICE_WEAVE_ASSET_DIR / "service-weave-favicon-512-v1.png"
+NAVIGATION_CREST_PATH = SERVICE_WEAVE_ASSET_DIR / "service-weave-navigation-light-256-v1.png"
+DISPLAY_PRINT_CREST_PATH = SERVICE_WEAVE_ASSET_DIR / "service-weave-mark-ink-v1.png"
+DISPLAY_WEB_CREST_PATH = SERVICE_WEAVE_ASSET_DIR / "service-weave-mark-light-v1.png"
 SERVICE_WEAVE_FAVICON_PATH = SERVICE_WEAVE_ASSET_DIR / "service-weave-favicon-512-v1.png"
 SERVICE_WEAVE_NAVIGATION_LIGHT_PATH = SERVICE_WEAVE_ASSET_DIR / "service-weave-navigation-light-256-v1.png"
 SERVICE_WEAVE_NAVIGATION_DARK_PATH = SERVICE_WEAVE_ASSET_DIR / "service-weave-navigation-dark-256-v1.png"
@@ -84,7 +95,7 @@ DEVOTIONAL_SEED_PATH = DATA_DIR / "devotional" / "daily-verses.seed.json"
 POLICY_VERSION = "2026.09.04-unified-duty-hours"
 CANONICAL_PUBLIC_URL = os.getenv(
     "SING_YIN_PUBLIC_URL",
-    "https://sing-yin-roster-viewer.singyin-study-prefect.workers.dev/",
+    "https://roster.example.invalid/",
 ).strip().rstrip("/") + "/"
 
 

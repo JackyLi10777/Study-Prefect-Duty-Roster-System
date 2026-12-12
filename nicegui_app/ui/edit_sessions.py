@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
+import re
+from unicodedata import normalize
 from uuid import uuid4
 
 from nicegui_app.services.workflow_types import (
@@ -28,9 +30,20 @@ class PrefectDirectoryFilter:
     role: str = "all"
     support: str = "all"
     sort: str = "name_asc"
+    weekday: str = "all"
 
 
-_PREFECT_ROLE_ORDER = {"assistant_head": 0, "study_prefect": 1}
+_PREFECT_ROLE_ORDER = {"head": 0, "assistant_head": 1, "study_prefect": 2}
+
+
+def class_order_key(class_name: str, form: str) -> str:
+    """Group by class letter, then by form. Use the recorded label for other formats."""
+    label = normalize("NFKC", class_name).strip().casefold()
+    if not label:
+        return ""
+    section = re.search(r"\d[\s.-]*([a-z]+)", label)
+    letter = section.group(1) if section else label
+    return f"{letter} {form.strip().casefold()} {label}"
 
 
 def filter_prefect_directory(
@@ -45,6 +58,8 @@ def filter_prefect_directory(
         if filters.form != "all" and str(item["form"]) != filters.form:
             return False
         if filters.role != "all" and str(item["roleCode"]) != filters.role:
+            return False
+        if filters.weekday != "all" and filters.weekday not in (item.get("availableDays") or ()):
             return False
         if filters.support == "needs_mentoring" and not bool(item["needsMentoring"]):
             return False
@@ -70,11 +85,20 @@ def filter_prefect_directory(
         )
         return int(digits or 99), str(item["className"]).casefold()
 
+    def name_key(item: Mapping[str, object]) -> tuple[str, str]:
+        chinese = str(item["nameZh"])
+        return str(item.get("nameEn") or chinese).casefold(), chinese
+
+    def class_key(item: Mapping[str, object]) -> str:
+        return class_order_key(str(item["className"]), str(item["form"]))
+
     key_map: dict[str, tuple[Callable[[Mapping[str, object]], object], bool]] = {
-        "name_asc": (lambda item: str(item["nameZh"]), False),
-        "name_desc": (lambda item: str(item["nameZh"]), True),
+        "name_asc": (name_key, False),
+        "name_desc": (name_key, True),
         "grade_asc": (grade_key, False),
         "grade_desc": (grade_key, True),
+        "class_asc": (class_key, False),
+        "class_desc": (class_key, True),
         "role_asc": (
             lambda item: _PREFECT_ROLE_ORDER.get(str(item["roleCode"]), 99),
             False,
@@ -145,7 +169,7 @@ class PrefectEditSession:
         return merged
 
     def update_filter(self, key: str, value: object) -> None:
-        if key not in {"query", "form", "role", "support", "sort"}:
+        if key not in {"query", "form", "role", "support", "sort", "weekday"}:
             raise ValueError(f"Unknown prefect directory filter: {key}")
         setattr(self.filters, key, str(value or ""))
 
@@ -229,5 +253,6 @@ class PrefectEditSession:
 __all__ = [
     "PrefectDirectoryFilter",
     "PrefectEditSession",
+    "class_order_key",
     "filter_prefect_directory",
 ]

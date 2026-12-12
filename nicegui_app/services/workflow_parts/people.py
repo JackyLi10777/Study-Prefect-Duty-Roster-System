@@ -6,7 +6,6 @@ from nicegui_app.services.workflow_dependencies import (
     CommittedWriteBackupError,
     FairnessReconciliationReport,
     Iterable,
-    LeaveAdjustmentRecord,
     LeaveDeclarationRecord,
     PREFECT_PATCH_FIELDS,
     PrefectAvailabilityRecord,
@@ -14,7 +13,6 @@ from nicegui_app.services.workflow_dependencies import (
     PrefectPatch,
     PrefectRecord,
     PrefectRole,
-    RosterWeekRecord,
     SchoolDay,
     Session,
     WorkflowConflictError,
@@ -27,6 +25,11 @@ from nicegui_app.services.workflow_dependencies import (
     prefect_input_from_patch,
 )
 from nicegui_app.services.workflow_fencing import fenced_workflow_write
+from nicegui_app.services.workflow_types import WorkflowMaintenanceError
+from nicegui_app.services.publication_types import rows_with_publication_fairness
+from roster_core.schedule_draft import draft_kind
+from nicegui_app.services.directory_identity import update_record
+from nicegui_app.persistence.models import TeamMembershipRecord, PersonRecord
 
 
 class PeopleWorkflowMixin:
@@ -43,6 +46,10 @@ class PeopleWorkflowMixin:
             return [
                 {
                     "id": row.id,
+                    "membershipId": row.membership_id,
+                    "membershipVersion": row.membership_version,
+                    "teamId": row.team_id,
+                    "yearStart": row.year_start,
                     "nameZh": row.name_zh,
                     "nameEn": row.name_en,
                     "form": row.form,
@@ -103,12 +110,19 @@ class PeopleWorkflowMixin:
             if receipt is not None:
                 session.rollback()
             else:
-                self._assert_name_available(session, prefect_input.name_zh)
                 self._assert_assist_fixed_day_available(session, prefect_input)
                 record = self._new_prefect_record(prefect_input)
                 session.add(record)
                 session.flush()
-                self._replace_availability(session, record.id, prefect_input.available_days)
+                from nicegui_app.services.questionnaire_availability import managed_collection
+                touched_days = tuple(day.name for day in SchoolDay)
+                if not prefect_input.available_days and managed_collection(session, record.membership_id) is not None:
+                    # Only this newly inserted, empty membership may initialize
+                    # without reasserting recurring facts owned by its questionnaire.
+                    # The ordinary empty-to-empty writer and reduction guards still run.
+                    touched_days = ()
+                self._replace_availability(session, record.id, prefect_input.available_days, command_id=operation_id,
+                    touched_days=touched_days)
                 self._audit(session, operation_type, None, {"prefectId": record.id})
                 receipt = self._prefect_output(session, record)
                 self._commit_operation_command(
@@ -119,7 +133,7 @@ class PeopleWorkflowMixin:
                 )
                 session.commit()
         assert receipt is not None
-        self._fulfill_backup_obligation(operation_id)
+        self._settle_command_backup(operation_id)
         return receipt
 
     @fenced_workflow_write
@@ -171,20 +185,18 @@ class PeopleWorkflowMixin:
                     raise WorkflowConflictError(
                         "This prefect record changed in another browser. Refresh and review the latest details before saving."
                     )
-                self._assert_name_available(session, prefect_input.name_zh, exclude_prefect_id=prefect_id)
+                if record.role_code == "head" and prefect_input.role_code != "head":
+                    from nicegui_app.services.member_directory_guard import preserve_last_head
+                    preserve_last_head(session, prefect_id)
+                if record.role_code != prefect_input.role_code:
+                    from nicegui_app.persistence.member_exchanges import mark_recheck_people
+                    mark_recheck_people(session, (prefect_id,))
                 self._assert_assist_fixed_day_available(
                     session,
                     prefect_input,
                     exclude_prefect_id=prefect_id,
                 )
-                claim = session.execute(
-                    update(PrefectRecord)
-                    .where(
-                        PrefectRecord.id == prefect_id,
-                        PrefectRecord.active.is_(True),
-                        PrefectRecord.version == reviewed_version,
-                    )
-                    .values(
+                update_record(session, record, expected_version=reviewed_version, values=dict(
                         name_zh=prefect_input.name_zh.strip(),
                         name_en=prefect_input.name_en.strip() if prefect_input.name_en else None,
                         form=prefect_input.form,
@@ -195,13 +207,8 @@ class PeopleWorkflowMixin:
                         remarks=prefect_input.remarks.strip(),
                         version=reviewed_version + 1,
                         updated_at=self._now(),
-                    )
-                )
-                if claim.rowcount != 1:
-                    raise WorkflowConflictError(
-                        "This prefect record changed in another browser. Refresh and review the latest details before saving."
-                    )
-                self._replace_availability(session, record.id, prefect_input.available_days)
+                    ))
+                self._replace_availability(session, record.id, prefect_input.available_days, command_id=operation_id)
                 session.refresh(record)
                 self._audit(session, operation_type, None, {"prefectId": record.id, "version": record.version})
                 receipt = self._prefect_output(session, record)
@@ -213,7 +220,7 @@ class PeopleWorkflowMixin:
                 )
                 session.commit()
         assert receipt is not None
-        self._fulfill_backup_obligation(operation_id)
+        self._settle_command_backup(operation_id)
         return receipt
 
     def patch_prefect(
@@ -385,8 +392,9 @@ class PeopleWorkflowMixin:
                     # fixed-weekday swap; versions remain unchanged until the
                     # final compare-and-set updates below.
                     session.execute(
-                        update(PrefectRecord)
-                        .where(PrefectRecord.id.in_(assistant_ids))
+                        update(TeamMembershipRecord)
+                        .where(TeamMembershipRecord.person_id.in_(assistant_ids),
+                               TeamMembershipRecord.team_id == "study_prefects", TeamMembershipRecord.is_current.is_(True))
                         .values(fixed_general_duty="NONE")
                     )
                     session.flush()
@@ -395,14 +403,7 @@ class PeopleWorkflowMixin:
                 updated_rows: list[dict[str, object]] = []
                 for patch in normalized:
                     prefect_input = inputs[patch.prefect_id]
-                    claim = session.execute(
-                        update(PrefectRecord)
-                        .where(
-                            PrefectRecord.id == patch.prefect_id,
-                            PrefectRecord.active.is_(True),
-                            PrefectRecord.version == patch.expected_version,
-                        )
-                        .values(
+                    update_record(session, records[patch.prefect_id], expected_version=patch.expected_version, values=dict(
                             name_en=prefect_input.name_en.strip() if prefect_input.name_en else None,
                             form=prefect_input.form,
                             class_name=prefect_input.class_name.strip(),
@@ -411,16 +412,12 @@ class PeopleWorkflowMixin:
                             remarks=prefect_input.remarks.strip(),
                             version=patch.expected_version + 1,
                             updated_at=now,
-                        )
-                    )
-                    if claim.rowcount != 1:
-                        raise WorkflowConflictError(
-                            "This prefect record changed in another browser. Refresh and review the latest details before saving."
-                        )
+                        ))
                     self._replace_availability(
                         session,
                         patch.prefect_id,
                         prefect_input.available_days,
+                        command_id=operation_id,
                     )
 
                 session.flush()
@@ -453,7 +450,7 @@ class PeopleWorkflowMixin:
                 )
                 session.commit()
         assert receipt is not None
-        self._fulfill_backup_obligation(operation_id)
+        self._settle_command_backup(operation_id)
         return receipt
 
     def validate_prefect_patch(
@@ -518,24 +515,15 @@ class PeopleWorkflowMixin:
                     raise WorkflowError("Prefect was not found.")
                 if not record.active:
                     raise WorkflowError("Prefect is already archived.")
+                from nicegui_app.services.member_directory_guard import preserve_last_head
+                preserve_last_head(session, prefect_id)
                 reviewed_version = record.version if expected_version is None else expected_version
                 if record.version != reviewed_version:
                     raise WorkflowConflictError(
                         "This prefect record changed in another browser. Refresh and review the latest details before archiving."
                     )
-                claim = session.execute(
-                    update(PrefectRecord)
-                    .where(
-                        PrefectRecord.id == prefect_id,
-                        PrefectRecord.active.is_(True),
-                        PrefectRecord.version == reviewed_version,
-                    )
-                    .values(active=False, version=reviewed_version + 1, updated_at=self._now())
-                )
-                if claim.rowcount != 1:
-                    raise WorkflowConflictError(
-                        "This prefect record changed in another browser. Refresh and review the latest details before archiving."
-                    )
+                update_record(session, record, expected_version=reviewed_version,
+                    values={"active": False, "updated_at": self._now()})
                 session.refresh(record)
                 receipt = {"prefectId": record.id, "version": record.version}
                 self._audit(
@@ -551,7 +539,12 @@ class PeopleWorkflowMixin:
                     roster_week_id=None,
                 )
                 session.commit()
-        self._fulfill_backup_obligation(operation_id)
+        self._settle_command_backup(operation_id)
+
+    def supports_school_year_archive(self) -> bool:
+        """Whether the current backup policy supports the legacy directory archive."""
+        version = self._new_command_backup_policy_version()
+        return type(version) is int and version == 1
 
     def prepare_new_school_year(self) -> dict[str, object]:
         """Archive the active directory while retaining every historical record.
@@ -561,12 +554,18 @@ class PeopleWorkflowMixin:
         post-change snapshot describe one controlled operation.
         """
         self._assert_business_write_admitted("prepare_new_school_year")
+        if not self.supports_school_year_archive():
+            raise WorkflowMaintenanceError(
+                "Bulk school-year archive is unavailable under the current backup policy."
+            )
         with self.maintenance.maintenance("school_year_rollover"):
             # Maintenance drains all fenced write-and-snapshot sequences first.
             # Recheck afterwards so a failed backup committed while rollover was
             # waiting cannot be archived into the new school year.
             self._assert_business_write_admitted("prepare_new_school_year")
             with self._session() as session:
+                from nicegui_app.services.member_directory_guard import preserve_last_head
+                preserve_last_head(session)
                 active_count = int(
                     session.scalar(
                         select(func.count()).select_from(PrefectRecord).where(PrefectRecord.active.is_(True))
@@ -595,15 +594,13 @@ class PeopleWorkflowMixin:
                     )
                     or 0
                 )
-                archived = session.execute(
-                    update(PrefectRecord)
-                    .where(PrefectRecord.active.is_(True))
-                    .values(
-                        active=False,
-                        version=PrefectRecord.version + 1,
-                        updated_at=now,
-                    )
-                )
+                identities = tuple(session.scalars(select(PrefectRecord.id).where(PrefectRecord.active.is_(True))))
+                archived = session.execute(update(TeamMembershipRecord).where(
+                    TeamMembershipRecord.person_id.in_(identities), TeamMembershipRecord.team_id == "study_prefects",
+                    TeamMembershipRecord.is_current.is_(True), TeamMembershipRecord.active.is_(True)
+                ).values(active=False, membership_version=TeamMembershipRecord.membership_version + 1))
+                session.execute(update(PersonRecord).where(PersonRecord.id.in_(identities)).values(
+                    version=PersonRecord.version + 1, updated_at=now))
                 session.execute(
                     update(LeaveDeclarationRecord)
                     .where(LeaveDeclarationRecord.active.is_(True))
@@ -645,131 +642,18 @@ class PeopleWorkflowMixin:
                 "afterBackup": after_backup,
             }
 
-    @fenced_workflow_write
-    def import_prefects(
-        self,
-        prefect_inputs: Iterable[PrefectInput],
-        *,
-        command_id: str | None = None,
-    ) -> list[dict[str, object]]:
-        inputs = list(prefect_inputs)
-        if not inputs:
-            raise WorkflowError("Import contains no prefects.")
-        for prefect_input in inputs:
-            self._validate_prefect_input(prefect_input)
-        normalized_names = [prefect_input.name_zh.strip() for prefect_input in inputs]
-        if len(normalized_names) != len(set(normalized_names)):
-            raise WorkflowError("Import contains duplicate Chinese names.")
-        fixed_assist_days = [
-            prefect_input.fixed_general_duty
-            for prefect_input in inputs
-            if (
-                prefect_input.role_code == PrefectRole.ASSISTANT_HEAD.value
-                and prefect_input.fixed_general_duty != "NONE"
-            )
-        ]
-        if len(fixed_assist_days) != len(set(fixed_assist_days)):
-            raise WorkflowError(
-                "Import contains duplicate Assistant Head fixed weekdays."
-            )
-        operation_type = "prefects_imported"
-        operation_id = self._operation_command_id(operation_type, command_id)
-        operation_payload = {
-            "prefects": [
-                {
-                    "nameZh": item.name_zh.strip(),
-                    "nameEn": item.name_en.strip() if item.name_en else None,
-                    "form": item.form,
-                    "className": item.class_name.strip(),
-                    "roleCode": item.role_code,
-                    "availableDays": list(item.available_days),
-                    "needsMentoring": item.needs_mentoring,
-                    "fixedGeneralDuty": item.fixed_general_duty,
-                    "remarks": item.remarks.strip(),
-                    "historyWeight": item.history_weight,
-                    "historyDuties": item.history_duties,
-                }
-                for item in inputs
-            ]
-        }
-        receipt: dict[str, object] | None = None
+    def preview_prefect_import(self, prefect_inputs, *, identity_choices=None):
+        from nicegui_app.services.directory_import import review
         with self._session() as session:
-            self._begin_serialized_write(session)
-            command, receipt = self._claim_operation_command(
-                session,
-                operation_type=operation_type,
-                command_id=operation_id,
-                payload=operation_payload,
-            )
-            if receipt is not None:
-                session.rollback()
-            else:
-                existing_names = set(
-                    session.scalars(
-                        select(PrefectRecord.name_zh).where(
-                            PrefectRecord.active.is_(True),
-                            PrefectRecord.name_zh.in_(normalized_names),
-                        )
-                    ).all()
-                )
-                if existing_names:
-                    raise WorkflowError("A prefect with this Chinese name already exists.")
-                if fixed_assist_days:
-                    occupied_fixed_days = set(
-                        session.scalars(
-                            select(PrefectRecord.fixed_general_duty).where(
-                                PrefectRecord.active.is_(True),
-                                PrefectRecord.role_code == PrefectRole.ASSISTANT_HEAD.value,
-                                PrefectRecord.fixed_general_duty.in_(fixed_assist_days),
-                            )
-                        ).all()
-                    )
-                    if occupied_fixed_days:
-                        raise WorkflowConflictError(
-                            "Another active Assistant Head Study Prefect already owns this fixed weekday."
-                        )
-                records = [self._new_prefect_record(item) for item in inputs]
-                session.add_all(records)
-                # Persist the parent rows in one batch before adding availability
-                # records. These models intentionally do not expose an ORM
-                # relationship, so SQLAlchemy cannot infer the foreign-key insert
-                # order from object references alone.
-                session.flush()
-                session.add_all(
-                    [
-                        PrefectAvailabilityRecord(prefect_id=record.id, day=day)
-                        for record, item in zip(records, inputs, strict=True)
-                        for day in item.available_days
-                    ]
-                )
-                outputs = [
-                    self._prefect_output_from_days(record, item.available_days)
-                    for record, item in zip(records, inputs, strict=True)
-                ]
-                receipt = {"prefects": outputs}
-                self._audit(session, operation_type, None, {"count": len(records)})
-                self._commit_operation_command(
-                    session,
-                    record=command,
-                    result=receipt,
-                    roster_week_id=None,
-                )
-                session.commit()
-        assert receipt is not None
-        self._fulfill_backup_obligation(operation_id)
-        replayed = receipt.get("prefects")
-        if not isinstance(replayed, list):
-            raise WorkflowError("The saved prefect import receipt is invalid.")
-        return [dict(item) for item in replayed if isinstance(item, dict)]
+            self._begin_consistent_read(session)
+            return review(session, self, list(prefect_inputs), identity_choices)
 
-    def leave_adjustment_count(self, roster_week_id: int) -> int:
-        with self._session() as session:
-            return int(
-                session.scalar(
-                    select(func.count()).select_from(LeaveAdjustmentRecord).where(LeaveAdjustmentRecord.roster_week_id == roster_week_id)
-                )
-                or 0
-            )
+    @fenced_workflow_write
+    def import_prefects(self, prefect_inputs: Iterable[PrefectInput], *, command_id: str | None = None,
+                       identity_choices=None, identity_fingerprint=None) -> list[dict[str, object]]:
+        from nicegui_app.services.directory_import import commit
+        return commit(self, prefect_inputs, command_id=command_id, choices=identity_choices,
+                      fingerprint=identity_fingerprint)
 
     @fenced_workflow_write
     def declare_leave(
@@ -815,14 +699,9 @@ class PeopleWorkflowMixin:
                 prefect = session.get(PrefectRecord, prefect_id)
                 if prefect is None or not prefect.active:
                     raise WorkflowError("The selected prefect is not active.")
-                existing_week = session.scalar(
-                    select(RosterWeekRecord).where(
-                        RosterWeekRecord.week_start == week_start,
-                        RosterWeekRecord.status.in_(("draft", "published")),
-                    )
-                )
-                roster_week_id = existing_week.id if existing_week else None
-                if existing_week is not None and existing_week.status == "published":
+                if any(value.status == "published" and draft_kind(value.plan) == "weekly"
+                       and value.plan.schedule.dates[0] == week_start
+                       for value in self._current_publications(session)):
                     raise WorkflowError("A published roster must use a post-publication leave adjustment.")
 
                 declaration = session.scalar(
@@ -898,7 +777,7 @@ class PeopleWorkflowMixin:
                 )
                 session.commit()
         assert receipt is not None
-        self._fulfill_backup_obligation(operation_id)
+        self._settle_command_backup(operation_id)
         return {
             **receipt,
             "weekStart": date.fromisoformat(str(receipt["weekStart"])),
@@ -941,13 +820,9 @@ class PeopleWorkflowMixin:
                         "This leave declaration changed in another browser. "
                         "Reload it before cancelling."
                     )
-                week = session.scalar(
-                    select(RosterWeekRecord).where(
-                        RosterWeekRecord.week_start == declaration.week_start,
-                        RosterWeekRecord.status.in_(("draft", "published")),
-                    )
-                )
-                if week is not None and week.status == "published":
+                if any(value.status == "published" and draft_kind(value.plan) == "weekly"
+                       and value.plan.schedule.dates[0] == declaration.week_start
+                       for value in self._current_publications(session)):
                     raise WorkflowError("A published roster must use a post-publication leave adjustment.")
                 claim = session.execute(
                     update(LeaveDeclarationRecord)
@@ -974,7 +849,7 @@ class PeopleWorkflowMixin:
                 self._audit(
                     session,
                     operation_type,
-                    week.id if week else None,
+                    None,
                     {
                         "leaveDeclarationId": declaration.id,
                         "version": reviewed_version + 1,
@@ -984,12 +859,12 @@ class PeopleWorkflowMixin:
                     session,
                     record=command,
                     result=receipt,
-                    roster_week_id=week.id if week else None,
+                    roster_week_id=None,
                 )
                 session.commit()
-        self._fulfill_backup_obligation(operation_id)
+        self._settle_command_backup(operation_id)
 
-    def pre_generation_leaves(self, week_start: date) -> list[dict[str, object]]:
+    def pre_generation_leaves(self, week_start: date, *, include_inactive: bool = False) -> list[dict[str, object]]:
         self._require_monday(week_start)
         with self._session() as session:
             records = session.execute(
@@ -997,20 +872,23 @@ class PeopleWorkflowMixin:
                 .join(PrefectRecord, PrefectRecord.id == LeaveDeclarationRecord.prefect_id)
                 .where(
                     LeaveDeclarationRecord.week_start == week_start,
-                    LeaveDeclarationRecord.active.is_(True),
+                    True if include_inactive else LeaveDeclarationRecord.active.is_(True),
                 )
                 .order_by(LeaveDeclarationRecord.day, PrefectRecord.name_zh)
             ).all()
-            return [self._leave_declaration_output(declaration, prefect) for declaration, prefect in records]
+            return [{**self._leave_declaration_output(declaration, prefect),
+                     **({"active": declaration.active} if include_inactive else {})}
+                    for declaration, prefect in records]
 
     def fairness_rows(self) -> list[dict[str, object]]:
         with self._session() as session:
+            self._begin_consistent_read(session)
             return self._fairness_rows(session)
 
     def _fairness_rows(self, session: Session) -> list[dict[str, object]]:
-        """Reuse the same fairness projection within an existing read snapshot."""
-        rows = sorted(self._active_prefect_records(session), key=lambda row: (row.history_weight, row.name_zh))
-        return [
+        """Read anchors and effective publication load within the caller's snapshot."""
+        rows = self._active_prefect_records(session)
+        anchors = [
             {
                 "id": row.id,
                 "nameZh": row.name_zh,
@@ -1021,6 +899,7 @@ class PeopleWorkflowMixin:
             }
             for row in rows
         ]
+        return rows_with_publication_fairness(anchors, self._current_publications(session), session=session)
 
     def reconcile_fairness(self) -> FairnessReconciliationReport:
         """Compare persistent totals with immutable anchors plus ledger deltas."""

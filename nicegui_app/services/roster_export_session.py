@@ -1,10 +1,10 @@
 """UI-independent export lifecycle; generation tokens reject all stale work."""
 
 from dataclasses import dataclass, field
-from typing import Mapping
 from uuid import uuid4
 
-from nicegui_app.services.roster_document import RosterDocument
+from nicegui_app.services.dated_document import DatedRosterDocument
+from nicegui_app.services.export_appearance import ExportAppearance
 
 
 NATIVE_SHARE_LEASE_SECONDS = 15
@@ -47,23 +47,26 @@ class ExportOptions:
     language: str = "zh"
     show_crest: bool = True
     show_footer_note: bool = False
+    appearance: ExportAppearance | None = None
 
     def __post_init__(self) -> None:
         if self.language not in {"zh", "en"}:
             raise ValueError("Export language must be zh or en.")
+        if self.appearance is not None and not isinstance(self.appearance, ExportAppearance):
+            raise ValueError("PDF and PNG require the same validated appearance value.")
 
 
 @dataclass(frozen=True, slots=True)
 class ExportRequest:
     generation: int
     options: ExportOptions
-    document: RosterDocument | None
+    document: DatedRosterDocument | None
 
 
 class RosterExportSession:
     def __init__(self, options: ExportOptions | None = None) -> None:
         self.options = options or ExportOptions()
-        self.document: RosterDocument | None = None
+        self.document: DatedRosterDocument | None = None
         self.generation = 0
         self.opened = False
         self.phase = "closed"
@@ -94,6 +97,11 @@ class RosterExportSession:
         self.phase = "preparing"
         return ExportRequest(self.generation, self.options, self.document)
 
+    def invalidate_options(self) -> None:
+        """Even incomplete palette input revokes delivery, without re-reading the roster."""
+        self.generation += 1
+        self.phase = "idle" if self.opened else "closed"
+
     def accepts(self, request: ExportRequest) -> bool:
         return self.opened and request.generation == self.generation and request.options == self.options
 
@@ -101,7 +109,7 @@ class RosterExportSession:
         """Only report a native share for the still-active prepared generation."""
         return self.opened and self.phase == "ready" and isinstance(token, str) and token == str(self.generation)
 
-    def complete(self, request: ExportRequest, document: RosterDocument) -> bool:
+    def complete(self, request: ExportRequest, document: DatedRosterDocument) -> bool:
         if not self.accepts(request):
             return False
         self.document = document
@@ -119,7 +127,7 @@ class RosterExportSession:
         self.phase = "idle" if delivered else "failed"
         return delivered
 
-    def validate_revision(self, week: Mapping[str, object]) -> bool:
+    def validate_revision(self, week: object) -> bool:
         if not self.opened or self.document is None:
             return False
         if self.document.matches_revision(week):

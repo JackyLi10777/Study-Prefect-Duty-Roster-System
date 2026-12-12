@@ -17,6 +17,7 @@ class AccessMode(str, Enum):
 
     PUBLIC = "public"
     ADMIN = "admin"
+    MEMBER = "member"
     GUEST = "guest"
     LOCAL_MAINTENANCE = "local_maintenance"
 
@@ -79,6 +80,9 @@ class CapabilityPolicy:
     _CAPABILITIES_BY_MODE: dict[AccessMode, frozenset[Capability]] = {
         AccessMode.PUBLIC: frozenset({Capability.SUPPORT_REPORT_SUBMIT}),
         AccessMode.GUEST: GUEST_ALLOWED_CAPABILITIES,
+        # Domain-owned member operations authorize against the current account.
+        # Authentication does not grant administrative/export/upload capabilities.
+        AccessMode.MEMBER: frozenset({Capability.SESSION_PREFERENCES_MODIFY}),
         AccessMode.ADMIN: frozenset(Capability),
         AccessMode.LOCAL_MAINTENANCE: frozenset(Capability),
     }
@@ -112,20 +116,26 @@ class Principal:
     auth_epoch: int = 0
     key_id: str | None = None
     theme_handoff: str | None = None
+    identity_issuer: str | None = None
+    identity_subject: str | None = None
+    verified_mailbox: str | None = None
+    provider_token_issued_at: int | None = None
 
     def __post_init__(self) -> None:
+        if self.provider_token_issued_at is not None and (type(self.provider_token_issued_at) is not int or self.provider_token_issued_at < 0):
+            raise ValueError("provider token issue time must be a non-negative integer")
         if not isinstance(self.subject, str) or not self.subject.strip():
             raise ValueError("principal subject must not be empty")
         if self.auth_epoch < 0:
             raise ValueError("auth_epoch must be non-negative")
         if self.expires_at is not None and self.expires_at.tzinfo is None:
             raise ValueError("expires_at must be timezone-aware")
-        if self.mode in {AccessMode.ADMIN, AccessMode.GUEST} and (
+        if self.mode in {AccessMode.ADMIN, AccessMode.GUEST, AccessMode.MEMBER} and (
             not isinstance(self.session_id, str) or not self.session_id.strip()
         ):
             raise ValueError(f"{self.mode.value} principal requires a session_id")
-        if self.mode is AccessMode.GUEST and self.expires_at is None:
-            raise ValueError("guest principal requires an expiry")
+        if self.mode in {AccessMode.GUEST, AccessMode.MEMBER} and self.expires_at is None:
+            raise ValueError(f"{self.mode.value} principal requires an expiry")
         if self.theme_handoff not in {None, "light", "dark"}:
             raise ValueError("theme handoff must be light, dark, or absent")
 

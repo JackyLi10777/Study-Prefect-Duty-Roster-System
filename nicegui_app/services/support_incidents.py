@@ -31,13 +31,14 @@ from nicegui_app.config import support_directory
 
 
 INCIDENT_SCHEMA_VERSION = 1
+MEMBER_INCIDENT_SCHEMA_VERSION = 2
 INCIDENT_ID_PATTERN = re.compile(r"^INC-\d{8}-[A-F0-9]{8}$")
 OP_REFERENCE_PATTERN = re.compile(r"^OP-[A-F0-9]{8}$")
 REQ_REFERENCE_PATTERN = re.compile(r"^REQ-[A-F0-9]{8}$")
 ALLOWED_SOURCES = frozenset(
-    {"admin_ui", "browser_export", "public_ui", "synthetic_test", "inbox_import"}
+    {"admin_ui", "browser_export", "public_ui", "member_ui", "synthetic_test", "inbox_import"}
 )
-ALLOWED_ACTOR_MODES = frozenset({"admin", "guest", "public", "local_maintenance", "synthetic"})
+ALLOWED_ACTOR_MODES = frozenset({"admin", "guest", "public", "member", "local_maintenance", "synthetic"})
 ALLOWED_LIFECYCLE_STATES = frozenset(
     {
         "new",
@@ -133,6 +134,7 @@ MANIFEST_KEYS = frozenset(
         "lifecycle_status",
     }
 )
+MEMBER_MANIFEST_KEYS = MANIFEST_KEYS | {"owner_account_digest", "submission_id", "submission_digest"}
 
 _TEXT_ATTACHMENT_TYPES = frozenset({"text/plain", "application/json"})
 _ATTACHMENT_SUFFIX_BY_MEDIA_TYPE = {
@@ -289,6 +291,15 @@ class IncidentBundleSummary:
 
 
 @dataclass(frozen=True)
+class MemberIncidentReceipt(IncidentBundleSummary):
+    """Owned v2 metadata; v1 summaries retain their existing serialized shape."""
+    created_at_utc: str = ""
+    owner_account_digest: str | None = None
+    submission_id: str | None = None
+    submission_digest: str | None = None
+
+
+@dataclass(frozen=True)
 class InboxLimits:
     root_bytes: int = 50 * 1024 * 1024
     incidents_per_day: int = 20
@@ -441,9 +452,9 @@ class SupportInbox:
     def inbox(self) -> Path:
         return self.root / "inbox"
 
-    def _incident_directories(self) -> list[Path]:
+    def _incident_directories(self, *, include_quarantined: bool = False) -> list[Path]:
         directories: list[Path] = []
-        for bucket in ("inbox", "triaged", "resolved"):
+        for bucket in (("inbox", "triaged", "resolved", "quarantined") if include_quarantined else ("inbox", "triaged", "resolved")):
             container = self.root / bucket
             if not container.is_dir() or _is_reparse_point(container):
                 continue
@@ -556,9 +567,19 @@ class SupportInbox:
         events: Sequence[Mapping[str, Any]] = (),
         attachments: Sequence[AttachmentInput] = (),
         now: datetime | None = None,
+        owner_account_digest: str | None = None,
+        submission_id: str | None = None,
     ) -> IncidentBundleSummary:
         if report.source not in ALLOWED_SOURCES or report.actor_mode not in ALLOWED_ACTOR_MODES:
             raise IncidentValidationError("invalid incident source or actor mode")
+        member_report = report.source == "member_ui" or report.actor_mode == "member"
+        if member_report:
+            if (report.source != "member_ui" or report.actor_mode != "member" or attachments
+                    or not isinstance(owner_account_digest, str) or not re.fullmatch(r"[a-f0-9]{64}", owner_account_digest)
+                    or not isinstance(submission_id, str) or not re.fullmatch(r"[a-f0-9]{32}", submission_id)):
+                raise IncidentValidationError("member incident requires a text-only owned submission")
+        elif owner_account_digest is not None or submission_id is not None:
+            raise IncidentValidationError("ownership is reserved for member incidents")
         if report.route_category not in ALLOWED_ROUTE_CATEGORIES:
             raise IncidentValidationError("route category is not allowlisted")
         if report.workflow_action not in ALLOWED_WORKFLOW_ACTIONS:
@@ -580,6 +601,8 @@ class SupportInbox:
             "frequency": _sanitize_text(report.frequency, maximum=500, redactions=redactions),
             "last_known_good": _sanitize_text(report.last_known_good, maximum=1_000, redactions=redactions),
         }
+        submission_digest = _sha256(_json_bytes({"text": cleaned, "route": report.route_category,
+            "action": report.workflow_action})) if member_report else None
         operation_references = _safe_reference_list(report.operation_references, OP_REFERENCE_PATTERN, "operation")
         request_references = _safe_reference_list(report.request_references, REQ_REFERENCE_PATTERN, "request")
         safe_error_type = _safe_slug(report.safe_error_type, fallback="unknown")
@@ -673,7 +696,7 @@ class SupportInbox:
             if relative != "status.jsonl"
         }
         manifest = {
-            "schema_version": INCIDENT_SCHEMA_VERSION,
+            "schema_version": MEMBER_INCIDENT_SCHEMA_VERSION if member_report else INCIDENT_SCHEMA_VERSION,
             "incident_id": incident_id,
             "created_at_utc": created_at_utc,
             "source": report.source,
@@ -692,6 +715,9 @@ class SupportInbox:
             "integrity_hashes": integrity_hashes,
             "lifecycle_status": "new",
         }
+        if member_report:
+            manifest.update(owner_account_digest=owner_account_digest, submission_id=submission_id,
+                submission_digest=submission_digest)
         manifest_payload = _json_bytes(manifest)
         estimated_size = len(manifest_payload) + sum(map(len, file_payloads.values()))
         if estimated_size > MAX_BUNDLE_BYTES:
@@ -699,6 +725,14 @@ class SupportInbox:
 
         with self._write_lock:
             self.initialize()
+            if member_report:
+                # This lock also covers publication: an uncertain caller can
+                # read/retry its captured intent without creating another INC.
+                for receipt in self.member_receipts(owner_account_digest):
+                    if receipt.submission_id == submission_id:
+                        if receipt.submission_digest != submission_digest:
+                            raise IncidentValidationError("submission identity was reused for different text")
+                        return receipt
             self._preflight(estimated_bytes=estimated_size, now=created_at)
             staging = self.root / "staging" / f".{incident_id}-{uuid4().hex}"
             destination = self.inbox / incident_id
@@ -719,7 +753,10 @@ class SupportInbox:
             except OSError as error:
                 shutil.rmtree(staging, ignore_errors=True)
                 raise SupportStorageError("incident bundle could not be committed") from error
-        return IncidentBundleSummary(
+        summary_type = MemberIncidentReceipt if member_report else IncidentBundleSummary
+        member_fields = dict(created_at_utc=created_at_utc, owner_account_digest=owner_account_digest,
+            submission_id=submission_id, submission_digest=submission_digest) if member_report else {}
+        return summary_type(
             incident_id=incident_id,
             lifecycle_status="new",
             application_version=version,
@@ -727,6 +764,7 @@ class SupportInbox:
             workflow_action=report.workflow_action,
             error_fingerprint=error_fingerprint,
             redaction_count=sum(redactions.values()),
+            **member_fields,
         )
 
     def _find_incident(self, incident_id: str) -> Path:
@@ -750,17 +788,32 @@ class SupportInbox:
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
             raise IncidentValidationError("incident manifest is unreadable") from error
-        if not isinstance(manifest, dict) or frozenset(manifest) != MANIFEST_KEYS:
+        if not isinstance(manifest, dict):
+            raise IncidentValidationError("incident manifest schema is invalid")
+        member_report = manifest.get("schema_version") == MEMBER_INCIDENT_SCHEMA_VERSION
+        if frozenset(manifest) != (MEMBER_MANIFEST_KEYS if member_report else MANIFEST_KEYS):
             raise IncidentValidationError("incident manifest schema is invalid")
         incident_id = manifest.get("incident_id")
         if not isinstance(incident_id, str) or not INCIDENT_ID_PATTERN.fullmatch(incident_id):
             raise IncidentValidationError("incident manifest identifier is invalid")
         if expected_incident_id and incident_id != expected_incident_id:
             raise IncidentValidationError("incident directory and manifest identifiers differ")
-        if manifest.get("schema_version") != INCIDENT_SCHEMA_VERSION:
+        if manifest.get("schema_version") not in (INCIDENT_SCHEMA_VERSION, MEMBER_INCIDENT_SCHEMA_VERSION):
             raise IncidentValidationError("unsupported incident schema")
         if manifest.get("source") not in ALLOWED_SOURCES or manifest.get("actor_mode") not in ALLOWED_ACTOR_MODES:
             raise IncidentValidationError("incident source or actor is invalid")
+        if member_report:
+            if (manifest.get("source") != "member_ui" or manifest.get("actor_mode") != "member"
+                    or manifest.get("attachment_manifest") != []
+                    or not isinstance(manifest.get("owner_account_digest"), str)
+                    or not re.fullmatch(r"[a-f0-9]{64}", manifest["owner_account_digest"])
+                    or not isinstance(manifest.get("submission_id"), str)
+                    or not re.fullmatch(r"[a-f0-9]{32}", manifest["submission_id"])
+                    or not isinstance(manifest.get("submission_digest"), str)
+                    or not re.fullmatch(r"[a-f0-9]{64}", manifest["submission_digest"])):
+                raise IncidentValidationError("member incident ownership contract is invalid")
+        elif manifest.get("source") == "member_ui" or manifest.get("actor_mode") == "member":
+            raise IncidentValidationError("member incident requires the owned schema")
         if manifest.get("route_category") not in ALLOWED_ROUTE_CATEGORIES:
             raise IncidentValidationError("incident route category is invalid")
         if manifest.get("workflow_action") not in ALLOWED_WORKFLOW_ACTIONS:
@@ -870,7 +923,11 @@ class SupportInbox:
             bundle,
             default=str(manifest["lifecycle_status"]),
         )
-        return IncidentBundleSummary(
+        summary_type = MemberIncidentReceipt if member_report else IncidentBundleSummary
+        member_fields = dict(created_at_utc=str(manifest["created_at_utc"]),
+            owner_account_digest=manifest.get("owner_account_digest"), submission_id=manifest.get("submission_id"),
+            submission_digest=manifest.get("submission_digest")) if member_report else {}
+        return summary_type(
             incident_id=incident_id,
             lifecycle_status=lifecycle_status,
             application_version=str(manifest["application_version"]),
@@ -879,7 +936,28 @@ class SupportInbox:
             error_fingerprint=str(manifest["error_fingerprint"]),
             integrity_valid=True,
             redaction_count=redaction_count,
+            **member_fields,
         )
+
+    def member_receipt(self, incident_id: str, owner_account_digest: str) -> IncidentBundleSummary:
+        """Only the verified owner's v2 receipt; never a bundle or report body."""
+        if not isinstance(owner_account_digest, str) or not re.fullmatch(r"[a-f0-9]{64}", owner_account_digest):
+            raise IncidentValidationError("member receipt owner is invalid")
+        receipt = self.validate_bundle(incident_id)
+        if not isinstance(receipt, MemberIncidentReceipt) or receipt.owner_account_digest != owner_account_digest:
+            raise IncidentNotFoundError("incident was not found")
+        return receipt
+
+    def member_receipts(self, owner_account_digest: str) -> tuple[IncidentBundleSummary, ...]:
+        if not isinstance(owner_account_digest, str) or not re.fullmatch(r"[a-f0-9]{64}", owner_account_digest):
+            raise IncidentValidationError("member receipt owner is invalid")
+        self.initialize()
+        receipts = []
+        for bundle in self._incident_directories(include_quarantined=True):
+            receipt = self._validate_bundle_path(bundle, expected_incident_id=bundle.name)
+            if isinstance(receipt, MemberIncidentReceipt) and receipt.owner_account_digest == owner_account_digest:
+                receipts.append(receipt)
+        return tuple(sorted(receipts, key=lambda row: (row.created_at_utc, row.incident_id), reverse=True))
 
     def _read_lifecycle_status(self, bundle: Path, *, default: str) -> str:
         status_path = bundle / "status.jsonl"

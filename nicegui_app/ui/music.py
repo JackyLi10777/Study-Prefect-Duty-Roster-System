@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import json
+from hashlib import sha256
 from uuid import uuid4
 
 from nicegui import events, run, ui
 
-from nicegui_app.access_context import AccessMode
-from nicegui_app.runtime import current_page_context
+from nicegui_app.access_context import AccessMode, Capability, PageContext
+from nicegui_app.runtime import current_page_context, require_runtime_principal_active
 from nicegui_app.services.music_library import (
     MAX_AUDIO_BYTES,
+    BUILTIN_TRACKS,
     MUSIC_CONTEXTS,
     MUSIC_PROFILE_PREFERENCES,
     MusicLibrary,
@@ -26,20 +28,23 @@ from nicegui_app.services.youtube_audio_import import (
     YouTubeAudioImporter,
     youtube_import_ready,
 )
-from nicegui_app.ui.youtube_music import render_youtube_panel, render_youtube_settings
+from nicegui_app.ui.youtube_music import (
+    _require_media_callback,
+    _require_media_management,
+    render_youtube_panel,
+    render_youtube_settings,
+)
 from nicegui_app.ui.html_safety import attr
 from nicegui_app.ui.i18n import t
-from nicegui_app.ui.preferences import preference_get, preference_set
+from nicegui_app.ui.preferences import preference_get, preference_set, sound_scope
 from nicegui_app.ui.sound import (
     music_autoplay_enabled,
-    play_interface_sound,
     preferred_music_volume,
-    preferred_sound_volume,
+    render_sound_preferences,
     set_music_autoplay,
     set_music_volume,
-    set_sound_volume,
 )
-from nicegui_app.ui.theme import current_theme, set_sound_feedback, sound_feedback_enabled
+from nicegui_app.ui.theme import current_theme
 
 
 def music_context_label(context: str) -> str:
@@ -80,11 +85,14 @@ def _music_state_script(state: str) -> str:
         "trigger.dataset.musicState = state;"
         "trigger.setAttribute('aria-label', accessibleName);"
         "trigger.setAttribute('title', label);"
-        "window.__syIconMotion?.setPersistentGlyph(trigger, state === 'playing' ? 'graphic_eq' : 'headphones', {animate:true});"
+        "const glyph = state === 'playing' ? 'graphic_eq' : 'headphones';"
+        "if (!window.__syIconMotion?.setPersistentGlyph(trigger, glyph, {animate:true})) {"
+        "const icon = trigger.querySelector('.q-icon'); if (icon) icon.textContent = glyph; }"
         "}"
         "const status = document.querySelector('[data-testid=music-playback-status]');"
         "if (status) { status.dataset.musicState = state; status.textContent = label; }"
-        "})();"
+        + _music_toggle_state_script()
+        + "})();"
     )
 
 
@@ -113,10 +121,25 @@ def _music_state_callback_script() -> str:
         "const label = labels[state] || labels.error;"
         "document.body.dataset.syMusicAutoplay = state;"
         "const trigger = document.querySelector('[data-testid=page-music-button]');"
-        "if (trigger) { trigger.dataset.musicState = state; trigger.setAttribute('aria-label', pageMusic + ' — ' + label); trigger.setAttribute('title', label); window.__syIconMotion?.setPersistentGlyph(trigger, state === 'playing' ? 'graphic_eq' : 'headphones', {animate:true}); }"
+        "if (trigger) { trigger.dataset.musicState = state; trigger.setAttribute('aria-label', pageMusic + ' — ' + label); trigger.setAttribute('title', label);"
+        "const glyph = state === 'playing' ? 'graphic_eq' : 'headphones';"
+        "if (!window.__syIconMotion?.setPersistentGlyph(trigger, glyph, {animate:true})) {"
+        "const icon = trigger.querySelector('.q-icon'); if (icon) icon.textContent = glyph; } }"
         "const status = document.querySelector('[data-testid=music-playback-status]');"
         "if (status) { status.dataset.musicState = state; status.textContent = label; }"
-        "}"
+        + _music_toggle_state_script()
+        + "}"
+    )
+
+
+def _music_toggle_state_script() -> str:
+    return (
+        "const toggle=document.querySelector('[data-testid=music-play-toggle]');"
+        "if(toggle){const active=['playing','loading','starting'].includes(state);"
+        f"const action=active?{json.dumps(t('music_pause_now'), ensure_ascii=False)}:{json.dumps(t('music_retry_playback'), ensure_ascii=False)};"
+        "toggle.setAttribute('aria-label',action);toggle.setAttribute('aria-pressed',String(active));"
+        "const text=toggle.querySelector('.sy-music-toggle-label');if(text)text.textContent=action;"
+        "const icon=toggle.querySelector('.q-icon');if(icon)icon.textContent=active?'pause':'play_arrow';}"
     )
 
 
@@ -134,7 +157,7 @@ def _music_attempt_script(*, volume: float) -> str:
     )
 
 
-def _music_retry_handler_script(*, volume: float) -> str:
+def _music_toggle_handler_script(*, volume: float) -> str:
     callback = _music_state_callback_script()
     return (
         "() => {"
@@ -143,6 +166,8 @@ def _music_retry_handler_script(*, volume: float) -> str:
         f"const applyState = {callback};"
         "if (!audio || !controller) { applyState('error'); return; }"
         "controller.bind(audio, {onState: applyState});"
+        "if(['playing','loading','starting'].includes(document.body.dataset.syMusicAutoplay)){"
+        "controller.pause(audio,{onState:applyState,state:'paused'});return;}"
         f"void controller.attempt(audio, {{volume: {volume!r}, onState: applyState}});"
         "}"
     )
@@ -155,75 +180,87 @@ def _music_pause_handler_script() -> str:
         "const controller = window.SingYinMusicController;"
         f"const applyState = {callback};"
         "if (!controller) { applyState('error'); return; }"
+        "const pending = window.__syMusicDeferredScripts;"
+        "if (pending) { delete pending.autoplay; delete pending['track-resume']; }"
         "controller.pauseAll({onState: applyState, state: 'paused'});"
         "}"
     )
 
 
-def _music_continuity_script(context: str) -> str:
-    """Resume the same local track across route changes without permanent storage."""
-    return f"""
-    (() => {{
-      const audio = document.querySelector('audio.sy-page-music-audio');
-      if (!audio || audio.dataset.syContinuityReady === 'true') return;
-      audio.dataset.syContinuityReady = 'true';
-      const storageKey = 'sing-yin:music-continuity:v1';
-      const pageContext = {json.dumps(context)};
-      const normalizedSource = () => {{
-        try {{ return new URL(audio.currentSrc || audio.src, window.location.href).href; }}
-        catch (_) {{ return audio.currentSrc || audio.src || ''; }}
-      }};
-      const readState = () => {{
-        try {{
-          const value = JSON.parse(sessionStorage.getItem(storageKey) || 'null');
-          if (!value || typeof value !== 'object') return null;
-          if (!Number.isFinite(Number(value.updatedAt)) || Date.now() - Number(value.updatedAt) > 43_200_000) return null;
-          return value;
-        }} catch (_) {{ return null; }}
-      }};
-      const previous = readState();
-      const sameTrack = previous && previous.source === normalizedSource();
-      audio.dataset.syContinuityPlaying = sameTrack && previous.playing === false ? 'false' : 'true';
-      const restorePosition = () => {{
-        if (!sameTrack) return;
-        const position = Number(previous.position);
-        if (!Number.isFinite(position) || position <= 0) return;
-        const duration = Number(audio.duration);
-        const safePosition = Number.isFinite(duration) && duration > 1
-          ? Math.min(position, Math.max(0, duration - 0.75))
-          : position;
-        try {{ audio.currentTime = safePosition; }} catch (_) {{}}
-      }};
-      if (audio.readyState >= 1) restorePosition();
-      else audio.addEventListener('loadedmetadata', restorePosition, {{once: true}});
+def _music_off_script() -> str:
+    return (
+        "(() => {"
+        "const pending = window.__syMusicDeferredScripts;"
+        "if (pending) { delete pending.autoplay; delete pending['track-resume']; }"
+        f"const applyState = {_music_state_callback_script()};"
+        "if (window.SingYinMusicController) window.SingYinMusicController.pauseAll({onState: applyState, state: 'off'});"
+        "else { document.querySelectorAll('audio.sy-page-music-audio').forEach(a => a.pause()); applyState('off'); }"
+        "})();"
+    )
 
-      let lastWrittenSecond = -1;
-      const saveState = (playing = !audio.paused) => {{
-        const source = normalizedSource();
-        if (!source) return;
-        const position = Number(audio.currentTime || 0);
-        try {{
-          sessionStorage.setItem(storageKey, JSON.stringify({{
-            source,
-            position: Number.isFinite(position) ? position : 0,
-            playing: Boolean(playing),
-            context: pageContext,
-            updatedAt: Date.now(),
-          }}));
-        }} catch (_) {{}}
-      }};
-      audio.addEventListener('timeupdate', () => {{
-        const second = Math.floor(Number(audio.currentTime || 0));
-        if (second === lastWrittenSecond || second % 2 !== 0) return;
-        lastWrittenSecond = second;
-        saveState(true);
-      }});
-      audio.addEventListener('play', () => saveState(true));
-      audio.addEventListener('pause', () => saveState(false));
-      audio.addEventListener('ended', () => saveState(false));
-      window.addEventListener('pagehide', () => saveState(!audio.paused), {{once: true}});
-    }})();
-    """
+
+def _music_continuity_script(context: str, *, scope=None, tracks=()) -> str:
+    """Supply only this page's authorized local sources to the existing controller."""
+    return ("(() => { const audio=document.querySelector('audio.sy-page-music-audio');"
+        "window.SingYinMusicController?.bindContinuity(audio, "
+        + json.dumps(dict(scope=scope, context=context,
+            tracks=[dict(id=track.id, source=track.asset_url) for track in tracks]))[:-1]
+        + ", onState:" + _music_state_callback_script() + "}); })();")
+
+
+def _music_continuity_scope(page: PageContext) -> str | None:
+    owner = sound_scope()
+    if owner is None or not page.principal.session_id:
+        return None
+    value = f'{owner}\0{page.principal.session_id}\0{page.principal.auth_epoch}'
+    return sha256(value.encode('utf-8')).hexdigest()
+
+
+def _require_music_callback(context: PageContext) -> None:
+    active = current_page_context()
+    # Guest connect replaces the provisional context of the same rendered page.
+    if active is not context and not (
+        context.principal.mode is AccessMode.GUEST
+        and context.metadata.get("binding") == "provisional"
+        and active.metadata.get("binding") == "stable"
+        and (client_id := context.metadata.get("clientId"))
+        and active.metadata.get("clientId") == client_id
+        and active.principal is context.principal
+        and active.preference_store is context.preference_store
+    ):
+        raise PermissionError("Music controls belong to another page context.")
+    active.require(Capability.SESSION_PREFERENCES_MODIFY)
+    require_runtime_principal_active(active.principal)
+
+
+def _register_music_preference(control, kind, *, scale=1):
+    client = ui.context.client
+    controls = getattr(client, '_sy_music_preference_controls', None)
+    if controls is None:
+        controls = client._sy_music_preference_controls = {'autoplay': [], 'volume': [], 'syncing': False}
+    controls[kind].append((control, scale))
+    context = current_page_context()
+
+    def changed(event):
+        if controls['syncing']:
+            return
+        _require_music_callback(context)
+        value = event.value is True if kind == 'autoplay' else float(event.value) / scale
+        if kind == 'autoplay':
+            set_music_autoplay(value)  # Future-page preference; never a play/pause command.
+        else:
+            set_music_volume(value)
+            value = preferred_music_volume()
+            ui.run_javascript("document.querySelectorAll('audio.sy-page-music-audio').forEach(a=>{"
+                f"a.volume={value!r};a.dataset.syBaseVolume=String(a.volume);" + "});")
+        controls['syncing'] = True
+        try:
+            for peer, peer_scale in controls[kind]:
+                if not peer.is_deleted:
+                    peer.set_value(value if kind == 'autoplay' else value * peer_scale)
+        finally:
+            controls['syncing'] = False
+    control.on_value_change(changed)
 
 
 def _music_render_scope_script(render_token: str) -> str:
@@ -287,9 +324,43 @@ def _cancel_deferred_music_script(*, key: str, render_token: str) -> str:
     )
 
 
+def _deferred_audio(source: str) -> ui.element:
+    """Keep the track inert until explicit playback, including on WebKit."""
+    with ui.element("div").classes("w-full").props("data-sy-music-transport"):
+        audio = ui.element("audio").classes("sy-page-music-audio w-full").props("preload=none playsinline")
+        audio.props["data-sy-track-src"] = source
+        audio.props["aria-label"] = t("page_music")
+        seek = ui.element("input").classes("w-full min-h-[44px]").props(
+            "type=range min=0 max=1000 step=1 value=0 disabled data-testid=music-seek"
+        )
+        seek.props["aria-label"] = t("music_seek_position")
+        ui.label("0:00 / —").classes("text-xs tabular-nums").props("data-testid=music-time")
+    return audio
+
+
+def render_personal_music_preferences() -> None:
+    """Browser-local preferences, without media-library or external privileges."""
+    current_page_context().require(Capability.SESSION_PREFERENCES_MODIFY)
+    with ui.column().classes('w-full gap-3').props('data-testid=personal-music-preferences'):
+        ui.label(t('page_music')).classes('font-semibold')
+        enabled = ui.switch(t('music_autoplay'), value=music_autoplay_enabled()).props(
+            'data-testid=personal-music-autoplay')
+        _register_music_preference(enabled, 'autoplay')
+        ui.label(t('music_autoplay_hint')).classes('text-sm text-[var(--sy-muted)]')
+        ui.label(t('music_volume')).classes('text-sm')
+        volume = ui.slider(min=0, max=1, step=0.01, value=preferred_music_volume()).props(
+            f'aria-label="{attr(t("music_volume"))}" data-testid=personal-music-volume').classes('w-full')
+        _register_music_preference(volume, 'volume')
+        ui.label(t('music_profile_auto_hint')).classes('text-sm text-[var(--sy-muted)]')
+
+
 def render_page_music_control(context: str) -> None:
     """Render one low-volume playlist with an explicit, persisted autoplay preference."""
-    guest_mode = current_page_context().principal.mode is AccessMode.GUEST
+    page = current_page_context()
+    page.require(Capability.SESSION_PREFERENCES_MODIFY)
+    # Personal playback never opens the operator's private custom catalogue or
+    # online provider. Library management retains its independent capability.
+    guest_mode = page.principal.mode not in {AccessMode.ADMIN, AccessMode.LOCAL_MAINTENANCE}
     autoplay_enabled = music_autoplay_enabled()
     profile_preference = str(preference_get("music_profile", "auto"))
     if profile_preference not in MUSIC_PROFILE_PREFERENCES:
@@ -300,6 +371,9 @@ def render_page_music_control(context: str) -> None:
         profile=resolved_profile,
         guest_mode=guest_mode,
     )
+    authorized_tracks = list(BUILTIN_TRACKS)
+    if not guest_mode:
+        authorized_tracks.extend(MusicLibrary().all_custom_tracks())
     online_settings = YouTubeSettings.from_environment()
     if not tracks and (guest_mode or not online_settings.enabled):
         return
@@ -310,10 +384,108 @@ def render_page_music_control(context: str) -> None:
         panel.set_visibility(False)
         ui.run_javascript("document.querySelector('[data-testid=page-music-button]')?.focus()")
 
+    # State and transport live for the whole page; only optional controls wait
+    # for disclosure. Inserting sibling controls never moves/replaces the audio.
+    controls = {}
+    mounted = [False]
+    playback = {}
+    if tracks:
+        track_by_id = {track.id: track for track in authorized_tracks}
+        track_ids = [track.id for track in tracks]
+        saved_track = str(preference_get(f"music_track_{context}", track_ids[0]))
+        selected_track_id = saved_track if saved_track in track_by_id else track_ids[0]
+        saved_mode = str(preference_get("music_playback_mode", "sequential"))
+        playback_mode = saved_mode if saved_mode in {"sequential", "shuffle"} else "sequential"
+
+        playback.update(track=selected_track_id, mode=playback_mode)
     with ui.card().classes("sy-music-dialog w-full max-w-lg p-0").props(
         f'role=region aria-label="{attr(t("page_music"))}" tabindex=-1 data-testid=page-music-dialog'
     ) as panel:
         with ui.column().classes("w-full gap-0"):
+            header_host = ui.element("div").style("display:contents")
+            with ui.column().classes("w-full gap-4 p-5"):
+                before_transport = ui.element("div").style("display:contents")
+                audio = _deferred_audio(track_by_id[playback["track"]].asset_url) if tracks else None
+                after_transport = ui.element("div").style("display:contents")
+    panel.set_visibility(False)
+    panel.on("keydown.escape", close_panel)
+
+    def load_track(track_id: str, *, continue_playback: bool) -> None:
+        _require_music_callback(page)
+        track = track_by_id.get(track_id)
+        if track is None:
+            return
+        if not continue_playback:
+            ui.run_javascript(
+                _cancel_deferred_music_script(
+                    key="track-resume",
+                    render_token=render_token,
+                )
+            )
+        playback["track"] = track.id
+        preference_set(f"music_track_{context}", track.id)
+        audio.props["data-sy-track-src"] = track.asset_url
+        ui.run_javascript(
+            "window.SingYinMusicController?.selectTrack("
+            f"document.getElementById({json.dumps(audio.html_id)}), {json.dumps(track.asset_url)});"
+        )
+        if controls:
+            controls["now"].set_text(music_track_label(track))
+            controls["track"].value = track.id
+        if continue_playback:
+            ui.run_javascript(
+                _deferred_music_script(
+                    _music_attempt_script(volume=preferred_music_volume()),
+                    delay_ms=160,
+                    key="track-resume",
+                    render_token=render_token,
+                )
+            )
+
+    def choose_track(event: events.ValueChangeEventArguments) -> None:
+        track_id = str(event.value)
+        if track_id != playback.get("track"):
+            load_track(track_id, continue_playback=False)
+
+    def choose_mode(event: events.ValueChangeEventArguments) -> None:
+        _require_music_callback(page)
+        mode = str(event.value)
+        if mode in {"sequential", "shuffle"}:
+            playback["mode"] = mode
+            preference_set("music_playback_mode", mode)
+
+    def advance_playlist() -> None:
+        following = next_track_id(track_ids, playback["track"], playback["mode"])
+        load_track(following, continue_playback=True)
+
+    if audio is not None:
+        def restored_track(event):
+            _require_music_callback(page)
+            detail = event.args.get('detail', {}) if isinstance(event.args, dict) else {}
+            track = track_by_id.get(detail.get('id'))
+            if track is None:
+                raise PermissionError('The retained music source is unavailable to this page.')
+            playback['track'] = track.id
+            audio.props['data-sy-track-src'] = track.asset_url
+            if controls:
+                controls['track'].set_options({identity: music_track_label(track_by_id[identity])
+                    for identity in dict.fromkeys([*track_ids, track.id])}, value=track.id)
+                controls['now'].set_text(music_track_label(track))
+        audio.on('sy-track-restored', restored_track, args=['detail'])
+        audio.on("ended", advance_playlist)
+        ui.run_javascript(
+            _deferred_music_script(
+                _music_continuity_script(context, scope=_music_continuity_scope(page), tracks=authorized_tracks),
+                delay_ms=120,
+                key="continuity",
+                render_token=render_token,
+            )
+        )
+
+    def mount_controls() -> None:
+        if mounted[0]:
+            return
+        with header_host:
             with ui.row().classes("sy-music-dialog-header w-full items-start justify-between gap-4"):
                 with ui.row().classes("items-center gap-3 no-wrap"):
                     ui.icon("headphones").classes("sy-music-dialog-icon").props("aria-hidden=true")
@@ -324,181 +496,108 @@ def render_page_music_control(context: str) -> None:
                     f'flat round aria-label="{attr(t("close"))}"'
                 )
 
-            with ui.column().classes("w-full gap-4 p-5"):
-                ui.label(t("music_optional_notice")).classes("text-sm leading-6 text-[var(--sy-muted)]")
-                initial_state = "starting" if autoplay_enabled and tracks else "off"
-                with ui.row().classes("sy-music-playback-status items-center gap-2").props(
-                    "role=status aria-live=polite"
-                ):
-                    ui.icon("circle").classes("sy-music-status-dot").props("aria-hidden=true")
-                    ui.label(t(f"music_status_{initial_state}")).props(
-                        f"data-testid=music-playback-status data-music-state={initial_state}"
-                    )
-                autoplay_switch = ui.switch(
-                    t("music_autoplay"),
-                    value=autoplay_enabled,
-                ).props("name=music-autoplay data-testid=music-autoplay-switch").classes(
-                    "sy-tactile-toggle"
+        with before_transport:
+            ui.label(t("music_optional_notice")).classes("text-sm leading-6 text-[var(--sy-muted)]")
+            initial_state = "starting" if autoplay_enabled and tracks else "off"
+            with ui.row().classes("sy-music-playback-status items-center gap-2").props(
+                "role=status aria-live=polite"
+            ):
+                ui.icon("circle").classes("sy-music-status-dot").props("aria-hidden=true")
+                ui.label(t(f"music_status_{initial_state}")).props(
+                    f"data-testid=music-playback-status data-music-state={initial_state}"
                 )
-                ui.label(t("music_autoplay_hint")).classes("text-xs leading-5 text-[var(--sy-muted)] -mt-3")
+            autoplay_switch = ui.switch(
+                t("music_autoplay"),
+                value=music_autoplay_enabled(),
+            ).props("name=music-autoplay data-testid=music-autoplay-switch").classes(
+                "sy-tactile-toggle"
+            )
+            ui.label(t("music_autoplay_hint")).classes("text-xs leading-5 text-[var(--sy-muted)] -mt-3")
 
-                def change_autoplay(event: events.ValueChangeEventArguments) -> None:
-                    enabled = bool(event.value)
-                    set_music_autoplay(enabled)
-                    if enabled:
-                        ui.run_javascript(_music_attempt_script(volume=preferred_music_volume()))
-                        ui.notify(t("music_autoplay_on"), type="positive", timeout=2_500)
-                    else:
-                        ui.run_javascript(
-                            "document.querySelectorAll('audio.sy-page-music-audio').forEach(audio => audio.pause());"
-                            + _music_state_script("off")
-                        )
-                        ui.notify(t("music_autoplay_off"), type="info", timeout=2_500)
+            _register_music_preference(autoplay_switch, 'autoplay')
+            ui.label(t('music_volume')).classes('text-xs text-[var(--sy-muted)]')
+            volume_slider = ui.slider(min=0, max=1, step=.01, value=preferred_music_volume()).props(
+                f'data-testid=music-volume aria-label="{attr(t("music_volume"))}"'
+            ).classes('w-full')
+            _register_music_preference(volume_slider, 'volume')
+            profile_select = ui.select(
+                label=t("music_profile"),
+                options={
+                    "auto": t("music_profile_auto"),
+                    "bright": t("music_profile_bright"),
+                    "quiet": t("music_profile_quiet"),
+                },
+                value=profile_preference,
+            ).props("name=music-profile autocomplete=off").classes("w-full")
 
-                autoplay_switch.on_value_change(change_autoplay)
-                profile_select = ui.select(
-                    label=t("music_profile"),
-                    options={
-                        "auto": t("music_profile_auto"),
-                        "bright": t("music_profile_bright"),
-                        "quiet": t("music_profile_quiet"),
-                    },
-                    value=profile_preference,
-                ).props("name=music-profile autocomplete=off").classes("w-full")
+            async def choose_profile(event: events.ValueChangeEventArguments) -> None:
+                _require_music_callback(page)
+                preference = str(event.value)
+                if preference not in MUSIC_PROFILE_PREFERENCES:
+                    return
+                previous = str(preference_get("music_profile", "auto"))
+                if previous not in MUSIC_PROFILE_PREFERENCES:
+                    previous = "auto"
+                if preference == previous:
+                    return
+                from nicegui_app.ui.shell import _reload_after_preference_change
+                if not await _reload_after_preference_change(lambda: preference_set("music_profile", preference)):
+                    profile_select.set_value(previous)
 
-                def choose_profile(event: events.ValueChangeEventArguments) -> None:
-                    preference = str(event.value)
-                    if preference not in MUSIC_PROFILE_PREFERENCES:
-                        return
-                    preference_set("music_profile", preference)
-                    ui.navigate.reload()
+            profile_select.on_value_change(choose_profile)
+            ui.label(t("music_profile_auto_hint")).classes("text-xs leading-5 text-[var(--sy-muted)]")
 
-                profile_select.on_value_change(choose_profile)
-                ui.label(t("music_profile_auto_hint")).classes("text-xs leading-5 text-[var(--sy-muted)]")
+            if not bool(preference_get("audio_setup_seen", False)):
+                with ui.column().classes("sy-audio-setup w-full gap-3 p-4") as audio_setup:
+                    ui.label(t("audio_setup_title")).classes("font-semibold")
+                    ui.label(t("audio_setup_notice")).classes("text-sm leading-6 text-[var(--sy-muted)]")
 
-                if not bool(preference_get("audio_setup_seen", False)):
-                    with ui.column().classes("sy-audio-setup w-full gap-3 p-4") as audio_setup:
-                        ui.label(t("audio_setup_title")).classes("font-semibold")
-                        ui.label(t("audio_setup_notice")).classes("text-sm leading-6 text-[var(--sy-muted)]")
+                    def enable_and_preview() -> None:
+                        preference_set("audio_setup_seen", True)
+                        audio_setup.set_visibility(False)
 
-                        def enable_and_preview() -> None:
-                            set_sound_feedback(True)
-                            preference_set("audio_setup_seen", True)
-                            play_interface_sound("success", force=True)
-                            audio_setup.set_visibility(False)
+                    def keep_quiet() -> None:
+                        preference_set("audio_setup_seen", True)
+                        audio_setup.set_visibility(False)
 
-                        def keep_quiet() -> None:
-                            set_sound_feedback(False)
-                            preference_set("audio_setup_seen", True)
-                            audio_setup.set_visibility(False)
+                    with ui.row().classes("w-full gap-3 flex-wrap"):
+                        ui.button(t("enable_and_test_sound"), icon="volume_up", on_click=enable_and_preview).props("data-sy-sound-enable")
+                        ui.button(t("keep_quiet"), icon="volume_off", on_click=keep_quiet).props("flat data-sy-sound-disable")
 
-                        with ui.row().classes("w-full gap-3 flex-wrap"):
-                            ui.button(t("enable_and_test_sound"), icon="volume_up", on_click=enable_and_preview)
-                            ui.button(t("keep_quiet"), icon="volume_off", on_click=keep_quiet).props("flat")
-
-                if tracks:
-                    track_by_id = {track.id: track for track in tracks}
-                    track_ids = list(track_by_id)
-                    saved_track = str(preference_get(f"music_track_{context}", track_ids[0]))
-                    selected_track_id = saved_track if saved_track in track_by_id else track_ids[0]
-                    saved_mode = str(preference_get("music_playback_mode", "sequential"))
-                    playback_mode = saved_mode if saved_mode in {"sequential", "shuffle"} else "sequential"
-
-                    track_select = ui.select(
-                        label=t("music_track"),
-                        options={track.id: music_track_label(track) for track in tracks},
-                        value=selected_track_id,
-                    ).props("name=music-track autocomplete=off").classes("sy-music-track-select w-full")
-                    mode_select = ui.select(
-                        label=t("music_playback_mode"),
-                        options={"sequential": t("music_mode_sequential"), "shuffle": t("music_mode_shuffle")},
-                        value=playback_mode,
-                    ).props("name=music-playback-mode autocomplete=off").classes("sy-music-mode-select w-full")
-                    now_playing = ui.label(music_track_label(track_by_id[selected_track_id])).classes("sy-music-now-playing").props("aria-live=polite")
-                    audio = ui.audio(track_by_id[selected_track_id].asset_url, controls=True, autoplay=False, muted=False, loop=False)
-                    audio.classes("sy-page-music-audio w-full").props(
-                        f'preload=metadata aria-label="{attr(t("page_music"))}"'
+            if tracks:
+                track_select = ui.select(
+                    label=t("music_track"),
+                    options={identity: music_track_label(track_by_id[identity])
+                        for identity in dict.fromkeys([*track_ids, playback['track']])},
+                    value=playback["track"],
+                ).props("name=music-track autocomplete=off").classes("sy-music-track-select w-full")
+                mode_select = ui.select(
+                    label=t("music_playback_mode"),
+                    options={"sequential": t("music_mode_sequential"), "shuffle": t("music_mode_shuffle")},
+                    value=playback["mode"],
+                ).props("name=music-playback-mode autocomplete=off").classes("sy-music-mode-select w-full")
+                now_playing = ui.label(music_track_label(track_by_id[playback["track"]])).classes("sy-music-now-playing").props("aria-live=polite")
+                controls.update(track=track_select, now=now_playing)
+                track_select.on_value_change(choose_track)
+                mode_select.on_value_change(choose_mode)
+        with after_transport:
+            if tracks:
+                ui.label(t("music_loop_notice")).classes("text-xs leading-5 text-[var(--sy-muted)]")
+                with ui.row().classes("sy-music-recovery-actions w-full gap-3 flex-wrap"):
+                    with ui.button(icon="play_arrow").props(
+                        f'outline data-testid=music-play-toggle aria-pressed=false aria-label="{attr(t("music_retry_playback"))}"'
+                    ) as playback_toggle:
+                        ui.label(t("music_retry_playback")).classes('sy-music-toggle-label')
+                    playback_toggle.on(
+                        "click",
+                        js_handler=_music_toggle_handler_script(volume=preferred_music_volume()),
                     )
+            if not guest_mode:
+                render_youtube_panel(context, online_settings)
+        mounted[0] = True
+        ui.run_javascript("(() => {const state=document.body.dataset.syMusicAutoplay || 'off';" + _music_toggle_state_script() + "})();")
 
-                    audio.on("play", lambda: ui.run_javascript(_music_state_script("playing")))
-                    audio.on(
-                        "pause",
-                        lambda: ui.run_javascript(
-                            _music_state_script("paused" if music_autoplay_enabled() else "off")
-                        ),
-                    )
-
-                    def load_track(track_id: str, *, continue_playback: bool) -> None:
-                        track = track_by_id.get(track_id)
-                        if track is None:
-                            return
-                        if not continue_playback:
-                            ui.run_javascript(
-                                _cancel_deferred_music_script(
-                                    key="track-resume",
-                                    render_token=render_token,
-                                )
-                            )
-                        preference_set(f"music_track_{context}", track.id)
-                        audio.pause()
-                        audio.set_source(track.asset_url)
-                        now_playing.set_text(music_track_label(track))
-                        if continue_playback:
-                            ui.run_javascript(
-                                _deferred_music_script(
-                                    _music_attempt_script(volume=preferred_music_volume()),
-                                    delay_ms=160,
-                                    key="track-resume",
-                                    render_token=render_token,
-                                )
-                            )
-
-                    def choose_track(event: events.ValueChangeEventArguments) -> None:
-                        load_track(str(event.value), continue_playback=False)
-
-                    def choose_mode(event: events.ValueChangeEventArguments) -> None:
-                        mode = str(event.value)
-                        if mode in {"sequential", "shuffle"}:
-                            preference_set("music_playback_mode", mode)
-
-                    def advance_playlist() -> None:
-                        current = str(track_select.value or track_ids[0])
-                        mode = str(mode_select.value or "sequential")
-                        following = next_track_id(track_ids, current, mode)
-                        track_select.value = following
-                        track_select.update()
-                        load_track(following, continue_playback=True)
-
-                    track_select.on_value_change(choose_track)
-                    mode_select.on_value_change(choose_mode)
-                    audio.on("ended", advance_playlist)
-                    ui.label(t("music_loop_notice")).classes("text-xs leading-5 text-[var(--sy-muted)]")
-                    with ui.row().classes("sy-music-recovery-actions w-full gap-3 flex-wrap"):
-                        retry_button = ui.button(t("music_retry_playback"), icon="play_arrow").props(
-                            "outline data-testid=music-play-retry"
-                        )
-                        retry_button.on(
-                            "click",
-                            js_handler=_music_retry_handler_script(volume=preferred_music_volume()),
-                        )
-                        pause_button = ui.button(t("music_pause_now"), icon="pause").props(
-                            "flat data-testid=music-pause-now"
-                        )
-                        pause_button.on("click", js_handler=_music_pause_handler_script())
-                    ui.run_javascript(
-                        _deferred_music_script(
-                            _music_continuity_script(context),
-                            delay_ms=120,
-                            key="continuity",
-                            render_token=render_token,
-                        )
-                    )
-                if not guest_mode:
-                    render_youtube_panel(context, online_settings)
-    panel.set_visibility(False)
-    panel.on("keydown.escape", close_panel)
-
-    if tracks and autoplay_enabled:
+    if tracks:
         ui.run_javascript(
             _deferred_music_script(
                 "(() => {"
@@ -508,6 +607,11 @@ def render_page_music_control(context: str) -> None:
                 f"{_music_state_script('paused')}"
                 "return;"
                 "}"
+                "const resumed=audio.dataset.syContinuityPlaying==='true';"
+                "const fresh=audio.dataset.syContinuityPlaying==='new';"
+                f"const initialAutoplay={json.dumps(autoplay_enabled)};"
+                "const preference=window.SingYinAudioPreferences?.read?.().music_autoplay===true;"
+                "if (!resumed && !(fresh && initialAutoplay && preference)) return;"
                 f"{_music_attempt_script(volume=preferred_music_volume())}"
                 "})()",
                 delay_ms=350,
@@ -517,13 +621,16 @@ def render_page_music_control(context: str) -> None:
         )
 
     def open_dialog() -> None:
+        mount_controls()
         panel.set_visibility(True)
         ui.run_javascript(
             _deferred_music_script(
                 "document.querySelector('[data-testid=page-music-dialog]')?.focus();"
                 "document.querySelectorAll('audio.sy-page-music-audio').forEach(a => {"
                 f"a.volume = {preferred_music_volume()!r}; a.dataset.syBaseVolume = String(a.volume);"
-                "});",
+                "});"
+                "const currentState = document.body.dataset.syMusicAutoplay;"
+                f"if (currentState) ({_music_state_callback_script()})(currentState);",
                 delay_ms=120,
                 key="dialog-focus",
                 render_token=render_token,
@@ -541,6 +648,8 @@ def render_page_music_control(context: str) -> None:
 
 def render_music_library_settings() -> None:
     """Render audio preferences and guided local-import management in Settings."""
+    page_context = current_page_context()
+    _require_media_callback(page_context)
     library = MusicLibrary()
     context_options = {context: music_context_label(context) for context in MUSIC_CONTEXTS}
     render_youtube_settings()
@@ -555,7 +664,7 @@ def render_music_library_settings() -> None:
                 ui.label(t("audio_preferences_intro")).classes("text-sm leading-6 text-[var(--sy-muted)]")
             ui.icon("graphic_eq").classes("sy-settings-section-icon").props("aria-hidden=true")
 
-        sound_switch = ui.switch(t("interface_sounds"), value=sound_feedback_enabled()).props("name=interface-sounds").classes("mt-4 sy-tactile-toggle")
+        render_sound_preferences()
         autoplay_switch = ui.switch(
             t("music_autoplay"),
             value=music_autoplay_enabled(),
@@ -563,52 +672,13 @@ def render_music_library_settings() -> None:
             "sy-tactile-toggle"
         )
         ui.label(t("music_autoplay_hint")).classes("text-xs leading-5 text-[var(--sy-muted)]")
-        sound_slider = ui.slider(min=0, max=100, value=round(preferred_sound_volume() * 100)).props(
-            f'label aria-label="{attr(t("interface_sound_volume"))}"'
-        ).classes("w-full max-w-md")
-        ui.label(t("interface_sound_volume")).classes("text-xs text-[var(--sy-muted)]")
-        music_slider = ui.slider(min=0, max=60, value=round(preferred_music_volume() * 100)).props(
+        music_slider = ui.slider(min=0, max=100, value=round(preferred_music_volume() * 100)).props(
             f'label aria-label="{attr(t("music_volume"))}"'
         ).classes("w-full max-w-md mt-2")
         ui.label(t("music_volume")).classes("text-xs text-[var(--sy-muted)]")
 
-        def change_sound_enabled(event: events.ValueChangeEventArguments) -> None:
-            enabled = bool(event.value)
-            set_sound_feedback(enabled)
-            preference_set("audio_setup_seen", True)
-            if enabled:
-                play_interface_sound("success", force=True)
-                ui.notify(t("sound_feedback_on"), type="positive", timeout=2_500)
-            else:
-                ui.notify(t("sound_feedback_off"), type="info", timeout=2_500)
-
-        def change_sound_volume(event: events.ValueChangeEventArguments) -> None:
-            set_sound_volume(float(event.value) / 100)
-
-        def change_music_autoplay(event: events.ValueChangeEventArguments) -> None:
-            enabled = bool(event.value)
-            set_music_autoplay(enabled)
-            if enabled:
-                ui.run_javascript(_music_attempt_script(volume=preferred_music_volume()))
-                ui.notify(t("music_autoplay_on"), type="positive", timeout=2_500)
-            else:
-                ui.run_javascript(
-                    "document.querySelectorAll('audio.sy-page-music-audio').forEach(audio => audio.pause());"
-                    + _music_state_script("off")
-                )
-                ui.notify(t("music_autoplay_off"), type="info", timeout=2_500)
-
-        def change_music_volume(event: events.ValueChangeEventArguments) -> None:
-            set_music_volume(float(event.value) / 100)
-            ui.run_javascript(
-                f"document.querySelectorAll('audio.sy-page-music-audio').forEach(a => {{ a.volume = {preferred_music_volume()!r}; a.dataset.syBaseVolume = String(a.volume); }});"
-            )
-
-        sound_switch.on_value_change(change_sound_enabled)
-        autoplay_switch.on_value_change(change_music_autoplay)
-        sound_slider.on_value_change(change_sound_volume)
-        music_slider.on_value_change(change_music_volume)
-        ui.button(t("test_interface_sound"), icon="volume_up", on_click=lambda: play_interface_sound("success", force=True)).props("outline").classes("mt-3")
+        _register_music_preference(autoplay_switch, 'autoplay')
+        _register_music_preference(music_slider, 'volume', scale=100)
 
     with ui.card().classes(
         "sy-surface sy-settings-section sy-settings-preference "
@@ -656,7 +726,9 @@ def render_music_library_settings() -> None:
 
         async def import_audio(event: events.UploadEventArguments) -> None:
             try:
+                _require_media_callback(page_context, Capability.FILE_UPLOAD)
                 content = await event.file.read()
+                _require_media_callback(page_context, Capability.FILE_UPLOAD)
                 library.add_local_audio(original_name=event.file.name, content=content, context=str(upload_context.value))
             except MusicLibraryError as error:
                 ui.notify(t(f"music_error_{error.code}"), type="negative", timeout=7_000)
@@ -694,14 +766,20 @@ def render_music_library_settings() -> None:
             import_status.set_visibility(False)
 
             async def import_from_youtube() -> None:
+                _require_media_callback(page_context, Capability.FILE_UPLOAD,
+                    Capability.EXTERNAL_INTEGRATION, Capability.BACKGROUND_JOB)
+                selected_url = str(import_url.value or "")
+                selected_context = str(import_context.value)
+
+                def import_selected_url():  # type: ignore[no-untyped-def]
+                    _require_media_management(page_context, Capability.FILE_UPLOAD,
+                        Capability.EXTERNAL_INTEGRATION, Capability.BACKGROUND_JOB)
+                    return YouTubeAudioImporter().import_url(url=selected_url, context=selected_context)
+
                 download_button.disable()
                 import_status.set_visibility(True)
                 try:
-                    result = await run.io_bound(
-                        YouTubeAudioImporter().import_url,
-                        url=str(import_url.value or ""),
-                        context=str(import_context.value),
-                    )
+                    result = await run.io_bound(import_selected_url)
                 except YouTubeAudioImportError as error:
                     key = (
                         f"youtube_import_error_{error.code}"
@@ -736,6 +814,7 @@ def render_music_library_settings() -> None:
                         title=music_track_label(track),
                         context=track.contexts[0],
                         remove=lambda track_id=track.id: library.remove_local_audio(track_id),
+                        page_context=page_context,
                     )
         else:
             with ui.element("aside").classes("sy-inline-empty w-full mt-5").props(
@@ -764,10 +843,7 @@ def render_guest_music_settings() -> None:
                 )
             ui.icon("headphones").classes("sy-settings-section-icon").props("aria-hidden=true")
 
-        sound_switch = ui.switch(
-            t("interface_sounds"),
-            value=sound_feedback_enabled(),
-        ).props("name=guest-interface-sounds").classes("mt-4 sy-tactile-toggle")
+        render_sound_preferences()
         autoplay_switch = ui.switch(
             t("music_autoplay"),
             value=music_autoplay_enabled(),
@@ -784,28 +860,19 @@ def render_guest_music_settings() -> None:
             value=str(preference_get("music_profile", "auto")),
         ).props("name=guest-music-profile autocomplete=off").classes("w-full max-w-md")
 
-        def change_sound(event: events.ValueChangeEventArguments) -> None:
-            set_sound_feedback(bool(event.value))
-            if event.value:
-                play_interface_sound("success", force=True)
-
-        def change_autoplay(event: events.ValueChangeEventArguments) -> None:
-            set_music_autoplay(bool(event.value))
-
         def change_profile(event: events.ValueChangeEventArguments) -> None:
             value = str(event.value)
             if value in MUSIC_PROFILE_PREFERENCES:
                 preference_set("music_profile", value)
 
-        sound_switch.on_value_change(change_sound)
-        autoplay_switch.on_value_change(change_autoplay)
+        _register_music_preference(autoplay_switch, 'autoplay')
         profile_select.on_value_change(change_profile)
         ui.label(t("access_restricted_body")).classes(
             "text-xs leading-5 text-[var(--sy-muted)] mt-2"
         )
 
 
-def _render_removable_music_item(*, title: str, context: str, remove) -> None:  # type: ignore[no-untyped-def]
+def _render_removable_music_item(*, title: str, context: str, remove, page_context: PageContext) -> None:  # type: ignore[no-untyped-def]
     with ui.row().classes("sy-music-library-item w-full items-center justify-between gap-3"):
         with ui.column().classes("gap-0 min-w-0"):
             ui.label(title).classes("font-medium")
@@ -816,6 +883,7 @@ def _render_removable_music_item(*, title: str, context: str, remove) -> None:  
 
             def confirm_remove() -> None:
                 try:
+                    _require_media_callback(page_context)
                     remove()
                 except MusicLibraryError as error:
                     ui.notify(t(f"music_error_{error.code}"), type="negative")

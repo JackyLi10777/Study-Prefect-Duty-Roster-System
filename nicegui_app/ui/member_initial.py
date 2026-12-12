@@ -1,0 +1,178 @@
+"""Default-off initial Member presentation; no authority or read owner."""
+from datetime import date
+from html import escape
+from pathlib import Path
+from urllib.parse import urlencode, urlsplit
+from uuid import uuid4
+
+from nicegui import ui
+
+from nicegui_app.config import member_home_renderer
+
+from nicegui_app.ui.html_safety import attr
+from nicegui_app.ui.date_display import date_range_text, date_selection_text, history_time_text
+from nicegui_app.ui.member_live import labels, present
+from nicegui_app.ui.member_surface import L
+
+
+def enabled():
+    return member_home_renderer() == "B"
+
+
+def text(value):
+    return escape(str(value), quote=True)
+
+
+def roster_day(value):
+    day = date.fromisoformat(value)
+    weekday = ('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday')[day.weekday()]
+    return f'{weekday} {day.day}/{day.month}'
+
+
+def link(href, label, test_id="", *, classes=""):
+    # The service supplies relative versioned workflow URLs. Reject any other
+    # scheme/origin or path shape instead of interpreting user-controlled HTML.
+    target = urlsplit(href)
+    if (target.scheme or target.netloc or not target.path.startswith("/members/")
+            or "\\" in href or any(p in {".", ".."} for p in target.path.split("/"))):
+        raise ValueError("Initial presentation requires an existing Member destination")
+    css = f' class="{text(classes)}"' if classes else ''
+    return f'<a href="{text(href)}" data-testid="{text(test_id)}"{css}>{text(label)}</a>'
+
+
+def render(snapshot, wording):
+    """Escape the same whitelisted, localized projection consumed by MemberLive."""
+    s, l = snapshot, wording
+    p = lambda value: f'<p>{text(value)}</p>'
+    duty_key = lambda d: f'{d["scheduleId"]}:{d["seat"]}'
+    clock = (s.get("referenceTime") or "")[:16]
+    upcoming = sorted((d for d in s["ownDuties"] if clock and d["date"] + "T" + d["serviceEnd"] > clock),
+                      key=lambda d: d["date"] + d["serviceStart"] + d["seat"] + d["scheduleId"])
+    next_key = duty_key(upcoming[0]) if upcoming else ""
+    notification = f'{l["notifications"]} · {s["unreadCount"]} {l["unread"]}' if s["unreadCount"] else l["notifications"]
+    parts = ['<div class="member-live-links">', p(s["name"]),
+             link('/members/notifications', notification, 'member-notifications'), '</div>']
+    if not s["membershipActive"]:
+        parts.append(p(l["departed"]))
+    parts += [f'<h2>{text(l["next"])}</h2>']
+    if not clock or not upcoming:
+        parts.append(p(l["unknownTime"] if not clock else l["empty"] if s["ownDuties"]
+                       else l["noAssigned"] if s.get("latestPublishedRoster") else l["noPublished"]))
+    if len(s["ownDuties"]) > (1 if upcoming else 0):
+        parts.append(
+            '<button type="button" aria-expanded="true" data-b-action="duties" data-testid="member-all-duties" '
+            f'data-b-show-duties="{attr(l["allDuties"])}" data-b-hide-duties="{attr(l["nextOnly"])}">'
+            f'{text(l["nextOnly"])}</button>'
+        )
+    for d in s["ownDuties"]:
+        parts += [f'<article class="member-live-duty" data-testid="member-duty" data-b-next="{str(duty_key(d) == next_key).lower()}">',
+                  f'<strong>{text(date_range_text(d["date"], d["date"], language=l["locale"]))} · {text(d["serviceStart"])}–{text(d["serviceEnd"])}</strong>',
+                  '<p class="member-duty-place"><span>'
+                  + text((d.get("postLabelZh") if l["locale"] != "en" else None) or d.get("postLabel") or s["posts"][d["post"]])
+                  + f' · {text(d.get("room") or "—")}</span>'
+                  + f'<span class="member-live-muted">{text(l["version"])} v{text(d["version"])}</span></p>']
+        if d.get("occupancyException") or d.get("assignmentException"):
+            parts.append(p(l["exception"]))
+        for status in ("externalHardConflict", "externalHardAccepted", "externalSoftWarning", "coordinationIncomplete"):
+            if d.get(status):
+                parts.append(p(l[status]))
+        if d.get("reservation"):
+            parts += [p(l["reserved"]), link('/members/exchanges/' + d["reservation"]["requestId"], l["reviewRequest"])]
+        elif d["canSwap"]:
+            query = urlencode({"publication": d["scheduleId"], "date": d["date"], "post": d["post"], "index": d["seatIndex"], "version": d["version"]})
+            parts += ['<div class="member-live-links member-duty-actions">', link('/members/exchanges/new?' + query, l["swap"], "member-propose-exchange"),
+                      link('/members/reciprocal/new?' + query, l["cover"], "member-propose-cover"),
+                      link('/members/cover/new?' + query, l["oneWayCover"], "member-propose-one-way-cover"), '</div>']
+        parts.append('</article>')
+    if any(b["code"] == "EXCHANGE_POLICY_REQUIRED" for b in s["blockers"]):
+        parts.append(p(l["policy"]))
+    roster = s.get("latestPublishedRoster")
+    if roster:
+        parts += ['<div data-testid="member-latest-roster">',
+                  '<p class="member-live-muted" style="white-space:pre-line" data-testid="member-roster-period">'
+                  + text(date_selection_text(roster["dates"], language=l["locale"])) + f'\nv{text(roster["version"])}</p>',
+                  f'<details data-b-roster><summary>{text(l["viewRoster"])}</summary><p class="member-live-muted">{text(l["distribution"])}</p>',
+                  f'<div class="member-live-table" tabindex="0" aria-label="{attr(l["roster"])}"><table>',
+                  f'<caption>{text(l["version"])} v{text(roster["version"])}</caption><thead><tr><th scope="col">{text(l["post"])}</th>',
+                  *[f'<th scope="col">{text(roster_day(value))}</th>' for value in roster["dates"]], '</tr></thead><tbody>']
+        for row in roster["rows"]:
+            room = text(row["room"]) + '<br>' if row.get("room") else ''
+            heading = f'{text(row.get("postLabel") or s["posts"][row["post"]])} {text(row["seatIndex"])}'
+            if not row.get('variableContext'):
+                heading += f'<br>{room}{text(row["serviceStart"])}–{text(row["serviceEnd"])}'
+            parts.append(f'<tr><th scope="row">{heading}</th>')
+            for date in roster["dates"]:
+                cell = next((c for c in roster["cells"] if c["date"] == date and c["post"] == row["post"] and c["seatIndex"] == row["seatIndex"]), None)
+                value = (cell["name"] + (' · ' + cell["className"] if cell.get("className") else '') + (' *' if cell.get("exception") else '')) if cell and cell["state"] == "assigned" else l["vacant"] if cell and cell["state"] == "vacant" else l["closed"]
+                if cell and cell['state'] == 'not_applicable':
+                    value = ''
+                context = cell.get('context') if cell and cell['state'] != 'not_applicable' and row.get('variableContext') else None
+                detail = (f'<small class="member-live-muted" style="display:block">{text(context["displayLabel"])} · '
+                          f'{text(context["serviceStart"])}–{text(context["serviceEnd"])}</small>') if context else ''
+                parts.append(f'<td>{text(value)}{detail}</td>')
+            parts.append('</tr>')
+        parts += ['</tbody></table></div>', f'<button type="button" disabled>{text(l["caption"])}</button></details></div>']
+    elif s["ownDuties"]:
+        parts += [f'<h2>{text(l["roster"])}</h2>', p(l["noRoster"])]
+    parts.append(f'<h2>{text(l["requests"])}</h2>')
+    if s["requests"]:
+        parts.append(f'<details data-b-requests data-testid="member-request-progress"><summary>{text(l["requestProgress"])} ({len(s["requests"])})</summary><ul>')
+        for request in s["requests"]:
+            kind = l["requestExchange"] if request["type"] == "exchange" else l["requestAvailability"]
+            parts.append('<li>' + link(request["href"], f'{kind} · {s["requestLabels"][request["id"]]}') + '</li>')
+        parts.append('</ul></details>')
+    else:
+        parts.append(p(l["noRequests"]))
+    if s["membershipActive"]:
+        parts += [f'<nav class="member-live-links" aria-label="{attr(l["dutyShortcuts"])}">',
+                  link('/members/exchanges', l["exchangeRequests"]), link('/members/reciprocal', l["obligations"], 'member-obligations'),
+                  link('/members/availability', l["availability"]), '</nav>']
+    if s["head"]:
+        parts += ['<nav class="member-live-links">', link('/members/head', l["head"]), link('/members/head/exchanges', l["headReviews"]), link('/members/head/reciprocal', l["headObligations"]), '</nav>']
+    parts += ['<footer>', link('/members/security', l["security"], 'member-security'),
+              link('/members/devotional', l["reading"], 'optional-reading'), '</footer>']
+    return ''.join(parts)
+
+
+def install(surface, snapshot):
+    """Called after the sole successful initial snapshot, before response build."""
+    token = uuid4().hex  # Presentation correlation only: no identity or credentials.
+    projected, wording = present(snapshot), labels()
+    wording['presentationPending'] = L('快照已顯示；即時核對尚待完成。', 'Snapshot shown; live verification is pending.')
+    wording['presentationReady'] = L('即時介面已啟用。', 'Live view is enabled.')
+    surface.props(f'data-member-b-live={token} inert')
+    ui.add_head_html('''<style data-member-b-style>
+      body {display:grid;grid-template-columns:minmax(0,1fr);align-items:start}
+      body > * {grid-area:1 / 1}
+      [data-member-b-root],[data-member-b-guidance] {position:relative;z-index:1;background:var(--sy-ground)}
+      [data-member-b-live]:not([data-b-visible]) {display:none!important}
+      [data-member-b-root] {width:100%;padding:var(--nicegui-default-padding,1rem);min-width:0;min-height:100vh}
+      [data-member-b-root] [hidden] {display:none!important}
+      .member-b-status {display:grid;margin:8px 0;font-size:.85rem}
+      .member-b-status > span {grid-area:1 / 1}
+      .member-b-reserve {visibility:hidden}
+      [data-member-b-guidance] {max-width:768px;margin:auto;padding:16px}
+      [data-member-b-guidance][hidden] {display:none!important}
+    </style>''', shared=False)
+    recovery = L('即時內容未能啟用。請重新載入或重新登入；沒有更改任何當值。', 'Live content is unavailable. Reload or sign in again; no duties changed.')
+    # Match the existing home chrome and content footprint. Callback placeholders
+    # are disabled; only already-authorized native navigation works before live.
+    action_style = ('min-height:44px;min-width:44px;border-radius:8px;padding:8px 16px;font:inherit;'
+                    'color:var(--q-primary);background:transparent;border:')
+    action = lambda label, border='0': f'<button type="button" disabled class="member-home-action" style="{action_style}{border}"><div>{text(label)}</div></button>'
+    checked = history_time_text(projected['referenceTime'], language=wording['locale']) if projected.get('referenceTime') else wording['unknownTime']
+    markup = (f'<aside data-member-b-guidance role="status">{text(recovery)} '
+              '<a href="/members">Reload / 重新載入</a> · <a href="/auth/member">Sign in / 登入</a></aside>'
+              f'<template id="member-b-template" data-generation="{token}"><div tabindex="-1" lang="{L("zh-Hant-HK", "en")}" data-member-b-root>'
+              '<main class="nicegui-column member-surface member-workbench workbench-controls w-full max-w-3xl mx-auto gap-5 p-4 sm:p-6" style="min-width:0;padding-bottom:max(32px,env(safe-area-inset-bottom))">'
+              '<div class="text-sm">服事經緯 · Service Weave</div>' + action(L('English', '中文')) +
+              f'<div class="text-2xl font-semibold" role="heading" aria-level="1">{text(L("我的當值", "My duties"))}</div>'
+              '<div class="nicegui-row row w-full gap-3 items-center">' + link('/members/help', L('使用說明', 'Help'), classes='min-h-11') +
+              f'<a class="min-h-11" href="/auth/member/help">{text(L("登入協助", "Sign-in help"))}</a>' + action(L('登出', 'Sign out'), '1px solid currentColor') + '</div>'
+              '<section class="member-live w-full"><div class="member-live-toolbar">'
+              f'<button type="button" disabled>{text(wording["homeRefresh"])}</button><span class="member-live-muted">{text(wording["homeChecked"])} · {text(checked)}</span></div>'
+              f'<div class="member-b-status" role="status"><span data-b-pending>{text(wording["presentationPending"])}</span><span class="member-b-reserve" aria-hidden="true">{text(wording["presentationReady"])}</span></div>'
+              + render(projected, wording) + '</section></main></div></template>')
+    guard = Path(__file__).with_suffix('.js').read_text(encoding='utf-8')
+    ui.add_body_html(markup + '<script data-member-b-guard>' + guard + '</script>', shared=False)
+    return {"presentation": token, "projected": projected, "wording": wording}

@@ -11,6 +11,7 @@ export default {
       owner: null, values: {}, visible: false, sequence: 0, finalPacket: null,
       hydrating: false, composing: false, deferredAction: null, error: "",
       returnFocus: null, returnScroll: null, skipRestore: false, previousOverflow: null,
+      mountedFieldNames: [], detailsOpen: false,
     };
   },
   watch: {
@@ -22,6 +23,11 @@ export default {
         this.hydrating = true;
         this.owner = copy(binding);
         this.values = copy(binding.values);
+        // A role-specific picker is constructed only when a binding needs it.
+        // Thereafter keep the same control across people, just like shared fields.
+        this.detailsOpen = false;
+        const primaryNames = this.fields.filter(field => !field.secondary && Object.hasOwn(binding.values, field.name)).map(field => field.name);
+        this.mountedFieldNames = [...new Set([...this.mountedFieldNames, ...primaryNames])];
         this.sequence = 0;
         this.finalPacket = null;
         this.composing = false;
@@ -45,9 +51,21 @@ export default {
     activeFields() {
       return this.fields.filter(field => Object.hasOwn(this.values, field.name));
     },
+    mountedFields() {
+      return this.fields.filter(field => this.mountedFieldNames.includes(field.name))
+        .sort((a, b) => Number(!!a.secondary) - Number(!!b.secondary));
+    },
+    hasDetails() {return this.activeFields.some(field => field.secondary);},
   },
   beforeUnmount() {this.releaseScroll();},
   methods: {
+    toggleDetails() {
+      if (this.busy) return;
+      this.detailsOpen = !this.detailsOpen;
+      if (this.detailsOpen) {
+        this.mountedFieldNames = [...new Set([...this.mountedFieldNames, ...Object.keys(this.values)])];
+      }
+    },
     nativeClosed() {
       // Native close events are queued. An old close event must not finalize a
       // newly opened binding whose dialog is already open again.
@@ -71,6 +89,10 @@ export default {
       if (this.busy || !this.visible || !Object.hasOwn(this.values, field)) return;
       this.values[field] = value;
       if (!this.composing) this.publish("change");
+    },
+    checked(field, option, enabled) {
+      const values = this.values[field] || [];
+      this.changed(field, enabled ? [...new Set([...values, option])] : values.filter(value => value !== option));
     },
     packet(action) {
       return {
@@ -105,7 +127,7 @@ export default {
         if (field.kind !== "text") continue;
         const ref = this.$refs[field.name];
         const control = Array.isArray(ref) ? ref[0] : ref;
-        const input = control?.$el?.querySelector("input,textarea");
+        const input = control?.tagName === "INPUT" ? control : control?.$el?.querySelector("input,textarea");
         if (input) this.values[field.name] = input.value;
       }
       this.publish(action);
@@ -140,11 +162,32 @@ export default {
     },
     restoreFocus() {
       if (this.skipRestore) return;
-      const search = document.querySelector('[data-testid="prefect-directory-search"]');
-      const target = this.returnFocus?.isConnected ? this.returnFocus
-        : (search?.matches("input") ? search : search?.querySelector("input"));
-      target?.focus({preventScroll: true});
-      if (this.returnScroll) window.scrollTo({...this.returnScroll, behavior: "instant"});
+      const generation = this.owner?.generation;
+      const restore = () => {
+        if (this.skipRestore || this.visible || this.owner?.generation !== generation) return;
+        // The server acknowledgement can refresh the changed read-only card.
+        // Recover its logical trigger rather than focusing a detached node or BODY.
+        const trigger = document.querySelector(`[data-testid="edit-prefect-${CSS.escape(String(this.owner.personId))}"]`);
+        const search = document.querySelector('[data-testid="prefect-directory-search"]');
+        const previous = this.returnFocus?.isConnected
+          && this.returnFocus !== document.body && this.returnFocus !== document.documentElement
+          ? this.returnFocus : null;
+        const target = trigger || previous
+          || (search?.matches("input") ? search : search?.querySelector("input"));
+        target?.focus({preventScroll: true});
+        if (this.returnScroll) window.scrollTo({...this.returnScroll, behavior: "instant"});
+      };
+      restore();
+      // Let a same-message Vue card refresh finish; never steal a new binding's focus.
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        restore();
+        if (!this.visible && this.owner?.generation === generation) {
+          // A card refresh may detach the old trigger and its entire subtree.
+          // Keep it only until restoration completes, not for the editor lifetime.
+          this.returnFocus = null;
+          this.returnScroll = null;
+        }
+      }));
     },
   },
   template: `
@@ -152,25 +195,29 @@ export default {
       style="width:100%;max-width:36rem;max-height:90dvh;margin:auto auto 0;top:auto;bottom:0;border:0;padding:0;border-radius:20px 20px 0 0;color:inherit;background:var(--sy-surface)"
       aria-modal="true" :aria-labelledby="'person-editor-title-' + $attrs.id"
       data-testid="prefect-editor-sheet" :data-person-id="owner?.personId" :data-generation="owner?.generation">
-      <q-card style="width:100%;max-width:36rem;max-height:90dvh;overflow:auto;padding:20px;padding-bottom:max(20px,env(safe-area-inset-bottom))"
+      <div style="width:100%;max-width:36rem;max-height:90dvh;overflow:auto;padding:20px;padding-bottom:max(20px,env(safe-area-inset-bottom))"
         @compositionstart.capture="composing = true" @compositionend.capture="compositionEnded">
         <div class="row items-start justify-between q-mb-md">
           <div style="min-width:0;overflow-wrap:anywhere">
             <h2 :id="'person-editor-title-' + $attrs.id" style="font-size:20px;margin:0">{{owner?.title}}</h2>
             <div>{{owner?.subtitle}}</div>
           </div>
-          <q-btn flat round icon="close" :aria-label="labels.close" :disable="busy" @click="requestFinish('close')" style="min-width:44px;min-height:44px" />
+          <button type="button" :aria-label="labels.close" :disabled="busy" @click="requestFinish('close')" style="min-width:44px;min-height:44px">×</button>
         </div>
-        <div v-for="field in fields" :key="field.name" v-show="Object.hasOwn(values, field.name)" :data-editor-field="field.name" class="q-mb-md">
-          <q-input v-if="field.kind === 'text'" :ref="field.name" :label="field.label"
-            :model-value="values[field.name]" :disable="busy" input-style="font-size:16px"
-            @update:model-value="value => changed(field.name, value)" />
-          <q-toggle v-else-if="field.kind === 'boolean'" :label="field.label" :model-value="values[field.name]"
-            :disable="busy" @update:model-value="value => changed(field.name, value)" />
+        <button v-if="hasDetails" type="button" :disabled="busy" :aria-expanded="detailsOpen"
+          @click="toggleDetails" data-testid="person-editor-details" style="min-height:44px;margin-bottom:12px">{{labels.details}}</button>
+        <div v-for="field in mountedFields" :key="field.name" v-show="Object.hasOwn(values, field.name) && (!field.secondary || detailsOpen)" :data-editor-field="field.name" class="q-mb-md">
+          <label v-if="field.kind === 'text'" style="display:block">{{field.label}}<input :ref="field.name"
+            :value="values[field.name]" :disabled="busy" style="display:block;min-height:44px;width:100%;font-size:16px;border:1px solid var(--sy-line);border-radius:8px;padding:8px;color:inherit;background:var(--sy-surface)"
+            @input="event => changed(field.name, event.target.value)" /></label>
+          <label v-else-if="field.kind === 'boolean'" style="display:flex;align-items:center;gap:8px;min-height:44px"><input type="checkbox" :checked="values[field.name]"
+            :disabled="busy" @change="event => changed(field.name, event.target.checked)" />{{field.label}}</label>
           <fieldset v-else-if="field.kind === 'multiple' || field.kind === 'choice'" style="border:0;padding:0;margin:0;min-width:0">
             <legend>{{field.label}}</legend>
-            <q-option-group :options="field.options" :type="field.kind === 'multiple' ? 'checkbox' : 'radio'"
-              :model-value="values[field.name] ?? (field.kind === 'multiple' ? [] : null)" :disable="busy" inline @update:model-value="value => changed(field.name, value)" />
+            <label v-for="option in field.options" :key="option.value" style="display:inline-flex;align-items:center;gap:6px;min-height:44px;min-width:44px;margin-right:12px"><input
+              :type="field.kind === 'multiple' ? 'checkbox' : 'radio'" :name="$attrs.id + '-' + field.name" :disabled="busy"
+              :checked="field.kind === 'multiple' ? (values[field.name] || []).includes(option.value) : values[field.name] === option.value"
+              @change="event => field.kind === 'multiple' ? checked(field.name, option.value, event.target.checked) : changed(field.name, option.value)" />{{option.label}}</label>
           </fieldset>
           <label v-else-if="field.kind === 'select'" style="display:block">
             {{field.label}}
@@ -184,10 +231,10 @@ export default {
         </div>
         <p role="status" aria-live="polite">{{error || (finalPacket ? labels.waiting : labels.buffered)}}</p>
         <div class="row justify-between q-gutter-sm">
-          <q-btn outline :label="labels.fullEdit" :disable="busy" @click="requestFinish('full_edit')" style="min-height:44px" />
-          <q-btn v-if="finalPacket" outline :label="labels.retry" @click="retry" style="min-height:44px" />
-          <q-btn v-else color="primary" :label="labels.done" :disable="hydrating" @click="requestFinish('close')" data-testid="close-prefect-editor" style="min-height:44px" />
+          <button type="button" :disabled="busy" @click="requestFinish('full_edit')" style="min-height:44px">{{labels.fullEdit}}</button>
+          <button v-if="finalPacket" type="button" @click="retry" style="min-height:44px">{{labels.retry}}</button>
+          <button v-else type="button" :disabled="hydrating" @click="requestFinish('close')" data-testid="close-prefect-editor" style="min-height:44px;background:var(--sy-accent);color:var(--sy-on-action);padding:0 16px;border-radius:8px">{{labels.done}}</button>
         </div>
-      </q-card>
-    </dialog>`,
+      </div>
+    </dialog>`.replace(/>\s+</g, "><"),
 };

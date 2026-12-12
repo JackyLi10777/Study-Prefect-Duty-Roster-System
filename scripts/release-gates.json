@@ -3,13 +3,13 @@
   "reportSchemaVersion": 4,
   "requiredChecks": [
     "repository_hygiene",
+    "python_compile",
     "generated_design_tokens",
     "generated_service_weave_delivery",
     "security_gates",
     "motion_state_machine_tests",
     "cloudflare_gateway_tests",
     "automated_test_suite",
-    "python_compile",
     "dependency_integrity",
     "rc31_theme_control_browser",
     "verify_nicegui_ui",
@@ -18,6 +18,10 @@
     "verify_nicegui_mobile",
     "strict_deployment_readiness",
     "verify_unified_guest_ui",
-    "verify_nicegui_partial_backup"
+    "verify_nicegui_partial_backup",
+    "availability_profile_controls",
+    "availability_python_validator",
+    "availability_component_contracts",
+    "availability_questionnaire_matrix"
   ]
 }

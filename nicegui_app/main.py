@@ -18,7 +18,8 @@ from nicegui_app.application_mode import current_application_mode
 from nicegui_app.config import BRAND_ASSET_DIR, MUSIC_DIR, PROJECT_ROOT
 from nicegui_app.deployment import (
     DeploymentSettings,
-    health_snapshot,
+    liveness_snapshot,
+    service_snapshot,
     install_trusted_host_protection,
     resolve_storage_secret,
 )
@@ -61,15 +62,11 @@ from nicegui_app.ui.product_identity import PRODUCT_IDENTITY
 
 @app.get("/healthz", include_in_schema=False)
 def healthz() -> JSONResponse:
-    """Return a data-free local health result suitable for future host monitoring."""
-    application_mode = current_application_mode()
-    payload = health_snapshot(application_mode.database_path)
+    """Process liveness only. Use /readyz for current service/write readiness."""
+    payload = liveness_snapshot()
     e2e_run_id = os.getenv("SING_YIN_E2E_RUN_ID", "").strip()
     if os.getenv("SING_YIN_E2E_ISOLATED") == "1" and re.fullmatch(r"E2E-[A-F0-9]{12}", e2e_run_id):
         payload = {**payload, "e2eRunId": e2e_run_id}
-    maintenance = get_admin_workflow().maintenance_status()
-    if maintenance.active:
-        payload = {**payload, "status": "maintenance", "maintenance": True}
     return JSONResponse(
         payload,
         status_code=200 if payload["status"] == "ok" else 503,
@@ -106,11 +103,32 @@ def compose_readiness_payload(
 def readyz() -> JSONResponse:
     """Report whether this origin may safely accept a new write."""
 
+    from nicegui_app.release_access import validate_origin_release
+    try:
+        validate_origin_release(os.environ)
+    except ValueError:
+        return JSONResponse(
+            {"status": "degraded", "writeReady": False, "releaseAdmission": "configuration_error"},
+            status_code=503, headers={"Cache-Control": "no-store"},
+        )
     application_mode = current_application_mode()
-    payload, status_code = compose_readiness_payload(
-        health_snapshot(application_mode.database_path),
-        runtime_readiness(),
-    )
+    from sqlalchemy.exc import SQLAlchemyError
+    from nicegui_app.services.maintenance import MaintenanceModeError
+    from nicegui_app.services.workflow_types import WorkflowMaintenanceError
+    try:
+        # A lease closes the status-sample/restore race without scanning data.
+        with get_admin_workflow().maintenance.operation():
+            runtime = runtime_readiness()
+            storage = ({**liveness_snapshot(), "status": "degraded", "database": "maintenance"}
+                       if runtime.get("maintenance") or runtime.get("recoveryRequired")
+                       else service_snapshot(application_mode.database_path))
+            payload, status_code = compose_readiness_payload(storage, runtime)
+    except MaintenanceModeError:
+        payload, status_code = {**liveness_snapshot(), "status": "degraded", "writeReady": False,
+                                "database": "maintenance", "maintenance": True}, 503
+    except (SQLAlchemyError, WorkflowMaintenanceError):
+        payload, status_code = {**liveness_snapshot(), "status": "degraded", "writeReady": False,
+                                "database": "unavailable"}, 503
     return JSONResponse(
         payload,
         status_code=status_code,
@@ -199,9 +217,13 @@ async def restore_guest_snapshot(request: Request) -> Response:
     try:
         principal = principal_from_request(request)
         require_runtime_principal_active(principal)
-        body = await request.body()
-        if len(body) > DEFAULT_MAX_SNAPSHOT_BYTES + 2_048:
-            return _guest_download_not_found()
+        body = bytearray()
+        async for chunk in request.stream():
+            # Bound accumulation before copying; an ASGI chunk is already supplied
+            # by the server and is not an application-level allocation guarantee.
+            if len(chunk) > DEFAULT_MAX_SNAPSHOT_BYTES + 2_048 - len(body):
+                return _guest_download_not_found()
+            body.extend(chunk)
         payload = json.loads(body)
     except (OriginPrincipalError, PermissionError, UnicodeDecodeError, ValueError):
         return _guest_download_not_found()
@@ -278,20 +300,27 @@ def _consume_generated_download(
         require_runtime_principal_active(principal)
     except (OriginPrincipalError, PermissionError):
         return _guest_download_not_found()
-    allowed_modes = {AccessMode.GUEST} if guest_only else {AccessMode.GUEST, AccessMode.ADMIN}
+    allowed_modes = {AccessMode.GUEST} if guest_only else {AccessMode.GUEST, AccessMode.ADMIN, AccessMode.MEMBER}
     if principal.mode not in allowed_modes or not principal.session_id:
         return _guest_download_not_found()
-    CapabilityPolicy.require(
-        principal.mode,
-        Capability.DEMO_RESULT_DOWNLOAD
-        if principal.mode is AccessMode.GUEST
-        else Capability.REAL_EXPORT,
-    )
+    authorize_head=None
+    if principal.mode is AccessMode.MEMBER:
+        # Authentication grants no generic export capability. The stored ticket
+        # and its source are checked by the current Head domain owner at GET.
+        from nicegui_app.access_context import PageContext
+        from nicegui_app.services.member_portal import MemberPortal
+        portal=MemberPortal(get_admin_workflow(),PageContext.create(principal),
+            identity_guard=require_runtime_principal_active)
+        authorize_head=portal.head_authorize_export
+    else:
+        CapabilityPolicy.require(principal.mode,Capability.DEMO_RESULT_DOWNLOAD
+            if principal.mode is AccessMode.GUEST else Capability.REAL_EXPORT)
     try:
         payload = guest_download_registry().consume(
             token=token,
             access_mode=principal.mode,
             session_id=principal.session_id,
+            **({'authorize_head':authorize_head} if authorize_head is not None else {}),
         )
     except GuestDownloadError:
         if guest_only:
@@ -309,7 +338,7 @@ def _consume_generated_download(
         )
     extension = payload.filename.rsplit(".", 1)[-1].lower()
     fallback = (
-        f"SYSS_DEMO_download.{extension}"
+        f"{'SYSS_Roster' if principal.mode is AccessMode.MEMBER else 'SYSS_DEMO'}_download.{extension}"
         if re.fullmatch(r"[a-z0-9]{1,8}", extension)
         else "SYSS_DEMO_download"
     )
@@ -365,11 +394,17 @@ def revoke_origin_session(request: Request) -> Response:
     except (OriginPrincipalError, PermissionError):
         return _guest_download_not_found()
     if (
-        principal.mode not in {AccessMode.ADMIN, AccessMode.GUEST}
+        principal.mode not in {AccessMode.ADMIN, AccessMode.GUEST, AccessMode.MEMBER}
         or not principal.session_id
     ):
         return _guest_download_not_found()
-    revoke_authenticated_session(principal)
+    from nicegui_app.services.member_sessions import MemberSessionStoreUnavailable
+    try:
+        revoke_authenticated_session(principal)
+    except MemberSessionStoreUnavailable:
+        # The gateway retains the cookie and offers retry; do not acknowledge
+        # durable logout while the origin cannot store it. No private details.
+        return Response(status_code=503, headers={"Cache-Control": "no-store, max-age=0", "Retry-After": "5"})
     guest_download_registry().cleanup_session(principal.session_id)
     if principal.mode is AccessMode.GUEST:
         cleanup_guest_session(principal.session_id)
@@ -389,6 +424,8 @@ def open_browser_on_startup() -> bool:
 
 def run() -> None:
     load_dotenv(PROJECT_ROOT / ".env")
+    from nicegui_app.release_access import validate_origin_release
+    validate_origin_release(os.environ)
     application_mode = current_application_mode()
     deployment = DeploymentSettings.from_environment()
     configure_local_logging()
@@ -399,7 +436,13 @@ def run() -> None:
         else PROJECT_ROOT / "data" / "runtime" / ".nicegui-storage-secret"
     )
     storage_secret = resolve_storage_secret(deployment, managed_path=managed_secret_path)
+    from nicegui_app.ui.preferences import configure_sound_scope
+    configure_sound_scope(storage_secret)
     app.on_startup(install_asyncio_exception_handler)
+    from nicegui_app.static_compression import PrecompressedStaticMiddleware, load_assets
+    app.add_middleware(PrecompressedStaticMiddleware, assets=load_assets())
+    from nicegui_app.socketio_transport import SocketIOAbortMiddleware
+    app.add_middleware(SocketIOAbortMiddleware)
     install_trusted_host_protection(app, deployment)
     install_request_tracing(app)
     logger().info(
@@ -411,12 +454,17 @@ def run() -> None:
     )
     origin_lease = acquire_origin_process_lock(application_mode.database_path)
     try:
-        get_admin_workflow()
+        workflow = get_admin_workflow()
+        if os.getenv("MEMBER_ACCESS_ENABLED", "0") == "1":
+            from nicegui_app.services.member_exchange_jobs import install_exchange_jobs
+            install_exchange_jobs(app, workflow)
         app.add_static_files(url_path="/assets/brand", local_directory=BRAND_ASSET_DIR)
         app.add_static_files(url_path="/assets/workflow", local_directory=PROJECT_ROOT / "nicegui_app" / "assets" / "workflow")
         app.add_static_files(url_path="/assets/atmosphere", local_directory=PROJECT_ROOT / "nicegui_app" / "assets" / "atmosphere")
         app.add_static_files(url_path="/assets/fonts", local_directory=PROJECT_ROOT / "nicegui_app" / "assets" / "fonts")
         app.add_static_files(url_path="/assets/css", local_directory=PROJECT_ROOT / "nicegui_app" / "assets" / "css")
+        # Source-owned synthetic tutorial images only; never runtime/student uploads.
+        app.add_static_files(url_path="/assets/help", local_directory=PROJECT_ROOT / "nicegui_app" / "assets" / "help")
         app.add_static_files(url_path="/assets/materials", local_directory=PROJECT_ROOT / "nicegui_app" / "assets" / "materials")
         app.add_static_files(url_path="/assets/motion", local_directory=PROJECT_ROOT / "nicegui_app" / "assets" / "motion")
         app.add_static_files(
@@ -428,6 +476,10 @@ def run() -> None:
         favicon_asset = PRODUCT_IDENTITY.product_asset(
             PRODUCT_IDENTITY.delivery["faviconVariant"]
         )
+        # Same locked UnoCSS engine, compiled from all UI sources at build time.
+        # The framework keeps its public CSS layer order; lazy controls already
+        # have their utilities without a first-paint runtime extraction barrier.
+        ui.add_head_html('<link rel="stylesheet" href="/assets/css/utilities.generated.css">', shared=True)
         ui.run(
             title=(
                 f"{PRODUCT_IDENTITY.product_name_en} · "
@@ -441,7 +493,7 @@ def run() -> None:
             show=open_browser_on_startup(),
             storage_secret=storage_secret,
             tailwind=False,
-            unocss="wind3",
+            unocss=None,
         )
     finally:
         origin_lease.release()

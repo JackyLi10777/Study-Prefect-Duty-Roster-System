@@ -1,6 +1,7 @@
-"""Bilingual local-file and optional schema-assistance messages."""
+"""Bilingual deterministic local-file import messages."""
 
 MESSAGES = {
+    "prefect_import_pending_blocked": {"zh-HK": "請先完成名冊編輯並處理待儲存修改／衝突，再匯入；現有輸入保留。", "en": "Finish directory editing and resolve pending changes/conflicts before importing. Input is retained."},
     "file_import_title": {"zh-HK": "從 CSV／Excel 匯入", "en": "Import from CSV / Excel"},
     "file_import_intro": {
         "zh-HK": "選擇不超過 2 MB 的 .csv 或 .xlsx。檔案先留在本機解析；你需要逐欄核對配對及資料預覽，系統才會寫入。舊式 .xls、巨集及公式不會執行或匯入。",
@@ -34,23 +35,6 @@ MESSAGES = {
         "zh-HK": "左方是系統需要的資料；每個選單請選擇檔案中相對應的欄。必填欄位不可留空，同一來源欄不可重複使用。",
         "en": "Each selector represents a field the system needs. Choose the corresponding source column; required fields cannot be blank and one source cannot be reused.",
     },
-    "deepseek_mapping_title": {"zh-HK": "可選：DeepSeek 欄位建議", "en": "Optional: DeepSeek column suggestion"},
-    "deepseek_mapping_privacy": {
-        "zh-HK": "只有畫面列出的欄名、資料型態及約略非空筆數會送往官方 API；名冊資料列中的中文姓名、完整資料列、檔案及匯入結果不會傳送。建議回來後仍須由你逐欄確認。",
-        "en": "Only the displayed headings, value kinds, and coarse non-empty counts are sent to the official API. Chinese names in directory rows, full rows, files, and import results stay local. You must still review every suggestion.",
-    },
-    "deepseek_ready": {"zh-HK": "本機已配置", "en": "Configured locally"},
-    "deepseek_not_configured": {"zh-HK": "未啟用・可手動配對", "en": "Disabled · manual mapping available"},
-    "ask_deepseek_mapping": {"zh-HK": "請 DeepSeek 建議未配對欄位", "en": "Ask DeepSeek about unmapped columns"},
-    "deepseek_mapping_applied": {
-        "zh-HK": "已加入 {count} 個欄位建議；請逐欄核對後再預覽。",
-        "en": "Added {count} column suggestions. Review each one before previewing.",
-    },
-    "progress_deepseek_mapping_title": {"zh-HK": "正在取得欄位建議", "en": "Getting column suggestions"},
-    "progress_deepseek_mapping_working": {
-        "zh-HK": "正在傳送受限欄位結構並驗證回應…",
-        "en": "Sending the limited column structure and validating the response…",
-    },
     "progress_import_file_title": {"zh-HK": "正在讀取名冊檔案", "en": "Reading prefect file"},
     "progress_import_file_working": {
         "zh-HK": "正在本機檢查格式、工作表、欄名及安全限制…",
@@ -67,7 +51,7 @@ MESSAGES = {
     "prefect_file_error_plain_xlsx_required": {"zh-HK": "請先把舊式或含巨集的活頁簿另存為普通 .xlsx。", "en": "Save the legacy or macro-enabled workbook as a plain .xlsx file first."},
     "prefect_file_error_unsupported_format": {"zh-HK": "只接受 .csv 或普通 .xlsx 名冊檔案。", "en": "Only .csv and plain .xlsx directory files are accepted."},
     "prefect_file_error_mapping_target": {"zh-HK": "欄位配對包含不受支援的系統欄位；請重新核對。", "en": "The mapping contains an unsupported system field. Review the selectors."},
-    "prefect_file_error_mapping_required": {"zh-HK": "預覽前必須配對中文姓名、級別、班別、職務及可值班日。", "en": "Map Chinese name, form, class, role, and available days before previewing."},
+    "prefect_file_error_mapping_required": {"zh-HK": "預覽前必須配對中文姓名、年級、班別及職務；非首席人員另須可當值日。", "en": "Map Chinese name, form, class and role before previewing. Non-Head rows also require available days."},
     "prefect_file_error_mapping_duplicate": {"zh-HK": "同一來源欄只可使用一次；請移除重複配對。", "en": "Each source column can be used only once. Remove the duplicate mapping."},
     "prefect_file_error_mapping_source": {"zh-HK": "配對所指的來源欄已不存在；請重新選擇工作表或欄位。", "en": "A mapped source column is no longer present. Recheck the worksheet and selectors."},
     "prefect_file_error_too_many_rows": {"zh-HK": "名冊超過 2,000 筆；請把檔案分成較小批次。", "en": "The directory contains more than 2,000 rows. Split it into smaller batches."},
@@ -85,18 +69,4 @@ MESSAGES = {
     "prefect_file_error_blank_heading": {"zh-HK": "每一個匯入欄都必須有欄名。", "en": "Every imported column must have a heading."},
     "prefect_file_error_duplicate_headings": {"zh-HK": "欄名不可重複；請為重複欄位改用不同名稱。", "en": "Column headings must be unique. Rename duplicate columns."},
     "prefect_file_error_unsupported_encoding": {"zh-HK": "無法辨識 CSV 編碼；請另存為 UTF-8 CSV。", "en": "The CSV encoding is not supported. Save it as UTF-8 CSV."},
-    "deepseek_error_disabled": {"zh-HK": "DeepSeek 欄位建議尚未啟用；請使用手動配對。", "en": "DeepSeek suggestions are disabled. Use manual mapping."},
-    "deepseek_error_missing_key": {"zh-HK": "本機尚未配置 DeepSeek API 金鑰；請使用手動配對。", "en": "No DeepSeek API key is configured locally. Use manual mapping."},
-    "deepseek_error_model_unapproved": {"zh-HK": "所設定的 DeepSeek 模型不在允許清單；請核對本機設定。", "en": "The configured DeepSeek model is not approved. Check the local setting."},
-    "deepseek_error_invalid_response": {"zh-HK": "DeepSeek 回傳格式無效；沒有套用任何建議，請手動配對。", "en": "DeepSeek returned an invalid format. No suggestions were applied; use manual mapping."},
-    "deepseek_error_invalid_item": {"zh-HK": "DeepSeek 回傳了無效的欄位項目；沒有套用建議。", "en": "DeepSeek returned an invalid mapping item. No suggestion was applied."},
-    "deepseek_error_source_outside_file": {"zh-HK": "DeepSeek 指向檔案中不存在的欄；沒有套用建議。", "en": "DeepSeek referred to a column outside the selected file. No suggestion was applied."},
-    "deepseek_error_target_outside_schema": {"zh-HK": "DeepSeek 建議了系統不允許的欄位；沒有套用建議。", "en": "DeepSeek suggested a field outside the approved schema. No suggestion was applied."},
-    "deepseek_error_duplicate_mapping": {"zh-HK": "DeepSeek 建議了重複配對；沒有套用建議。", "en": "DeepSeek suggested a duplicate mapping. No suggestion was applied."},
-    "deepseek_error_credential_rejected": {"zh-HK": "DeepSeek 拒絕本機金鑰；請改用手動配對並更新本機設定。", "en": "DeepSeek rejected the local credential. Use manual mapping and update the local setting."},
-    "deepseek_error_rate_limited": {"zh-HK": "DeepSeek 暫時限制請求；請先手動配對或稍後再試。", "en": "DeepSeek is temporarily rate-limited. Use manual mapping or retry later."},
-    "deepseek_error_unavailable": {"zh-HK": "DeepSeek 暫時無法使用；請改用手動配對。", "en": "DeepSeek is temporarily unavailable. Use manual mapping."},
-    "deepseek_error_timeout": {"zh-HK": "DeepSeek 未能及時回應；請改用手動配對或稍後再試。", "en": "DeepSeek did not respond in time. Use manual mapping or retry later."},
-    "deepseek_error_response_too_large": {"zh-HK": "DeepSeek 回應超出安全大小；沒有套用建議。", "en": "The DeepSeek response exceeded the safety limit. No suggestion was applied."},
-    "deepseek_error_unreadable_response": {"zh-HK": "無法讀取 DeepSeek 回應；沒有套用建議。", "en": "The DeepSeek response could not be read. No suggestion was applied."},
 }

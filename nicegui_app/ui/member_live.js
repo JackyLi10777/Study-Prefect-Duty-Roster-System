@@ -1,0 +1,678 @@
+// Duty dates are calendar dates: never shift them into the device's timezone.
+export function dutyDateText(isoDate, locale = 'zh-HK') {
+  const [year, month, day] = isoDate.split('-').map(Number);
+  if (locale !== 'en') return `${year}年${month}月${day}日`;
+  const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  return `${day} ${months[month - 1]} ${year}`;
+}
+
+export function dutyPeriodText(values, locale = 'zh-HK') {
+  const dates = [...new Set(values)].sort();
+  const spans = [];
+  for (const day of dates) {
+    const last = spans.at(-1);
+    if (last && Date.parse(day + 'T00:00:00Z') - Date.parse(last[1] + 'T00:00:00Z') === 86400000) last[1] = day;
+    else spans.push([day, day]);
+  }
+  function range(first, last) {
+    if (first === last) return dutyDateText(first, locale);
+    const [y, m, d] = first.split('-').map(Number);
+    const [ey, em, ed] = last.split('-').map(Number);
+    if (locale !== 'en') return dutyDateText(first, locale) + '至' + (y !== ey ? `${ey}年` : '') + (y !== ey || m !== em ? `${em}月` : '') + `${ed}日`;
+    if (y !== ey) return dutyDateText(first, locale) + ' – ' + dutyDateText(last, locale);
+    return (m === em ? `${d}–` : dutyDateText(first, locale).replace(` ${y}`, '') + ' – ') + dutyDateText(last, locale);
+  }
+  function weekdays(first, last) {
+    if (Date.parse(last) - Date.parse(first) >= 7 * 86400000) return '';
+    const a = new Date(first + 'T00:00:00Z').getUTCDay();
+    const b = new Date(last + 'T00:00:00Z').getUTCDay();
+    if (locale !== 'en') return '星期' + '日一二三四五六'[a] + (first === last ? '' : '至' + '日一二三四五六'[b]);
+    const names = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+    return names[a] + (first === last ? '' : '–' + names[b]);
+  }
+  if (spans.length === 1) return [range(...spans[0]), weekdays(...spans[0])].filter(Boolean).join(' · ');
+  let year;
+  const lines = [];
+  for (const [first, last] of spans) {
+    if (first.slice(0, 4) !== year) {
+      year = first.slice(0, 4);
+      lines.push(locale === 'en' ? year : `${year}年`);
+    }
+    let text = range(first, last);
+    text = locale === 'en' ? text.replace(new RegExp(` ${year}$`), '') : text.replace(new RegExp(`^${year}年`), '');
+    const weekday = weekdays(first, last);
+    lines.push(weekday ? text + (locale === 'en' ? ` (${weekday})` : `（${weekday}）`) : text);
+  }
+  return lines.join(' · ');
+}
+
+export function serviceLabel(duty, posts, locale = 'zh-HK') {
+  return (locale !== 'en' && duty.postLabelZh) || duty.postLabel || posts[duty.post];
+}
+
+// Client check time is an instant, not the school's scheduling reference.
+// Keep its raw ISO value in state and name the displayed fixed timezone.
+function clientCheckTime(iso) {
+  const instant = new Date(iso);
+  if (!Number.isFinite(instant.getTime())) return '—';
+  const values = Object.fromEntries(new Intl.DateTimeFormat('en', {
+    timeZone: 'Asia/Hong_Kong', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(instant).map(part => [part.type, part.value]));
+  return `${values.year}-${values.month}-${values.day} ${values.hour}:${values.minute}`;
+}
+
+export function referenceTimeText(iso, locale = 'zh-HK') {
+  const formatted = clientCheckTime(iso);
+  if (formatted === '—') return formatted;
+  const [day, time] = formatted.split(' ');
+  return `${dutyDateText(day, locale)} · ${time}`;
+}
+
+const rosterWeekday = new Intl.DateTimeFormat('en-GB', {weekday: 'long', timeZone: 'UTC'});
+function rosterDay(isoDate) {
+  const [, month, day] = isoDate.split('-');
+  return rosterWeekday.format(new Date(isoDate + 'T00:00:00Z')) + ' ' + Number(day) + '/' + Number(month);
+}
+
+function externalDutyMessages(duty, labels, paragraph) {
+  return ['externalHardConflict', 'externalHardAccepted', 'externalSoftWarning', 'coordinationIncomplete']
+    .filter(status => duty[status]).map(status => paragraph(labels[status]));
+}
+
+function displayedRoster(vm) {
+  if (!vm.noticeRequested) return vm.snapshot?.latestPublishedRoster;
+  return vm.state === 'ok' && ['assigned', 'empty'].includes(vm.notice?.status)
+    ? vm.notice.roster : null;
+}
+
+// Reads only. No mutation, consent, or command retry is performed by this clock.
+export default {
+  props: {initial: Object, labels: Object, home: Boolean, presentation: String, trialNavigation: Boolean, noticePublication: String, initialNotice: Object},
+  emits: ["refresh", "calendar", "duty_concern"],
+  data() {return {snapshot: this.initial, state: "ok", sequence: 0, inFlight: false,
+    dutyView: "list", calendarMonth: null, calendarDate: null, calendarSnapshot: null, calendarState: "idle", calendarSequence: 0, calendarPending: false, calendarQueued: false,
+    notice: this.initialNotice, noticeSeat: null, noticeReading: false, focusCalendar: false,
+    concern: null, concernSequence: 0, concernReason: 'correction', concernDetail: '', concernFeedback: '', retainedNotes: [],
+    queued: false, rosterOpen: false, dutiesOpen: !this.trialNavigation, caption: '', captionNotice: '', checkedAt: new Date().toISOString(), disposed: false, presentationDiscarded: false};},
+  mounted() {
+    if (this.presentation && !window.__syMemberPresentation?.attach(this)) {this.discardPresentation(); return;}
+    this.onFocus = () => this.refresh("focus");
+    this.onVisible = () => {if (!document.hidden) this.refresh("visible");};
+    this.onOffline = () => {
+      if (this.disposed) return;
+      clearTimeout(this.watchdog); this.inFlight = false; this.noticeReading = false; this.queued = false;
+      this.state = "stale"; this.blockMutation(true);
+      this.invalidateCalendarRead();
+      this.failPresentation('OFFLINE');
+    };
+    this.onPageHide = () => this.dispose();
+    window.addEventListener("focus", this.onFocus);
+    window.addEventListener("online", this.onFocus);
+    window.addEventListener("offline", this.onOffline);
+    window.addEventListener("pagehide", this.onPageHide);
+    document.addEventListener("visibilitychange", this.onVisible);
+    this.timer = setInterval(() => this.refresh("timer"), 30000);
+    // NiceGUI's public socket connection is reused; no second connection.
+    this.bindSocket = () => {
+      if (this.disposed) return;
+      this.socket = window.socket;
+      if (!this.socket) {this.socketTimer = setTimeout(this.bindSocket, 100); return;}
+      this.socket.on("connect", this.onFocus);
+      this.socket.on("disconnect", this.onOffline);
+      if (this.presentation && this.socket.connected) this.refresh('startup');
+    };
+    this.bindSocket();
+    if (this.noticeRequested) this.$nextTick(() => {
+      const context = this.$el.querySelector('[data-testid="trial-notice-duty-context"]');
+      context?.scrollIntoView({block: 'start'});
+      context?.focus({preventScroll: true});
+    });
+  },
+  beforeUnmount() {this.dispose(); this.invalidatePresentation('DISPOSED');},
+  computed: {
+    next() {
+      if (!this.snapshot?.referenceTime) return null;
+      const clock = this.snapshot.referenceTime.slice(0, 16);
+      return [...(this.snapshot.ownDuties || [])].filter(d => d.date + "T" + d.serviceEnd > clock)
+        .sort((a, b) => (a.date + a.serviceStart + a.seat + a.scheduleId).localeCompare(b.date + b.serviceStart + b.seat + b.scheduleId))[0] || null;
+    },
+    noticeRequested() {return typeof this.noticePublication === 'string';},
+    visibleDuties() {
+      if (this.noticeRequested) return this.dutyView === 'list' && this.state === 'ok' && this.notice?.status === 'assigned' ? this.notice.duties : [];
+      if (this.dutyView === "calendar") return [];
+      return this.dutiesOpen ? this.snapshot.ownDuties : this.next ? [this.next] : [];
+    },
+  },
+  methods: {
+    concernButton(d) {
+      return Vue.h('button', {type: 'button', class: 'member-duty-help-link', 'data-testid': 'duty-concern-open',
+        disabled: this.state !== 'ok', onClick: event => this.openConcern(d, event.currentTarget)}, this.labels.concern);
+    },
+    openConcern(d, trigger) {
+      this.concernTrigger = trigger;
+      this.concernReason = 'correction'; this.concernDetail = ''; this.concernFeedback = '';
+      this.concern = {publication: d.scheduleId, seat: d.seat, version: d.version, date: d.date, status: 'checking'};
+      this.$nextTick(() => this.$refs.concernDialog?.showModal());
+      this.checkConcern();
+    },
+    checkConcern(mail = null) {
+      if (!this.concern) return;
+      const {publication, seat, version} = this.concern;
+      this.pendingConcernMail = mail;
+      this.concern = {...this.concern, status: 'checking', duty: null, email: null};
+      const sequence = ++this.concernSequence;
+      this.$emit('duty_concern', {publication, seat, version, sequence});
+      clearTimeout(this.concernTimer);
+      this.concernTimer = setTimeout(() => this.concernAcknowledge(sequence, {status: 'failed'}), 15000);
+    },
+    concernAcknowledge(sequence, reply) {
+      if (this.disposed) return;
+      // Identity denial applies to this whole signed-in page, even if its dialog has closed.
+      if (reply.status === 'denied') {this.deny(); return;}
+      if (sequence !== this.concernSequence || !this.concern) return;
+      clearTimeout(this.concernTimer);
+      this.concernSequence++;
+      const mail = this.pendingConcernMail;
+      this.pendingConcernMail = null;
+      if (reply.status === 'inactiveMembership') {
+        this.retainedNotes = []; this.concernDetail = '';
+        this.closeConcern(); this.refresh('manual'); return;
+      }
+      this.concern = {...this.concern, status: reply.status, duty: reply.duty, email: reply.email};
+      if (!mail || reply.status !== 'ok' || this.state !== 'ok' || document.hidden) return;
+      if (!reply.email || reply.email !== mail.address) {
+        this.concernFeedback = this.labels.concernContactChanged;
+        return;
+      }
+      const link = document.createElement('a');
+      link.href = 'mailto:' + encodeURIComponent(reply.email) + '?subject=' + encodeURIComponent(mail.subject)
+        + '&body=' + encodeURIComponent(mail.body);
+      link.click();
+    },
+    closeConcern() {
+      clearTimeout(this.concernTimer); this.concernSequence++; this.$refs.concernDialog?.close();
+      this.pendingConcernMail = null;
+      if (this.concern?.status === 'changed' && this.concernDetail.trim()) {
+        const {date, version, seat, publication} = this.concern;
+        this.retainedNotes.push({date, version, seat, publication, text: this.concernDetail});
+      }
+      this.concern = null; this.concernDetail = ''; this.concernFeedback = '';
+      this.$nextTick(() => this.concernTrigger?.isConnected && this.concernTrigger.focus());
+    },
+    originalNote(note, retained) {
+      const h = Vue.h, l = this.labels;
+      return h('fieldset', {class: 'member-duty-original-note', 'data-testid': retained ? 'retained-duty-note' : 'changed-duty-note'}, [
+        h('legend', `${dutyDateText(note.date, l.locale)} · ${l.concernOpenedVersion} v${note.version}`),
+        h('label', [l.concernOriginalNote, h('textarea', {readonly: true, rows: 2, value: note.text, 'data-testid': 'duty-concern-original-note'})]),
+        h('button', {type: 'button', 'data-testid': 'duty-concern-copy-note', onClick: async event => {
+          const box = event.currentTarget.closest('fieldset'), field = box.querySelector('textarea'), feedback = box.querySelector('output');
+          try {await navigator.clipboard.writeText(field.value); feedback.textContent = l.concernCopiedNote;}
+          catch {field.focus(); field.select(); feedback.textContent = l.concernManualNote;}
+        }}, l.concernCopyNote),
+        h('output', {'aria-live': 'polite'}),
+        retained ? h('button', {type: 'button', onClick: () => {this.retainedNotes = this.retainedNotes.filter(item => item !== note);}}, l.concernDiscardNote) : null,
+      ]);
+    },
+    renderConcern() {
+      const c = this.concern;
+      if (!c) return null;
+      const {h} = Vue, l = this.labels;
+      const button = (text, click, props = {}) => h('button', {type: 'button', onClick: click, ...props}, text);
+      const status = this.state === 'ok' ? c.status : 'failed';
+      const d = c.duty, heading = h('h2', {id: 'member-concern-title'}, l.concern);
+      const children = [heading, h('p', `${dutyDateText(c.date, l.locale)} · ${l.concernOpenedVersion} v${c.version}`)];
+      if (status === 'ok' && d) {
+        children.push(h('label', [l.concernReason, h('select', {value: this.concernReason, 'data-testid': 'duty-concern-reason',
+          onChange: e => {this.concernReason = e.target.value; this.concernFeedback = '';}},
+          ['correction', 'concernExchange', 'attendanceConcern'].map(key => h('option', {value: key}, l[key])))]));
+        if (this.concernReason === 'concernExchange') {
+          const link = (href, name) => h('a', {href, target: '_blank', rel: 'noopener'}, name);
+          children.push(d.reservation ? link('/members/exchanges/' + d.reservation.requestId, l.reviewRequest)
+            : d.canSwap ? h('div', {class: 'member-live-links'}, [h('p', l.concernExchangeHint),
+              link(this.href(d), l.swap), link(this.href(d, true), l.cover), link(this.href(d, 'oneway'), l.oneWayCover)])
+            : h('p', l.concernExchangeClosed));
+        } else {
+          const subject = l[this.concernReason];
+          const details = [`${dutyDateText(d.date, this.labels.locale)} · ${d.serviceStart}–${d.serviceEnd}`, `${serviceLabel(d, this.snapshot.posts, this.labels.locale)} · ${l.calendarSeat} ${d.seatIndex}`,
+            `${d.room || '—'} · ${l.version} v${d.version}`];
+          const draft = [this.concernReason === 'correction' ? l.correctionRequest : l.attendanceRequest,
+            ...details, this.concernDetail.trim()].filter(Boolean).join('\n');
+          children.push(h('label', [l.concernDetail, h('textarea', {value: this.concernDetail, rows: 2, maxlength: 1200,
+            onInput: e => {this.concernDetail = e.target.value; this.concernFeedback = '';}, 'data-testid': 'duty-concern-note'})]),
+            h('label', [l.concernDraft, h('textarea', {value: draft, readonly: true, rows: 5, ref: 'concernDraft', 'data-testid': 'duty-concern-draft'})]),
+            button(l.concernCopy, async () => {
+              try {await navigator.clipboard.writeText(draft); this.concernFeedback = l.concernCopied;}
+              catch {this.concernFeedback = l.concernCopyManual; this.$refs.concernDraft?.focus(); this.$refs.concernDraft?.select();}
+            }, {'data-testid': 'duty-concern-copy'}),
+            h('p', {role: 'status', 'data-testid': 'duty-concern-feedback'}, this.concernFeedback),
+            c.email ? [h('p', l.concernRecipient + ' ' + c.email),
+              button(l.concernMail, () => this.checkConcern({address: c.email, subject, body: draft}),
+                     {'data-testid': 'duty-concern-mail'})]
+              : [h('p', {'data-testid': 'duty-concern-no-email'}, l.concernNoEmail),
+                 button(l.concernCheckContact, () => this.checkConcern())]);
+        }
+      } else if (status === 'checking') children.push(h('p', {role: 'status'}, l.checking));
+      else if (status === 'failed') children.push(h('p', {role: 'status'}, l.concernCheckFailed),
+        button(l.refresh, () => {this.refresh('manual'); this.checkConcern();}));
+      else children.push(h('p', {role: 'status'}, l.concernChanged),
+        this.concernDetail.trim() ? this.originalNote({...c, text: this.concernDetail}, false) : null, button(l.concernCheck, () => {
+        this.closeConcern(); this.refresh('notice'); if (this.dutyView === 'calendar') this.refreshCalendar();
+      }));
+      children.push(button(l.concernClose, this.closeConcern, {'data-testid': 'duty-concern-close'}));
+      return h('dialog', {ref: 'concernDialog', 'aria-labelledby': 'member-concern-title', class: 'member-duty-help',
+        'data-testid': 'duty-concern', onCancel: e => {e.preventDefault(); this.closeConcern();}}, children);
+    },
+    monthDays() {
+      if (!this.calendarMonth) return [];
+      const first = new Date(`${this.calendarMonth}-01T12:00:00Z`);
+      const offset = (first.getUTCDay() + 6) % 7;
+      const next = new Date(first); next.setUTCMonth(next.getUTCMonth() + 1); next.setUTCDate(0);
+      return [...Array(offset).fill(null), ...Array.from({length: next.getUTCDate()}, (_, i) => `${this.calendarMonth}-${String(i + 1).padStart(2, '0')}`)];
+    },
+    selectDutyView(view) {
+      if (this.dutyView === view) return;
+      this.dutyView = view;
+      this.focusCalendar = false;
+      if (view === 'calendar') {
+        this.calendarMonth ||= this.notice?.duties?.[0]?.date.slice(0, 7) || this.snapshot?.referenceTime?.slice(0, 7) || this.next?.date.slice(0, 7) || null;
+        if (this.calendarMonth) this.refreshCalendar();
+      }
+    },
+    viewDutyDate(duty) {
+      this.noticeSeat = duty.seat;
+      this.dutyView = 'calendar';
+      this.calendarMonth = duty.date.slice(0, 7);
+      this.calendarDate = duty.date;
+      this.calendarSnapshot = null;
+      this.focusCalendar = true;
+      this.refreshCalendar();
+    },
+    returnToRoster() {
+      this.selectDutyView('list');
+      this.$nextTick(() => {
+        const origin = Array.from(this.$el.querySelectorAll('[data-testid="notice-duty-calendar"]')).find(button => button.dataset.seat === this.noticeSeat);
+        (origin || this.$el.querySelector('[data-testid="trial-notice-duty-context"]'))?.focus();
+      });
+    },
+    moveMonth(delta) {
+      if (!this.calendarMonth) return;
+      let [year, month] = this.calendarMonth.split('-').map(Number);
+      month += delta;
+      if (month === 0) {year--; month = 12;}
+      if (month === 13) {year++; month = 1;}
+      if (year < 1 || year > 9999) return;
+      this.chooseMonth(`${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}`);
+    },
+    chooseMonth(month) {
+      if (!/^[0-9]{4}-(0[1-9]|1[0-2])$/.test(month) || month.startsWith('0000-')) return;
+      if (month !== this.calendarMonth) {
+        this.calendarMonth = month; this.calendarDate = null; this.calendarSnapshot = null;
+      } else if (this.calendarPending) return;
+      this.refreshCalendar();
+    },
+    invalidateCalendarRead() {
+      if (!this.calendarMonth) return;
+      clearTimeout(this.calendarWatchdog);
+      this.calendarState = 'stale'; this.calendarPending = false; this.calendarQueued = false;
+    },
+    refreshCalendar() {
+      if (this.disposed || this.state === 'denied' || !this.calendarMonth) return;
+      if (!navigator.onLine || this.socket?.disconnected) {this.onOffline(); return;}
+      if (this.state !== 'ok') {this.calendarState = 'stale'; this.refresh('manual'); return;}
+      if (this.calendarPending) {this.calendarQueued = true; return;}
+      this.calendarPending = true; this.calendarState = 'loading';
+      const sequence = ++this.calendarSequence;
+      this.calendarWatchdog = setTimeout(() => this.calendarAcknowledge(sequence, {status: 'failed'}), 15000);
+      this.$emit('calendar', {sequence, month: this.calendarMonth});
+    },
+    calendarAcknowledge(sequence, reply) {
+      if (this.disposed || this.state === 'denied') return;
+      if (reply.status === 'denied') {this.deny(); return;}
+      if (sequence !== this.calendarSequence || !this.calendarPending) return;
+      clearTimeout(this.calendarWatchdog); this.calendarPending = false;
+      if (this.calendarQueued) {
+        // A newer home revision or date choice already requires a fresh read.
+        this.invalidateCalendarRead();
+        if (this.dutyView === 'calendar') this.refreshCalendar();
+        return;
+      }
+      if (this.state !== 'ok' || reply.status !== 'ok' || reply.snapshot?.month !== this.calendarMonth) {
+        this.calendarState = 'stale';
+        return;
+      }
+      this.calendarSnapshot = reply.snapshot; this.calendarState = 'ok';
+      if (!this.calendarDate?.startsWith(this.calendarMonth + '-')) {
+        const today = this.snapshot?.referenceTime?.slice(0, 10);
+        this.calendarDate = today?.startsWith(this.calendarMonth + '-') ? today
+          : this.calendarSnapshot.duties[0]?.date || this.calendarMonth + '-01';
+      }
+      if (this.focusCalendar && this.dutyView === 'calendar') {
+        this.focusCalendar = false;
+        this.$nextTick(() => this.$el.querySelector(`[data-calendar-date="${this.calendarDate}"]`)?.focus());
+      }
+    },
+    deny() {
+      try {window.SingYinInterfaceSound?.accountExit();} catch {}
+      this.state = 'denied'; this.snapshot = null; this.caption = ''; this.captionNotice = '';
+      this.notice = null; this.calendarSnapshot = null; this.dispose(); this.failPresentation('DENIED');
+    },
+    calendarKey(event, day) {
+      const delta = {ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7}[event.key];
+      if (!delta || event.isComposing) return;
+      const target = Number(day.slice(-2)) + delta;
+      const available = this.monthDays().filter(Boolean);
+      if (target < 1 || target > available.length) return;
+      event.preventDefault(); this.calendarDate = available[target - 1];
+      this.$nextTick(() => this.$el.querySelector(`[data-calendar-date="${this.calendarDate}"]`)?.focus());
+    },
+    renderCalendar() {
+      const {h} = Vue, l = this.labels, data = this.calendarSnapshot;
+      const button = (text, click, props = {}) => h('button', {type: 'button', onClick: click, ...props}, text);
+      const fresh = this.state === 'ok' && this.calendarState === 'ok' && data?.month === this.calendarMonth;
+      const rows = fresh ? data.duties : [];
+      const chosen = rows.filter(d => d.date === this.calendarDate);
+      const checking = this.calendarPending || (this.inFlight && this.state !== 'ok');
+      const tabDate = this.calendarDate || (this.calendarMonth ? this.calendarMonth + '-01' : null);
+      return h('section', {class: 'member-calendar', 'data-testid': 'member-calendar', 'aria-label': l.calendarTitle}, [
+        h('h2', l.calendarTitle),
+        h('div', {class: 'member-calendar-toolbar'}, [
+          button(l.calendarPrevious, () => this.moveMonth(-1), {disabled: !this.calendarMonth || this.calendarMonth === '0001-01', 'data-testid': 'member-calendar-previous'}),
+          h('label', [l.calendarMonth, h('input', {type: 'month', min: '0001-01', max: '9999-12', value: this.calendarMonth || '',
+            onChange: e => this.chooseMonth(e.target.value), 'data-testid': 'member-calendar-month'})]),
+          button(l.calendarNext, () => this.moveMonth(1), {disabled: !this.calendarMonth || this.calendarMonth === '9999-12', 'data-testid': 'member-calendar-next'}),
+          button(l.calendarToday, () => this.chooseMonth(this.snapshot.referenceTime.slice(0, 7)), {disabled: !this.snapshot.referenceTime, 'data-testid': 'member-calendar-today'}),
+          button(l.calendarRetry, () => {if (!checking) this.refreshCalendar();},
+            {disabled: !this.calendarMonth, 'aria-disabled': checking ? 'true' : null, 'data-testid': 'member-calendar-refresh'}),
+        ]),
+        h('p', {class: 'member-live-muted'}, l.calendarChoose),
+        h('p', {class: 'member-read-status', role: 'status', 'aria-live': 'polite', 'data-testid': 'member-calendar-status'},
+          checking ? l.calendarLoading : fresh ? `${this.calendarMonth} · ${rows.length} ${l.calendarCount}`
+            : this.calendarState === 'stale' ? l.calendarStale : !this.calendarMonth ? l.calendarPickMonth : ''),
+        this.calendarMonth ? h('div', {class: 'member-calendar-grid', 'data-testid': 'member-calendar-grid'}, [
+          ...['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(name => h('span', {class: 'member-calendar-weekday', 'aria-hidden': 'true'}, l['calendar' + name])),
+          ...this.monthDays().map((day, i) => {
+            if (!day) return h('span', {key: 'blank' + i, 'aria-hidden': 'true'});
+            const duties = rows.filter(d => d.date === day);
+            return button([
+              h('span', {class: 'member-calendar-day-number'}, String(Number(day.slice(-2)))),
+              duties.length ? h('span', {class: 'member-calendar-day-count'}, String(duties.length)) : null,
+              h('span', {class: 'member-calendar-day-preview', 'aria-hidden': 'true'}, duties.slice(0, 2).map(d => h('span', `${d.serviceStart} ${serviceLabel(d, data.posts, this.labels.locale)} · ${d.room || '—'}`))),
+            ], () => {this.calendarDate = day;}, {key: day, class: 'member-calendar-day', 'data-calendar-date': day,
+              'aria-label': fresh ? `${day} · ${duties.length} ${l.calendarCount}` : day, 'aria-pressed': this.calendarDate === day,
+              'aria-current': this.snapshot.referenceTime?.slice(0, 10) === day ? 'date' : null,
+              tabindex: tabDate === day ? 0 : -1, onKeydown: e => this.calendarKey(e, day)});
+          }),
+        ]) : null,
+        fresh && !rows.length ? h('p', {'data-testid': 'member-calendar-empty-month'}, l.calendarEmptyMonth) : null,
+        h('section', {class: 'member-calendar-selected', 'aria-label': this.calendarDate || l.calendarTitle,
+          'aria-busy': checking, 'data-testid': fresh ? 'member-calendar-selected' : null}, [
+          this.calendarDate ? h('h3', dutyDateText(this.calendarDate, l.locale)) : null,
+          ...chosen.map(d => h('article', {key: d.scheduleId + d.seat, class: 'member-live-duty', 'data-testid': 'member-calendar-duty', 'data-publication': d.scheduleId, 'data-seat': d.seat}, [
+            h('strong', `${dutyDateText(d.date, this.labels.locale)} · ${d.serviceStart}–${d.serviceEnd}`),
+            h('p', `${serviceLabel(d, data.posts, this.labels.locale)} · ${l.calendarSeat} ${d.seatIndex} · ${d.room || '—'} · ${l.version} v${d.version}`),
+            d.occupancyException || d.assignmentException ? h('p', l.exception) : null,
+            ...externalDutyMessages(d, l, message => h('p', message)),
+            this.concernButton(d),
+          ])),
+          fresh && !chosen.length ? h('p', l.calendarEmpty) : null,
+        ]),
+        this.noticeRequested ? button(l.returnRosterDuties, this.returnToRoster, {'data-testid': 'notice-calendar-return'}) : null,
+      ]);
+    },
+    invalidatePresentation(reason) {
+      if (!this.presentation) return;
+      try {window.__syMemberPresentation?.invalidate(reason);}
+      catch {console.error('Member presentation: invalidation failed');}
+    },
+    failPresentation(reason) {
+      // Once live, ordinary stale/offline behavior belongs solely to this component.
+      if (!this.presentation || window.__syMemberPresentation?.state === 'LIVE_OWNERSHIP') return;
+      this.discardPresentation();
+      this.invalidatePresentation(reason);
+    },
+    discardPresentation() {this.presentationDiscarded = true; this.snapshot = null; this.calendarSnapshot = null; this.caption = ''; this.captionNotice = ''; this.queued = false; this.dispose();},
+    dispose() {
+      this.retainedNotes = []; this.pendingConcernMail = null;
+      clearTimeout(this.concernTimer); this.concern = null; this.concernDetail = '';
+      this.inFlight = false; this.noticeReading = false; this.queued = false; this.calendarPending = false; this.calendarQueued = false; clearTimeout(this.calendarWatchdog);
+      this.disposed = true; clearInterval(this.timer); clearTimeout(this.socketTimer); clearTimeout(this.watchdog);
+      window.removeEventListener("focus", this.onFocus);
+      window.removeEventListener("online", this.onFocus);
+      window.removeEventListener("offline", this.onOffline);
+      window.removeEventListener("pagehide", this.onPageHide);
+      document.removeEventListener("visibilitychange", this.onVisible);
+      this.socket?.off("connect", this.onFocus);
+      this.socket?.off("disconnect", this.onOffline);
+    },
+    refresh(cause) {
+      if (this.disposed || document.hidden || this.state === "denied") return;
+      if (this.inFlight) {if (cause !== "timer" && cause !== 'startup') this.queued = true; return;}
+      if (!navigator.onLine || this.socket?.disconnected) {this.onOffline(); return;}
+      this.inFlight = true;
+      this.noticeReading = this.noticeRequested && (cause !== 'timer' || this.state === 'stale'
+        || !this.notice || this.notice.status === 'failed');
+      const sequence = this.sequence + 1;
+      this.watchdog = setTimeout(() => {
+        if (this.sequence !== sequence || this.disposed) return;
+        this.inFlight = false; this.noticeReading = false; this.state = "stale"; this.blockMutation(true);
+        this.invalidateCalendarRead();
+        this.failPresentation('REFRESH_TIMEOUT');
+      }, 15000);
+      this.$emit("refresh", {sequence: ++this.sequence, readVersion: this.snapshot?.readVersion, retry: this.state === "stale",
+        checkNotice: this.noticeReading});
+    },
+    acknowledge(sequence, reply) {
+      if (this.disposed || sequence !== this.sequence || !this.inFlight) return;
+      clearTimeout(this.watchdog);
+      this.inFlight = false; this.noticeReading = false; this.state = reply.status;
+      this.blockMutation(reply.status !== "ok");
+      if (reply.status === "denied") {
+        this.deny(); return;
+      }
+      if (reply.status !== 'ok') {
+        this.invalidateCalendarRead();
+        this.failPresentation('STALE');
+      }
+      if (reply.status === "ok") {
+        if (reply.changed && this.home && !reply.snapshot.membershipActive) {
+          this.retainedNotes = []; this.concernDetail = '';
+          if (this.concern) this.closeConcern();
+        } else if (reply.changed && this.concern && this.concern.status !== 'changed') this.checkConcern();
+        if (reply.changed || (this.noticeRequested && reply.notice)) {this.caption = ''; this.captionNotice = '';}
+        this.snapshot = reply.changed && this.home ? reply.snapshot : {...this.snapshot, ...reply.snapshot};
+        if (reply.notice) this.notice = reply.notice;
+        else if (this.noticeRequested && reply.changed) this.notice = {status: 'failed'};
+        this.checkedAt = new Date().toISOString();
+        if (this.dutyView === 'calendar' && (reply.changed || this.calendarState === 'stale')) this.refreshCalendar();
+        if (this.presentation) this.$nextTick(() => {
+          if (!this.disposed && sequence === this.sequence && this.state === 'ok') window.__syMemberPresentation?.verified(this, sequence);
+        });
+      }
+      if (this.queued) {this.queued = false; this.$nextTick(() => this.refresh("queued"));}
+    },
+    blockMutation(blocked) {
+      if (this.home) return;
+      const root = this.$el.closest(".member-surface");
+      const submit = root?.querySelector('[data-testid="exchange-submit"]');
+      if (submit && blocked) {
+        if (!this.blockedButton) this.blockedButton = {node: submit, wasDisabled: submit.disabled};
+        submit.setAttribute("disabled", "");
+      } else if (this.blockedButton) {
+        // The server may keep the same enabled prop, so Vue need not patch a
+        // DOM attribute added during disconnection. Release only our own lock.
+        if (!this.blockedButton.wasDisabled) this.blockedButton.node.removeAttribute("disabled");
+        this.blockedButton = null;
+      }
+      // Keep fields mounted and editable, but hide stale review/consent controls.
+      for (const selector of ['[data-testid="exchange-preview"]', '[data-testid="exchange-consent"]']) {
+        const node = root?.querySelector(selector);
+        if (node) node.style.visibility = blocked ? "hidden" : "";
+      }
+    },
+    href(duty, cover = false) {
+      return (cover === "oneway" ? "/members/cover/new?" : cover ? "/members/reciprocal/new?" : "/members/exchanges/new?") + new URLSearchParams({
+        publication: duty.scheduleId, date: duty.date, post: duty.post, index: duty.seatIndex, version: duty.version});
+    },
+    cell(row, date) {return displayedRoster(this)?.cells.find(c => c.date === date && c.post === row.post && c.seatIndex === row.seatIndex);},
+    prepareCaption() {
+      if (this.state !== 'ok' || !this.snapshot.referenceTime) return;
+      const roster = displayedRoster(this);
+      if (!roster) return;
+      this.captionNotice = '';
+      const title = this.noticeRequested ? this.labels.noticeRoster : this.labels.roster;
+      const path = this.noticeRequested ? `/members?publication=${encodeURIComponent(this.noticePublication)}` : '/members';
+      this.caption = `${title}\n${dutyPeriodText(roster.dates, this.labels.locale).replaceAll(' · ', '\n')}\nv${roster.version} · ${this.labels.captionSnapshot}: ${referenceTimeText(this.snapshot.referenceTime, this.labels.locale)}\n\n${this.labels.captionPolicy}\n${location.origin}${path}`;
+    },
+    async copyCaption() {
+      if (!this.caption || this.state !== 'ok' || !displayedRoster(this)) return;
+      try {await navigator.clipboard.writeText(this.caption); this.captionNotice = this.labels.captionCopied;}
+      catch {this.captionNotice = this.labels.captionCopyFailed; this.$refs.caption?.focus(); this.$refs.caption?.select();}
+    },
+    cellText(row, date) {
+      const c = this.cell(row, date);
+      if (c?.state === 'assigned') return c.name + (c.exception ? ' *' : '');
+      return ({vacant: 'Vacant', business_closed: 'Closed', unavailable: 'Unavailable'})[c?.state] || '';
+    },
+    cellContext(row, date) {
+      const c = this.cell(row, date);
+      if (!row.variableContext || !c?.context || c.state === 'not_applicable') return '';
+      return `${c.context.displayLabel} · ${c.context.serviceStart}–${c.context.serviceEnd}`;
+    },
+  },
+  render() {
+    const {h} = Vue;
+    if (this.presentation && this.presentationDiscarded) return h('section', {class: 'member-live', 'data-testid': 'member-live'});
+    const {labels: l, snapshot: s, state} = this;
+    const p = (text, props = {}) => h('p', props, text);
+    const a = (href, text, props = {}) => h('a', {href, ...props}, text);
+    const button = (text, onClick, props = {}) => h('button', {type: 'button', onClick, ...props}, text);
+    const roster = displayedRoster(this);
+    const hasOtherDuties = this.dutyView === 'list' && !this.noticeRequested
+      && s?.ownDuties?.length > (this.next ? 1 : 0);
+    const noticeChecking = this.noticeReading && (state !== 'ok' || this.notice?.status === 'failed');
+    const checkingLabel = this.home ? l.homeChecking : l.checking;
+    const checkedLabel = this.home ? l.homeChecked : l.checked;
+    const children = [
+      h('div', {class: 'member-live-toolbar'}, [
+        button(this.home ? l.homeRefresh : l.refresh, () => {if (!this.inFlight) this.refresh('manual');},
+          {disabled: state === 'denied', 'aria-disabled': this.inFlight ? 'true' : null, 'data-testid': 'member-refresh'}),
+        h('span', {class: 'member-live-muted member-read-status', role: 'status'}, this.inFlight ? checkingLabel
+          : state === 'ok' ? `${checkedLabel} · ${s.referenceTime ? referenceTimeText(s.referenceTime, l.locale) : this.presentation ? l.unknownTime : clientCheckTime(this.checkedAt)}` : ''),
+      ]),
+      state === 'stale' ? p(this.home ? l.homeStale : l.stale, {role: 'status', 'data-testid': 'member-stale'}) : null,
+      state === 'denied' ? h('div', {role: 'alert', 'data-testid': 'member-denied'}, [l.denied, ' ', a('/auth/member', l.signIn)]) : null,
+    ];
+    if (this.presentation && this.home && s) children.push(
+      h('div', {class: 'member-b-status', role: 'status'}, [
+        h('span', {class: 'member-b-reserve', 'aria-hidden': 'true'}, l.presentationPending),
+        h('span', l.presentationReady),
+      ]),
+    );
+    if (this.home && s) children.push(
+      h('div', {class: 'member-live-links'}, [
+        p(s.name),
+        a('/members/notifications', s.unreadCount ? `${l.notifications} · ${s.unreadCount} ${l.unread}` : l.notifications, {'data-testid': 'member-notifications'}),
+      ]),
+      !s.membershipActive ? p(l.departed, {role: 'status'}) : null,
+      h('div', {class: 'member-task-grid'}, [
+      h('div', {class: 'member-task-main'}, [
+      ...(state === 'ok' ? this.retainedNotes.map(note => this.originalNote(note, true)) : []),
+      this.noticeRequested ? h('section', {class: 'trial-notice-context', tabindex: '-1', 'data-testid': 'trial-notice-duty-context'}, [
+        h('h2', l.relatedDuty), p(l.noticeContext),
+        state === 'ok' && this.notice?.version ? p(`${dutyPeriodText(this.notice.dates, this.labels.locale).replaceAll(' · ', '\n')}\n${l.version} v${this.notice.version}`, {'data-testid': 'notice-duty-version', style: 'white-space: pre-line'}) : null,
+        state === 'ok' && this.notice?.status === 'assigned' ? null : p(noticeChecking ? l.checking
+          : state !== 'ok' ? l.relatedFailed : ({empty: l.relatedEmpty, withdrawn: l.relatedWithdrawn,
+          unavailable: l.relatedUnavailable})[this.notice?.status] || l.relatedFailed, {role: 'status', 'data-testid': 'notice-duty-status'}),
+        state !== 'ok' || this.notice?.status === 'failed' ? button(l.noticeRetry, () => this.refresh('notice'), {disabled: this.inFlight, 'data-testid':'notice-duty-retry'}) : null,
+      ]) : this.dutyView === 'calendar' ? null : h('h2', {'data-testid': 'member-next-duty'}, l.next),
+      this.noticeRequested || this.dutyView === 'calendar' || state !== 'ok' ? null : !s.referenceTime ? p(l.unknownTime, {role: 'status'}) : !this.next ? p(
+        s.ownDuties.length ? (this.dutiesOpen || this.dutyView === "calendar" ? l.empty : l.emptyCollapsed)
+          : s.latestPublishedRoster ? l.noAssigned : l.noPublished,
+        {'data-testid': 'member-empty'}) : null,
+      h('div', {class: 'member-live-links'}, [
+        h('div', {class: 'member-live-links member-view-switch', role: 'group', 'aria-label': l.dutyView}, [
+          button(l.listView, () => this.selectDutyView('list'), {'aria-pressed': this.dutyView === 'list', 'data-testid': 'member-duty-list-view'}),
+          button(l.calendarView, () => this.selectDutyView('calendar'), {'aria-pressed': this.dutyView === 'calendar', 'data-testid': 'member-duty-calendar-view'}),
+        ]),
+        hasOtherDuties ? button(this.dutiesOpen ? l.nextOnly : l.allDuties, () => {this.dutiesOpen = !this.dutiesOpen;}, {'aria-expanded': this.dutiesOpen, 'data-testid': 'member-all-duties'}) : null,
+      ]),
+      hasOtherDuties && this.trialNavigation && this.dutiesOpen ? h('h2', l.allDutyHeading) : null,
+      ...this.visibleDuties.map(d => h('article', {key: d.scheduleId + d.seat, 'data-testid': 'member-duty', class: 'member-live-duty',
+        'data-seat': d.seat, 'data-publication': d.scheduleId, 'data-notice-match': d.scheduleId === this.noticePublication ? 'true' : null}, [
+        h('strong', `${dutyDateText(d.date, this.labels.locale)} · ${d.serviceStart}–${d.serviceEnd}`),
+        p([
+          h('span', `${serviceLabel(d, s.posts, this.labels.locale)}${this.noticeRequested ? ' · ' + l.calendarSeat + ' ' + d.seatIndex : ''} · ${d.room || '—'}`),
+          h('span', {class: 'member-live-muted'}, `${l.version} v${d.version}`),
+        ], {class: 'member-duty-place'}),
+        this.noticeRequested ? button(l.viewCalendarDay, () => this.viewDutyDate(d), {'data-testid': 'notice-duty-calendar', 'data-seat': d.seat, 'aria-label': `${l.viewCalendarDay} · ${dutyDateText(d.date, this.labels.locale)} · ${d.serviceStart}`}) : null,
+        this.concernButton(d),
+        d.occupancyException || d.assignmentException ? p(l.exception, {'data-testid': 'member-duty-exception'}) : null,
+        ...externalDutyMessages(d, l, p),
+        d.reservation ? [p(l.reserved, {'data-testid': 'member-duty-reserved'}), a('/members/exchanges/' + d.reservation.requestId, l.reviewRequest)]
+          : d.canSwap && state === 'ok' ? h('div', {class: 'member-live-links member-duty-actions'}, [
+            a(this.href(d), l.swap, {'data-testid': 'member-propose-exchange'}),
+            a(this.href(d, true), l.cover, {'data-testid': 'member-propose-cover'}),
+            a(this.href(d, 'oneway'), l.oneWayCover, {'data-testid': 'member-propose-one-way-cover'}),
+          ]) : null,
+      ])),
+      this.dutyView === 'calendar' ? this.renderCalendar() : null,
+      s.blockers.some(b => b.code === 'EXCHANGE_POLICY_REQUIRED') ? p(l.policy, {role: 'status'}) : null,
+      ]),
+      roster ? h('div', {class: 'member-roster-preview', 'data-testid': 'member-latest-roster'}, [
+        p(`${dutyPeriodText(roster.dates, this.labels.locale).replaceAll(' · ', '\n')}\nv${roster.version}`,
+          {class: 'member-live-muted', style: 'white-space: pre-line', 'data-testid': 'member-roster-period'}),
+        h('details', {onToggle: event => {this.rosterOpen = event.target.open;}}, [
+          h('summary', this.noticeRequested ? l.viewNoticeRoster : l.viewRoster),
+          p(l.distribution, {class: 'member-live-muted', 'data-testid': 'regular-distribution-policy'}),
+          this.rosterOpen ? h('div', {class: 'member-live-table', tabindex: '0', 'aria-label': l.roster}, [
+            h('table', [
+              h('caption', `Version v${roster.version}`),
+              h('thead', [h('tr', [h('th', {scope: 'col'}, 'Duty / Location'), ...roster.dates.map(date => h('th', {key: date, scope: 'col', style: 'white-space: pre-line'}, rosterDay(date).replace(' ', '\n')))])]),
+              h('tbody', roster.rows.map(row => h('tr', {key: row.post + row.seatIndex}, [
+                h('th', {scope: 'row'}, row.variableContext ? (row.postLabel || s.posts[row.post]) : [row.displayLabel, h('br'), `${row.serviceStart}–${row.serviceEnd}`]),
+                ...roster.dates.map(date => h('td', {key: date, 'aria-label': this.cell(row, date)?.state === 'day_closed' ? 'Closed all day' : null}, [
+                  this.cellText(row, date), this.cellContext(row, date) ? h('small', {class: 'member-live-muted', style: 'display:block'}, this.cellContext(row, date)) : null,
+                ])),
+              ]))),
+            ]),
+          ]) : null,
+          button(l.caption, this.prepareCaption, {disabled: state !== 'ok' || !s.referenceTime, 'data-testid': 'group-caption-prepare'}),
+          this.caption ? h('div', [
+            h('label', [l.caption, h('textarea', {ref: 'caption', value: this.caption, readonly: true, rows: '7', 'data-testid': 'group-caption-text'})]),
+            button(l.captionCopy, this.copyCaption), p(this.captionNotice, {role: 'status'}),
+          ]) : null,
+        ]),
+      ]) : !this.noticeRequested && s.ownDuties.length ? h('div', {class: 'member-roster-preview'}, [h('h2', l.roster), p(l.noRoster)]) : null,
+      h('aside', {class: 'member-task-rail', 'aria-label': l.requests}, [
+      h('h2', l.requests),
+      s.requests.length ? h('details', {'data-testid': 'member-request-progress'}, [
+        h('summary', `${l.requestProgress} (${s.requests.length})`),
+        h('ul', s.requests.map(r => h('li', {key: r.type + r.id}, [
+          a(r.href, `${r.type === 'exchange' ? l.requestExchange : l.requestAvailability} · ${s.requestLabels[r.id]}`),
+        ]))),
+      ]) : p(l.noRequests),
+      s.membershipActive ? h('nav', {class: 'sy-page-shortcuts', 'aria-label': l.dutyShortcuts}, [
+        a('/members/exchanges', l.exchangeRequests),
+        a('/members/reciprocal', l.obligations, {'data-testid': 'member-obligations'}),
+        a('/members/availability', l.availability),
+      ]) : null,
+      s.head && !this.trialNavigation ? h('nav', {class: 'sy-page-shortcuts', 'aria-label': l.head}, [
+        a('/members/head', l.head), a('/members/head/exchanges', l.headReviews), a('/members/head/reciprocal', l.headObligations),
+      ]) : null,
+      h('section', {class: 'trial-member-secondary', 'data-testid': 'member-other-tasks'}, [
+        h('h2', l.otherTasks),
+        h('nav', {class: 'sy-page-shortcuts', 'aria-label': l.otherTasks}, [
+          a('/members/security', l.security, {'data-testid': 'member-security'}),
+          a('/members/devotional', l.reading, {'data-testid': 'optional-reading'}),
+        ]),
+      ]),
+      ]),
+      ]),
+    );
+    if (this.home && s && this.concern) children.push(this.renderConcern());
+    return h('section', {class: this.trialNavigation ? 'member-live trial-member-home' : 'member-live', 'data-testid': 'member-live',
+      'data-live-state': state, 'data-live-sequence': this.sequence,
+      'data-live-in-flight': this.inFlight ? 'true' : 'false'}, children);
+  },
+};

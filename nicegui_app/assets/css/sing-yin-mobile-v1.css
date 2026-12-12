@@ -111,10 +111,10 @@
     color: var(--sy-muted) !important;
     touch-action: manipulation;
   }
-  .sy-mobile-tab .q-btn__content { flex-direction: column; flex-wrap: nowrap; gap: 3px; font-size: 11px; font-weight: 680; line-height: 1.1; }
+  .sy-mobile-tab .q-btn__content { flex-direction: column; flex-wrap: nowrap; gap: 3px; font-size: 11px; font-weight: 700; line-height: 1.1; }
   .sy-mobile-tab .q-icon { font-size: 23px; }
   .sy-mobile-tab--active { color: var(--sy-role-action) !important; background: var(--sy-role-action-soft) !important; }
-  .sy-mobile-tab--active .q-btn__content { font-weight: 790; }
+  .sy-mobile-tab--active .q-btn__content { font-weight: 700; }
 
   /* The fixed primary navigation must never cover a focused field when the
    * on-screen keyboard reduces the visual viewport. */
@@ -142,7 +142,7 @@
   .sy-mobile-drawer-tools-title {
     color: var(--sy-muted);
     font-size: 11px;
-    font-weight: 780;
+    font-weight: 700;
     letter-spacing: .06em;
     text-transform: uppercase;
   }
@@ -202,13 +202,13 @@
   .sy-mobile-setting-tile-title {
     color: var(--sy-muted);
     font-size: 11px;
-    font-weight: 680;
+    font-weight: 700;
     line-height: 1.2;
   }
   .sy-mobile-setting-tile-value {
     color: var(--sy-ink);
     font-size: 13px;
-    font-weight: 760;
+    font-weight: 700;
     line-height: 1.25;
   }
   .sy-mobile-setting-tile .q-focus-helper { display: none !important; }
@@ -239,7 +239,9 @@
 
   .sy-sidebar { padding-bottom: 0; overflow-y: hidden; }
   .sy-sidebar .q-btn { min-height: 48px; }
-  .sy-sidebar .q-btn__content { width: 100%; justify-content: flex-start; text-align: left; }
+  /* Labelled sidebar actions align left; round icon controls keep Quasar's
+     centred content instead of inheriting navigation-label alignment. */
+  .sy-sidebar .q-btn:not(.q-btn--round) > .q-btn__content { width: 100%; justify-content: flex-start; text-align: left; }
   .sy-sidebar .q-btn__content .q-icon { flex: 0 0 24px; width: 24px; }
   .q-btn { touch-action: manipulation; }
   .sy-main .q-btn { min-width: 44px; min-height: 44px; }
@@ -278,15 +280,13 @@
   .q-tab__label { font-size: 13px; white-space: nowrap; }
 
   .sy-table .q-table__grid-content { display: grid; grid-template-columns: 1fr; gap: 10px; padding: 0; }
-  .sy-responsive-table-desktop { display: none !important; }
-  .sy-responsive-table-mobile { display: block !important; }
   .sy-table .q-table__grid-item { width: 100%; padding: 0; }
   .sy-table .q-table__grid-item-card { overflow: hidden; border: 1px solid var(--sy-line); border-radius: 16px; color: var(--sy-ink); background: var(--sy-surface); box-shadow: 0 4px 14px rgba(28, 28, 30, .045); }
   .body--dark .sy-table .q-table__grid-item-card { box-shadow: none; }
   .sy-table .q-table__grid-item-row { display: grid; grid-template-columns: minmax(104px, .8fr) minmax(0, 1.2fr); gap: 10px; padding: 9px 14px; border-bottom: 1px solid var(--sy-line); }
   .sy-table .q-table__grid-item-row:last-child { border-bottom: 0; }
-  .sy-table .q-table__grid-item-title { color: var(--sy-muted); font-size: 12px; font-weight: 680; line-height: 1.4; }
-  .sy-table .q-table__grid-item-value { min-width: 0; color: var(--sy-ink); font-size: 14px; font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; text-align: left; }
+  .sy-table .q-table__grid-item-title { color: var(--sy-muted); font-size: 12px; font-weight: 700; line-height: 1.4; }
+  .sy-table .q-table__grid-item-value { min-width: 0; color: var(--sy-ink); font-size: 14px; font-weight: 700; line-height: 1.45; overflow-wrap: anywhere; text-align: left; }
 
   /* Dialog placement is semantic. Critical confirmations and waiting states
      remain centred; only lightweight editors/choices explicitly opt into a

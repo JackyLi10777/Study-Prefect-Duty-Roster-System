@@ -1,0 +1,70 @@
+{
+  "schemaVersion": 1,
+  "captureDate": "2026-11-26",
+  "files": [
+    {
+      "file": "exchange-start-en.png",
+      "locale": "en",
+      "theme": "light",
+      "width": 390,
+      "height": 844,
+      "sha256": "271ff0224b2bab1596e976daab06866b6b07c950e3b1058819adbe8abea0856c"
+    },
+    {
+      "file": "exchange-start-zh.png",
+      "locale": "zh",
+      "theme": "light",
+      "width": 390,
+      "height": 844,
+      "sha256": "b29bf9267f411fb2994cda79581e25b470d1ddc07d794c4db9231f1fd24a7140"
+    },
+    {
+      "file": "head-availability-impact-en.png",
+      "locale": "en",
+      "theme": "light",
+      "width": 720,
+      "height": 728,
+      "sha256": "31d83d60ebf13029b8285fe4fdee80b42de5103f8b2f793fbdbc2b58f39f0d04"
+    },
+    {
+      "file": "head-availability-impact-zh.png",
+      "locale": "zh",
+      "theme": "light",
+      "width": 720,
+      "height": 638,
+      "sha256": "f8676a025219eb90e6f1622ac20149cf576421dcde64681b67c889c4f2d88479"
+    },
+    {
+      "file": "recipient-help-en.png",
+      "locale": "en",
+      "theme": "light",
+      "width": 390,
+      "height": 844,
+      "sha256": "476983566ba59adbb322ba7e4dafab08adf70891ba41a2883c54e2695478c7b3"
+    },
+    {
+      "file": "recipient-help-zh.png",
+      "locale": "zh",
+      "theme": "light",
+      "width": 390,
+      "height": 844,
+      "sha256": "1b1aadf3efba9d56cea6c8c8a404ad71d7423ef9a9b485d7e36ad81bb5611730"
+    },
+    {
+      "file": "request-help-en.png",
+      "locale": "en",
+      "theme": "light",
+      "width": 390,
+      "height": 844,
+      "sha256": "c591700bfec3d1a92df2a70223fecc6d38a24815f8a3f9e5e4b86a66cfcd7260"
+    },
+    {
+      "file": "request-help-zh.png",
+      "locale": "zh",
+      "theme": "light",
+      "width": 390,
+      "height": 844,
+      "sha256": "7016ab7d60d4a49f72f582f05aa12d57b1fc175087a10a3b2e864654bfddccd2"
+    }
+  ]
+}

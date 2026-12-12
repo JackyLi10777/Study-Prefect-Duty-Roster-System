@@ -56,6 +56,8 @@ class _DownloadRecord:
     media_type: str
     expires_at: int
     retention_deadline: float
+    head_roster: object | None = None
+    head_report: object | None = None
 
 
 class GuestDownloadRegistry:
@@ -118,8 +120,19 @@ class GuestDownloadRegistry:
         content: bytes,
         media_type: str,
         now: int | None = None,
+        head_roster: object | None = None,
+        head_report: object | None = None,
     ) -> GuestDownloadTicket:
         self._validate_access_mode(access_mode)
+        if access_mode is AccessMode.MEMBER:
+            from nicegui_app.services.head_roster_exports import HeadRosterDownloadAuthority
+            from nicegui_app.services.head_report_exports import HeadReportDownloadAuthority
+            roster = type(head_roster) is HeadRosterDownloadAuthority and head_report is None
+            report = type(head_report) is HeadReportDownloadAuthority and head_roster is None
+            if not (roster or report):
+                raise GuestDownloadError('Member downloads require one fixed Head source authority.')
+        elif head_roster is not None or head_report is not None:
+            raise GuestDownloadError('Member downloads require fixed Head source authority.')
         self._validate_session(session_id)
         self._validate_filename(filename)
         if not isinstance(content, bytes) or not content:
@@ -142,14 +155,14 @@ class GuestDownloadRegistry:
                 for record in self._records.values()
             )
             guest_count = sum(
-                record.access_mode is AccessMode.GUEST
+                record.access_mode in {AccessMode.GUEST,AccessMode.MEMBER}
                 for record in self._records.values()
             )
             total_bytes = sum(len(record.content) for record in self._records.values())
             guest_bytes = sum(
                 len(record.content)
                 for record in self._records.values()
-                if record.access_mode is AccessMode.GUEST
+                if record.access_mode in {AccessMode.GUEST,AccessMode.MEMBER}
             )
             guest_capacity = self.max_downloads - self.reserved_admin_downloads
             guest_byte_capacity = (
@@ -160,7 +173,7 @@ class GuestDownloadRegistry:
                 or session_count >= self.max_downloads_per_session
                 or total_bytes + content_length > self.max_total_download_bytes
                 or (
-                    access_mode is AccessMode.GUEST
+                    access_mode in {AccessMode.GUEST,AccessMode.MEMBER}
                     and (
                         guest_count >= guest_capacity
                         or guest_bytes + content_length > guest_byte_capacity
@@ -180,6 +193,8 @@ class GuestDownloadRegistry:
                 media_type=media_type,
                 expires_at=expires_at,
                 retention_deadline=time.monotonic() + self.ttl_seconds,
+                head_roster=head_roster,
+                head_report=head_report,
             )
             self._schedule_cleanup_locked()
         return GuestDownloadTicket(token=token, expires_at=expires_at)
@@ -191,6 +206,7 @@ class GuestDownloadRegistry:
         access_mode: AccessMode,
         session_id: str,
         now: int | None = None,
+        authorize_head=None,
     ) -> GuestDownloadPayload:
         self._validate_access_mode(access_mode)
         self._validate_session(session_id)
@@ -210,6 +226,14 @@ class GuestDownloadRegistry:
                 raise GuestDownloadError("guest download is unavailable")
             if not secrets.compare_digest(record.session_id, session_id):
                 raise GuestDownloadError("guest download is unavailable")
+            if access_mode is AccessMode.MEMBER:
+                try:
+                    authority = record.head_report if record.head_report is not None else record.head_roster
+                    if authorize_head is None or authorize_head(authority) is not True:
+                        raise GuestDownloadError('Current Head source authority is required.')
+                except Exception as error:
+                    self._records.pop(token,None);self._schedule_cleanup_locked()
+                    raise GuestDownloadError('Head roster download is no longer available.') from error
             self._records.pop(token, None)
             self._schedule_cleanup_locked()
         return GuestDownloadPayload(
@@ -307,7 +331,7 @@ class GuestDownloadRegistry:
 
     @staticmethod
     def _validate_access_mode(access_mode: AccessMode) -> None:
-        if access_mode not in {AccessMode.ADMIN, AccessMode.GUEST}:
+        if access_mode not in {AccessMode.ADMIN, AccessMode.GUEST, AccessMode.MEMBER}:
             raise GuestDownloadError("generated download access mode is invalid")
 
     @staticmethod

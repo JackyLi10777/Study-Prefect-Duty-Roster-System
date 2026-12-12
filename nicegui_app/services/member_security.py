@@ -1,0 +1,252 @@
+"""Version-bound account controls; every capability is resolved at commit time."""
+from contextlib import contextmanager
+import hashlib
+import json
+import re
+from sqlalchemy import select, func, false
+from nicegui_app.member_identity import normalize_member_email, member_subject
+from nicegui_app.persistence.models import (MemberAccountRecord, LoginIdentityRecord, GlobalGrantRecord,
+    IdentitySecurityEventRecord, PersonNoticeRecord, PersonRecord, MemberEmailRecord, PersonMergeRecord, TeacherReaderRecord)
+from nicegui_app.services.member_authorization import fresh_login_not_before, resolve_actor, has_verified_login
+from nicegui_app.services.workflow_types import WorkflowConflictError
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
+
+
+def record_event(session, workflow, *, command_id, actor, target, kind, evidence):
+    session.add(IdentitySecurityEventRecord(command_id=command_id, actor_account_id=actor.account.id,
+        target_account_id=target.id, kind=kind, evidence=json.dumps(evidence, sort_keys=True), created_at=workflow._now()))
+    event_id = digest([command_id, kind])
+    session.add(PersonNoticeRecord(event_id=event_id, person_id=target.prefect_id, kind=kind,
+        command_id=command_id, created_at=workflow._now()))
+
+
+_PAGE_SIZE = 20
+
+
+def _page_window(session, statement, requested):
+    total = session.scalar(select(func.count()).select_from(statement.order_by(None).subquery()))
+    pages = max(1, (total + _PAGE_SIZE - 1) // _PAGE_SIZE)
+    page = min(requested, pages)
+    offset = (page - 1) * _PAGE_SIZE
+    return statement.offset(offset).limit(_PAGE_SIZE), dict(page=page, pages=pages, total=total,
+        first=offset + 1 if total else 0, last=min(total, offset + _PAGE_SIZE))
+
+
+# Older callers can supply free-form command IDs. Expose generated references
+# verbatim; the unique event sequence locates the original command in all cases.
+_ACCOUNT_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+_COMMAND_REFERENCE = re.compile(r"(?:" + _ACCOUNT_ID.pattern + r"|"
+    r"(?:security|binding-transfer|lifecycle-(?:policy|release|hold|dispose)):[0-9a-f]{32})")
+
+
+class MemberSecurity:
+    def __init__(self, portal):
+        self.portal, self.workflow = portal, portal._workflow
+
+    def page(self):
+        principal = self.portal._guard()
+        with self.workflow._session() as session:
+            self.workflow._begin_consistent_read(session)
+            actor = resolve_actor(session, principal, require_team=False, allow_reader=True)
+            logins = session.scalars(select(LoginIdentityRecord).where(LoginIdentityRecord.account_id == actor.account.id)
+                .order_by(LoginIdentityRecord.id)).all()
+            notices = session.scalars(select(PersonNoticeRecord).where(PersonNoticeRecord.person_id == actor.person.id)
+                .order_by(PersonNoticeRecord.created_at.desc()).limit(20)).all()
+            merge = session.get(PersonMergeRecord, actor.person.id)
+            from nicegui_app.services.identity_links import display_target
+            canonical = display_target(session, actor.person.id)
+            result = {"accountId": actor.account.id, "version": actor.account.version, "name": actor.person.name_zh,
+                "boundPersonId": actor.person.id, "canonicalPersonId": canonical.id, "canonicalName": canonical.name_zh,
+                "identityCorrectionVersion": merge.version if merge and merge.active else None,
+                "systemAdministrator": actor.global_grant is not None, "membershipActive": bool(actor.membership and actor.membership.active),
+                "teamHead": bool(actor.membership and actor.membership.active and actor.membership.role_code == "head" and actor.account.authority == "head"),
+                "logins": [{"id": row.id, "email": row.email, "enabled": row.enabled, "bound": row.bound,
+                    "verified": row.verified_at is not None, "version": row.version, "current": row.id == actor.identity.id} for row in logins],
+                "notices": [{"eventId": row.event_id, "kind": row.kind, "createdAt": row.created_at.isoformat()} for row in notices]}
+
+            from nicegui_app.services.administrator_appointment import preview
+            review = preview(session, principal, actor)
+            if review:
+                result["appointment"] = review
+            return result
+
+    def appoint_administrator(self, **kwargs):
+        from nicegui_app.services.administrator_appointment import appoint
+        return appoint(self.portal, **kwargs)
+
+    @contextmanager
+    def _admin_read(self):
+        principal = self.portal._guard()
+        with self.workflow._session() as session:
+            self.workflow._begin_consistent_read(session)
+            resolve_actor(session, principal, system_admin=True, require_team=False)
+            yield session
+
+    def recheck_admin_access(self):
+        # While private history is open, check the grant without fetching events or login identities.
+        with self._admin_read():
+            return True
+
+    def accounts(self, *, query="", page=1, with_page=False):
+        if type(page) is not int or page < 1 or type(query) is not str or len(query) > 120 or type(with_page) is not bool:
+            raise ValueError("Invalid account search.")
+        with self._admin_read() as session:
+            stmt = select(MemberAccountRecord.id, MemberAccountRecord.prefect_id, PersonRecord.name_zh,
+                MemberAccountRecord.status, MemberAccountRecord.version).join(PersonRecord, PersonRecord.id == MemberAccountRecord.prefect_id)
+            if query.strip():
+                stmt = stmt.where(PersonRecord.name_zh.contains(query.strip(), autoescape=True))
+            stmt = stmt.order_by(PersonRecord.name_zh, PersonRecord.id, MemberAccountRecord.id)
+            if with_page:
+                stmt, window = _page_window(session, stmt, page)
+            else:
+                if page > 2**31 - 1:
+                    return []
+                stmt = stmt.offset((page - 1) * _PAGE_SIZE).limit(_PAGE_SIZE)
+            items = [dict(id=account, personId=person, name=name, status=status, version=version)
+                     for account, person, name, status, version in session.execute(stmt)]
+            return {**window, "items": items} if with_page else items
+
+    def account_events(self, target_id, *, page=1, kind=None, reference=None, through_sequence=None):
+        if type(page) is not int or page < 1 or type(target_id) is not str or not 1 <= len(target_id) <= 36:
+            raise ValueError("Choose an account and a positive history page.")
+        if through_sequence is not None and (type(through_sequence) is not int or not 0 <= through_sequence <= 2**63-1):
+            raise ValueError("Choose a valid last event to include.")
+        with self._admin_read() as session:
+            if session.scalar(select(MemberAccountRecord.id).where(MemberAccountRecord.id == target_id)) is None:
+                raise WorkflowConflictError("The selected account is no longer available.")
+            event = IdentitySecurityEventRecord
+            stmt = select(event.sequence, event.created_at, event.kind, event.actor_account_id, event.command_id).where(
+                event.target_account_id == target_id).order_by(event.created_at.desc(), event.sequence.desc())
+            if kind:
+                stmt = stmt.where(event.kind == kind)
+            if reference:
+                # Only a reference visible on a history row can identify a command.
+                number = re.fullmatch(r"#?([1-9][0-9]{0,18})", reference)
+                if number and int(number[1]) <= 2**63 - 1:
+                    stmt = stmt.where(event.sequence == int(number[1]))
+                elif _COMMAND_REFERENCE.fullmatch(reference):
+                    stmt = stmt.where(event.command_id == reference)
+                else:
+                    stmt = stmt.where(false())
+            filtered = stmt.order_by(None).subquery()
+            latest = session.scalar(select(func.max(filtered.c.sequence))) or 0
+            through = latest if through_sequence is None else min(through_sequence, latest)
+            stmt, window = _page_window(session, stmt.where(event.sequence <= through), page)
+            items = []
+            for seq, created, kind, actor, command in session.execute(stmt):
+                # A legacy account key need not be a generated UUID.
+                actor_ref = actor if not actor or _ACCOUNT_ID.fullmatch(actor) else "ref-" + digest(actor)[:16]
+                items.append(dict(sequence=seq, createdAt=created.isoformat(), kind=kind, actorId=actor_ref,
+                                  commandId=command if _COMMAND_REFERENCE.fullmatch(command) else None))
+            return {**window, "accountId": target_id, "items": items,
+                    "throughSequence": through, "latestSequence": latest}
+
+    def account(self, target_id):
+        with self._admin_read() as session:
+            account = session.get(MemberAccountRecord, target_id)
+            if account is None:
+                raise WorkflowConflictError("Select an existing account.")
+            person = session.get(PersonRecord, account.prefect_id)
+            rows = session.scalars(select(LoginIdentityRecord).where(LoginIdentityRecord.account_id == account.id)
+                .order_by(LoginIdentityRecord.id)).all()
+            return {"id": account.id, "personId": person.id, "name": person.name_zh,
+                "status": account.status, "version": account.version,
+                "logins": [{"id": row.id, "email": row.email, "enabled": row.enabled,
+                    "bound": row.bound, "verified": row.verified_at is not None} for row in rows]}
+
+    def _preview(self, session, principal, target_id, action, *, expected_version, login_id=None, email=None):
+        actor = resolve_actor(session, principal, system_admin=True, require_team=False)
+        target = session.get(MemberAccountRecord, target_id)
+        if target is None or type(expected_version) is not int or target.version != expected_version:
+            raise WorkflowConflictError("The account changed. Review it again.")
+        if action not in {"suspend", "resume", "disable_login", "enable_login", "add_login"}:
+            raise ValueError("Select an explicit security action.")
+        logins = session.scalars(select(LoginIdentityRecord).where(LoginIdentityRecord.account_id == target.id)
+            .order_by(LoginIdentityRecord.id)).all()
+        selected = next((row for row in logins if row.id == login_id and row.bound), None)
+        if action in {"enable_login", "disable_login"} and selected is None:
+            raise WorkflowConflictError("Select a currently bound login identity.")
+        if action == "enable_login":
+            from nicegui_app.services.login_transfer import pending_for
+            if pending_for(session, selected):
+                raise WorkflowConflictError("Cancel or complete the pending transfer before enabling this login.")
+        normalized = normalize_member_email(email) if action == "add_login" else None
+        if normalized is not None and session.scalar(select(LoginIdentityRecord.id).where(
+                LoginIdentityRecord.email == normalized, LoginIdentityRecord.bound.is_(True))) is not None:
+            raise WorkflowConflictError("This email is already bound; disabling login does not release it.")
+        if normalized is not None and session.scalar(select(MemberEmailRecord.prefect_id).where(
+                MemberEmailRecord.email == normalized, MemberEmailRecord.prefect_id != target.prefect_id)) is not None:
+            raise WorkflowConflictError("This email is reserved for another person's first verified login.")
+        if normalized is not None and session.scalar(select(TeacherReaderRecord.id).where(
+                TeacherReaderRecord.email == normalized, TeacherReaderRecord.person_id != target.prefect_id)) is not None:
+            raise WorkflowConflictError('This email is reserved for another prepared reader identity.')
+        # Administrative suspension is independent of membership/duties. The
+        # final usable global administrator still needs an explicit succession.
+        target_grant = session.get(GlobalGrantRecord, (target.id, "system_administrator"))
+        if target_grant and target_grant.active and (action == "suspend" or
+                action == "disable_login" and not any(row.id != login_id and row.enabled and row.bound and row.verified_at for row in logins)):
+            other = session.scalar(select(GlobalGrantRecord.account_id).join(MemberAccountRecord,
+                MemberAccountRecord.id == GlobalGrantRecord.account_id).where(GlobalGrantRecord.active.is_(True),
+                GlobalGrantRecord.grant == "system_administrator",
+                GlobalGrantRecord.account_id != target.id, MemberAccountRecord.status == "active", has_verified_login()))
+            if other is None:
+                raise WorkflowConflictError("Establish another usable System Administrator before removing this access.")
+        session_logins = []
+        if action in {"suspend", "resume"} and target.status != ("suspended" if action == "suspend" else "active"):
+            session_logins = [row for row in logins if row.bound and row.enabled]
+        elif action in {"disable_login", "enable_login"} and selected.enabled != (action == "enable_login"):
+            session_logins = [selected]
+        proof = {"accountId": target.id, "personId": target.prefect_id, "version": target.version,
+            "action": action, "loginId": login_id, "emailDigest": member_subject(normalized) if normalized else None,
+            "identityVersions": [[row.id, row.version, row.bound, row.enabled] for row in logins],
+            "sessionLoginIds": [row.id for row in session_logins],
+            "actorEvidence": actor.evidence(), "membershipAndDutiesUnchanged": True}
+        return {**proof, "fingerprint": digest(proof)}, actor, target, selected, normalized, session_logins
+
+    def preview(self, target_id, action, **kwargs):
+        principal = self.portal._guard()
+        with self.workflow._session() as session:
+            self.workflow._begin_consistent_read(session)
+            return self._preview(session, principal, target_id, action, **kwargs)[0]
+
+    def apply(self, target_id, action, *, expected_version, fingerprint, confirmed, command_id,
+              login_id=None, email=None, reason=""):
+        if confirmed is not True or type(reason) is not str or len(reason) > 2000:
+            raise ValueError("Review and explicitly confirm the security impact.")
+        principal = self.portal._guard()
+        def perform(session):
+            review, actor, target, selected, normalized, session_logins = self._preview(session, principal, target_id, action,
+                expected_version=expected_version, login_id=login_id, email=email)
+            if review["fingerprint"] != fingerprint:
+                raise WorkflowConflictError("The security impact changed. Review the current state.")
+            if action in {"suspend", "resume"}:
+                target.status = "suspended" if action == "suspend" else "active"
+            elif action in {"disable_login", "enable_login"}:
+                selected.enabled = action == "enable_login"
+                selected.version += 1
+            else:
+                session.add(LoginIdentityRecord(account_id=target.id, email=normalized,
+                    mailbox_subject=member_subject(normalized), issuer=actor.identity.issuer, command_id=command_id))
+            session_effect = {"sessionLoginIds": review["sessionLoginIds"], "sessionVerificationNotBefore": None}
+            if session_logins:
+                # Advance on reopening as well: an issuer may have issued a
+                # credential while the account or login was unavailable.
+                cutoff = max(fresh_login_not_before(self.workflow._now()), *(row.valid_after for row in session_logins))
+                for row in session_logins:
+                    row.valid_after = cutoff
+                    if row is not selected:
+                        row.version += 1
+                if action in {"resume", "enable_login"}:
+                    session_effect["sessionVerificationNotBefore"] = cutoff
+            target.version += 1
+            record_event(session, self.workflow, command_id=command_id, actor=actor, target=target, kind=action,
+                evidence={"review": review, "reason": reason, "resultVersion": target.version, **session_effect})
+            return {"accountId": target.id, "version": target.version, "action": action,
+                "verificationRequired": action == "add_login", "notificationRecorded": True, **session_effect}
+        return self.portal._command("identity_security_changed", command_id,
+            {"accountId": target_id, "action": action, "version": expected_version, "fingerprint": fingerprint,
+             "loginId": login_id, "mailbox": member_subject(email) if email else None, "reason": reason},
+            perform, system_admin=True)

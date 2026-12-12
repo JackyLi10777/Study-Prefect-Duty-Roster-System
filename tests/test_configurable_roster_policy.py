@@ -51,11 +51,22 @@ def _compile_cp(policy=None, **changes):
 
 
 def test_default_weekly_compiles_all_six_rows_including_disabled_f1():
-    schedule = compile_weekly(default_weekly_policy(), MONDAY)
+    policy = default_weekly_policy()
+    posts = {post.business: post for post in policy.businesses}
+    study = posts[BusinessId.STUDY_ROOM]
+    homework = posts[BusinessId.HOMEWORK_COMPLETION]
+    assert study.room == "407"
+    assert study.times == DutyTimes(TimeWindow("15:45", "17:00"), TimeWindow("15:40", "17:00"), linked=False)
+    assert homework.room == "406"
+    assert homework.times == DutyTimes(TimeWindow("15:40", "17:00"), TimeWindow("15:40", "17:00"))
+    schedule = compile_weekly(policy, MONDAY)
     assert schedule.dates == tuple(date(2026, 9, day) for day in range(7, 12))
     assert len(schedule.rows) == 6
     assert sum(len(row.seats) for row in schedule.rows) == 30
     assert {row.service_minutes for row in schedule.rows} == {80}
+    assert all(row.service == TimeWindow("15:40", "17:00") for row in schedule.rows)
+    assert all(row.opening == TimeWindow("15:45" if row.business is BusinessId.STUDY_ROOM else "15:40", "17:00")
+               for row in schedule.rows)
     assert {row.room for row in schedule.rows} == {None, "407", "406", "202"}
     assert all(
         seat.state is SeatState.BUSINESS_CLOSED
@@ -302,9 +313,9 @@ def test_compiled_rows_have_no_person_or_approval_fields_and_are_deterministic()
     for row in first.rows:
         assert set(asdict(row)) == {
             "business", "business_name", "room", "seat_index", "opening",
-            "service", "service_minutes", "seats",
+            "service", "service_minutes", "seats", "custom_display", "base_room",
         }
-        assert all(set(asdict(seat)) == {"key", "state"} for seat in row.seats)
+        assert all(set(asdict(seat)) == {"key", "state", "context"} and seat.context is None for seat in row.seats)
 
 
 def test_weekly_formal_names_and_custom_open_days_are_not_room_identities():

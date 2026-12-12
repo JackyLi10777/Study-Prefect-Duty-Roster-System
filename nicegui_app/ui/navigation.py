@@ -60,3 +60,20 @@ def navigate_to(route: str) -> None:
 
     mark_route_focus()
     ui.navigate.to(route)
+
+
+def install_route_focus_management() -> None:
+    """Consume one shared navigation intent on workbench and member surfaces."""
+    ui.run_javascript("""
+        (() => {
+          window.__syRouteFocusCleanup?.();
+          const key = 'sy:route-focus';
+          const shouldFocus = sessionStorage.getItem(key) === 'main';
+          sessionStorage.removeItem(key);
+          window.__syRouteFocusCleanup = () => {};
+          if (!shouldFocus || location.hash) return;
+          requestAnimationFrame(() => requestAnimationFrame(() => {
+            document.getElementById('main-content')?.focus({preventScroll: true});
+          }));
+        })();
+    """)

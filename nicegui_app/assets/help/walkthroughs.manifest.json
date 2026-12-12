@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "captureDate": "2026-11-24",
+  "files": [
+    {
+      "file": "head-review-zh.png",
+      "locale": "zh",
+      "theme": "light",
+      "width": 716,
+      "height": 580,
+      "sha256": "94a4d75c5f21703aa42e8a1d69b58ec66971364d2841d8536d40ae87041a78f4"
+    },
+    {
+      "file": "head-review-en.png",
+      "locale": "en",
+      "theme": "light",
+      "width": 716,
+      "height": 588,
+      "sha256": "064629eea89dafb63586c6af52f9ab959fb3dd68fb7186c3ce47d92cd93ec45b"
+    }
+  ]
+}

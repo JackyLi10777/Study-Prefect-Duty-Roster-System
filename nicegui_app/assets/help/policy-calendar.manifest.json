@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "captureDate": "2026-12-05",
+  "files": [
+    {
+      "file": "guide-head-calendar-rules-zh.png",
+      "locale": "zh",
+      "theme": "light",
+      "width": 632,
+      "height": 480,
+      "sha256": "ac1600bc81ce8f9403957ecea673a58a20008a48d502f9be7207458c65393fcf"
+    },
+    {
+      "file": "guide-head-calendar-dates-zh.png",
+      "locale": "zh",
+      "theme": "light",
+      "width": 716,
+      "height": 1160,
+      "sha256": "fa115fd6bb9e482e65fd34bb66c385ae605204f48734afbc5430c815525e7487"
+    },
+    {
+      "file": "guide-head-calendar-review-zh.png",
+      "locale": "zh",
+      "theme": "light",
+      "width": 716,
+      "height": 618,
+      "sha256": "435c21501347c64e63c2574b09d46efd9b22b9396d8201f307788e099671b0b0"
+    },
+    {
+      "file": "guide-head-calendar-rules-en.png",
+      "locale": "en",
+      "theme": "light",
+      "width": 632,
+      "height": 480,
+      "sha256": "c091fe9e8ebe862487592374f402e1d596cef8c942a64cbbeb6bc09c77b3673a"
+    },
+    {
+      "file": "guide-head-calendar-dates-en.png",
+      "locale": "en",
+      "theme": "light",
+      "width": 716,
+      "height": 1414,
+      "sha256": "c59a0011c66c58ee55020c5b3e8ed9d2c74e5ebec4eb6d719d0f58c4f02682bb"
+    },
+    {
+      "file": "guide-head-calendar-review-en.png",
+      "locale": "en",
+      "theme": "light",
+      "width": 716,
+      "height": 648,
+      "sha256": "a073c686ef67468cc07a71e03ecb5627f102593167b92ccf6fb0e9ab7eddcc31"
+    }
+  ]
+}

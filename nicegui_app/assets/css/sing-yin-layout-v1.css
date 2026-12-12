@@ -46,7 +46,7 @@
 
 .sy-route-trail-link {
   color: var(--sy-role-action);
-  font-weight: 680;
+  font-weight: 700;
   text-decoration: none;
 }
 
@@ -70,7 +70,7 @@
   align-self: flex-start;
   margin-left: -10px;
   color: var(--sy-role-action) !important;
-  font-weight: 720;
+  font-weight: 700;
 }
 
 .sy-workflow-navigation {
@@ -137,7 +137,7 @@
 .sy-workflow-navigation-index {
   color: var(--sy-muted);
   font-size: 11px;
-  font-weight: 780;
+  font-weight: 700;
   letter-spacing: .05em;
 }
 
@@ -150,7 +150,7 @@
   min-width: 0;
   overflow: hidden;
   font-size: 13px;
-  font-weight: 720;
+  font-weight: 700;
   text-overflow: ellipsis;
   white-space: nowrap;
 }

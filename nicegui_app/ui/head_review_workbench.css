@@ -1,0 +1,29 @@
+.head-review-workbench {width:100%;min-width:0}
+.head-review-title {font-size:1.75rem;font-weight:700;line-height:1.35;margin:8px 0 0}
+.head-review-heading {font-size:1.2rem;font-weight:700;line-height:1.45;margin:16px 0 4px}
+.head-review-links {display:flex;flex-wrap:wrap;gap:8px 24px;align-items:center;width:100%}
+.head-review-links a {display:inline-flex;align-items:center;min-height:44px}
+.head-review-intro {max-width:72ch;line-height:1.65}
+.head-review-layout {display:grid;grid-template-columns:minmax(250px,.8fr) minmax(0,1.6fr);gap:32px;align-items:start;width:100%}
+.head-review-queue,.head-review-panel {width:100%;min-width:0;gap:12px}
+.head-review-panel {padding-top:16px}
+.head-review-panel:empty {display:none}
+.head-review-record {width:100%;min-width:0;border-bottom:1px solid var(--sy-line);padding:16px 0;gap:6px}
+.head-review-person-name {font-size:1.125rem;line-height:1.45}
+.head-review-meta {font-size:.875rem;color:var(--sy-muted);overflow-wrap:anywhere}
+.head-review-comparison {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;width:100%;margin:8px 0;padding:16px 0;border-block:1px solid var(--sy-line)}
+.head-review-comparison dd {margin:8px 0 0;line-height:1.65;overflow-wrap:anywhere}
+.head-review-workbench .q-btn {box-shadow:none;white-space:normal;min-height:44px}
+.head-review-workbench .q-btn__content {line-height:1.5;gap:8px}
+.head-review-workbench .q-field {max-width:100%;min-width:0}
+.head-review-workbench .q-radio,.head-review-workbench .q-checkbox {min-height:44px}
+.head-review-workbench .q-radio__label,.head-review-workbench .q-checkbox__label {overflow-wrap:anywhere}
+.head-review-people {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 32px;width:100%}
+.head-review-person-link {border-bottom:1px solid var(--sy-line);padding:12px 0;min-width:0;overflow-wrap:anywhere}
+.head-review-people>[role=status],.head-review-people>.row {grid-column:1/-1}
+.head-review-actions {border-top:1px solid var(--sy-line);padding-top:16px;width:100%}
+.head-review-workbench [data-testid=head-maintenance-effective] {font-weight:600;border-block:1px solid var(--sy-line);padding:16px 0;width:100%;line-height:1.65}
+.head-review-workbench [data-testid=head-maintenance-reason],.head-review-workbench [data-testid=head-availability-reason] {max-width:72ch}
+@media(max-width:900px){.head-review-layout {grid-template-columns:minmax(0,1fr);gap:20px}}
+@media(max-width:600px){.head-review-comparison,.head-review-people {grid-template-columns:minmax(0,1fr)}.head-review-title {font-size:1.5rem}.head-review-links {gap:4px 16px}}
+@media(forced-colors:active){.head-review-record,.head-review-panel,.head-review-comparison,.head-review-actions {border-color:CanvasText}}

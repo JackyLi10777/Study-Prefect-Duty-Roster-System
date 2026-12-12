@@ -1,0 +1,776 @@
+"""Protected annual questionnaires and explicit availability follow-up."""
+from nicegui_app.ui.date_display import date_range_text
+from nicegui_app.ui.search_suggestions import attach_suggestions
+from nicegui_app.ui.backup_presentation import backup_label
+from nicegui_app.ui.business_labels import business_label
+from roster_core.command_backup_policy import receipt_backup_valid
+from dataclasses import dataclass
+from uuid import UUID, uuid4
+from urllib.parse import urlencode
+from nicegui_app.ui.reference_details import reference_details
+from nicegui import run, ui
+
+from nicegui_app.runtime import get_member_portal
+from nicegui_app.services.availability_collection_types import collection_id
+from nicegui_app.ui.member_surface import surface, L
+from nicegui_app.ui.i18n import current_locale, t, toggle_locale
+from nicegui_app.ui.availability_form import AvailabilityForm, command_error
+from nicegui_app.ui.page_routes.member_availability import _pager
+from nicegui_app.ui.member_mutation import MemberMutation
+from nicegui_app.ui.availability_tasks import render_head_availability_tasks
+from nicegui_app.ui.page_routes.members import _activation_receipt_matches
+
+INDEX = '/members/availability-collections'
+
+# Keep boundary Tab navigation inside the existing modal, including its
+# single-enabled-button state. The dialog owns this listener and its disposal.
+_DIALOG_TAB_CYCLE = r'''event => {
+    if (event.key !== 'Tab' || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+    const controls = [...event.currentTarget.querySelectorAll('button,a[href],input,select,textarea,[tabindex]')]
+        .filter(element => element.tabIndex >= 0 && !element.disabled
+            && element.getAttribute('aria-disabled') !== 'true' && element.getClientRects().length > 0
+            && !element.closest('[hidden],[inert],[aria-hidden="true"]'));
+    if (!controls.length) return;
+    const first = controls[0], last = controls[controls.length - 1];
+    if (document.activeElement === (event.shiftKey ? first : last)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus({preventScroll:true});
+    }
+}'''
+
+
+def _contact_link():
+    ui.link(L('資料問題？聯絡 Head Study Prefect', 'Data issue? Contact the Head Study Prefect'), '/members/help#contacts').classes('min-h-11').props('data-testid=questionnaire-contacts')
+
+
+def _render_language_control(main):
+    if getattr(main, '_trial_navigation_enabled', False):
+        return
+    from nicegui_app.ui.shell import _reload_after_preference_change
+    ui.button(L('English', '中文'), on_click=lambda: _reload_after_preference_change(toggle_locale)).props('flat')
+
+
+@dataclass(frozen=True)
+class _CollectionIntent:
+    """Page-owned immutable proposal; reading current state cannot settle it."""
+    year_start: int
+    command_id: str
+    identifier: str | None = None
+    expected_version: int | None = None
+    is_open: bool = False
+
+    def matches(self, receipt):
+        if not isinstance(receipt, dict):
+            return False
+        identifier = receipt.get('collectionId')
+        try:
+            valid_id = isinstance(identifier, str) and str(UUID(identifier)) == identifier
+        except (ValueError, AttributeError):
+            valid_id = False
+        version = 1 if self.expected_version is None else self.expected_version + 1
+        return (valid_id and (self.identifier is None or identifier == self.identifier)
+            and receipt.get('commandId') == self.command_id
+            and type(receipt.get('yearStart')) is int and receipt['yearStart'] == self.year_start
+            and type(receipt.get('collectionVersion')) is int and receipt['collectionVersion'] == version
+            and receipt.get('isOpen') is self.is_open
+            and receipt_backup_valid(receipt))
+
+
+def _collection_result(intent, result):
+    if result.get('outcome') == 'committed' and not intent.matches(result.get('receipt')):
+        return {'outcome': 'unknown'}
+    return result
+
+
+def _collection_backup_text(receipt):
+    return (backup_label(receipt, L('備份已核實。', 'Backup verified.'), L('已提交，備份待處理；保留收據，不要重做。',
+          'Committed; backup repair pending. Keep the receipt; do not repeat.')))
+
+
+def _application_text(application):
+    if application and application.get('status') == 'pending':
+        return L('可用日待處理；原設定及已公布當值保留，暫不參與新自動排班。',
+            'Availability pending; previous availability settings and published duties are retained; new automatic scheduling is blocked.')
+    if application and application.get('status') == 'applied' and isinstance(application.get('afterDays'), list):
+        return (L('常規／Assist. in charge 可用日已生效；CP 另選日子。', 'Regular/Assist. in charge availability applied; CP days are selected separately.')
+            if application['afterDays'] else L('暫無可當值日已生效；常規、Assist. in charge 及 CP 均不能排班。',
+                'No availability applied; Regular, Assist. in charge and CP cannot be scheduled.'))
+    return L('可用日狀態須重新核對。', 'Availability status needs a current check.')
+
+
+def _form_style():
+    ui.add_css('''
+      .availability-form {width:100%;min-width:0;overflow-wrap:anywhere;line-height:1.6}
+      .availability-form h1 {font-size:1.6rem;font-weight:700;line-height:1.4;margin:20px 0 8px}
+      .availability-form p {margin:8px 0}
+      .availability-form button,.availability-form summary {min-height:44px;padding:10px 14px;border:1px solid var(--sy-line-strong);border-radius:8px;color:inherit;background:var(--sy-surface);font:inherit;cursor:pointer}
+      .availability-form button:disabled {opacity:.55;cursor:default}
+      .availability-form fieldset {border:0;padding:0;margin:24px 0;min-width:0}
+      .availability-form legend,.availability-field-label {font-weight:650;margin-bottom:8px;white-space:normal}
+      .availability-form label {display:inline-flex;align-items:center;min-height:44px;gap:10px;margin-right:20px}
+      .availability-form input {width:20px;height:20px;flex:none;accent-color:var(--q-primary)}
+      .availability-form textarea {width:100%;max-width:100%;box-sizing:border-box;font:inherit;font-size:16px;line-height:1.6;padding:12px;border:1px solid var(--sy-line-strong);border-radius:8px;color:inherit;background:var(--sy-surface);resize:vertical}
+      .availability-form [aria-invalid=true] {outline:2px solid var(--q-negative);outline-offset:2px}
+      .availability-form :focus-visible {outline:3px solid var(--q-primary);outline-offset:3px}
+      .availability-toolbar,.availability-days,.availability-identity {display:flex;flex-wrap:wrap;gap:8px 16px}
+      /* The flex gap owns spacing between weekday choices. */
+      .availability-days > label {margin-right:0}
+      .availability-identity {border-block:1px solid var(--sy-line-strong);padding:14px 0;margin-top:20px}
+      .availability-identity > div {min-width:120px}
+      .availability-identity dt,.availability-hint,.availability-counter {font-size:.9rem}
+      .availability-identity dd {font-weight:650;margin:0}
+      .availability-error {color:var(--q-negative)}
+      .availability-counter {text-align:right}
+      .availability-private-text {white-space:pre-wrap}
+      .availability-form details {margin:20px 0}
+    ''')
+    # This page-lifetime restoration guard retains only a URL, never a form,
+    # identity, draft or command. It does not read, poll or authorize anything.
+    ui.add_head_html('''<script>addEventListener('pageshow', event => {
+      if (event.persisted) location.replace(location.pathname);
+    });</script>''', shared=False)
+
+
+@ui.page(INDEX)
+async def availability_collection_index():
+    title = t('member_annual_availability_questionnaire')
+    with surface(title, home=True) as main:
+        ui.link(L('我的當值', 'My duties'), '/members')
+        ui.label(title).classes('text-2xl font-semibold').props('role=heading aria-level=1')
+        try:
+            service = get_member_portal().availability_collections()
+            rows = await run.io_bound(service.own_collections)
+        except PermissionError:
+            ui.label(L('請重新驗證登入。', 'Verify your sign-in again.')).props('role=alert')
+            ui.link(L('成員登入', 'Member sign-in'), '/auth/member?' + urlencode({'returnTo': INDEX}))
+            return
+        _render_language_control(main)
+        if not rows:
+            ui.label(L('目前沒有可填寫的學年問卷。請聯絡受信任的管理人員核對。',
+                'No questionnaire is available for your appointment. Contact the trusted operator to check.'))
+        for row in rows:
+            ui.link(f'{row.year_start}/{row.year_start + 1} · ' + (L('收集中', 'Open') if row.is_open else L('已暫停', 'Closed')),
+                INDEX + '/' + row.collection_id).props('data-testid=collection-link')
+
+
+@ui.page(INDEX + '/{identifier}')
+async def availability_collection_page(identifier: str):
+    form = None
+
+    def change_language(button):
+        return form is not None and form.change_header_language(button)
+
+    with surface(L('可當值日登記', 'Duty Availability'), home=True, on_language_toggle=change_language) as protected:
+        ui.link(L('返回問卷列表', 'Back to collections'), INDEX)
+        try:
+            collection_id(identifier)
+            service = get_member_portal().availability_collections()
+            view = await run.io_bound(service.entry, identifier)
+        except (PermissionError, ValueError):
+            view = {'state': 'denied'}
+        if protected.is_deleted:
+            return
+        if view['state'] == 'denied':
+            ui.label(L('未能核對本學年隊籍或登入綁定，請聯絡受信任的管理人員。',
+                'This year’s membership or login binding could not be verified. Contact the trusted operator.')).props('role=alert data-testid=collection-denied')
+            ui.link(L('成員登入', 'Member sign-in'), '/auth/member?' + urlencode({'returnTo': INDEX + '/' + identifier}))
+            return
+        if view['state'] == 'activation_required':
+            ui.label(L('核對身份後，確認啟用以提交本學年資料。', 'After identity verification, confirm activation to submit for this academic year.')).props('data-testid=collection-activation')
+            ui.label(f"{view['identity']['displayName']} · {view['identity']['className']} · {view['collection']['yearStart']}/{view['collection']['yearStart']+1}")
+            command = f'collection-activate:{uuid4().hex}'
+            status = ui.label().props('role=status aria-live=polite data-testid=collection-activation-status')
+            mutation = MemberMutation(protected, status,
+                describe=lambda _: L('帳戶已啟用。', 'Account activated.'),
+                validator=_activation_receipt_matches, test_id='collection-activation')
+            destination = ui.link(L('開啟問卷', 'Open questionnaire'), INDEX + '/' + identifier).props(
+                'data-testid=collection-open-form')
+            destination.set_visibility(False)
+
+            def presented(_result):
+                if mutation.alive() and not destination.is_deleted:
+                    destination.set_visibility(True)
+
+            async def activate():
+                if mutation.blocked():
+                    return
+                button.disable()
+                try:
+                    await mutation.submit(service.activate, (identifier,), dict(
+                        expected_collection_version=view['collection']['version'],
+                        expected_person_version=view['identity']['personVersion'],
+                        expected_membership_version=view['identity']['membershipVersion'], command_id=command),
+                        expected={'kind': 'activation'}, after=presented, result_path=None)
+                finally:
+                    mutation.controls((button,), submit=(button,))
+
+            button = ui.button(L('確認啟用', 'Confirm activation'), on_click=activate).props('data-testid=collection-activate')
+            return
+        if (view.get('response') or {}).get('contentDisposition')=='LOGICALLY_ERASED':
+            ui.label(L('問卷原文已按核准保留政策處置；有效可用日、隊籍及最少證據另行保留。',
+                'Original questionnaire content was disposed under its approved retention policy. Effective availability, membership and minimum proof are retained separately.')).props('data-testid=collection-content-disposed')
+            _contact_link()
+            return
+        _form_style()
+        shared_controls = getattr(protected, '_trial_navigation_enabled', False)
+        form = AvailabilityForm(service, view, current_locale(), shared_controls=shared_controls).classes('w-full')
+        _contact_link()
+
+
+HEAD_INDEX = '/members/head/availability-collections'
+
+
+@ui.page(HEAD_INDEX)
+async def head_collection_index():
+    with surface(L('可當值日管理', 'Availability management'), home=True) as main:
+        try:
+            service = get_member_portal().availability_collections()
+            initial = await run.io_bound(service.head_collections)
+        except PermissionError:
+            if main.is_deleted:return
+            ui.label(L('此頁只供有效的 Head 使用。', 'Active, authorized Head access is required.')).props('role=alert data-testid=head-collection-denied')
+            return
+        if main.is_deleted:return
+        initial_year = initial['yearStart']
+        render_head_availability_tasks(main, 'collections', blocked=lambda:
+            state['denied'] or state['busy'] or state['createOutcome'] in {'submitting', 'unknown'},
+            initial_year=initial_year)
+        ui.label(L('學年問卷', 'Academic-year questionnaires')).classes('text-lg font-semibold').props('role=heading aria-level=2')
+        _render_language_control(main)
+        status = ui.label().props('role=status aria-live=polite data-testid=head-collection-result')
+        state = {'page': 1, 'busy': False, 'createIntent': None, 'createOutcome': None,
+                 'total': initial['total'], 'denied': False, 'generation': 0}
+        ui.label(L(f'Study Prefects · {initial_year}/{initial_year + 1} 學年',
+                   f'Study Prefects · Academic year {initial_year}/{initial_year + 1}')).props('data-testid=collection-year')
+        rows = ui.column().classes('w-full gap-3')
+        create_recovery = ui.column().classes('w-full').props('data-testid=head-create-recovery')
+
+        def invalidate():
+            if state['denied']:return
+            message=L('權限已失效；這不表示先前提交已取消。', 'Access is no longer valid; this does not cancel earlier submissions.')
+            state.update(denied=True,generation=state['generation']+1,createIntent=None)
+            rows.clear();pager.clear();create_recovery.clear();status.set_text(message)
+
+        ui.context.client.on_delete(lambda: state.update(denied=True,generation=state['generation']+1,createIntent=None))
+
+        def render(data):
+            if state['denied']:return
+            rows.clear()
+            state['page'] = data['page']
+            state['total'] = data['total']
+            button.set_visibility(not data['total'])
+            with rows:
+                if not data['items']:
+                    ui.label(L('尚未建立學年問卷。', 'No questionnaires created yet.'))
+                for item in data['items']:
+                    ui.link(f"{item['yearStart']}/{item['yearStart']+1} · " + (L('收集中', 'Open') if item['isOpen'] else L('已暫停', 'Closed')),
+                        HEAD_INDEX + '/' + item['collectionId']).props('data-testid=head-collection-link')
+            pager.clear()
+            with pager:
+                _pager(data, lambda page: refresh(page=page), prefix='head-collections', alive=lambda: not state['denied'])
+
+        async def refresh(delta=0, *, page=None):
+            if state['busy'] or state['denied']:
+                return
+            state['page'] = page if page is not None else max(1, state['page'] + delta)
+            state['generation'] += 1
+            generation=state['generation']
+            try:
+                result=await run.io_bound(service.head_collections, page=state['page'])
+                if not state['denied'] and generation==state['generation']:render(result)
+            except PermissionError:
+                invalidate()
+            except Exception:
+                if not state['denied'] and generation == state['generation']:
+                    status.set_text(L('未能更新列表，請重試。', 'Could not refresh the list. Please retry.'))
+
+        def render_create_recovery():
+            create_recovery.clear()
+            outcome = state['createOutcome']
+            if state['denied'] or outcome not in ('unknown', 'committed') or state['createIntent'] is None:
+                return
+            intent = state['createIntent']
+            with create_recovery:
+                if outcome == 'unknown':
+                    ui.label(L('重試會沿用原先的學年。若問卷已建立，系統會取回原收據；否則會嘗試完成建立。',
+                        'Retry uses the same school year. If the collection was created, it retrieves the receipt; otherwise it tries to finish creation.'))
+                    ui.label(L('請留在本頁，以便重試剛才的操作。', 'Stay on this page to retry the original operation.'))
+                    year = f'{intent.year_start}/{intent.year_start+1}'
+                    ui.label(L(f'問卷學年 · {year}', f'Questionnaire school year · {year}'))
+                    ui.button(L('重試原建立指令', 'Retry original creation'),
+                        on_click=lambda: dispatch_create(intent)).props('outline data-testid=head-create-retry')
+                reference_details((L('操作參考編號', 'Command reference'), intent.command_id))
+
+        async def dispatch_create(intent):
+            if (state['busy'] or state['denied'] or state['createIntent'] is not intent
+                    or state['createOutcome'] not in ('ready', 'unknown')):
+                return
+            state['busy'] = True
+            state['createOutcome'] = 'submitting'
+            create_recovery.clear()
+            status.set_text(L('正在建立，請等候結果。', 'Creating the collection; wait for the result.'))
+            button.disable()
+            try:
+                receipt = await run.io_bound(service.create_collection, intent.year_start, command_id=intent.command_id)
+                result = {'outcome': 'committed', 'receipt': receipt}
+            except Exception as error:
+                result = command_error(error)
+            finally:
+                state['busy'] = False
+                if not state['denied']:
+                    button.enable()
+            if state['denied'] or state['createIntent'] is not intent:
+                return
+            result = _collection_result(intent, result)
+            state['createOutcome'] = result['outcome']
+            if result['outcome'] == 'denied':
+                invalidate()
+                return
+            if result['outcome'] == 'committed':
+                receipt = result['receipt']
+                button.set_visibility(False)
+                status.set_text(L('問卷已建立，建立時為暫停收集。',
+                    'Questionnaire created. Its initial state was closed.') + ' ' + _collection_backup_text(receipt))
+                with rows:
+                    ui.link(L('管理這份問卷', 'Manage this collection'), HEAD_INDEX + '/' + receipt['collectionId'])
+            elif result['outcome'] in ('not_committed', 'invalid'):
+                status.set_text(L('此次建立未提交。請核對現有問卷及學年，再決定下一步。',
+                    'This creation was not committed. Check existing collections and the year before proceeding.'))
+            else:
+                state['createOutcome'] = 'unknown'
+                status.set_text(L('原建立結果未確認；請明確重試原指令，不要另建指令。',
+                    'The original creation outcome is unknown; explicitly retry that command before creating another.'))
+            render_create_recovery()
+
+        async def create():
+            if state['busy'] or state['denied']:
+                return
+            if state['createOutcome'] == 'unknown':
+                render_create_recovery()
+                return
+            intent = _CollectionIntent(initial_year, f'collection-create:{uuid4().hex}')
+            state.update(createIntent=intent, createOutcome='ready')
+            await dispatch_create(intent)
+
+        button = ui.button(L('建立問卷（先暫停收集）', 'Create closed collection'), on_click=create).props('data-testid=collection-create')
+        pager = ui.column().classes('w-full')
+        ui.button(L('重新核對', 'Refresh'), on_click=lambda: refresh()).props('outline')
+        render(initial)
+
+
+@ui.page(HEAD_INDEX + '/{identifier}')
+async def head_collection_page(identifier: str):
+    with surface(L('Head 問卷進度', 'Head collection progress'), home=True) as main:
+        ui.link(L('返回問卷進度', 'Back to questionnaire progress'), HEAD_INDEX)
+        try:
+            service = get_member_portal().availability_collections()
+            initial = await run.io_bound(service.expected, identifier)
+        except (PermissionError, ValueError):
+            if main.is_deleted:return
+            ui.label(L('此問卷不可用，或權限已失效。', 'This collection is unavailable or access is no longer valid.')).props('role=alert data-testid=head-collection-denied')
+            return
+        if main.is_deleted:return
+        ui.label(f"{initial['collection']['yearStart']}/{initial['collection']['yearStart']+1} · " + L('問卷進度', 'Collection progress')).classes('text-2xl font-semibold').props('role=heading aria-level=1')
+        _render_language_control(main)
+        ui.link(L('成員填寫連結', 'Member form link'), INDEX + '/' + identifier).props('data-testid=head-member-form-link')
+        ui.label(L('暫停收集會停止新提交及修改，保留所有回覆。待處理的可用日須先核對，再明確套用；不會直接改動已公布當值。',
+            'Closing pauses submissions and corrections, retaining responses. Review pending availability before explicitly applying it; published duties are not changed directly.')).classes('text-sm')
+        status = ui.label().props('role=status aria-live=polite data-testid=head-collection-result')
+        summary = ui.label().props('data-testid=head-collection-counts')
+        state = {'context': initial['collection'], 'contextFresh': True, 'page': 1, 'busy': False, 'generation': 0,
+                 'changeIntent': None, 'changeOutcome': None, 'changeDialog': None,
+                 'denied': False, 'applicationIntent': None, 'applicationOutcome': None, 'applicationDialog': None}
+        application_controls = ui.column().classes('w-full').props('data-testid=head-application-recovery')
+        change_recovery = ui.column().classes('w-full').props('data-testid=head-change-recovery')
+        rows = ui.column().classes('w-full')
+        details = ui.column().classes('w-full gap-2').props('data-testid=head-response-detail')
+
+        def invalidate():
+            if state['denied']:return
+            message = L('權限已失效，內容已移除。', 'Access is no longer valid. Content removed.')
+            clear_suggestions()
+            state['denied'] = True
+            state['generation'] += 1
+            state['applicationIntent'] = None
+            state['changeIntent'] = None
+            change_dialog = state['changeDialog']
+            if change_dialog is not None:
+                change_dialog.submit(False)
+                change_dialog.clear()
+                change_dialog.close()
+                state['changeDialog'] = None
+            dialog = state['applicationDialog']
+            if dialog is not None:
+                dialog.submit(False)
+                dialog.clear()
+                dialog.close()
+                state['applicationDialog'] = None
+            rows.clear(); pager.clear(); details.clear(); application_controls.clear(); change_recovery.clear(); summary.set_text('')
+            status.set_text(message)
+
+        ui.context.client.on_delete(lambda: state.update(denied=True, generation=state['generation']+1,
+            applicationIntent=None, applicationDialog=None, changeIntent=None, changeDialog=None))
+
+        def render_application_recovery():
+            application_controls.clear()
+            if state['denied'] or state['applicationIntent'] is None:
+                return
+            intent = state['applicationIntent']
+            with application_controls:
+                if state['applicationOutcome'] == 'committed':
+                    reference_details((L('操作參考編號', 'Command reference'), intent['commandId']))
+                    return
+                if state['applicationOutcome'] != 'unknown':
+                    return
+                ui.label(L('原套用結果未確認。只可明確重試同一指令；這可能回傳原收據或完成尚未提交的工作。',
+                    'The original application outcome is unknown. An explicit retry uses that command; it may return its receipt or complete work not yet committed.'))
+                ui.label(L('原指令只保留在本頁；重新載入或離開後，不保證能找回。',
+                    'The original command is retained only on this page; recovery after reload or navigation is not guaranteed.')).classes('text-sm')
+                revision = intent['responseRevision']
+                ui.label(L(f'原回覆版本 · v{revision}', f'Original response · v{revision}')).classes('text-sm')
+                ui.button(L('重試原套用指令', 'Retry original application'),
+                    on_click=lambda: dispatch_application(intent)).props('outline data-testid=head-application-retry')
+                reference_details((L('操作參考編號', 'Command reference'), intent['commandId']))
+
+        async def dispatch_application(intent):
+            if (state['busy'] or state['denied'] or state['applicationIntent'] is not intent
+                    or state['applicationOutcome'] not in ('ready', 'unknown')):
+                return
+            state['busy'] = True
+            state['applicationOutcome'] = 'submitting'
+            application_controls.clear()
+            try:
+                receipt = await run.io_bound(service.resolve_application, identifier, intent['personId'],
+                    expected_response_revision=intent['responseRevision'],
+                    expected_membership_version=intent['membershipVersion'],
+                    preview_fingerprint=intent['fingerprint'], command_id=intent['commandId'])
+                result = {'outcome': 'committed', 'receipt': receipt}
+            except Exception as error:
+                result = command_error(error)
+            finally:
+                state['busy'] = False
+            if state['denied']:
+                return
+            if result['outcome'] == 'denied':
+                invalidate()
+                status.set_text(L('權限已失效；這不表示原套用已取消。', 'Access is no longer valid; this does not mean the original application was cancelled.'))
+                return
+            receipt = result.get('receipt') or {}
+            if (result['outcome'] == 'committed' and receipt.get('commandId') == intent['commandId']
+                    and receipt.get('collectionId') == identifier and receipt.get('personId') == intent['personId']
+                    and receipt.get('responseRevision') == intent['responseRevision']
+                    and receipt_backup_valid(receipt)):
+                state['applicationOutcome'] = 'committed'
+                status.set_text(_application_text(receipt.get('application')) + ' ' +
+                    backup_label(receipt, L('備份已核實。', 'Backup verified.'), L('已提交，備份待處理；保留收據，不要重做。', 'Committed; backup repair pending. Keep the receipt; do not repeat.')))
+                details.clear()
+            elif result['outcome'] in ('not_committed', 'invalid'):
+                state['applicationOutcome'] = 'not_committed'
+                status.set_text(L('此次套用未提交。請重新核對目前回覆及安排，再決定下一步。',
+                    'This application was not committed. Review the current response and arrangements before proceeding.'))
+            else:
+                state['applicationOutcome'] = 'unknown'
+                status.set_text(L('暫時未能確認套用結果；不要另建套用指令。', 'The application outcome is unknown; do not create another application command.'))
+            render_application_recovery()
+
+        async def review_application(person_id, person_label):
+            if state['busy'] or state['denied'] or state['applicationDialog'] is not None:
+                return
+            if state['applicationOutcome'] == 'unknown':
+                status.set_text(L('請先核對原套用結果，或明確重試原指令。', 'Resolve the original application outcome first, or explicitly retry that command.'))
+                render_application_recovery()
+                return
+            state['busy'] = True
+            state['generation'] += 1
+            generation = state['generation']
+            try:
+                preview = await run.io_bound(service.head_application_preview, identifier, person_id)
+            except PermissionError:
+                invalidate()
+                return
+            except Exception:
+                if not state['denied'] and generation == state['generation']:
+                    status.set_text(L('未能核對待處理可用日；沒有套用變更。', 'Could not review pending availability; no change was applied.'))
+                return
+            finally:
+                state['busy'] = False
+            if state['denied'] or generation != state['generation']:
+                return
+            from nicegui_app.ui.i18n import day_label
+            with ui.dialog().props('role=alertdialog').on('keydown', js_handler=_DIALOG_TAB_CYCLE) as dialog, ui.card().classes('w-full max-w-xl'):
+                state['applicationDialog'] = dialog
+                title = ui.label(L('核對待處理可用日', 'Review pending availability')).classes('font-semibold')
+                ui.label(person_label)
+                ui.label(f"v{preview['responseRevision']} · " + L('隊籍版本 ', 'Membership version ') + str(preview['membershipVersion']))
+                for label, days in ((L('目前：', 'Current: '), preview['currentDays']),
+                                    (L('回覆要求：', 'Requested: '), preview['desiredDays'])):
+                    ui.label(label + (' · '.join(day_label(day) for day in days) or L('暫無可當值日', 'No available weekday')))
+                names = {'fixed_assist_day': L('固定 Assist. in charge 日子', 'Fixed Assist. in charge day'),
+                         'published_assignment': L('已公布當值', 'Published assignment'),
+                         'pending_reduction': L('另一項待審可用日減少申請', 'Another pending availability reduction')}
+                for conflict in preview['conflicts']:
+                    ui.label(names.get(conflict.get('kind'), L('安排須重新核對', 'Arrangement needs review')))
+                    if conflict.get('kind') == 'fixed_assist_day':
+                        ui.label(day_label(conflict['weekday'])).classes('text-sm')
+                    elif conflict.get('kind') == 'published_assignment':
+                        ui.label(f"{date_range_text(conflict['date'], conflict['date'])} · {business_label(conflict['post'], conflict.get('postLabel'), conflict.get('postLabelZh'))} · v{conflict['version']}").classes('text-sm')
+                        reference_details((L('更表參考編號', 'Roster reference'), conflict['scheduleId']))
+                    elif conflict.get('kind') == 'pending_reduction':
+                        ui.label(f"v{conflict['requestVersion']}").classes('text-sm')
+                        reference_details((L('申請參考編號', 'Request reference'), conflict['requestId']))
+                        ui.link(L('開啟既有可用日審核', 'Open existing availability reviews'),
+                            '/members/head/availability')
+                if preview['canApply']:
+                    description = ui.label(L('核對日子及版本後再套用；結果以處理狀態為準。',
+                        'Review the days and versions before applying; check the processing result.'))
+                else:
+                    description = ui.label(L('先按既有流程處理以上安排，再回來重新核對。此視窗不會取消安排或代替批准。',
+                        'Resolve these arrangements through the existing workflows, then review again. This dialog does not cancel assignments or replace approval.'))
+                dialog.props(f'aria-labelledby={title.html_id} aria-describedby={description.html_id}')
+                ui.button(L('關閉', 'Close'), on_click=lambda: dialog.submit(False)).props('outline')
+                apply = ui.button(L('確認套用這份回覆', 'Apply this reviewed response'),
+                    on_click=lambda: dialog.submit(True)).props('data-testid=head-application-confirm')
+                if not preview['canApply']:
+                    apply.disable()
+            # Let Quasar finish its own close/refocus before removing the owner.
+            # Client deletion still owns cleanup when a hide event cannot arrive.
+            dialog.on('hide', lambda: dialog.delete() if not dialog.is_deleted else None)
+            try:
+                confirmed = await dialog
+            finally:
+                if state['applicationDialog'] is dialog:
+                    state['applicationDialog'] = None
+                if not dialog.is_deleted:
+                    dialog.close()
+            if (confirmed is not True or not preview['canApply'] or state['denied']
+                    or generation != state['generation']):
+                return
+            intent = {'personId': person_id, 'responseRevision': preview['responseRevision'],
+                      'membershipVersion': preview['membershipVersion'], 'fingerprint': preview['fingerprint'],
+                      'commandId': f'availability-apply:{uuid4().hex}'}
+            state['applicationIntent'] = intent
+            state['applicationOutcome'] = 'ready'
+            await dispatch_application(intent)
+
+        async def show(person_id):
+            if state['denied'] or state['busy']:return
+            state['generation'] += 1
+            generation = state['generation']
+            details.clear()
+            try:
+                response = await run.io_bound(service.head_response, identifier, person_id)
+                if state['denied'] or generation != state['generation']:
+                    return
+                with details:
+                    if response is None:
+                        ui.label(L('尚未提交。', 'No submission.'))
+                    elif response.get('contentDisposition')=='LOGICALLY_ERASED':
+                        ui.label(L('問卷原文已處置，修訂身份及最少命令證據保留。這不表示所有副本均已清除。',
+                            'Questionnaire content was disposed; revision identity and minimum command proof remain. This does not mean all copies were purged.')).props('data-testid=head-response-content-disposed')
+                        ui.label(_application_text(response.get('application')))
+                    else:
+                        ui.label(f"{response['displayName']} · {response['className']} · v{response['revision']}").classes('font-semibold')
+                        ui.label(L('首次擔任：', 'First year: ') + ('—' if response['firstEver'] is None else
+                            L('是', 'Yes') if response['firstEver'] else L('否', 'No')))
+                        from nicegui_app.ui.i18n import day_label
+                        ui.label(L('暫無可當值日', 'No available weekday') if response['answerKind'] == 'none_available' else
+                            ' · '.join(day_label(day) for day in response['weekdays']))
+                        ui.label(response['explanation']).style('white-space:pre-wrap;overflow-wrap:anywhere').props('data-testid=head-response-explanation')
+                        ui.label(response['receivedAt']).classes('text-sm')
+                        ui.label(_application_text(response.get('application'))).props('data-testid=head-response-application')
+                        if (response.get('application') or {}).get('status') == 'pending':
+                            ui.button(L('重新核對待處理可用日', 'Review pending availability'),
+                                on_click=lambda: review_application(person_id,
+                                    f"{response['displayName']} · {response['className']}")).props('outline data-testid=head-application-review')
+            except PermissionError:
+                invalidate()
+            except Exception:
+                if not state['denied'] and generation == state['generation']:
+                    status.set_text(L('未能核對回覆，請重試。', 'Could not verify the response. Please retry.'))
+
+        def render(data):
+            if state['denied']:return
+            state['context'] = data['collection']
+            state['contextFresh'] = True
+            state['page'] = data['page']
+            summary.set_text(L(f"整份問卷：應填 {data['expectedCount']} · 已收到 {data['receivedCount']} · 待跟進 {data['followupCount']}（待套用 {data['applicationPendingCount']}）· 名冊外歷史 {data['historicalCount']}。本篩選共 {data['total']} 人。",
+                f"Whole collection: expected {data['expectedCount']} · received {data['receivedCount']} · follow-up {data['followupCount']} (application pending {data['applicationPendingCount']}) · historical outside expected set {data['historicalCount']}. Filter matches {data['total']} people."))
+            toggle.set_text(L('暫停收集', 'Close collection') if data['collection']['isOpen'] else L('開放收集', 'Open collection'))
+            rows.clear()
+            with rows:
+                for item in data['items']:
+                    with ui.column().classes('w-full border-b py-3 gap-1').props('data-testid=head-expected-row'):
+                        ui.label(f"{item['displayName']} · {item['className']}").classes('font-semibold')
+                        label = L('名冊外 · 歷史回覆', 'Outside expected set · historical response') if not item['expected'] else (
+                            L('尚未提交', 'No submission') if not item['revision'] else L('已收到 · 待核對', 'Received · clarification needed')
+                            if item['needsClarification'] else L('已收到', 'Received'))
+                        ui.label(label)
+                        from nicegui_app.ui.member_profile_settings import classification_label
+                        projection = item['classification']
+                        ui.label(classification_label(projection['effective']) +
+                            (L(' · Head 調整', ' · Head adjustment') if projection['manual'] else '')).props('data-testid=head-person-classification')
+                        ui.link(L('核對／調整分類', 'Review / adjust classification'),
+                            '/members/head/memberships?' + urlencode({'person_id': item['personId'], 'membership_id': item['membershipId']})).classes('min-h-11')
+                        availability = {'awaiting_response': L('等待回覆', 'Awaiting response'),
+                            'content_disposed': L('問卷原文已處置；有效可用日另行保留', 'Original content disposed; effective availability retained separately'),
+                            'none_available': L('暫無可當值日已生效', 'No availability applied'),
+                            'application_pending': L('可用日待處理', 'Availability pending'),
+                            'applied': L('常規／Assist. in charge 可用日已生效', 'Regular/Assist. in charge availability applied')}
+                        ui.label(availability.get(item.get('availabilityStatus'), L('可用日狀態須核對', 'Availability status needs checking'))).props('data-testid=head-availability-status')
+                        binding = {'unmapped': L('未設定信箱', 'Mailbox not prepared'), 'mapped': L('已有綁定', 'Binding prepared')}
+                        access = {'not_activated': L('尚未啟用', 'Not activated'), 'active': L('登入可用', 'Access active'), 'unavailable': L('登入不可用', 'Access unavailable')}
+                        ui.label(binding[item['binding']] + ' · ' + access[item['access']]).classes('text-sm')
+                        if item['revision']:
+                            ui.button(L('查看回覆', 'View response'), on_click=lambda _, pid=item['personId']: show(pid)).props('outline data-testid=head-view-response')
+                        if item['pendingReduction']:
+                            ui.link(L('另有可用日減少申請', 'Separate availability reduction request'), '/members/head/availability')
+                            reference_details((L('申請參考編號', 'Request reference'), item['pendingReduction']['id']))
+            pager.clear()
+            with pager:
+                _pager(data, lambda page: refresh(page=page), prefix='head-collection-progress', alive=lambda: not state['denied'])
+
+        async def refresh(delta=0, *, preserve_result=False, page=None):
+            if state['busy'] or state['denied']:
+                return
+            state['page'] = page if page is not None else max(1, state['page'] + delta)
+            state['generation'] += 1
+            generation = state['generation']
+            query, followup_only = search.value or '', followup.value
+            details.clear()
+            try:
+                result = await run.io_bound(service.expected, identifier, page=state['page'], query=query,
+                    followup_only=followup_only)
+                if not state['denied'] and generation == state['generation']:
+                    render(result)
+                    return True
+            except PermissionError:
+                invalidate()
+            except Exception:
+                if not preserve_result and not state['denied'] and generation == state['generation']:
+                    status.set_text(L('未能更新進度，請重試。', 'Could not refresh progress. Please retry.'))
+            return False
+
+        def render_change_recovery():
+            change_recovery.clear()
+            outcome = state['changeOutcome']
+            if state['denied'] or outcome not in ('unknown', 'committed') or state['changeIntent'] is None:
+                return
+            intent = state['changeIntent']
+            with change_recovery:
+                if outcome == 'unknown':
+                    ui.label(L('重試會沿用原先選擇的收集狀態。若變更已完成，系統會取回原收據；否則會嘗試完成變更。',
+                        'Retry uses the same requested state. If the change was saved, it retrieves the receipt; otherwise it tries to finish saving.'))
+                    ui.label(L('請留在本頁，以便重試剛才的操作。', 'Stay on this page to retry the original operation.'))
+                    action = L('開放收集', 'Open collection') if intent.is_open else L('暫停收集', 'Close collection')
+                    ui.label(L(f'原操作 · {action}', f'Original action · {action}'))
+                    ui.button(L('重試原狀態指令', 'Retry original state change'),
+                        on_click=lambda: dispatch_change(intent)).props('outline data-testid=head-change-retry')
+                reference_details((L('操作參考編號', 'Command reference'), intent.command_id),
+                                  (L('操作前的問卷版本', 'Collection version before the change'), f'v{intent.expected_version}'))
+
+        async def dispatch_change(intent):
+            if (state['busy'] or state['denied'] or state['changeIntent'] is not intent
+                    or state['changeOutcome'] not in ('ready', 'unknown')):
+                return
+            state.update(busy=True, changeOutcome='submitting')
+            change_recovery.clear()
+            status.set_text(L('正在保存收集狀態，請等候結果。', 'Saving the collection state; wait for the result.'))
+            toggle.disable()
+            try:
+                receipt = await run.io_bound(service.set_collection_open, intent.identifier,
+                    expected_version=intent.expected_version, is_open=intent.is_open, command_id=intent.command_id)
+                result = {'outcome': 'committed', 'receipt': receipt}
+            except Exception as error:
+                result = command_error(error)
+            finally:
+                state['busy'] = False
+                if not state['denied']:
+                    toggle.enable()
+            if state['denied'] or state['changeIntent'] is not intent:
+                return
+            result = _collection_result(intent, result)
+            state['changeOutcome'] = result['outcome']
+            if result['outcome'] == 'denied':
+                invalidate()
+                status.set_text(L('權限已失效；這不表示原狀態變更已取消。',
+                    'Access is no longer valid; this does not cancel the original state change.'))
+                return
+            if result['outcome'] == 'committed':
+                receipt = result['receipt']
+                message = (L('原先的收集狀態變更已保存。', 'The original collection state change was saved.') + ' ' +
+                    _collection_backup_text(receipt))
+                status.set_text(message)
+                # A replayed receipt is historical evidence, not the current
+                # collection. Only an ordinary authorized read updates context.
+                state['contextFresh'] = False
+                refreshed = await refresh(preserve_result=True)
+                if not refreshed and not state['denied']:
+                    status.set_text(message + ' ' + L('目前狀態未能核對；更改前請先重新核對。',
+                        'Current state could not be checked; refresh before another change.'))
+            elif result['outcome'] in ('not_committed', 'invalid'):
+                state['contextFresh'] = False
+                status.set_text(L('此次狀態變更未提交。請重新核對目前版本，再決定下一步。',
+                    'This state change was not committed. Refresh the current version before proceeding.'))
+            else:
+                state['changeOutcome'] = 'unknown'
+                status.set_text(L('原狀態變更結果未確認；請明確重試原指令，不要另建指令。',
+                    'The original state change outcome is unknown; explicitly retry that command before creating another.'))
+            render_change_recovery()
+
+        async def change_open():
+            if state['busy'] or state['denied'] or state['changeDialog'] is not None:
+                return
+            if state['changeOutcome'] == 'unknown':
+                render_change_recovery()
+                return
+            if not state['contextFresh']:
+                status.set_text(L('更改前請先重新核對目前版本。', 'Refresh the current version before another change.'))
+                return
+            context = state['context']
+            generation = state['generation']
+            with ui.dialog().props('role=alertdialog').on('keydown', js_handler=_DIALOG_TAB_CYCLE) as dialog, ui.card():
+                state['changeDialog'] = dialog
+                title = ui.label(L('確認暫停收集', 'Confirm closing the collection') if context['isOpen']
+                    else L('確認開放收集', 'Confirm opening the collection')).classes('font-semibold')
+                description = ui.label(L('暫停收集會停止新提交及修改，回覆仍保留。',
+                    'Closing pauses new submissions and corrections, retaining responses.') if context['isOpen']
+                    else L('開放後，成員可提交及修改此學年問卷；現有回覆仍保留。',
+                        'Opening allows members to submit and correct this academic-year questionnaire; existing responses are retained.'))
+                dialog.props(f'aria-labelledby={title.html_id} aria-describedby={description.html_id}')
+                ui.button(L('取消', 'Cancel'), on_click=lambda: dialog.submit(False)).props('outline')
+                ui.button(L('暫停收集', 'Close collection') if context['isOpen'] else L('開放收集', 'Open collection'),
+                    on_click=lambda: dialog.submit(True)).props('data-testid=head-collection-confirm')
+            dialog.on('hide', lambda: dialog.delete() if not dialog.is_deleted else None)
+            try:
+                confirmed = await dialog
+            finally:
+                if state['changeDialog'] is dialog:
+                    state['changeDialog'] = None
+                if not dialog.is_deleted:
+                    dialog.close()
+            if confirmed is not True or state['denied'] or generation != state['generation']:
+                return
+            intent = _CollectionIntent(context['yearStart'], f'collection-state:{uuid4().hex}',
+                identifier, context['version'], not context['isOpen'])
+            state.update(changeIntent=intent, changeOutcome='ready')
+            await dispatch_change(intent)
+
+        toggle = ui.button('', on_click=change_open).props('data-testid=head-collection-toggle')
+        async def change_followup():
+            clear_suggestions()
+            state['page'] = 1
+            await refresh()
+        followup = ui.checkbox(L('只顯示待跟進：未交、全不能、待套用',
+            'Follow-up only: missing, no days, application pending'), value=False,
+            on_change=change_followup).props('data-testid=head-followup-only')
+        with ui.row().classes('w-full items-end'):
+            search = ui.input(L('搜尋姓名或班別', 'Search name or class')).props('maxlength=100 data-testid=head-collection-search').classes('grow min-w-0')
+            clear_suggestions = attach_suggestions(search,
+                lambda term, followup_only: [item['displayName'] for item in service.expected(
+                    identifier, query=term, followup_only=followup_only)['items']],
+                active=lambda: not main.is_deleted and not state['denied'] and not state['busy'],
+                scope=lambda: followup.value)
+            ui.button(L('搜尋／核對', 'Search / refresh'), on_click=lambda: refresh(page=1)).props('outline data-testid=head-collection-search-submit')
+        search.on('keydown.enter', lambda: refresh(page=1))
+        pager = ui.column().classes('w-full')
+        render(initial)

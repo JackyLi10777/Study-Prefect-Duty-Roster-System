@@ -1,0 +1,168 @@
+.sy-devotional-reader {
+  display: grid;
+  gap: clamp(18px, 3vw, 30px);
+  width: 100%;
+  max-width: 64rem;
+  margin-inline: auto;
+  min-width: 0;
+  color: var(--sy-ink);
+}
+
+.sy-devotional-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 22px;
+}
+
+.sy-devotional-heading {
+  font-size: clamp(22px, 3vw, 32px);
+  font-weight: 700;
+}
+
+.sy-devotional-reader .sy-devotional-page.sy-devotional-scene {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  max-width: none;
+  min-height: clamp(21rem, 45vw, 32rem);
+  margin: 0;
+  padding: clamp(18px, 4vw, 48px);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  background: var(--sy-surface);
+  border: 1px solid var(--sy-line);
+  border-radius: var(--sy-radius-control);
+  box-shadow: none;
+}
+
+.sy-devotional-reader .sy-devotional-scene::before,
+.sy-devotional-reader .sy-devotional-scene::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.sy-devotional-reader .sy-devotional-scene::before {
+  z-index: 1;
+  opacity: 1;
+  background: linear-gradient(90deg, var(--sy-surface), transparent 84%);
+}
+
+.sy-devotional-reader .sy-devotional-scene::after {
+  z-index: 0;
+  width: 100%;
+  border: 0;
+  opacity: 1;
+  background: var(--sy-page-background, var(--sy-image-devotional)) right center / cover no-repeat;
+  mask-image: none;
+}
+
+.sy-devotional-verse-panel {
+  position: relative;
+  z-index: 2;
+  width: min(100%, 36rem);
+  padding: clamp(18px, 3vw, 30px);
+  background: color-mix(in srgb, var(--sy-surface) 95%, transparent);
+  border-inline-start: 3px solid var(--sy-role-action, var(--sy-teal));
+}
+
+.sy-devotional-caption {
+  color: var(--sy-muted);
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.sy-devotional-quote {
+  margin: 12px 0 0;
+}
+
+.sy-devotional-reader .sy-devotional-quote .sy-verse {
+  color: var(--sy-ink);
+  font-size: clamp(22px, 3.15vw, 39px);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.sy-devotional-reader .sy-devotional-reference {
+  color: var(--sy-ink);
+  margin-top: 14px;
+}
+
+.sy-devotional-translation,
+.sy-devotional-note {
+  color: var(--sy-muted);
+  font-size: 0.85rem;
+}
+
+.sy-devotional-reflection-link {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 8px;
+  min-height: 44px;
+}
+
+.sy-devotional-details {
+  min-width: 0;
+  background: var(--sy-surface);
+  border: 1px solid var(--sy-line);
+  border-radius: var(--sy-radius-control);
+  scroll-margin-top: 9rem;
+}
+
+.sy-devotional-details-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 16px;
+  padding: 8px 16px 16px;
+}
+
+.sy-devotional-reflection-card {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  padding: clamp(14px, 2.2vw, 24px);
+  border: 1px solid var(--sy-line);
+  border-radius: var(--sy-radius-control);
+}
+
+.sy-devotional-prayer-card {
+  background: color-mix(in srgb, var(--sy-role-action, var(--sy-teal)) 7%, var(--sy-surface));
+}
+
+.sy-devotional-prose {
+  line-height: 1.85;
+  white-space: pre-line;
+}
+
+.sy-devotional-direction {
+  padding: 12px 16px;
+  border-top: 1px solid var(--sy-line);
+}
+
+@media (max-width: 640px) {
+  .sy-devotional-reader .sy-devotional-page.sy-devotional-scene {
+    min-height: 0;
+    padding: 6rem 14px 14px;
+  }
+  .sy-devotional-reader .sy-devotional-scene::before {
+    background: linear-gradient(0deg, var(--sy-surface), transparent 82%);
+  }
+  .sy-devotional-details-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (forced-colors: active) {
+  .sy-devotional-reader .sy-devotional-scene::before,
+  .sy-devotional-reader .sy-devotional-scene::after {
+    display: none;
+  }
+  .sy-devotional-verse-panel {
+    border-inline-start-color: CanvasText;
+  }
+}

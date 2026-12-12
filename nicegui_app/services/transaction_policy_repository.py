@@ -28,7 +28,7 @@ from roster_core.policy_settings import (
 )
 
 
-_OPERATION_TYPES = {"initialize": "policy_initialized", "save": "policy_saved", "reset": "policy_reset"}
+_OPERATION_TYPES = {"initialize": "policy_initialized", "initialize_configured": "policy_configured", "save": "policy_saved", "reset": "policy_reset"}
 
 
 class TransactionPolicyRepository:
@@ -72,7 +72,13 @@ class TransactionPolicyRepository:
             if operation not in _OPERATION_TYPES or type(request_digest) is not str or re.fullmatch(r"[0-9a-f]{64}", request_digest) is None:
                 raise PolicySettingsError("A policy command requires an explicit operation and canonical request digest.")
             actor = current_operation_actor()
-            if not isinstance(actor, OperationActor) or actor.mode not in {"admin", "local_maintenance"}:
+            from nicegui_app.services.operation_context import head_roster_scope
+            scope = head_roster_scope(self._helpers) if isinstance(actor, OperationActor) and actor.mode == 'member' else None
+            if scope is not None:
+                authority = scope[1](self._session)
+                if authority['teamId'] != 'study_prefects' or authority['yearStart'] != year_start:
+                    raise PermissionError('The policy is outside the current Head school year.')
+            if not isinstance(actor, OperationActor) or (actor.mode not in {"admin", "local_maintenance"} and scope is None):
                 raise PolicySettingsError("A policy write requires a caller-bound administrative operation actor.")
             try:
                 normalized = normalize_command_id(command_id)
@@ -98,6 +104,30 @@ class TransactionPolicyRepository:
                     raise PolicyStorageError("The policy receipt does not identify its immutable revision.")
                 return stored
             stored = _append_policy_revision(connection, year_start, expected_revision, document)
+            from datetime import date
+            from roster_core.policy_settings import (
+                validate_service_eligibility_people, validate_service_assignment_people,
+                validate_service_training_people, validate_supervisor_fallback_people,
+            )
+            from roster_policy.configurable import allocation_people
+            from roster_policy.policy_codec import decode_weekly_policy
+            policy = decode_weekly_policy(document)
+            has_fallback = policy.supervisor_rotation is not None and policy.supervisor_rotation.fallback_groups
+            has_named_eligibility = any(post.eligibility is not None and
+                (post.eligibility.included_ids or post.eligibility.excluded_ids) for post in policy.businesses)
+            has_training_records = any(post.training_records for post in policy.businesses)
+            has_named_assignments = any(allocation_people(order) for post in policy.businesses
+                                       for _, order in post.allocation_orders)
+            if has_fallback or has_named_eligibility or has_training_records or has_named_assignments:
+                active_ids = {person.id for person in self._helpers._active_prefects(
+                    self._session, dates=(date(year_start, 9, 1),))}
+                validate_supervisor_fallback_people(policy, active_ids)
+                validate_service_eligibility_people(policy, active_ids)
+                if has_training_records or has_named_assignments:
+                    previous = _read_policy_revision(connection, year_start, expected_revision) if expected_revision else None
+                    previous_policy = decode_weekly_policy(previous.document) if previous is not None else None
+                    validate_service_training_people(policy, active_ids, previous_policy)
+                    validate_service_assignment_people(policy, active_ids, previous_policy)
             self._helpers._audit(self._session, operation_type, None, {
                 "yearStart": year_start, "policyRevision": stored.revision,
             })

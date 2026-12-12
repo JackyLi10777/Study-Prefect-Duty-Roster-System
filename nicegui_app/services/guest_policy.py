@@ -123,6 +123,17 @@ class GuestPolicyRepository:
                 current = self.read(year_start)
                 if (current.revision if current else 0) != expected_revision:
                     raise PolicyVersionConflict("The current policy changed; reload before saving.")
+                from roster_core.policy_settings import (
+                    validate_service_eligibility_people, validate_service_assignment_people,
+                    validate_service_training_people, validate_supervisor_fallback_people,
+                )
+                policy = decode_weekly_policy(document)
+                active_ids = {str(person['id']) for person in self._view.state.get('prefects', ()) if person.get('active', True)}
+                validate_supervisor_fallback_people(policy, active_ids)
+                validate_service_eligibility_people(policy, active_ids)
+                previous = decode_weekly_policy(current.document) if current else None
+                validate_service_training_people(policy, active_ids, previous)
+                validate_service_assignment_people(policy, active_ids, previous)
                 state = deepcopy(self._view.state)
                 payload = state.setdefault("policySettings", {"schemaVersion": POLICY_STATE_SCHEMA_VERSION, "years": {}})
                 record = payload["years"].setdefault(str(year_start), {"currentRevision": 0, "revisions": []})
