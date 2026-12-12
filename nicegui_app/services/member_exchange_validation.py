@@ -10,7 +10,7 @@ from datetime import date
 
 from sqlalchemy import select
 from roster_core.dated_draft import WeeklyDraft
-from roster_core.effective_availability import available_for_duty
+from roster_core.effective_availability import available_for_duty, matching_restrictions
 from roster_core.exchange_time import window
 from roster_core.publication import PublicationId, correct_publication
 from roster_core.weekday_consent import from_scopes
@@ -35,6 +35,31 @@ def seat_value(value):
 def available_for_transfer(person, duty):
     return available_for_duty(person, date.fromisoformat(duty["date"]), duty["post"],
                               duty["serviceStart"], duty["serviceEnd"])
+
+
+def _matching_limits(scopes, people):
+    """Bind only overlapping restrictions, without sharing their identifiers or reasons."""
+    if not scopes:
+        return []
+    members = {person.id: person for person in people}
+    return sorted(hashlib.sha256(encoded([scope, rule.request_id]).encode()).hexdigest()
+        for scope in scopes if (person := members.get(scope["personId"])) is not None
+        for rule in matching_restrictions(person, date.fromisoformat(scope["date"]), scope["post"],
+                                          scope["serviceStart"], scope["serviceEnd"]))
+
+
+def reviewed_exceptions(scopes, people):
+    evidence = _matching_limits(scopes, people)
+    return {"oneOffRequested": scopes, **({"oneOffLimits": evidence} if evidence else {})}
+
+
+def check_reviewed_exceptions(document, people, *, schedule_id=None):
+    """A new restriction needs new consent. Removing an old one does not widen the duty."""
+    scopes = document.get("oneOffRequested", ())
+    if schedule_id is not None:
+        scopes = [scope for scope in scopes if scope["scheduleId"] == schedule_id]
+    if set(_matching_limits(scopes, people)).difference(document.get("oneOffLimits", ())):
+        raise WorkflowConflictError("A newly approved duty restriction needs fresh consent.")
 
 
 def requested_weekdays(before, people):
@@ -155,6 +180,7 @@ def proposed_correction(workflow, session, request, current, document, *, comman
         or not available_for_transfer(available[item["personId"]], item)]
     if any(item not in requested for item in needed):
         raise WorkflowConflictError("A newly needed weekday exception was never included in this proposal.")
+    check_reviewed_exceptions(document, people)
     granted = from_scopes(requested, schedule_id=request.schedule_id, source_version=current.version,
         request_id=request.id, proposal_digest=hashlib.sha256(encoded(document).encode()).hexdigest())
     changes = {seat(seat_value(item)): item["personId"] for item in document["after"]}

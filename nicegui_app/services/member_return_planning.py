@@ -15,7 +15,7 @@ from nicegui_app.persistence.member_exchanges import assignment, same_assignment
 from nicegui_app.persistence.models import ReciprocalObligationRecord
 from nicegui_app.services.member_reciprocal import verified_first_cover
 from nicegui_app.services.member_returns import MemberReturns, return_disposition, terms_of
-from nicegui_app.services.member_exchange_validation import active_party, seat, seat_value
+from nicegui_app.services.member_exchange_validation import active_party, seat, seat_value, reviewed_exceptions
 from nicegui_app.services.member_exchanges import digest, utc
 from nicegui_app.services.workflow_types import WorkflowConflictError
 from nicegui_app.services.obligation_ownership import parties, first_cover_assignment
@@ -84,7 +84,7 @@ class MemberReturnPlanning(MemberReturns):
             "returnTerms": original["returnTerms"], "initialEmergency": timing["emergency"],
             "ordinaryCutoff": utc(timing["ordinaryCutoff"]),
             "replyTimeoutSeconds": policy.reply_timeout_seconds if policy.reply_timeout_enabled else None,
-            "withinBounds": within, "oneOffRequired": oneoff, "oneOffRequested": scopes,
+            "withinBounds": within, "oneOffRequired": oneoff, **reviewed_exceptions(scopes, people),
             "recipientPersonId": owing.id, "scheduleId": None,
             "supersedesReturn": json.loads(obligation.return_document) if obligation.return_document else None,
             "usesBoundConsent": not ownership["version"] and within and not scopes and not obligation.return_document and terms_of(original).consent_mode == "AGREED_BOUNDS",

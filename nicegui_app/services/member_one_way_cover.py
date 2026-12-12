@@ -9,7 +9,7 @@ from nicegui_app.persistence.member_exchanges import assignment
 from nicegui_app.persistence.member_retention import current_retentions
 from nicegui_app.services.member_exchanges import digest, reason, utc
 from nicegui_app.services.member_reciprocal import MemberReciprocal
-from nicegui_app.services.member_exchange_validation import seat
+from nicegui_app.services.member_exchange_validation import seat, reviewed_exceptions
 from nicegui_app.services.workflow_types import WorkflowConflictError
 
 
@@ -59,7 +59,7 @@ class MemberOneWayCover(MemberReciprocal):
         value = {"kind": "ONE_WAY_COVER", "selfServicePolicyVersion": 2, "scheduleId": identity,
             "publicationVersion": current.version, "policyRevision": revision, "before": [old],
             "after": [assignment(proposed, source)], "recipientPersonId": recipient_id,
-            "oneOffRequested": scopes, "initialEmergency": timing["emergency"], "review": timing["review"],
+            **reviewed_exceptions(scopes, people), "initialEmergency": timing["emergency"], "review": timing["review"],
             "applicationMode": policy.application_mode, "finalCutoff": utc(timing["finalCutoff"]),
             "ordinaryCutoff": utc(timing["ordinaryCutoff"]),
             "replyTimeoutSeconds": policy.reply_timeout_seconds if policy.reply_timeout_enabled else None}

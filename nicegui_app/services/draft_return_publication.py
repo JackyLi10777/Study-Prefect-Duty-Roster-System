@@ -78,13 +78,13 @@ def selections(values):
     return sorted(result, key=lambda item: item["id"])
 
 
-def prepare(workflow, session, source, selected):
+def prepare(workflow, session, source, selected, *, people=None):
     requests = session.scalars(select(MemberExchangeRecord).where(MemberExchangeRecord.draft_id == source.schedule_id,
         MemberExchangeRecord.status.in_(ACTIVE)).order_by(MemberExchangeRecord.id)).all()
     if {item["id"] for item in selected} != {request.id for request in requests}:
         raise WorkflowConflictError("Review all pending return requests before publishing this draft; none can be silently ignored.")
     prepared = []
-    from nicegui_app.services.member_exchange_validation import seat, seat_value
+    from nicegui_app.services.member_exchange_validation import seat, seat_value, check_reviewed_exceptions
     for request, choice in zip(requests, selected):
         document = json.loads(request.document)
         if (request.status != "AWAITING_PUBLICATION" or request.version != choice["version"]
@@ -93,6 +93,10 @@ def prepare(workflow, session, source, selected):
         _, current, policy, timing = live_draft_return(workflow, session, request, document)
         if current.version != source.version:
             raise WorkflowConflictError("The draft version changed.")
+        if document["oneOffRequested"]:
+            if people is None:  # Review-only path. Publication passes the inputs from its own transaction.
+                people, _, _ = workflow._publication_inputs(session, source.draft)
+            check_reviewed_exceptions(document, people)
         transition = pending_transition(session, request, document, policy, timing)
         if timing["closed"] or transition:
             raise DraftReturnBoundaryConflict(source.schedule_id, "FINAL_CUTOFF" if timing["closed"] else transition)

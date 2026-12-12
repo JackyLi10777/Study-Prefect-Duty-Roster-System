@@ -399,7 +399,6 @@ class PublicationWorkflowMixin:
             source = self._read_dated_draft(session, draft_id)
             if source.version != expected_draft_version:
                 raise WorkflowConflictError("The reviewed draft changed; reload before publishing.")
-            prepared = returns.prepare(self, session, source, selected)
             actor = current_operation_actor()
             grants = {}
             if administrative_exception is not None:
@@ -414,6 +413,7 @@ class PublicationWorkflowMixin:
                     "assignmentExceptions": [item.payload() for item in assignment]}
             else:
                 people, leaves, occupied = self._publication_inputs(session, source.draft)
+            prepared = returns.prepare(self, session, source, selected, people=people)
             # The write transaction has verified the current Head for this draft.
             # Keep their member identity on the command and the scoped role on its attestation.
             scope = head_roster_scope(self)
@@ -533,8 +533,8 @@ class PublicationWorkflowMixin:
             source = self._read_dated_draft(session, current.source.identity)
             if current.version != expected_version or proof is None or source.version != expected_draft_version:
                 raise WorkflowConflictError("Review the latest explicit rebuild before republication.")
-            prepared = returns.prepare(self, session, source, selected)
             people, leaves, occupied = self._publication_inputs(session, source.draft)
+            prepared = returns.prepare(self, session, source, selected, people=people)
             actor = current_operation_actor()
             evidence = record_approvals(approvals, actor_mode=actor.mode, actor_subject=actor.subject, command_id=actor.command_id)
             value = republish_draft(current, DraftSource.capture(source.schedule_id, source.version, source.draft),

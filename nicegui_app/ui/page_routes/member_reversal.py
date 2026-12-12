@@ -92,7 +92,7 @@ async def render_reversal(identity, *, obligation=False):
             if busy or mutation.blocked():
                 return
             if not (reason.value or "").strip() or not consent.value or (one_off and not one_off.value):
-                receipt.set_text(L("請填寫原因，並明確確認恢復及所需單次星期例外。", "Provide a reason and explicitly confirm restoration and any required weekday exception."))
+                receipt.set_text(L("請填寫原因，並明確確認恢復及所需單次例外。", "Provide a reason and explicitly confirm restoration and any required one-off exception."))
                 return
             busy = True
             intent = (preview["fingerprint"], reason.value, bool(one_off and one_off.value))

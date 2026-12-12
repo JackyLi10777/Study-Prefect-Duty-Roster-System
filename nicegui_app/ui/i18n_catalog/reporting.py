@@ -108,8 +108,8 @@ MESSAGES = {
     },
     "allocation_statement_title": {"zh-HK": "當值安排時數紀錄", "en": "Scheduled duty hours statement"},
     "allocation_statement_detail": {
-        "zh-HK": "按最終已發布週表、實際日期及統一當值時段（15:40–17:00）逐項計算；房間較遲關閉不會增加服務時數。系統不會假設已出席；核對實際服務並完成文件上的首席導學風紀員及顧問老師簽署後，才可作已完成服務證明。",
-        "en": "Calculated item by item from final published rosters, calendar dates, and the standard duty window (15:40–17:00); a later room-closing time does not add service credit. The system does not assume attendance; it becomes evidence of completed service only after actual service is checked and the Head Study Prefect and teacher advisor sign the document.",
+        "zh-HK": "按已發布更表保存的當值時段計算。房間延遲關閉不會增加時數。須核實實際服務，並由首席導學風紀及顧問老師簽署，才可作完成服務的證明。",
+        "en": "Hours use the duty times saved in each published roster. A later room closure adds no credit. Proof of completed service requires verification and signatures from the Head Study Prefect and teacher adviser.",
     },
     "allocation_statement_option": {
         "zh-HK": "{name}・{duties} 次・{hours} 小時",

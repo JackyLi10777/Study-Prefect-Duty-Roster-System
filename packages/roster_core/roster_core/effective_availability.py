@@ -191,12 +191,14 @@ def available_on(person, day, *, rule_profile="weekly", continuing=False):
     return rule_profile == "cp" or day.weekday() in person.available_days
 
 
+def matching_restrictions(person, day, post, start, end):
+    return tuple(rule for item in person.dated_availability or () if item.duty_date == day
+                 for rule in item.restrictions if rule.overlaps(post, minute_of_day(start), minute_of_day(end)))
+
+
 def available_for_duty(person, day, post, start, end, *, rule_profile="weekly", continuing=False):
-    if not available_on(person, day, rule_profile=rule_profile, continuing=continuing):
-        return False
-    return not any(rule.overlaps(post, minute_of_day(start), minute_of_day(end))
-                   for item in person.dated_availability or () if item.duty_date == day
-                   for rule in item.restrictions)
+    return (available_on(person, day, rule_profile=rule_profile, continuing=continuing)
+            and not matching_restrictions(person, day, post, start, end))
 
 
 def available_for_seat(person, key, schedule, *, rule_profile="weekly", continuing=False):

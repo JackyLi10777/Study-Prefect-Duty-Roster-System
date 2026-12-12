@@ -14,7 +14,7 @@ from nicegui_app.persistence.member_retention import current_retentions
 from nicegui_app.persistence.models import (MemberAccountRecord, MemberEmailRecord, MemberExchangeRecord,
     DatedPersonRecord, PublicationOccupancyRecord, ReciprocalObligationRecord, ReciprocalEventRecord, OperationCommandRecord)
 from nicegui_app.services.member_exchanges import MemberExchanges, digest, reason, utc, exchange_year_scope, display_assignment, display_proposal
-from nicegui_app.services.member_exchange_validation import seat, seat_value
+from nicegui_app.services.member_exchange_validation import seat, seat_value, reviewed_exceptions
 from nicegui_app.services.workflow_types import WorkflowConflictError
 from nicegui_app.services.dated_document import service_label_maps
 
@@ -155,7 +155,7 @@ class MemberReciprocal(MemberExchanges):
             reason="Read-only reciprocal first-cover proposal", command_id="reciprocal-preview", **ordinary_history_arguments(current.plan, self.workflow._current_publications(session), exclude=current.identity, session=session))
         value = {"kind": "RECIPROCAL_COVER", "scheduleId": identity, "publicationVersion": current.version,
             "policyRevision": revision, "before": [old], "after": [assignment(proposed, source)],
-            "recipientPersonId": recipient_id, "returnTerms": bounds.value(), "oneOffRequested": scopes,
+            "recipientPersonId": recipient_id, "returnTerms": bounds.value(), **reviewed_exceptions(scopes, people),
             "initialEmergency": timing["emergency"], "review": timing["review"], "applicationMode": policy.application_mode,
             "finalCutoff": utc(timing["finalCutoff"]), "ordinaryCutoff": utc(timing["ordinaryCutoff"]),
             "replyTimeoutSeconds": policy.reply_timeout_seconds if policy.reply_timeout_enabled else None}

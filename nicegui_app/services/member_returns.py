@@ -16,7 +16,8 @@ from nicegui_app.persistence.models import (ReciprocalObligationRecord, Reciproc
     MemberAccountRecord, ExchangeEventRecord, OperationCommandRecord, PublicationOccupancyRecord)
 from nicegui_app.services.member_reciprocal import MemberReciprocal
 from nicegui_app.services.member_exchanges import digest, reason, utc
-from nicegui_app.services.member_exchange_validation import seat, seat_value, active_party, proposed_correction
+from nicegui_app.services.member_exchange_validation import (
+    seat, seat_value, active_party, proposed_correction, reviewed_exceptions)
 from nicegui_app.services import member_availability_coordination as publications
 from nicegui_app.services.workflow_types import WorkflowConflictError
 from nicegui_app.services.obligation_ownership import parties, require_proposal_parties, first_cover_assignment
@@ -249,7 +250,7 @@ class MemberReturns(MemberReciprocal):
             "returnTerms": original["returnTerms"], "withinBounds": within,
             "usesBoundConsent": not ownership["version"] and within and not scopes and not obligation.return_document and terms_of(original).consent_mode == "AGREED_BOUNDS",
             "supersedesReturn": json.loads(obligation.return_document) if obligation.return_document else None,
-            "oneOffRequested": scopes, "initialEmergency": timing["emergency"], "review": timing["review"],
+            **reviewed_exceptions(scopes, people), "initialEmergency": timing["emergency"], "review": timing["review"],
             "applicationMode": policy.application_mode, "finalCutoff": utc(timing["finalCutoff"]), "ordinaryCutoff": utc(timing["ordinaryCutoff"]),
             "replyTimeoutSeconds": policy.reply_timeout_seconds if policy.reply_timeout_enabled else None}
         from roster_core.member_workload import with_workload, assignment_weight

@@ -27,9 +27,9 @@ def event_summary(event, *, kind=None):
     if applied:
         result = (L("已更新補當值紀錄，已發布的當值不變。", "Obligation updated; published duties unchanged.")
                   if kind in {"RECIPROCAL_WAIVER", "RECIPROCAL_RECONFIRM"} else
-                  L("已於此時生效至週表。", "Effective in the roster at this time."))
+                  L("更表已更新，調更已生效。", "The roster was updated and the change took effect."))
     elif evidence.get("application") == "AWAITING_PUBLICATION":
-        result = L("尚待套用／發布，目前當值未改變。", "Awaiting application or publication; current duties unchanged.")
+        result = L("當時尚待套用，更表未改變。", "Duties were unchanged pending application or publication.")
     else:
         result = ""
     return {"label": label, "result": result, "time": event["createdAt"],

@@ -391,7 +391,7 @@ async def return_planning(identity: str, *, head=False):
                                 ui.label(L("草稿預定（尚未生效）：", "Draft intent (not effective): ")+duty_label(item["before"])).style("overflow-wrap:anywhere")
                                 ui.label(f"v{item['draftVersion']} · "+L("草稿", "draft")).classes("text-sm")
                                 ui.label({"FEASIBLE": L("符合排更規則，可以提出補當值申請。", "Currently meets scheduling rules; a return request can be proposed."),
-                                    "ONE_OFF_REQUIRED": L("補當值日期超出原有的可當值日，須由補當值的成員另行同意。", "This date is outside the return provider’s available weekdays and needs their separate consent."),
+                                    "ONE_OFF_REQUIRED": L("這一更超出可當值範圍，須由補當值的風紀另行同意。", "This duty falls outside the return provider’s availability and needs their separate consent."),
                                     "INFEASIBLE": L("目前不可直接接替，原因如下。", "Direct return cover is currently infeasible for the reasons below."),
                                     "NOT_CONFIGURED": L("已核對資格，待 Head 完成補當值設定。", "Eligibility checked; the Head must complete the return-duty settings.")}[item["assessment"]]).props("data-testid=return-planning-assessment")
                                 if item["after"]:

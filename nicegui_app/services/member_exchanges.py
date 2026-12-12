@@ -25,7 +25,7 @@ from nicegui_app.services.member_authorization import member_business_time
 from nicegui_app.services.member_display_time import school_deadlines
 from nicegui_app.services.workflow_types import WorkflowConflictError
 from nicegui_app.services.member_exchange_validation import (
-    seat, seat_value, requested_weekdays, active_party, regular_publication, live_exchange, proposed_correction)
+    seat, seat_value, requested_weekdays, reviewed_exceptions, active_party, regular_publication, live_exchange, proposed_correction)
 
 
 class ExchangeRequestVersionConflict(WorkflowConflictError):
@@ -210,7 +210,7 @@ class MemberExchanges:
             people=people, leaves=leaves, occupied=occupied, retained_weekdays=current_retentions(session, current),
             weekday_consents=hypothetical, reason="Read-only bilateral exchange proposal", command_id="exchange-preview", **ordinary_history_arguments(current.plan, self.workflow._current_publications(session), exclude=current.identity, session=session))
         value = {"scheduleId": identity, "publicationVersion": current.version, "policyRevision": revision,
-            "before": before, "after": [assignment(proposed, source), assignment(proposed, target)], "oneOffRequested": scopes,
+            "before": before, "after": [assignment(proposed, source), assignment(proposed, target)], **reviewed_exceptions(scopes, people),
             "initialEmergency": timing["emergency"], "review": timing["review"], "applicationMode": policy.application_mode,
             "selfServicePolicyVersion": policy.self_service_version,
             "finalCutoff": utc(timing["finalCutoff"]), "ordinaryCutoff": utc(timing["ordinaryCutoff"]),

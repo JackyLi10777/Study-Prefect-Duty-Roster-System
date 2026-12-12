@@ -1,6 +1,18 @@
-# Assist. in charge 編排模式
+# 當值主管編排 / Duty Supervisor
 
-本文件說明「值班表」生成頁的兩個 **Assist. in charge** 編排模式。模式只改變助理首席導學風紀（Assistant Head Study Prefect）的 Assist. in charge 分配方式；302、303、202 室的職務資格、房間開放日、公平帳本、`history_weight`、同日不重複及其他排班規則全部維持不變。
+## 常規更表
+
+新設定預設顯示 **Duty Supervisor**。已保存的名稱、歷史更表及 `assist_in_charge` 識別碼會保留。改名不會重排人選。
+
+星期一至四按已設定的主管及候補次序安排。星期五預設先比較過往星期五的主管次數，再比較主管總次數，然後優先安排最久未在星期五當值的人。條件相同才按組內次序決定。Head 可調整這三項的比較次序，或選擇按名單輪替。當日的可當值設定、獲批的時段及崗位限制仍然適用。
+
+地點、人數、開放日和時段均按該份更表的規則決定。詳見[候補安排](SUPERVISOR_FALLBACK.md)及[公平編排與更正](ORDINARY_ALLOCATION.md)。
+
+For regular rosters, Monday to Thursday follow the configured supervisors and their fallback order. The default Friday rotation favours fewer Fridays, then fewer total Supervisor duties, then the longest interval since the last Friday. Ties follow group order. The Head can reorder those priorities or choose list rotation. Existing duty names stay on their saved rosters.
+
+## 舊版固定星期及每週靈活模式
+
+下文說明較早的 `legacy_fixed_weekday` 及 `flexible_weekly` 模式。舊版的 **Assist. in charge**、固定房間及生成頁用語只適用於該版本。
 
 ## 首席導學風紀怎樣選擇
 
@@ -22,6 +34,6 @@
 
 舊資料可能保留 `fixed_general_duty`／`fixedGeneralDuty`。它是固定星期模式的相容元資料，也是名單中「固定 Assist. 星期（舊制）」的穩定值；它永遠不能繞過職務或可值班日。一般導學風紀的舊值會原樣保留，但不會影響 Assist. in charge。
 
-## English operator summary
+## Legacy modes in English
 
 New weeks default to **Fixed-weekday mode** (`legacy_fixed_weekday`) in the UI. The same AHP repeats on a canonical weekday while the active AHP directory and availability remain unchanged. Recorded leave uses a qualified substitute for that duty this week; if none is available, generation stops with a clear vacancy explanation. **Flexible weekly mode** (`flexible_weekly`) uses a deterministic week key and, when fairness and availability permit, prefers to avoid each AHP's previous-week weekday. The same directory, availability, leave, previous-week assignments and week reproduce the same rotation. Existing weeks reopen with their persisted mode. Both modes enforce role, availability and leave policy; translated labels are never used as rule values.

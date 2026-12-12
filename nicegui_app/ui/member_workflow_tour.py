@@ -32,8 +32,9 @@ def member_tour_groups(context, path, query, word):
                    '核對目前是待回覆、已結束，還是安排已生效。', 'Check whether the request is awaiting a reply, has closed, or has taken effect.'),
             target('exchange-next-actor', '下一步', 'Who acts next',
                    '按這裏顯示的當前狀態，查看輪到誰處理。', 'Check who can act at this stage.'),
-            target('exchange-reply-deadline', '回覆期限', 'Reply deadline',
-                   '如有指定期限，請留意日期和時間。', 'Where a reply deadline applies, check its date and time.'))]
+            target('exchange-reply-deadline', '處理期限', 'Deadline',
+                   '先看這一步的期限。回覆後，請留意最後套用時間。', 'Check the deadline for this step. After a reply, check the final cutoff.',
+                   selector='[data-testid="exchange-reply-deadline"],[data-testid="exchange-final-deadline"]'))]
 
     swap = path == '/members/exchanges/new'
     repay = path == '/members/reciprocal/new'
@@ -86,7 +87,7 @@ def member_tour_groups(context, path, query, word):
               target('request-mode-terms', '本次條件', 'Terms of this proposal',
                      '這次只需代崗，毋須補當值。' if not repay else '以這次預覽列出的補當值日期、崗位及服務時段為準。',
                      'One-way cover creates no return duty.' if not repay else 'Check the return dates, posts and service hours in this preview.'),
-              target('exchange-weekday-consent', '星期例外', 'Weekday exception',
-                     '這項例外需要另行明確同意。', 'This exception needs separate explicit consent.', focus=True), consent, send),
+              target('exchange-weekday-consent', '單次例外', 'One-off exception',
+                     '同意只適用於這一更，不會更改可當值設定。', 'Your consent applies only to this duty. Your other availability stays the same.', focus=True), consent, send),
         group(prefix+'-reason', source, selection, *([terms] if repay else []), reason, preview),
     ]

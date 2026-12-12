@@ -156,6 +156,13 @@ def duty_label(item, name=None, *, show_identifier=False):
     return f"{date_range_text(item['date'], item['date'])} · {item['serviceStart']}–{item['serviceEnd']} · {business_label(item['post'], item.get('postLabel'), item.get('postLabelZh'))} #{item['seatIndex']} · {item.get('room') or '—'} · {person}"
 
 
+def _deadline_line(label, value):
+    with ui.element("div").classes("exchange-deadline") as line:
+        ui.label(label).classes("font-semibold")
+        ui.label(value)
+    return line
+
+
 def proposal_view(proposal, *, consented_scopes=(), status=None, effective_at=None, compact=False, timezone=None):
     applied = status == "APPLIED"
     waiting_for_consent = status in {None, "WAITING_RECIPIENT"}
@@ -170,14 +177,19 @@ def proposal_view(proposal, *, consented_scopes=(), status=None, effective_at=No
             if applied and effective_at:
                 ui.label(L("記錄的生效時間", "Recorded effective time") + " · " + effective_at)
 
-    def workload():
+    def workload(source=None):
         value = proposal.get("workload")
         if not compact and value:
             render_workload_summary(value, history=applied)
             with ui.element("details").classes("duty-change-details"):
                 with ui.element("summary"):
                     ui.label(L("查看編排及公平權重詳情", "View scheduling and fairness details"))
+                if source:
+                    ui.label(source).classes("text-sm")
                 render_workload(value, history=applied)
+        elif source and not compact:
+            ui.label(source).classes("text-sm")
+
     def technical(text):
         if not compact:
             ui.label(text)
@@ -186,7 +198,7 @@ def proposal_view(proposal, *, consented_scopes=(), status=None, effective_at=No
             from nicegui_app.services.member_display_time import school_deadlines
             instant = proposal["finalCutoff"]
             local = school_deadlines(timezone, reply=None, final=instant)["final"]
-            ui.label(label + " · " + readable_deadline(local or instant, english=L(False, True), zone=timezone or "UTC"))
+            _deadline_line(label, readable_deadline(local or instant, english=L(False, True), zone=timezone or "UTC"))
     def return_terms():
         from .member_reciprocal import terms_view
         if applied or ended or proposal.get("kind") in {"DRAFT_RECIPROCAL_RETURN", "RECIPROCAL_RETURN", "RECIPROCAL_RECONFIRM"}:
@@ -202,8 +214,8 @@ def proposal_view(proposal, *, consented_scopes=(), status=None, effective_at=No
         effect()
         return_terms()
         if proposal.get("oneOffRequired"):
-            ui.label(L("這一更涉及單次星期例外。", "This return included a one-off weekday exception.") if not waiting_for_consent else
-                L("這一更超出原有的可當值日，須由補當值的成員親自同意這次例外。", "The return provider must consent to the one-off weekday exception for this duty."))
+            ui.label(L("這一更涉及單次例外。", "This return included a one-off exception.") if not waiting_for_consent else
+                L("這一更超出可當值範圍，須由補當值的風紀另行同意。", "The return provider must consent to the one-off exception for this duty."))
         if not proposal["withinBounds"]:
             ui.label(L("本次補當值超出原約定範圍。", "This return was outside the original bounds.") if not waiting_for_consent else
                 L("超出原約定範圍，須雙方另行同意。", "Both parties must consent separately to this out-of-bounds return."))
@@ -287,23 +299,25 @@ def proposal_view(proposal, *, consented_scopes=(), status=None, effective_at=No
             ui.label(L("這一更超出原先同意的可補當值的範圍。", "This duty falls outside the original return terms."))
     for scope in proposal.get("oneOffRequested", ()):
         role = L("申請人", "Applicant") if scope["party"] == "applicant" else L("對方", "Counterpart")
-        status = (L("已另行同意的單次星期例外：", " separately consented to this one-off weekday exception: ")
-            if scope in consented_scopes else L("需親自同意的單次星期例外：", " must personally consent to a one-off weekday exception: "))
-        ui.label(role + status
-            + f"{date_range_text(scope['date'], scope['date'])} · {scope['serviceStart']}–{scope['serviceEnd']} · "
-            + business_label(scope['post'], scope.get('postLabel'), scope.get('postLabelZh')) + f" #{scope['seatIndex']} · {scope['room'] or ''}").style("overflow-wrap:anywhere")
+        state = (L("已另行同意的單次例外", " agreed to this exception")
+            if scope in consented_scopes else L("需親自同意的單次例外", " must agree to this exception"))
+        post = business_label(scope["post"], scope.get("postLabel"), scope.get("postLabelZh"))
+        with ui.element("div").classes("exchange-exception"):
+            ui.label(role + state).classes("font-semibold")
+            ui.label(date_range_text(scope["date"], scope["date"]))
+            ui.label(f"{scope['serviceStart']}–{scope['serviceEnd']}")
+            ui.label(f"{post} #{scope['seatIndex']}" + (f" · {scope['room']}" if scope.get("room") else ""))
     cutoff(L("最後套用期限", "Final application cutoff"))
-    workload()
-    technical(L(f"提案來源 v{proposal['publicationVersion']} · 政策 v{proposal['policyRevision']}",
-        f"Reviewed publication v{proposal['publicationVersion']} · policy v{proposal['policyRevision']}"))
+    workload(L(f"提案來源 v{proposal['publicationVersion']} · 調更規則 v{proposal['policyRevision']}",
+               f"Reviewed publication v{proposal['publicationVersion']} · policy v{proposal['policyRevision']}"))
 
 
 def weekday_checkbox(proposal, party):
     if not any(item["party"] == party for item in proposal.get("oneOffRequested", ())):
         return None
-    ui.label(L("此日不在你的有效可當值星期內；只同意上述指定當值，不更改可當值日，也不豁免請假、資格或衝突限制。",
-        "This weekday is outside your effective availability. Consent covers only the exact duty above, not other availability, leave, qualifications or conflicts."))
-    return ui.checkbox(L("我另行同意這次指定當值的單次星期例外", "I separately consent to the one-off weekday exception for this exact duty"),
+    ui.label(L("這一更超出你的可當值範圍。原有日期、時段及崗位限制會保留，請假、資格及撞更規則仍然適用。",
+        "This duty falls outside your availability. Your usual days, times and post limits stay in place. Leave, eligibility and clash rules still apply."))
+    return ui.checkbox(L("我同意例外，只限這一更", "I agree to an exception for this duty only"),
         value=False).classes("min-h-11").props("data-testid=exchange-weekday-consent")
 
 
@@ -361,7 +375,7 @@ async def new_exchange(publication: str = "", date: str = "", post: str = "", in
         empty.set_visibility(not targets)
         reason = ui.textarea(L("調更原因（雙方及 Head 可見，必填）", "Reason (both parties and Head can see it; required)")).props("autogrow maxlength=1000 data-testid=exchange-reason").classes("w-full")
         preview_body = ui.column().classes("w-full gap-2").props("data-testid=exchange-preview")
-        consent = ui.checkbox(L("我明確同意以上安排，並送交對方確認", "I explicitly consent to this arrangement and invite the counterpart"), value=False).classes("min-h-11").props("data-testid=exchange-consent")
+        consent = ui.checkbox(L("我同意以上安排，邀請對方確認", "I agree and invite the other prefect to confirm"), value=False).classes("min-h-11").props("data-testid=exchange-consent")
         consent.set_visibility(False)
         pending = None
         one_off = None
@@ -409,7 +423,7 @@ async def new_exchange(publication: str = "", date: str = "", post: str = "", in
                     receipt.set_text(L("請先明確勾選同意。", "Explicit consent is required."))
                     return
                 if one_off is not None and not one_off.value:
-                    receipt.set_text(L("請親自確認這次單次星期例外；不會自動勾選。", "Personally confirm the one-off weekday exception; it is never preselected."))
+                    receipt.set_text(L("請先勾選同意這項單次例外。", "Confirm the one-off exception before sending."))
                     return
                 await mutation.submit(portal.submit_exchange, (publication, source, target), dict(
                     expected_version=choices["version"], preview_fingerprint=pending[0]["fingerprint"],
@@ -556,7 +570,7 @@ async def request_list(*, head=False, phase="", group=""):
                         next_actor = next_actor_text(request, actions)
                         if next_actor:
                             ui.label(next_actor).props("data-testid=exchange-list-next-actor")
-                        deadline_key = {"WAITING_RECIPIENT": "reply", "WAITING_HEAD": "final"}.get(request["status"])
+                        deadline_key = {"WAITING_RECIPIENT": "reply", "WAITING_HEAD": "final", "AWAITING_PUBLICATION": "final"}.get(request["status"])
                         if deadline_key:
                             render_request_deadline(request, deadline_key, test_id="exchange-list-deadline")
                         link_label = L("查看並回覆", "View and reply") if "accept" in actions else (
@@ -590,7 +604,7 @@ async def head_requests(view: str = "", filter: str = ""):
         group=filter if filter in review_groups() else "")
 
 
-def render_request_deadline(request, key, *, test_id):
+def render_request_deadline(request, key, *, test_id, historical=False):
     field, zh, en = {
         "reply": ("replyDeadline", "回覆期限", "Reply deadline"),
         "final": ("effectiveFinalDeadline", "最後套用期限", "Final application cutoff"),
@@ -600,16 +614,55 @@ def render_request_deadline(request, key, *, test_id):
     clock = request.get("displayTime", {})
     local = clock.get(key)
     readable = readable_deadline(local or original, english=L(False, True), zone=clock.get("timezone") if local else "UTC")
-    ui.label(f"{L(zh, en)} · {readable}").props(f"data-testid={test_id}").style("overflow-wrap:anywhere")
+    caption = L(zh, en)
+    if historical:
+        caption = L("原回覆期限", "Original reply deadline") if key == "reply" else L("原套用期限", "Original application cutoff")
+    _deadline_line(caption, readable).props(f"data-testid={test_id}")
 
 
-def render_request_deadlines(request):
-    for key in ("reply", "final"):
-        render_request_deadline(request, key, test_id=f"exchange-{key}-deadline")
+def render_request_deadlines(request, *, historical=False):
+    if request["status"] not in {"WAITING_HEAD", "AWAITING_PUBLICATION"}:
+        render_request_deadline(request, "reply", test_id="exchange-reply-deadline", historical=historical)
+    render_request_deadline(request, "final", test_id="exchange-final-deadline", historical=historical)
     if not request.get("displayTime", {}).get("timezone"):
         ui.label(L("學校時區未設定；期限以 UTC 顯示，沒有推算本地時間。", "School timezone is unconfigured; deadlines are shown in UTC, not guessed local time.")).classes("text-sm")
     if request["status"] == "WAITING_HEAD" and any(e["action"] == "ROUTED_TO_HEAD" and e["basis"] == "policy_boundary" for e in request["events"]):
         ui.label(L("已跨一般截止時間，等待 Head 緊急處理；原雙方同意保留。", "The ordinary cutoff was crossed. Head emergency action is needed; original bilateral consent remains valid.")).props("role=status data-testid=exchange-emergency-route")
+
+
+def render_request_history(request, *, active):
+    from nicegui_app.ui.exchange_timeline import event_summary
+    from nicegui_app.services.member_display_time import school_deadlines
+
+    zone = request.get("displayTime", {}).get("timezone")
+    with ui.expansion(L("申請處理記錄", "Request history")).classes("w-full"):
+        with ui.element("ol").classes("w-full pl-5").props("data-testid=exchange-timeline"):
+            for item in request["events"]:
+                row = event_summary(item, kind=request["proposal"].get("kind"))
+                local = school_deadlines(zone, reply=None, final=row["time"])["final"]
+                with ui.element("li").classes("py-2").props("data-testid=exchange-timeline-event"):
+                    ui.label(row["label"]).classes("font-semibold")
+                    ui.label(readable_deadline(local or row["time"], english=L(False, True), zone=zone or "UTC")).classes("text-sm")
+                    if row["result"]:
+                        ui.label(row["result"])
+                    if row["reason"]:
+                        ui.label(L("已記錄原因：", "Recorded reason: ") + row["reason"]).style("overflow-wrap:anywhere")
+        with ui.element("details").classes("duty-change-details").props("data-testid=exchange-references"):
+            with ui.element("summary"):
+                ui.label(L("追溯資料", "Reference details"))
+            ui.label(L("申請參考編號：", "Request reference: ") + request["id"]).style("overflow-wrap:anywhere")
+            proposal = request["proposal"]
+            if "publicationVersion" in proposal:
+                ui.label(L("提出申請時的更表", "Roster at submission") + f" · v{proposal['publicationVersion']}")
+            ui.label(L("調更規則", "Duty change rules") + f" · v{proposal['policyRevision']}")
+            if not active:
+                render_request_deadlines(request, historical=True)
+            elif request["status"] in {"WAITING_HEAD", "AWAITING_PUBLICATION"}:
+                render_request_deadline(request, "reply", test_id="exchange-original-reply-deadline", historical=True)
+            for item in request["events"]:
+                with ui.element("div").classes("py-2 text-sm").props("data-testid=exchange-event-source"):
+                    ui.label(f"{item['createdAt']} · UTC · v{item['version']}").style("overflow-wrap:anywhere")
+                    ui.label(L("處理來源：", "Decision basis: ") + item["basis"]).style("overflow-wrap:anywhere")
 
 
 def render_request_actions(portal, request, actions, action_slot, mutation, receipt, *, head, after,
@@ -636,7 +689,7 @@ def render_request_actions(portal, request, actions, action_slot, mutation, rece
             receipt.set_text(L("請先明確勾選確認。", "Explicit confirmation is required."))
             return
         if action == "accept" and one_off is not None and not one_off.value:
-            receipt.set_text(L("接受前請親自確認這次單次星期例外；你仍可選擇不同意調更。", "Before accepting, personally confirm the one-off weekday exception. You may still decline the exchange."))
+            receipt.set_text(L("接受前請先勾選同意這項單次例外。你亦可拒絕調更。", "Confirm the one-off exception before accepting. You can also decline the request."))
             return
         busy = True
         for button in buttons:
@@ -797,24 +850,7 @@ async def request_detail(identity, *, head=False, phase="", group=""):
                 if request["proposal"].get("kind") in {"RECIPROCAL_COVER", "RECIPROCAL_RETURN", "DRAFT_RECIPROCAL_RETURN", "RECIPROCAL_WAIVER", "RECIPROCAL_RECONFIRM"} and request["status"] == "APPLIED":
                     inbox_task_link(inbox, L("查看待處理的補當值", "View return-cover obligation"),
                         ("/members/head/reciprocal/" if head else "/members/reciprocal/") + request["proposal"].get("obligationId", identity)).classes("min-h-11").props("data-testid=exchange-obligation")
-                with ui.expansion(L("時間與處理來源", "Timeline and decision provenance")).classes("w-full"):
-                    ui.label(L("歷史收據不是目前週表。", "Historical receipts are not the current roster."))
-                    ui.label(L("申請參考編號：", "Request reference: ") + identity).style("overflow-wrap:anywhere")
-                    ui.label(f"v{request['proposal'].get('publicationVersion', request['version'])} · policy v{request['proposal']['policyRevision']}")
-                    if not active:
-                        render_request_deadlines(request)
-                    from nicegui_app.ui.exchange_timeline import event_summary
-                    with ui.element("ol").classes("w-full pl-5").props("data-testid=exchange-timeline"):
-                        for item in request["events"]:
-                            row = event_summary(item, kind=request["proposal"].get("kind"))
-                            with ui.element("li").classes("py-2").props("data-testid=exchange-timeline-event"):
-                                ui.label(row["label"]).classes("font-semibold")
-                                ui.label(f"{row['time']} · UTC · v{row['version']}").classes("text-sm")
-                                if row["result"]:
-                                    ui.label(row["result"])
-                                if row["reason"]:
-                                    ui.label(L("已記錄原因：", "Recorded reason: ") + row["reason"]).style("overflow-wrap:anywhere")
-                                ui.label(L("處理來源：", "Decision basis: ") + item["basis"]).classes("text-xs break-all")
+                render_request_history(request, active=active)
                 async def presented(result):
                     if result["backupStatus"] != "pending":
                         if head or inbox and (request["role"] != "applicant" or request["status"] != "WAITING_RECIPIENT"):

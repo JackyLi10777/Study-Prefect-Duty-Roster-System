@@ -144,7 +144,7 @@ TOPICS = (
 1. 在自己的當值選「申請互調」。從你想互調的當值開始。
 2. 選擇可用的對方安排，填寫原因，然後核對提案。
 3. 逐一看「目前安排 → 提議安排」：日期、時段、房間、崗位和雙方姓名。也核對本次編排負擔；服務分鐘不是出席紀錄，公平權重不是分鐘。
-4. 如需單次星期例外，親自核對指定當值，再明確勾選相關同意。其他資格、請假及衝突限制仍適用。
+4. 如這一更超出可當值範圍，請另行勾選同意。原有日期、時段及崗位限制會保留。如其後獲批新的限制而撞期，請重新申請。
 5. 明確確認並提交一次，等候真實收據，再查看申請狀態。
 
 **下一步：** 等待對方在網站回覆；必要時再由 Head 審核。送出申請不等於互調生效。
@@ -155,7 +155,7 @@ TOPICS = (
 1. On the duty you want to swap, choose **Request a swap**.
 2. Select an available counterpart assignment, enter the reason and review the proposal.
 3. Inspect each **Current → proposed arrangement**: date, times, room, post, seat and both names. Review affected workload; scheduled minutes are not attendance, and fairness weights are not minutes.
-4. Personally review any exact one-off weekday exception and give its separate consent. Other qualifications, leave and conflict restrictions remain.
+4. Give separate consent for a duty outside your availability. Your usual limits stay in place. If a newly approved restriction overlaps the duty, submit a new request.
 5. Explicitly confirm and submit once. Wait for a real receipt, then read the request state.
 
 **Next actor:** the counterpart replies on the website; Head review may follow under the existing policy. Submission is not effectiveness.
@@ -166,7 +166,7 @@ TOPICS = (
 
 1. 從「我的申請」或對方提供的網站連結開啟申請。若需登入，完成驗證後返回原申請；連結及登入都不會代你同意。
 2. 看目前狀態、雙方提議安排、原因及必要的補當值／例外條件。
-3. 明確勾選「我已核對這份申請，確認以下決定」。單次星期例外須另行同意；不同意例外仍可拒絕整個申請。
+3. 明確勾選「我已核對這份申請，確認以下決定」。單次例外須另行同意。你亦可拒絕申請。
 4. 選「同意互調」或「不同意」（其他類型會顯示相應的確切操作），等候收據。
 5. 再看狀態：等待 Head 或等待套用都不是已生效。已套用後，回「我的當值」核對結果。
 
@@ -175,7 +175,7 @@ TOPICS = (
 
 1. Open **My Requests** or the website link from the applicant. If sign-in is required, return to the protected request afterward. Neither opening the link nor signing in gives consent.
 2. Read the state, both proposed duties, reason and required return/exception terms.
-3. Check **I reviewed this exact proposal and explicitly confirm the action below**. A one-off weekday exception needs separate consent; you may still decline the exchange.
+3. Check **I reviewed this exact proposal and explicitly confirm the action below**. A one-off exception needs separate consent. You can still decline the request.
 4. Choose **Accept exchange** or **Decline** (other request kinds name their exact action), then wait for the receipt.
 5. Read the resulting state. Waiting for Head or application is not effective. After application, return to **My duties** and check the result.
 

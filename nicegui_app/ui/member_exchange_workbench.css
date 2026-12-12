@@ -53,3 +53,13 @@ body:has(.exchange-workbench [data-testid=member-stale]) #popup.nicegui-error-po
 .return-duty > a {display:inline-flex;align-items:center;min-height:44px;text-underline-offset:4px;text-decoration-thickness:1px}
 .return-duty-event {display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 16px;width:100%}
 .return-duty-event + .return-duty-event {padding-top:12px;border-top:1px solid var(--sy-line)}
+
+.exchange-workbench .exchange-exception {
+    display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 12px;
+    line-height:1.55;font-variant-numeric:tabular-nums;max-width:100%;overflow-wrap:anywhere
+}
+.exchange-workbench .exchange-exception > :first-child {flex-basis:100%}
+.exchange-deadline {
+    display:flex;flex-wrap:wrap;gap:2px 12px;align-items:baseline;max-width:100%;
+    word-break:keep-all;overflow-wrap:anywhere;text-wrap:pretty;font-variant-numeric:tabular-nums
+}

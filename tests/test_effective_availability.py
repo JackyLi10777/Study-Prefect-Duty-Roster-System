@@ -60,7 +60,7 @@ def test_invalid_order_and_bounds_are_rejected():
 
 
 def test_whole_day_changes_do_not_revoke_approved_intervals():
-    from roster_core.effective_availability import DutyRestriction, available_for_duty
+    from roster_core.effective_availability import DutyRestriction, available_for_duty, matching_restrictions
 
     rule = DutyRestriction("r", start="15:30", end="16:00")
     blocked = AvailabilityChange("p", 2, False, 1, "approve", "r", WED, WED, restriction=rule)
@@ -74,6 +74,8 @@ def test_whole_day_changes_do_not_revoke_approved_intervals():
 
     current = project(blocked, whole_day)
     assert available_on(current, WED)
+    assert matching_restrictions(current, WED, "study_room", "15:40", "17:00") == (rule,)
+    assert not matching_restrictions(current, WED, "study_room", "16:00", "17:00")
     assert available_for_duty(current, WED, "study_room", "14:30", "15:30")
     assert not available_for_duty(current, WED, "study_room", "15:40", "17:00")
     assert available_for_duty(current, WED, "study_room", "16:00", "17:00")
