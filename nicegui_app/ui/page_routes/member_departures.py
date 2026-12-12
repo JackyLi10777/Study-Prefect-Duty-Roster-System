@@ -144,7 +144,7 @@ async def departure_page(identity: str = ""):
                     "atomic": L("結束隊籍並一併處理所選影響", "End membership with selected adjustments")})
                 mode.set_value(None)
             sync()
-        query = ui.input(L("搜尋人員", "Search people")).classes("w-full").props("data-testid=departure-search")
+        query = ui.input(L("搜尋人員", "Search people")).classes("w-full").props("data-testid=departure-search data-sy-browse-only")
         attach_suggestions(query, lambda term: [row["name"] for row in service.page(query=term)["items"]],
             active=lambda: mutation.alive() and not state["busy"] and not mutation.navigation_locked())
         ui.button(L("搜尋", "Search"), on_click=lambda: search()).props("outline data-testid=departure-search-button")
@@ -152,7 +152,7 @@ async def departure_page(identity: str = ""):
         query.on_value_change(lambda _: query_changed())
         person = ReferenceSearchSelect(options(), label=L("選擇隊籍", "Choose a membership"),
             reference=lambda key: f"{key} {state['rows'][key]['personId']}",
-            on_change=lambda _: selection()).classes("w-full").props("data-testid=departure-person")
+            on_change=lambda _: selection()).classes("w-full").props("data-testid=departure-person data-sy-browse-only")
         with ui.row():
             previous = ui.button(L("上一頁", "Previous"), on_click=lambda: search(state["page"]-1)).props("flat")
             following = ui.button(L("下一頁", "Next"), on_click=lambda: search(state["page"]+1)).props("flat")
@@ -194,7 +194,7 @@ async def departure_page(identity: str = ""):
             previous.set_enabled(browsing and state["page"] > 1)
             following.set_enabled(browsing and state["has_next"])
 
-        mutation = AccountMutation(protected, status, test_id="departure",
+        mutation = AccountMutation(protected, status, test_id="departure", concise=True,
             describe=lambda result: L("離隊處理已提交；帳戶保留。", "Departure handling committed; account retained.")
                 + f" v{result['caseVersion']} · "
                 + L(f"未處理當值 {result['unresolvedAssignmentCount']} 項，未完成的補當值 {result['unresolvedObligationCount']} 項",
@@ -255,7 +255,7 @@ async def departure_page(identity: str = ""):
                             grouped.setdefault(item["scheduleId"], []).append(item)
                         requested_rosters = set()
                         for roster, items in grouped.items():
-                            with ui.expansion(f"{date_range_text(items[0]['seat']['date'], items[0]['seat']['date'])} · {len(items)} "+L("項安排", "duties")).classes("w-full") as expansion:
+                            with ui.expansion(f"{date_range_text(items[0]['seat']['date'], items[0]['seat']['date'])} · {len(items)} "+L("項安排", "duties")).classes("w-full").props("data-testid=departure-roster") as expansion:
                                 include = ui.checkbox(L("本次處理此表的全部受影響崗位", "Resolve all affected seats in this roster now"), on_change=lambda _: changed())
                                 state["groups"][roster] = include
                                 body = ui.column().classes("w-full")
@@ -377,6 +377,9 @@ async def departure_page(identity: str = ""):
                     state["generation"] += 1
                     details.clear()
                     confirm.set_value(False)
+                    # A confirmed departure owns this page. The matching generation was
+                    # checked above and the form stays locked until this callback ends.
+                    ui.run_javascript("document.body.dataset.syFormDirty = 'false'")
                     href = _DEPARTURES + "?" + urlencode({"identity": result["membershipId"]})
                     if result["unresolvedAssignmentCount"] or result["unresolvedObligationCount"]:
                         with followup:

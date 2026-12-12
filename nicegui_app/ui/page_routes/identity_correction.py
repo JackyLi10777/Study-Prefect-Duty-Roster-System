@@ -290,7 +290,7 @@ async def identity_correction_page():
                 sync()
 
 
-        query = ui.input(L("搜尋姓名", "Search names")).classes("w-full")
+        query = ui.input(L("搜尋姓名", "Search names")).classes("w-full").props("data-sy-browse-only")
         attach_suggestions(query, lambda term: [row["name"] for row in service.people(query=term)],
             active=lambda: mutation.alive() and not state["busy"] and not mutation.navigation_locked())
         search_button = ui.button(L("搜尋身份", "Search identities"), on_click=lambda: search()).props("outline data-testid=correction-search")
@@ -300,7 +300,7 @@ async def identity_correction_page():
             following = ui.button(L("下一頁", "Next"), on_click=lambda: search(state["page"]+1)).props("flat")
             following.set_enabled(len(initial) == 20)
         options = people_labels()
-        person = ui.select(options, with_input=True, label=L("來源身份", "Source person"), on_change=changed).classes("w-full").props("data-testid=correction-person")
+        person = ui.select(options, with_input=True, label=L("來源身份", "Source person"), on_change=changed).classes("w-full").props("data-testid=correction-person data-sy-browse-only")
         action = ui.radio({"correct_name": L("更正姓名", "Correct name"), "move_source_mapping": L("更正來源識別碼歸屬", "Correct source-key ownership"),
             "merge_reviewed": L("核對並合併身份（含帳戶與安排）", "Review and merge identities with accounts and duties"),
             "separate_reviewed": L("更正誤合併並逐項核對歸屬", "Correct a mistaken merge with explicit attribution"),

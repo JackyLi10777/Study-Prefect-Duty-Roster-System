@@ -44,6 +44,12 @@ def notice_change(previous, value):
     return kind, tuple(sorted(affected))
 
 
+def announces_to_team(kind, mode, *, has_affected, announcement_audience='team', notify_non_assignment_revisions=True):
+    return mode == 'weekly' and (kind == 'roster_withdrawn'
+            or kind in ('roster_published', 'roster_republished') and announcement_audience == 'team'
+            or kind == 'roster_revised' and not has_affected and notify_non_assignment_revisions)
+
+
 def notice_recipients(kind, mode, eligible_members, affected_people, *,
                       announcement_audience='team', notify_non_assignment_revisions=True):
     """Use existing regular-roster readership; other modes disclose own changes.
@@ -56,11 +62,7 @@ def notice_recipients(kind, mode, eligible_members, affected_people, *,
     affected = set(affected_people)
     if kind == UNCHANGED:
         return ()
-    if mode != 'weekly':
-        return tuple(sorted(affected))
-    announce = (kind == 'roster_withdrawn'
-                or kind in ('roster_published', 'roster_republished') and announcement_audience == 'team'
-                or kind == 'roster_revised' and not affected and notify_non_assignment_revisions)
-    if announce:
+    if announces_to_team(kind, mode, has_affected=bool(affected), announcement_audience=announcement_audience,
+                         notify_non_assignment_revisions=notify_non_assignment_revisions):
         affected.update(eligible_members)
     return tuple(sorted(affected))

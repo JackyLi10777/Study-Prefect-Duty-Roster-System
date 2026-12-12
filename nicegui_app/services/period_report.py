@@ -50,6 +50,7 @@ class PeriodAllocation:
     minutes: int
     points: float
     published_name: str
+    published_location: str = ""
 
 
 @dataclass(frozen=True)
@@ -246,9 +247,9 @@ def dated_period_report(current, records, *, now, start=None, end=None, first_pu
             unavailable += state is SeatState.UNAVAILABLE
             required += state is SeatState.REQUIRED
             assist_required += state is SeatState.REQUIRED and key.business is BusinessId.ASSIST_IN_CHARGE
+            location = roster_location_label(key.business, row.business_name, row.room,
+                custom_display=row.custom_display, weekly=True)
             if state is not SeatState.REQUIRED or cell.state != "assigned":
-                location = roster_location_label(key.business, row.business_name, row.room,
-                    custom_display=row.custom_display)
                 zh = chinese_names.get((key.duty_date, key.business))
                 local_location = roster_location_label(key.business, zh, row.room, custom_display=True) if zh else location
                 issue = "vacant" if state is SeatState.REQUIRED else state.value
@@ -260,7 +261,7 @@ def dated_period_report(current, records, *, now, start=None, end=None, first_pu
             allocations[cell.prefect_id].append(PeriodAllocation(value.identity.value, value.version,
                 key.value, key.duty_date, key.business.value, row.room or "",
                 row.service.start, row.service.end, row.service_minutes,
-                ordinary_duty_weight(key.business, policies[key.duty_date]), cell.prefect_name))
+                ordinary_duty_weight(key.business, policies[key.duty_date]), cell.prefect_name, location))
     # The same manual/legacy base used by current fairness, never raw+ledger twice.
     # Custom ordinary contributions retain true actual dates; CP contributes none.
     allowed_ids = {value.identity.value for value in eligible}

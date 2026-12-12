@@ -551,12 +551,42 @@ def validate_draft(draft: WeeklyDraft) -> None:
         raise DraftError(str(error)) from error
 
 
-def _solve_regular(keys, people, excluded, multiplier, *, locked=None, preference=None, eligible=_eligible, tie_break=None, rotation=None, rotation_for_date=None, policy_for_date=None, allocation=None, fixed_people=None, selected_ranks=None):
-    """Bounded complete search first; honest best-effort vacancies on failure.
+def _minimum_regular_gaps(base, allocation):
+    """A lower bound, never a promise that all remaining seats can be filled."""
+    possible = defaultdict(set)
+    limits = defaultdict(int)
+    for key, candidates in base.items():
+        day = key.duty_date
+        monday = day - timedelta(days=day.weekday())
+        limit = 4  # at most four non-consecutive dates in a week
+        settings = allocation.settings(key) if allocation is not None else None
+        if settings is not None:
+            if settings.max_duties_per_week is not None:
+                limit = min(limit, settings.max_duties_per_week)
+            if settings.max_duties_per_period is not None:
+                start, end = allocation.period(key)
+                if start <= monday and monday + timedelta(days=6) <= end:
+                    limit = min(limit, settings.max_duties_per_period)
+        for person in candidates:
+            scope = monday, person.id
+            possible[scope].add(day.weekday())
+            counted = allocation is None or allocation.counts(key, person.id)
+            # Use the loosest limit if rules change midweek. Non-service
+            # corrections can exempt one exact person and seat from the cap.
+            limits[scope] = max(limits[scope], limit if counted else 4)
+    capacity = 0
+    for scope, weekdays in possible.items():
+        previous, count = -2, 0
+        for day in sorted(weekdays):
+            if day > previous + 1:
+                count += 1
+                previous = day
+        capacity += min(count, limits[scope])
+    return max(0, len(base) - capacity)
 
-    Per-day union checks prune impossible coverage. This does not claim optimal
-    partial coverage after infeasibility or budget exhaustion.
-    """
+
+def _solve_regular(keys, people, excluded, multiplier, *, locked=None, preference=None, eligible=_eligible, tie_break=None, rotation=None, rotation_for_date=None, policy_for_date=None, allocation=None, fixed_people=None, selected_ranks=None):
+    """Keep rank order on ties. Seek fewer vacancies within one search budget."""
     locked = locked or {}
     fixed_people = fixed_people or {}
     fixed_ranks = {key: {person: index for index, person in enumerate(choices)} for key, choices in fixed_people.items()}
@@ -583,7 +613,6 @@ def _solve_regular(keys, people, excluded, multiplier, *, locked=None, preferenc
     exhausted = False
     failed = set()
     work = 0
-    bounded = True
     weights = {key: ordinary_duty_weight(key.business, policy_for_date(key.duty_date) if policy_for_date else None)
                for key in (*keys, *locked)}
 
@@ -596,11 +625,13 @@ def _solve_regular(keys, people, excluded, multiplier, *, locked=None, preferenc
             for day, previous in days[person.id].items()) and (
                 allocation is None or not allocation.adding_violations(key, person, chosen))
 
-    def options(key):
+    def charge(key):
         nonlocal work
         work += len(base[key])
-        if bounded and work > SEARCH_WORK_LIMIT:
+        if work > SEARCH_WORK_LIMIT:
             raise SearchBudgetReached
+
+    def options(key):
         configured = allocation is not None and key.business is not BusinessId.ASSIST_IN_CHARGE and allocation.has_ranking(key)
         def rank(person):
             if key in fixed_ranks:
@@ -628,62 +659,104 @@ def _solve_regular(keys, people, excluded, multiplier, *, locked=None, preferenc
     keys.sort(key=lambda key: (key not in primary_ready, key not in fixed_people,
                                key.duty_date, order[key.business], key.seat_index))
 
-    def solve(index):
-        nonlocal nodes, exhausted
-        nodes += 1
-        if nodes > SEARCH_NODE_LIMIT:
-            exhausted = True
-            return False
-        if index == len(keys):
-            return True
-        state = (index, tuple(sorted((identity, tuple(sorted(value))) for identity, value in days.items() if value)))
-        if state in failed:
-            return False
+    # If the first-ranked choices fill every seat, they are already the first
+    # solution the ordered search would return. Keep this baseline on exhaustion.
+    seed_ranks = {}
+    for key in keys:
+        candidates = options(key)
+        if candidates:
+            choose(key, candidates[0])
+            seed_ranks[key] = (1, len(candidates))
+    vacancies = len(keys) - len(seed_ranks)
+    if not vacancies:
+        if selected_ranks is not None:
+            selected_ranks.update(seed_ranks)
+        return chosen, {}
+    seed = chosen.copy()
+    chosen.clear()
+    days.clear()
+    load.clear()
+    for key, person in locked.items():
+        choose(key, person)
+
+    def enough_people(index, gaps):
+        # One person can take at most one seat that day. Ranking the entire
+        # future week at each branch is both costly and premature.
         pending = defaultdict(list)
         for key in keys[index:]:
             pending[key.duty_date].append(key)
         for daily in pending.values():
-            # Different service windows can have different qualified pools.
-            # Count each remaining business once, including its distinct people.
-            businesses = {(key.business, fixed_people.get(key)): key for key in daily}
-            available = {person.id for key in businesses.values() for person in options(key)}
-            if len(available) < len(daily):
-                failed.add(state)
+            seen = set()
+            pools_checked = set()
+            for key in daily:
+                scope = (key.business, fixed_people.get(key))
+                if scope in pools_checked and not (allocation and allocation.nonservice):
+                    continue
+                pools_checked.add(scope)
+                charge(key)
+                for person in base[key]:
+                    if person.id not in seen and available(key, person):
+                        seen.add(person.id)
+                        if len(seen) == len(daily):
+                            break
+                if len(seen) == len(daily):
+                    break
+            gaps -= len(daily) - len(seen)
+            if gaps < 0:
                 return False
+        return True
+
+    def solve(index, gaps):
+        nonlocal nodes
+        nodes += 1
+        if nodes > SEARCH_NODE_LIMIT:
+            raise SearchBudgetReached
+        if index == len(keys):
+            return True
+        # Different services on the same day can carry different limits.
+        state = (index, gaps, frozenset((key, person.id) for key, person in chosen.items()))
+        if state in failed:
+            return False
+        if not enough_people(index, gaps):
+            failed.add(state)
+            return False
         key = keys[index]
+        charge(key)
         candidates = options(key)
         for position, person in enumerate(candidates, 1):
+            if partial and key in fixed_people and seed.get(key) != person:
+                continue
             choose(key, person)
-            if solve(index + 1):
+            if solve(index + 1, gaps):
                 if selected_ranks is not None:
                     selected_ranks[key] = (position, len(candidates))
                 return True
             del chosen[key]
             del days[person.id][key.duty_date]
             load[person.id] -= weights[key]
-            if exhausted:
-                return False
+        if gaps and not (key in fixed_people and key in seed) and solve(index + 1, gaps - 1):
+            return True
         failed.add(state)
         return False
 
+    # Try full coverage first, then only strictly better partial schedules.
+    # Supervisor policy has a separate fallback. For ordinary duties even a
+    # fully flexible member cannot work on consecutive days.
+    supervisors = any(key.business is BusinessId.ASSIST_IN_CHARGE for key in keys)
+    minimum = 0 if supervisors else _minimum_regular_gaps(base, allocation)
+    improved = False
     try:
-        complete = solve(0)
+        for gaps in range(minimum, 1 if supervisors else vacancies):
+            partial = gaps > 0
+            if solve(0, gaps):
+                improved = True
+                break
     except SearchBudgetReached:
         exhausted = True
-        complete = False
-    if not complete:
-        bounded = False  # The fallback is a single linear pass, not search.
-        chosen.clear()
-        days.clear()
-        load.clear()
-        for key, person in locked.items():
-            choose(key, person)
-        for key in keys:
-            candidates = options(key)
-            if candidates:
-                choose(key, candidates[0])
-                if selected_ranks is not None:
-                    selected_ranks[key] = (1, len(candidates))
+    if not improved:
+        chosen = seed
+        if selected_ranks is not None:
+            selected_ranks.update(seed_ranks)
     reasons = {key: ("fixed_assignment" if key in fixed_people else "no_eligible_person" if not base[key]
                      else "search_limit" if exhausted else "constraints_require_review")
                for key in keys if key not in chosen}

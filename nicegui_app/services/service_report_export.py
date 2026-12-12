@@ -13,9 +13,9 @@ from reportlab.lib.units import mm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from roster_core.service_minutes import ServiceMinutesReport
-from roster_policy.configurable import BusinessId
+from roster_policy.configurable import BusinessId, ScheduleMode
 from nicegui_app.services.roster_export import _register_cjk_fonts
-from nicegui_app.services.roster_presentation import display_business_name, roster_location_label
+from nicegui_app.services.roster_presentation import display_business_name, roster_location_label, standard_weekly_label
 from nicegui_app.services.export_appearance import ExportAppearance, contrast_ratio
 
 
@@ -61,8 +61,11 @@ def report_dates_label(first, last) -> str:
 
 
 def _published_service_label(entry):
-    return display_business_name(entry.source.seat.business, entry.business_name,
-                                 custom_display=entry.custom_display)
+    business = entry.source.seat.business
+    label = display_business_name(business, entry.business_name, custom_display=entry.custom_display)
+    if entry.source.mode is ScheduleMode.WEEKLY:
+        return standard_weekly_label(business, label, custom_display=entry.custom_display)
+    return label
 
 
 def service_options(report):

@@ -23,7 +23,8 @@ export default {
       {signal: this.events.signal, capture});
     field.setAttribute("role", "combobox");
     field.setAttribute("aria-autocomplete", "list");
-    field.setAttribute("aria-controls", this.listId);
+    // NiceGUI assigns the component root its own DOM id.
+    field.setAttribute("aria-controls", this.$el.id);
     field.setAttribute("aria-expanded", "false");
     listen("input", () => this.search());
     listen("focus", () => this.search());

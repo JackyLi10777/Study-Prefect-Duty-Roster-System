@@ -37,7 +37,7 @@ class DatedSaveAttempt:
                 if current is not None:
                     current.dispose()
             ui.context.client.on_delete(dispose_page)
-        self.retry = ui.button(L("明確重試原保存指令", "Explicitly retry original save"),
+        self.retry = ui.button(L("重試這次儲存", "Retry this save"),
             on_click=self.retry_original).props("outline data-testid=dated-save-retry")
         self.retry.set_visibility(False)
         self.lookup = None
@@ -63,8 +63,8 @@ class DatedSaveAttempt:
         self.recovery_controls()
         if not self.disposed and not self.receipt.is_deleted:
             try:
-                self.receipt.set_text(L("權限已失效；這不表示原保存指令已取消。請重新登入並核對結果。",
-                    "Access is no longer valid. The original save was not cancelled; sign in again and review its outcome."))
+                self.receipt.set_text(L("權限已失效。剛才的修改仍可能已儲存，請重新登入核對。",
+                    "Access expired. Your changes may have been saved. Sign in again to check."))
             except Exception:
                 pass
 
@@ -91,8 +91,8 @@ class DatedSaveAttempt:
             return
         command = self.intent[0]
         if self.result is not None:
-            state = L("已保存", "Saved") if self.result.backup_status != "pending" else L(
-                "已保存，備份待修復；暫停後續寫入", "Saved; backup repair required before further changes")
+            state = L("已儲存", "Saved") if self.result.backup_status != "pending" else L(
+                "已儲存，待修復備份後才可再修改", "Saved; backup repair required before further changes")
             message = f"{state} · v{self.result.snapshot.version}"
             if self.reader is None:
                 message += f"\n{L('收據', 'Receipt')}: {command}"
@@ -100,11 +100,11 @@ class DatedSaveAttempt:
                 message += "\n" + L("畫面未能更新；請重新載入核對，勿重複提交。",
                     "The view could not update; reload to review it. Do not submit again.")
         elif self.state == "not_committed":
-            message = L("此指令已確認未保存；本頁修改保留。請核對伺服器版本後再保存。",
-                "This command did not save. Local edits remain; review the server version before saving again.")
+            message = L("這次未能儲存。本頁修改仍在，請先核對最新草稿。",
+                "This draft did not save. Your edits are still here. Review the latest draft first.")
         else:
-            message = L("原保存結果未明；本頁修改保留並暫停編輯。明確重試只沿用原指令與內容，可能完成保存或取得收據。離開本頁不保證保留重試指令。",
-                "The original save is unresolved. Local edits are retained and read-only. Explicit retry uses the original command and input and may commit or return its receipt. Recovery is not retained across navigation.")
+            message = L("未能確認是否已儲存。本頁修改仍在，已暫停編輯。重試會沿用這次修改，完成儲存或顯示原有收據。離開本頁可能無法重試。",
+                "Save outcome unknown. Your edits are still here. Editing is paused. Retrying the same changes may complete the save or show the original receipt. Leaving may prevent a retry.")
         try:
             self.receipt.set_text(message + ("\n" + extra if extra else ""))
             if self.reader is not None and self.state in {"unknown", "committed"}:

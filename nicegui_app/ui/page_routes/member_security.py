@@ -1,5 +1,6 @@
 """Account security is separate from team scheduling and technical maintenance."""
 from nicegui_app.ui.search_suggestions import attach_suggestions
+from nicegui_app.ui.workflow_navigation import render_page_shortcuts
 from nicegui_app.ui.backup_presentation import backup_label
 from uuid import uuid4
 from copy import deepcopy
@@ -76,7 +77,10 @@ async def member_security():
         ui.label(L("使用頁首的「登出」結束目前登入。", "Use Sign out in the header to end this session.") if shared_controls
             else L("登出會結束目前登入。", "Signing out ends this session.")).classes("text-sm")
         if data["teamHead"]:
-            ui.link(L("隊籍與交接工作", "Membership and handover tasks"), "/members/head/memberships").classes("min-h-11")
+            render_page_shortcuts((
+                (L("學年隊籍與交接", "Membership and handover"), "/members/head/memberships"),
+                (L("離隊及後續安排", "Departure arrangements"), "/members/head/departures"),
+            ), label=L("Head 隊籍工作", "Head membership tasks"))
         if data["systemAdministrator"]:
             governance_link = ui.link(L("系統管理", "System administration"), "/members/security/manage")
             governance_link.classes("min-h-11").props("data-testid=personal-governance-link")

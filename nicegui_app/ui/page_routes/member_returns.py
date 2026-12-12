@@ -6,7 +6,8 @@ from nicegui_app.runtime import get_member_portal
 from nicegui_app.ui.member_mutation import MemberMutation
 from nicegui_app.ui.inbox_navigation import InboxOrigin, inbox_task_link, inbox_submission_options, render_empty_return_inbox
 from nicegui_app.ui.member_surface import L, surface
-from nicegui_app.ui.member_workload import render_workload
+from nicegui_app.ui.member_exchange_workbench import duty_change, duty_context, proposal_people
+from nicegui_app.ui.member_workload import render_workload, render_workload_summary
 from nicegui_app.ui.components import dialog
 from .member_exchanges import duty_label, proposal_view, status_label
 from .member_availability import _pager
@@ -321,15 +322,13 @@ def _draft_return_dialog_body(portal, identity, item, obligation_version, source
 async def return_planning(identity: str, *, head=False):
     with surface(L("在草稿安排補當值", "Draft return planning")) as protected:
         inbox = InboxOrigin.from_task()
-        receipt = ui.label().props("role=status aria-live=polite data-testid=return-planning-status")
-        mutation = MemberMutation(protected, receipt, describe=lambda value: status_label(value["status"], value.get("proposal", {}).get("kind")), test_id="return-planning")
         back = ("/members/head/reciprocal/" if head else "/members/reciprocal/")+identity
         inbox_task_link(inbox, L("返回補當值紀錄", "Back to the obligation"), back)
         ui.label(L("在草稿安排補當值", "Draft return planning")).classes("text-2xl font-semibold").props("role=heading aria-level=1")
-        ui.label(L("在草稿中選出原由代崗成員負責、可由對方接替的一更。雙方同意並發布更表後，補當值安排才生效。",
-            "Review the covering prefect’s draft duties and choose one the return provider can take over. The return takes effect only after consent and roster publication."))
-        ui.label(L("補當值會使用更表上原有的一更，不會額外加更。",
-            "Return duties are chosen from normal scheduling; no extra duty is added for a return."))
+        ui.label(L("代崗的風紀從草稿選出自己的一更，讓對方補當值。雙方同意並發布更表後才生效。",
+            "The covering prefect offers one of their draft duties. The change takes effect once both agree and the roster is published."))
+        receipt = ui.label().props("role=status aria-live=polite data-testid=return-planning-status")
+        mutation = MemberMutation(protected, receipt, describe=lambda value: status_label(value["status"], value.get("proposal", {}).get("kind")), test_id="return-planning")
         current_page, generation = 1, 0
         opening_proposal, loading = False, False
         proposal_buttons = []
@@ -346,7 +345,7 @@ async def return_planning(identity: str, *, head=False):
                 await draft_return_dialog(portal, identity, item, version, mutation, inbox=inbox)
             finally:
                 opening_proposal = False
-        body = ui.column().classes("w-full gap-4").props("data-testid=return-planning-results data-generation=0 aria-busy=false")
+        body = ui.column().classes("return-planning-list w-full gap-4").props("data-testid=return-planning-results data-generation=0 aria-busy=false")
         inbox_actions = ui.row().classes("w-full")
         async def load(page=1):
             nonlocal current_page, generation, loading
@@ -386,31 +385,45 @@ async def return_planning(identity: str, *, head=False):
                             ui.label(L("代崗成員在草稿中暫時沒有可讓對方接替的當值。可等候新更表，或查看已發布的當值。補當值仍待安排。",
                                 "The covering prefect has no draft duty available for a return. Wait for a new roster or review published duties. The return duty is still owed."))
                         for item in data["items"]:
-                            with ui.column().classes("w-full gap-2 py-3 border-b").props(
+                            with ui.column().classes("return-planning-item w-full gap-2 py-3").props(
                                 f'data-testid=return-planning-item data-date={item["before"]["date"]} data-post={item["before"]["post"]}'):
-                                ui.label(L("草稿預定（尚未生效）：", "Draft intent (not effective): ")+duty_label(item["before"])).style("overflow-wrap:anywhere")
-                                ui.label(f"v{item['draftVersion']} · "+L("草稿", "draft")).classes("text-sm")
-                                ui.label({"FEASIBLE": L("符合排更規則，可以提出補當值申請。", "Currently meets scheduling rules; a return request can be proposed."),
-                                    "ONE_OFF_REQUIRED": L("這一更超出可當值範圍，須由補當值的風紀另行同意。", "This duty falls outside the return provider’s availability and needs their separate consent."),
-                                    "INFEASIBLE": L("目前不可直接接替，原因如下。", "Direct return cover is currently infeasible for the reasons below."),
-                                    "NOT_CONFIGURED": L("已核對資格，待 Head 完成補當值設定。", "Eligibility checked; the Head must complete the return-duty settings.")}[item["assessment"]]).props("data-testid=return-planning-assessment")
-                                if item["after"]:
-                                    ui.label(L("若之後獲同意，可由：", "If later consented, return provider: ")+item["after"]["name"])
-                                render_workload(item.get("workload"))
-                                labels = {"role": L("崗位資格不符", "Post qualification"), "leave": L("該日不可當值", "Unavailable on that date"),
-                                    "training": L("當值日未有有效培訓紀錄", "No valid training record on this duty date"),
-                                    "occupied": L("已有其他當值", "Another duty is already assigned"), "adjacent_occupied": L("前後一天已有當值", "A duty is already assigned on the preceding or following day"),
-                                    "same_day": L("草稿同日已有當值", "Already assigned that draft date"), "adjacent_day": L("草稿前後一天已有當值", "A draft duty is on the preceding or following day"),
-                                    "inactive": L("名冊資格已失效", "Inactive directory eligibility"), "final_state": L("整份最終安排仍有規則衝突", "Whole-plan validation conflict"),
-                                    "weekly_limit": L("已達每週當值次數上限", "Weekly duty limit reached"),
-                                    "period_limit": L("已達統計期間的當值次數上限", "Duty limit for the selected period reached"),
-                                    "cutoff": L("已過補當值安排的生效期限", "Return application cutoff passed")}
-                                for code in item["reasons"]:
-                                    ui.label(labels[code])
-                                if not item["withinBounds"]:
-                                    ui.label(L("超出原約定範圍，不能沿用舊範圍同意。", "Outside the original bounds; previous bounded consent cannot apply."))
-                                if item["draftLocked"]:
-                                    ui.label(L("這項草稿安排已鎖定，須先由 Head 解鎖才能更改。", "This draft duty is locked. The Head must unlock it before it can be changed."))
+                                with ui.column().classes("return-planning-duty gap-2"):
+                                    before, after = item["before"], item["after"]
+                                    ui.label(f"{L('草稿', 'Draft')} v{item['draftVersion']}").classes("text-sm")
+                                    if after:
+                                        names = proposal_people({"before": [before], "after": [after]})
+                                        duty_change(before, after, names=names, original=L("原定當值", "In the draft"),
+                                            proposed=L("建議補當值", "Proposed cover"), test_id="return-planning-change")
+                                    else:
+                                        day, hours, post, room = duty_context(before)
+                                        ui.label(f"{day} · {hours}").classes("duty-change-context font-semibold")
+                                        ui.label(" · ".join(filter(None, (post, room)))).classes("duty-change-context")
+                                        ui.label(before["name"]).classes("duty-change-person")
+                                    ui.label({"FEASIBLE": L("符合排更規則", "Meets the scheduling rules"),
+                                        "ONE_OFF_REQUIRED": L("這一更超出可當值範圍，須由補當值的風紀另行同意。", "This duty falls outside the return provider’s availability and needs their separate consent."),
+                                        "INFEASIBLE": L("暫不可接替", "Cannot take over this duty"),
+                                        "NOT_CONFIGURED": L("已核對資格，待 Head 完成補當值設定。", "Eligibility checked; the Head must complete the return-duty settings.")}[item["assessment"]]).props("data-testid=return-planning-assessment")
+                                    labels = {"role": L("崗位資格不符", "Post qualification"), "leave": L("該日不可當值", "Unavailable on that date"),
+                                        "training": L("當值日未有有效培訓紀錄", "No valid training record on this duty date"),
+                                        "occupied": L("已有其他當值", "Another duty is already assigned"), "adjacent_occupied": L("前後一天已有當值", "A duty is already assigned on the preceding or following day"),
+                                        "same_day": L("草稿同日已有當值", "Already assigned that draft date"), "adjacent_day": L("草稿前後一天已有當值", "A draft duty is on the preceding or following day"),
+                                        "inactive": L("名冊資格已失效", "Inactive directory eligibility"), "final_state": L("整份最終安排仍有規則衝突", "Whole-plan validation conflict"),
+                                        "weekly_limit": L("已達每週當值次數上限", "Weekly duty limit reached"),
+                                        "period_limit": L("已達統計期間的當值次數上限", "Duty limit for the selected period reached"),
+                                        "cutoff": L("已過補當值安排的生效期限", "Return application cutoff passed")}
+                                    for code in item["reasons"]:
+                                        ui.label(labels[code])
+                                    if not item["withinBounds"]:
+                                        ui.label(L("超出原約定範圍，不能沿用舊範圍同意。", "Outside the original bounds; previous bounded consent cannot apply."))
+                                    if item["draftLocked"]:
+                                        ui.label(L("這項草稿安排已鎖定，須先由 Head 解鎖才能更改。", "This draft duty is locked. The Head must unlock it before it can be changed."))
+                                if item.get("workload"):
+                                    with ui.column().classes("return-planning-effect gap-2"):
+                                        render_workload_summary(item["workload"])
+                                        with ui.element("details").classes("duty-change-details"):
+                                            with ui.element("summary"):
+                                                    ui.label(L("查看試算詳情", "View estimate details"))
+                                            render_workload(item["workload"])
                                 if not head and data["role"] == "entitled" and not item["draftLocked"] and item["assessment"] in {"FEASIBLE", "ONE_OFF_REQUIRED"}:
                                     proposal_buttons.append(ui.button(L("核對並提出補當值安排", "Review and propose return cover"),
                                         on_click=lambda item=item, version=data["obligationVersion"]: open_proposal(portal, item, version)).classes("min-h-11").props("data-testid=return-planning-propose"))
@@ -422,7 +435,7 @@ async def return_planning(identity: str, *, head=False):
                     with inbox_actions:
                         render_empty_return_inbox(inbox, data,
                             available=lambda: not (loading or opening_proposal or has_unsettled_proposal()))
-                receipt.set_text(L("已核對最新資料。草稿、當值及補當值安排維持不變。", "Current sources reviewed; drafts, duties and obligations are unchanged."))
+                receipt.set_text(L("已重新核對，當值安排維持不變。", "Refreshed. Duty arrangements are unchanged.") if turn > 1 else "")
                 body.props(f"data-generation={turn}")
             except PermissionError:
                 mutation.deny()

@@ -1,10 +1,10 @@
 const viewerAssets = '/assets/vendor/pdfjs/6.0.227/';
 
 export default {
-  props: ['url', 'filename', 'english', 'pageLabel'],
+  props: ['url', 'filename', 'english', 'pageLabel', 'zoomable'],
   data() {
     return {
-      objectUrl: '', failed: false, previewFailed: false, rendering: true, page: 1, pageCount: 0,
+      objectUrl: '', enlarged: false, failed: false, previewFailed: false, rendering: true, page: 1, pageCount: 0,
       jobs: Vue.markRaw({controller: new AbortController(), load: null, render: null, document: null}),
     };
   },
@@ -76,7 +76,7 @@ export default {
     if (this.objectUrl) URL.revokeObjectURL(this.objectUrl);
   },
   template: `
-    <div class="w-full">
+    <div class="w-full sy-report-pdf-view">
       <p v-if="failed" role="alert" data-testid="report-pdf-error">
         {{ L('未能載入 PDF。請關閉預覽，核對登入或重新生成報表。', 'Could not load the PDF. Close the preview and check your session or regenerate the report.') }}
       </p>
@@ -88,6 +88,10 @@ export default {
           <a class="sy-native-action sy-report-pdf-download" :href="objectUrl" :download="filename" data-testid="report-pdf-download">
             {{ L('下載此 PDF', 'Download this PDF') }}
           </a>
+          <button v-if="zoomable && !previewFailed && pageCount" type="button" class="sy-native-action"
+            data-testid="report-pdf-zoom" @click="enlarged = !enlarged">
+            {{ enlarged ? L('顯示整頁', 'Fit page') : L('放大預覽', 'Enlarge preview') }}
+          </button>
           <a :href="objectUrl" target="_blank" rel="noopener" data-testid="report-pdf-open">
             {{ L('在新分頁開啟 PDF', 'Open PDF in a new tab') }}
           </a>
@@ -96,15 +100,23 @@ export default {
           {{ L('頁面預覽未能顯示。可下載已生成的 PDF。', 'Could not display the page preview. You can download the generated PDF.') }}
         </p>
         <p v-else-if="rendering" role="status">{{ L('正在繪製 PDF 頁面…', 'Rendering PDF page…') }}</p>
-        <div v-if="pageCount > 1 && !previewFailed" class="sy-report-pdf-actions">
+        <div v-if="pageCount > 1 && !previewFailed" class="sy-report-pdf-paging">
           <button class="sy-native-action" type="button" :disabled="rendering || page === 1"
-            @click="renderPage(page - 1)" data-testid="report-pdf-previous">{{ L('上一頁', 'Previous page') }}</button>
+            :aria-label="L('上一頁', 'Previous page')" :title="L('上一頁', 'Previous page')"
+            @click="renderPage(page - 1)" data-testid="report-pdf-previous">
+            <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20"><path d="M12 4l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+          </button>
           <span aria-live="polite">{{ L('第 ' + page + ' 頁，共 ' + pageCount + ' 頁', 'Page ' + page + ' of ' + pageCount) }}</span>
           <button class="sy-native-action" type="button" :disabled="rendering || page === pageCount"
-            @click="renderPage(page + 1)" data-testid="report-pdf-next">{{ L('下一頁', 'Next page') }}</button>
+            :aria-label="L('下一頁', 'Next page')" :title="L('下一頁', 'Next page')"
+            @click="renderPage(page + 1)" data-testid="report-pdf-next">
+            <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20"><path d="M8 4l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+          </button>
         </div>
       </template>
-      <canvas v-show="!rendering && !previewFailed && pageCount > 0" ref="page" class="sy-report-pdf-page"
-        role="img" :aria-label="pageLabel || L('業務報表 PDF 頁面', 'Business report PDF page')" data-testid="report-pdf-page"></canvas>
+      <div class="sy-report-pdf-sheet" :class="{'is-enlarged': enlarged}" :tabindex="enlarged ? 0 : null">
+        <canvas v-show="!rendering && !previewFailed && pageCount > 0" ref="page" class="sy-report-pdf-page"
+          role="img" :aria-label="pageLabel || L('業務報表 PDF 頁面', 'Business report PDF page')" data-testid="report-pdf-page"></canvas>
+      </div>
     </div>`,
 };

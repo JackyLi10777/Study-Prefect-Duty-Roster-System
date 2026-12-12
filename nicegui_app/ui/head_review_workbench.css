@@ -21,6 +21,7 @@
 .head-review-workbench .q-field {max-width:100%;min-width:0}
 .head-review-workbench .q-radio,.head-review-workbench .q-checkbox {min-height:44px}
 .head-review-workbench .q-radio__label,.head-review-workbench .q-checkbox__label {overflow-wrap:anywhere}
+.head-review-search>.q-field {flex:1 1 10rem;min-width:0}
 .head-review-people {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 32px;width:100%}
 .head-review-person-link {border-bottom:1px solid var(--sy-line);padding:12px 0;min-width:0;overflow-wrap:anywhere}
 .head-review-people>[role=status],.head-review-people>.row {grid-column:1/-1}

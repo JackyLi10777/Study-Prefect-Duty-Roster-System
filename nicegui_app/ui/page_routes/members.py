@@ -568,7 +568,7 @@ async def head_settings(publication: str = ''):
             receipt = ui.label().props("role=status aria-live=polite tabindex=-1 data-testid=member-policy-status")
             mutation = MemberMutation(protected, receipt, describe=lambda value: L(
                 f"已儲存政策 v{value['revision']}；只影響新申請", f"Policy v{value['revision']} saved for new submissions only"),
-                test_id="member-policy", validator=_policy_receipt_matches, on_terminal=dispose_contact)
+                test_id="member-policy", concise=True, validator=_policy_receipt_matches, on_terminal=dispose_contact)
         from nicegui_app.ui.trial_navigation import register_page_leave_guard, confirm_native_page_leave
         def recovery_pending():
             return (not mutation.alive() or needs_visible_recovery(mutation, contact_editor[0])
@@ -673,7 +673,9 @@ async def head_settings(publication: str = ''):
                 version = [snapshot["revision"]]
                 ui.link(L("為個別待審申請改用新規則", "Apply new rules to selected pending requests"), "/members/head/policy-migration").classes("min-h-11").props("data-testid=head-policy-migration")
                 ui.label(L("補當值時段結束後，系統會按已發布更表記為完成，以 Head 記錄的例外為準。實際出席須另行核對。", "Return-cover rule: automatic deemed fulfilment after effective service ends, subject to Head exceptions. This is not attendance evidence."))
-                ui.label(L(f"目前政策 v{version[0]}", f"Current policy v{version[0]}" )).props("data-testid=member-policy-current")
+                def policy_version():
+                    return L(f"目前政策 v{version[0]}", f"Current policy v{version[0]}")
+                current_policy = ui.label(policy_version()).props("data-testid=member-policy-current")
                 policy_fields = ui.element('div').classes('head-desk-policy-fields')
                 fields = {}
                 fields["self_service_version"] = ui.select({1: L("自訂審核與生效方式", "Choose review and application settings"), 2: L("雙方同意後自動生效", "Apply after both agree")},
@@ -681,14 +683,14 @@ async def head_settings(publication: str = ''):
                 ui.label(L("選擇自動生效時，系統會在雙方同意後核對安排。截止時間為最早一項受影響當值開始前 30 分鐘。",
                     "With automatic application, the system rechecks the arrangement after both members agree. The cutoff is 30 minutes before the earliest affected duty."))
                 options = (
-                    ("general_review", "一般審核", "General review", {"HEAD_REQUIRED": "Head 審核 / Head review", "NO_MANUAL_REVIEW": "依政策免人手審核 / No manual review"}),
-                    ("application_mode", "套用方式", "Application", {"IMMEDIATE": "立即套用 / Immediate", "AWAITING_PUBLICATION": "待發布 / Awaiting publication"}),
-                    ("waiver_review", "豁免補當值審核", "Waiver review", {"HEAD_REQUIRED": "Head 必須審核 / Head required", "FOLLOW_GENERAL_REVIEW": "跟隨一般政策 / General policy"}),
-                    ("near_start", "臨近開始", "Near start", {"EMERGENCY_HEAD_REVIEW": "緊急 Head 審核 / Emergency Head review", "FOLLOW_GENERAL_REVIEW": "跟隨一般政策 / General policy"}),
-                    ("pending_boundary", "待處理申請跨時間界線", "Pending request boundary", {"RECHECK_AND_ROUTE": "重核並轉審核路徑 / Recheck routing", "STOP_FOR_RECONFIRMATION": "停止並重新確認 / Reconfirm"}),
-                    ("exchange_scope", "成員互調範圍", "Member swap scope", {"REGULAR_SAME_WEEK": "同一份常規週表 / Same regular roster"}),
-                    ("return_consent", "如何同意補當值", "How return cover is agreed", {"AGREED_BOUNDS": "先同意可接受的安排範圍 / Agree acceptable arrangements", "EXACT_CONFIRMATION": "確認指定的補當值安排 / Confirm the exact duty", "BOUNDS_AND_EXACT": "同意範圍，再確認指定安排 / Agree scope and confirm the duty"}),
-                    ("return_scope", "可補當值的範圍", "Return scope", {"EXPLICIT_PER_REQUEST": "每份申請明確約定 / Explicit per request"}),
+                    ("general_review", "一般審核", "General review", {"HEAD_REQUIRED": L("Head 審核", "Head review"), "NO_MANUAL_REVIEW": L("依政策免人手審核", "No manual review")}),
+                    ("application_mode", "套用方式", "Application", {"IMMEDIATE": L("立即套用", "Immediate"), "AWAITING_PUBLICATION": L("待發布", "Awaiting publication")}),
+                    ("waiver_review", "豁免補當值審核", "Waiver review", {"HEAD_REQUIRED": L("Head 必須審核", "Head required"), "FOLLOW_GENERAL_REVIEW": L("跟隨一般政策", "General policy")}),
+                    ("near_start", "臨近開始", "Near start", {"EMERGENCY_HEAD_REVIEW": L("緊急 Head 審核", "Emergency Head review"), "FOLLOW_GENERAL_REVIEW": L("跟隨一般政策", "General policy")}),
+                    ("pending_boundary", "待處理申請跨時間界線", "Pending request boundary", {"RECHECK_AND_ROUTE": L("重核並轉審核路徑", "Recheck routing"), "STOP_FOR_RECONFIRMATION": L("停止並重新確認", "Reconfirm")}),
+                    ("exchange_scope", "成員互調範圍", "Member swap scope", {"REGULAR_SAME_WEEK": L("同一份常規週表", "Same regular roster")}),
+                    ("return_consent", "如何同意補當值", "How return cover is agreed", {"AGREED_BOUNDS": L("先同意可接受的安排範圍", "Agree acceptable arrangements"), "EXACT_CONFIRMATION": L("確認指定的補當值安排", "Confirm the exact duty"), "BOUNDS_AND_EXACT": L("同意範圍，再確認指定安排", "Agree scope and confirm the duty")}),
+                    ("return_scope", "可補當值的範圍", "Return scope", {"EXPLICIT_PER_REQUEST": L("每份申請明確約定", "Explicit per request")}),
                 )
                 for key, zh, en, choices in options:
                     fields[key] = ui.select({"": L("尚未設定", "Not configured"), **choices}, label=L(zh, en),
@@ -762,7 +764,7 @@ async def head_settings(publication: str = ''):
                     options = getattr(fields[key], "options", None)
                     return str(options.get(value, value) if isinstance(options, dict) else value)
 
-                async def refresh_policy():
+                async def refresh_policy(*, after_save=False):
                     nonlocal original, reading
                     if not mutation.alive() or mutation.unresolved() or reading:
                         return
@@ -776,10 +778,15 @@ async def head_settings(publication: str = ''):
                             raise ValueError('Current policy is older than the committed receipt')
                         current = CollaborationPolicy(**fresh['policy'])
                         original, version[0], pending[0] = current, fresh['revision'], None
+                        current_policy.set_text(policy_version())
                         preview.clear()
                         button.set_text(L("核對新政策版本", "Review policy revision"))
                         mutation.projection_loaded()
-                        mutation.note(L("目前政策已重新核對；欄位中的未儲存輸入保留。", "Current policy checked; unsaved field values retained."))
+                        if prior and fresh['revision'] > prior['revision']:
+                            mutation.note(L("另有較新政策。已保留欄位內容，請重新核對差異。",
+                                            "A newer policy is in use. Your entries are retained. Review the differences."))
+                        elif not after_save:
+                            mutation.note(L("已核對目前政策，欄位內容保留。", "Current policy checked. Your entries are retained."))
                     except PermissionError:
                         mutation.deny()
                     except Exception:
@@ -863,7 +870,7 @@ async def head_settings(publication: str = ''):
                             return
                         captured_policy, captured_revision, command = pending[0]
                         async def presented(_result):
-                            await refresh_policy()
+                            await refresh_policy(after_save=True)
                             if mutation.alive() and mutation.attempt is None:
                                 button.enable()
                         await mutation.submit(portal.save_head_policy, (captured_policy,),

@@ -1,5 +1,6 @@
 """Mobile-first ordinary workflow backed by immutable dated revisions."""
 from datetime import date, timedelta
+from functools import partial
 from nicegui_app.ui.i18n import current_locale, render_locale
 from nicegui_app.ui.date_display import date_range_text, date_selection_text
 from uuid import uuid4
@@ -717,12 +718,13 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
                     and not editor._intent and not reviewing_publication
                     and hasattr(workflow, 'dated_draft_edit_preview'))
 
-        def model():
+        def workspace_controls():
+            # Re-evaluate permissions and the version on each action. A candidate
+            # request does not need to build and translate the entire grid.
             read_only_source = bool(editor and getattr(editor, '_published_source_readonly', False))
             read_only_view = read_only_source or (editor is None and export_owner is not None)
-            value = workspace_model(editor.preview if editor else draft,
-                version=editor.snapshot.version if editor else snapshot.version,
-                generation=editor.generation if editor else 0, pending=editor.changed_keys if editor else (),
+            value = dict(version=editor.snapshot.version if editor else snapshot.version,
+                generation=editor.generation if editor else 0,
                 editable=editor is not None and not read_only_source,
                 busy=(not read_only_source and (editor.saving or editor.recovery_pending)) if editor else (
                     (export_owner is None and publication.status != "published") or publication_recovery_pending))
@@ -742,6 +744,14 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
                 value['canUndo'] = bool(editor._undo)
                 value['canRedo'] = bool(editor._redo)
             return value
+
+        def model():
+            controls = workspace_controls()
+            with render_locale(current_locale()):
+                return workspace_model(editor.preview if editor else draft,
+                    version=controls["version"], generation=controls["generation"],
+                    pending=editor.changed_keys if editor else (), editable=controls["editable"],
+                    busy=controls["busy"]) | controls
 
         def show_vacancies():
             nonlocal locating_vacancies
@@ -964,7 +974,7 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
             kind = packet["action"]
             if kind != "batch-confirm":
                 event_state["batch"] = None
-            state = model()
+            state = workspace_controls()
             if (packet.get("generation") != state["generation"] or packet.get("version") != state["version"]
                     or state["busy"] or (editor is not None and editor.saving)):
                 workspace.settle(sequence, L("畫面狀態已改變，請重新選擇。", "The page changed. Select the duty again."))
@@ -1010,6 +1020,13 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
                 else:
                     workspace.settle(sequence)
                 return
+            if kind == "review-version" and editor:
+                resume = not editor.dirty
+                await review_version()
+                if (resume and editor.snapshot.version != packet["version"] and not workspace.is_deleted
+                        and event_state["sequence"] == sequence):
+                    workspace.run_method("locateSeat", packet["key"], editor.snapshot.version, editor.generation)
+                return
             if kind == "closure":
                 if editor.dirty:
                     receipt.set_text(L("請先儲存本頁修改，再記錄停開。", "Save the page before recording a closure."))
@@ -1017,17 +1034,22 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
                     render_exception(workflow, editor, cell.key, receipt, refresh)
                 return
             if kind == "candidates":
+                from nicegui_app.services.workflow_types import WorkflowConflictError
                 from nicegui_app.ui.roster_rule_details import duty_rule_details
                 event_state["candidates"].clear()
                 generation = editor.generation
                 if cell.key in editor.locks:
-                    workspace.candidates(sequence, generation, packet["key"], rules=duty_rule_details(current, cell.key))
+                    with render_locale(current_locale()):
+                        workspace.candidates(sequence, generation, packet["key"], rules=duty_rule_details(current, cell.key))
                     return
                 expected_version, changes = editor.snapshot.version, dict(editor.pending)
                 selected_locks = editor.locks
                 try:
                     review = await run.io_bound(lambda: workflow.dated_draft_candidate_review(identity, cell.key,
                         expected_version=expected_version, changes=changes, locks=selected_locks, cache=candidate_cache))
+                except WorkflowConflictError:
+                    workspace.candidates(sequence, generation, packet["key"], stale=True)
+                    return
                 except Exception as error:
                     import logging
                     logging.getLogger(__name__).warning("Roster candidate lookup failed (%s)", type(error).__name__)
@@ -1039,13 +1061,14 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
                     return
                 candidates = review.eligible
                 reviewed_people = (*candidates, *(item.person for item in review.excluded))
-                details = candidate_details(reviewed_people)
                 event_state["candidates"] = {packet["key"]: (generation, {person.id: person for person in candidates})}
-                workspace.candidates(sequence, generation, packet["key"],
-                    candidate_choices(current, cell, candidates, details=details, ranking_evidence=review.ranking_evidence),
-                    excluded=[{"id": item.person.id, "name": item.person.name,
-                        "detail": details[item.person.id], "reasons": item.reasons} for item in review.excluded],
-                    rules=duty_rule_details(current, cell.key, people=reviewed_people))
+                with render_locale(current_locale()):
+                    details = candidate_details(reviewed_people)
+                    workspace.candidates(sequence, generation, packet["key"],
+                        candidate_choices(current, cell, candidates, details=details, ranking_evidence=review.ranking_evidence),
+                        excluded=[{"id": item.person.id, "name": item.person.name,
+                            "detail": details[item.person.id], "reasons": item.reasons} for item in review.excluded],
+                        rules=duty_rule_details(current, cell.key, people=reviewed_people))
                 return
             try:
                 if kind == "lock":
@@ -1086,12 +1109,15 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
                     return
                 reviewing_version[0] = True
                 try:
+                    original_version = editor.snapshot.version
                     await review_draft_version(workflow, editor, receipt, refresh)
+                    if editor.snapshot.version != original_version and not review_button.is_deleted:
+                        review_button.set_visibility(False)
                     event_state["candidates"].clear()
                 finally:
                     reviewing_version[0] = False
-            review_button = ui.button(L("核對伺服器版本，保留本頁修改", "Review server version, retain local edits"),
-                on_click=review_version).props("flat data-testid=dated-review-version")
+            review_button = ui.button(L("核對最新草稿", "Review latest draft"), icon="compare_arrows",
+                on_click=review_version).props("outline no-caps data-testid=dated-review-version")
             review_button.set_visibility(False)
             def compare_proposals():
                 from nicegui_app.ui.roster_repair import open_repair
@@ -1169,7 +1195,7 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
                 intent = editor.prepare_save()
                 with receipt_actions:
                     attempt = DatedSaveAttempt(workflow, editor, receipt, intent=intent,
-                        runner=_run, show_receipt=_receipt, refresh=refresh,
+                        runner=partial(_run, conflict_receipt=receipt), show_receipt=_receipt, refresh=refresh,
                         review_button=review_button,
                         review_saved=review_publication if then_review else None,
                         reader=workflow.dated_draft_command_result
@@ -1290,6 +1316,8 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
         publication_actions()
         outcomes = draft_actions if editor else work_area
         receipt.move(outcomes)
+        if editor:
+            review_button.move(outcomes)
         vacancy_actions.move(outcomes)
         receipt_actions.move(outcomes)
         refresh()

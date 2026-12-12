@@ -4,6 +4,11 @@ from nicegui_app.ui.member_surface import L
 from nicegui_app.ui.person_labels import person_options
 
 
+def _display_order(value):
+    # Match the before/after comparison. Preserve the supplied order on ties.
+    return sorted(value["people"], key=lambda row: row["before"]["duties"], reverse=True)
+
+
 def render_workload_summary(value, *, history=False):
     """Decision context stays visible; the original detailed comparison follows."""
     if not value or value.get("contractVersion") != 1 or value.get("scope") != "affected_assignments_only":
@@ -27,13 +32,13 @@ def render_workload_summary(value, *, history=False):
             caption = L("當時核對的編排", "Originally reviewed assignments") if history else L("編排試算", "Scheduling estimate")
         with ui.element("table").classes("duty-change-totals"):
             with ui.element("caption"):
-                ui.label(caption + L(" · 只計本次班格", " · affected duties only"))
+                ui.label(caption + L(" · 只計這次涉及的當值", " · affected duties only"))
             with ui.element("thead"), ui.element("tr"):
                 for title in (L("當值者", "Person"), *(label for _, label in fields)):
                     with ui.element("th").props("scope=col"):
                         ui.label(title)
             with ui.element("tbody"):
-                for person in value["people"]:
+                for person in _display_order(value):
                     with ui.element("tr"):
                         with ui.element("th").props("scope=row"):
                             ui.label(names[person["personId"]])
@@ -61,7 +66,7 @@ def render_workload(value, *, history=False):
                 "Draft change estimate: consent or saving a request is not publication and does not count as an effective duty.")).props("data-testid=workload-draft")
         if not value["people"]:
             ui.label(L("此提案不改當值：編排次數、分鐘與公平權重均不增減。", "No assignment changes: duty counts, minutes and ordinary weights do not change.")).props("data-testid=workload-unchanged")
-        for person in value["people"]:
+        for person in _display_order(value):
             with ui.column().classes("w-full gap-1 py-1").props("data-testid=workload-person"):
                 ui.label(person["name"]).classes("font-medium").style("overflow-wrap:anywhere")
                 for field, zh, en in (("duties", "次數", "Duties"), ("minutes", "服務分鐘", "Service minutes"),

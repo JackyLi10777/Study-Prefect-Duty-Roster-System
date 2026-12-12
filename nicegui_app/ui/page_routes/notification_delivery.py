@@ -46,8 +46,8 @@ async def delivery():
 
         status = ui.label().props("role=status aria-live=polite tabindex=-1 data-testid=delivery-status").style("overflow-wrap:anywhere")
         confirm = ui.checkbox(L("我知道這只模擬傳送，不會寄出郵件", "I understand this simulates delivery without sending email")).props("data-testid=delivery-confirm")
-        labels = {"pending":L("等待嘗試", "Pending attempt"), "leased":L("正在嘗試／等待回覆", "Attempt leased / acknowledgement pending"),
-            "retry":L("未接受，可重試", "Not accepted; retry available"), "accepted":L("已接受（並非送達）", "Accepted (not delivery)"),
+        labels = {"pending":L("尚未嘗試", "No attempts yet"), "leased":L("正在嘗試／等待回覆", "Attempt leased / acknowledgement pending"),
+            "retry":L("上次未獲接受", "Last attempt not accepted"), "accepted":L("已接受（並非送達）", "Accepted (not delivery)"),
             "unknown":L("結果不明，已停止重寄", "Result unknown; resend held"),
             "rejected":L("未接受，須核對設定或身份", "Rejected; configuration or identity review required")}
 
@@ -56,7 +56,7 @@ async def delivery():
             "smtp_rejection_review_required": L("未接受；須先核對設定、身份及傳送紀錄。", "Not accepted; review configuration, identity and attempt evidence."),
             "smtp_configuration_required": L("SMTP 須以獨立設定及授權入口處理；本頁不會外送。", "SMTP requires its separate configured and authorized entrypoint; this page will not send it."),
             "no_authorized_verified_mailbox": L("沒有符合目前授權及驗證紀錄的電郵地址；不會使用其他聯絡電郵代替。", "No mailbox matches current authority and verification; contact addresses are not substituted."),
-            "durably_excluded": L("僅保留站內通知；此項外送已永久排除，不會重試。", "In-app notice retained; this delivery intent is durably excluded and cannot be retried."),
+            "durably_excluded": L("這項通知已永久停止外送。", "Dispatch is permanently disabled for this notification."),
             "historical_policy_review_required": L("歷史外送尚待核對；不會嘗試或重試。站內通知保留。", "Historical delivery policy needs review; attempts and retries are blocked. The in-app notice is retained."),
             "no_active_verified_account": L("未有可用的已驗證帳戶；通知保留，不會自動建立帳戶。", "No active verified account; notice retained without creating an account."),
         }
@@ -192,17 +192,21 @@ async def delivery():
             state["page"] = data["page"]
             body.clear()
             with body:
-                ui.label(L(f"共 {data['total']} 項通知意圖", f"{data['total']} notification intents"))
+                ui.label(L(f"共 {data['total']} 項通知", f"{data['total']} notifications"))
                 if not data["items"]:
                     ui.label(L("沒有符合條件的通知。", "No notifications match these filters."))
                 for row in data["items"]:
                     with ui.column().classes("w-full gap-1 border-b py-3").props("data-testid=delivery-item"):
                         label = labels[row["status"]]
-                        if row["blocker"] in {"durably_excluded", "historical_policy_review_required"}:
-                            label += L(" · 不會外送", " · Not dispatchable")
+                        if row["blocker"] == "durably_excluded":
+                            label = (L("只限站內", "In-app only") if not row["attempts"]
+                                     else label + L(" · 已停止外送", " · Further dispatch stopped"))
+                        elif row["blocker"] == "historical_policy_review_required":
+                            label += L(" · 待核對", " · Review required")
                         ui.label(label).classes("font-semibold").props("data-testid=delivery-state")
-                        ui.label(L("合成渠道", "Synthetic channel") if row.get("channel", "synthetic") == "synthetic" else L("SMTP 渠道", "SMTP channel"))
-                        ui.label(L(f"嘗試 {row['attempts']} 次", f"{row['attempts']} attempts"))
+                        with ui.row().classes("items-center gap-2 text-sm"):
+                            ui.label(L("模擬傳送", "Simulation") if row.get("channel", "synthetic") == "synthetic" else L("SMTP 渠道", "SMTP channel"))
+                            ui.label(L(f"嘗試 {row['attempts']} 次", f"{row['attempts']} attempts"))
                         if row["blocker"]:
                             ui.label(blockers.get(row["blocker"], L("此項傳送暫不可用；請核對目前紀錄。", "Delivery is unavailable; review the current record.")))
                         with ui.expansion(L("來源指令及嘗試歷程", "Source command and attempt history")).classes("w-full") as expansion:

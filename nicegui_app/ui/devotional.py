@@ -7,6 +7,7 @@ from pathlib import Path
 
 from nicegui import ui
 
+from nicegui_app.ui.html_safety import attr
 from nicegui_app.ui.preferences import preference_get, preference_set
 from nicegui_app.ui.theme import current_theme
 from roster_core import select_daily_verse
@@ -124,7 +125,7 @@ def render_devotional_reading(*, return_to='/', return_label=None) -> None:
     ):
         with ui.element("header").classes("sy-devotional-header"):
             with ui.button(on_click=lambda: _navigate_with_feedback(return_to)).props(
-                f'flat no-caps data-testid=devotional-return-work aria-label="{back}" title="{back}"'
+                f'flat no-caps data-testid=devotional-return-work aria-label="{attr(back)}" title="{attr(back)}"'
             ).classes("sy-devotional-back"):
                 ui.icon("arrow_back").props("aria-hidden=true")
                 ui.label(back).classes("sy-devotional-back-label")
@@ -133,7 +134,7 @@ def render_devotional_reading(*, return_to='/', return_label=None) -> None:
             ).classes("sy-devotional-heading")
             with ui.element("div").classes("sy-devotional-tools"):
                 with ui.element("button").props(
-                    f'type=button data-testid=devotional-size aria-label="{larger}" title="{larger}" aria-pressed=false'
+                    f'type=button data-testid=devotional-size aria-label="{attr(larger)}" title="{attr(larger)}" aria-pressed=false'
                 ).on("click", js_handler="""e => {
                     const button = e.currentTarget;
                     const enlarged = String(button.getAttribute('aria-pressed') !== 'true');
@@ -142,7 +143,7 @@ def render_devotional_reading(*, return_to='/', return_label=None) -> None:
                 }"""):
                     ui.icon("format_size").props("aria-hidden=true")
                 with ui.element("button").classes("sy-devotional-menu").props(
-                    f'type=button data-testid=devotional-menu aria-label="{tools}" title="{tools}" aria-expanded=false'
+                    f'type=button data-testid=devotional-menu aria-label="{attr(tools)}" title="{attr(tools)}" aria-expanded=false'
                 ).on("click", js_handler="""e => {
                     const button = e.currentTarget;
                     const reveal = button.getAttribute('aria-expanded') !== 'true';

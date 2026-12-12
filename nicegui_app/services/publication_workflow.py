@@ -31,7 +31,7 @@ from nicegui_app.services.maintenance import MaintenanceModeError
 from nicegui_app.services.operation_context import current_operation_actor, head_roster_scope
 from nicegui_app.services.transaction_policy_repository import TransactionPolicyRepository
 from nicegui_app.services.publication_types import (
-    PublicationCommandResult, approval_payload, people_with_publication_fairness,
+    OpenSeatReview, PublicationCommandResult, approval_payload, people_with_publication_fairness,
     publication_identity, record_approvals,
 )
 from nicegui_app.services.workflow_types import WorkflowConflictError, WorkflowError, WorkflowMaintenanceError
@@ -84,6 +84,9 @@ class PublicationWorkflowMixin:
         require_head_registration_before_start(self, deadline)
 
     def published_open_seat_review(self, identity, seat, *, expected_version, reopen):
+        from roster_core.publication_notice import announces_to_team
+        from nicegui_app.services.member_authorization import member_business_time
+
         publication_identity(identity)
         edit_payload({seat: None})
         draft_version(expected_version)
@@ -97,11 +100,17 @@ class PublicationWorkflowMixin:
             if current.version != expected_version:
                 raise WorkflowConflictError("The publication changed; review its current version.")
             self._published_open_seat(current, seat, reopen=reopen)
+            policy = member_business_time(session).policy
+            notify_team = announces_to_team("roster_revised", draft_kind(current.plan), has_affected=False,
+                notify_non_assignment_revisions=policy.roster_notify_non_assignment_revisions)
+            notify_head = session.info.get("study_work_admin_year") is not None
             people, leaves, occupied = self._publication_inputs(session, current.plan, exclude=identity)
             retained = current_retentions(session, current)
             history_args = ordinary_history_arguments(current.plan, self._current_publications(session), exclude=identity, session=session)
-        return publication_candidate_review(current, seat, people=people, leaves=leaves,
+        review = publication_candidate_review(current, seat, people=people, leaves=leaves,
             occupied=occupied, retained_weekdays=retained, reopen=reopen, **history_args)
+        return OpenSeatReview(review.eligible, review.excluded, review.ranking_evidence,
+                              notify_team_if_vacant=notify_team, notify_head=notify_head)
 
     def publication_transfer_review(self, identity, source, target, *, expected_version):
         from nicegui_app.services.publication_transfer import review_transfer

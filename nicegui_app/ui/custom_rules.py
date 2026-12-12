@@ -36,7 +36,7 @@ def render_custom_rules(baseline, businesses, defaults, field, workflow):
                 ui.label(name).classes("font-semibold").props("role=heading aria-level=3")
                 field(f"rule_name_{i}", L("英文名稱（選填）", "English name (optional)"),
                       defaults[f"rule_name_{i}"]).props("maxlength=80")
-                field(f"rule_name_zh_{i}", L('中文名稱（選填，供操作介面使用）', 'Chinese name (optional, for the interface)'),
+                field(f"rule_name_zh_{i}", L('中文顯示名稱（選填）', 'Chinese label (optional)'),
                       defaults.get(f'rule_name_zh_{i}', '')).props('maxlength=80')
                 if isinstance(baseline, WeeklyPolicy):
                     from nicegui_app.ui.workload_settings import workload_label, workload_hint

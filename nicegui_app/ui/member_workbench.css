@@ -81,7 +81,7 @@
 .member-workbench [data-testid=notification-item] {padding:20px 0;border-color:var(--sy-line);gap:8px;overflow-wrap:anywhere}
 .member-workbench [data-testid=notification-item]>.font-semibold {font-size:18px;line-height:1.4}
 .member-workbench [data-testid=notification-item]>.row {margin-top:4px;gap:8px 12px}
-.member-workbench [data-testid=notification-publication-reference],.member-workbench [data-testid=notification-publication-current] {font-size:14px;color:var(--sy-muted)}
+.member-workbench [data-testid=notification-publication-current] {font-size:14px;color:var(--sy-muted)}
 .member-workbench .member-notification-explanation {max-width:78ch;gap:8px}
 @media(max-width:1000px) {
  .member-workbench.member-surface {padding:20px 24px}

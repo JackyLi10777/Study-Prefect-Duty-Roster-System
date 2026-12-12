@@ -67,7 +67,7 @@ def valid_action(packet):
             "action", "sequence", "generation", "version", "key", "person", "target", "locked", "operation", "end", "token"}:
         return False
     if type(packet.get("action")) is not str or packet["action"] not in {
-            "candidates", "stage", "transfer", "closure", "adjust", "lock", "undo", "redo", "batch-preview", "batch-confirm", "open-seat"}:
+            "candidates", "stage", "transfer", "closure", "adjust", "lock", "undo", "redo", "batch-preview", "batch-confirm", "open-seat", "review-version"}:
         return False
     if any(type(packet.get(name)) is not int or packet[name] < minimum
            for name, minimum in (("sequence", 1), ("generation", 0), ("version", 1))):
@@ -341,6 +341,8 @@ class RosterWorkspace(Element, component="roster_workspace.js"):
             "swapUnavailable": L("請選另一位風紀尚未鎖定的當值。", "Choose a different member's assigned, unlocked duty."),
             "local": L("選擇尚未儲存。", "Choices are not saved yet."),
             "adjust": L("調整當值", "Adjust duty"), "closure": L("停開／重新開放", "Closure / reopen"),
+            "draftChanged": L("草稿已有更新。請先核對新版，再選人。", "This draft changed. Review the latest version before choosing a prefect."),
+            "reviewVersion": L("核對最新草稿", "Review latest draft"),
             "selected": L("目前安排", "Current assignment"), "retry": L("重新載入候選人", "Reload candidates"),
             "busy": L("正在核對修改…", "Checking changes…"),
             "excluded": L("為何其他人不可選", "Why others cannot be selected"),
@@ -393,8 +395,8 @@ class RosterWorkspace(Element, component="roster_workspace.js"):
         self._props["model"] = model
         self.update()
 
-    def candidates(self, sequence, generation, key, people=None, error="", excluded=None, rules=None):
-        self.run_method("receiveCandidates", sequence, generation, key, people or [], error, excluded or [], rules)
+    def candidates(self, sequence, generation, key, people=None, error="", excluded=None, rules=None, *, stale=False):
+        self.run_method("receiveCandidates", sequence, generation, key, people or [], error, excluded or [], rules, stale)
 
     def batch_preview(self, sequence, version, generation, token, differences, skipped):
         self.run_method("receiveBatch", sequence, version, generation, token, differences, skipped)

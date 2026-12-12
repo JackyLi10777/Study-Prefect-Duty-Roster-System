@@ -343,6 +343,13 @@ async def availability_page():
 
         async def saved():
             await refresh_history(1)
+
+        async def dated_saved():
+            # An added date creates no request. Keep the current history page
+            # and its active restriction controls in place.
+            if dated_editor.settled_receipt["status"] == "pending_head":
+                await refresh_history(1)
+
         if not questionnaire.get('managed'):
             ui.label(L("恆常可當值日", "Recurring available weekdays")).classes("text-lg font-semibold").props("role=heading aria-level=2")
             with ui.column().classes("w-full gap-2 member-availability-editor") as editor_root:
@@ -369,7 +376,7 @@ async def availability_page():
                 return
             if lifetime.alive() and not dated_body.is_deleted:
                 with dated_body:
-                    dated_editor = DatedAvailabilityEditor(portal, on_saved=saved, post_options=options, owner=lifetime)
+                    dated_editor = DatedAvailabilityEditor(portal, on_saved=dated_saved, post_options=options, owner=lifetime)
                     editors.append(dated_editor)
         dated.on_value_change(mount_dated)
         history = ui.column().classes("w-full gap-3 member-availability-history")
@@ -716,17 +723,19 @@ async def head_availability_directory():
             not lifetime.alive() or lifetime.busy or lifetime.unresolved())
         render_page_shortcuts(((L("可當值日說明", "Availability help"), "/members/help#availability"),),
             label=L("可當值日相關入口", "Availability shortcuts"))
-        review_heading(L('選擇要維護的人員', 'Choose a person to maintain'))
-        ui.label(L("維護操作有獨立版本及 Head 收據，原因可選填。成員仍須親自提交或同意自己的申請。", "Each maintenance action has its own version and Head receipt. A reason is optional. Members still submit or consent to their own requests."))
-        search = ui.input(L("搜尋姓名或班別", "Search name or class")).classes("w-full").props("maxlength=100 data-testid=head-availability-search")
-        results = ui.element('div').classes('head-review-people')
+        review_heading(L('選擇成員', 'Choose a member'))
+        with ui.row().classes("head-review-search w-full items-center gap-2"):
+            search = ui.input(L("搜尋姓名或班別", "Search name or class")).props(
+                "clearable maxlength=100 enterkeyhint=search data-sy-browse-only data-testid=head-availability-search")
+            ui.button(L("搜尋", "Search"), on_click=lambda: load()).props("outline no-caps")
         message = ui.label().props("role=status")
         lifetime = MemberMutation(main, message, describe=availability_receipt_summary, concise=True, describe_details=availability_receipt_details, test_id="head-availability-directory")
         async def batch_dates():
             from nicegui_app.ui.head_dated_batch import open_head_dated_batch
             await open_head_dated_batch(portal,lifetime)
-        ui.button(L('批量設定指定日期','Set dates for several prefects'),icon='date_range',on_click=batch_dates).props(
-            'outline data-testid=head-date-batch-open')
+        ui.button(L('為多位成員設定日期','Set dates for several members'),icon='date_range',on_click=batch_dates).props(
+            'flat no-caps data-testid=head-date-batch-open')
+        results = ui.element('div').classes('head-review-people')
         attach_suggestions(search, lambda term: [row["name"] for row in portal.head_availability_people(query=term)["items"]],
             active=lambda: lifetime.alive() and not lifetime.navigation_locked())
         sequence = 0
@@ -755,8 +764,8 @@ async def head_availability_directory():
                 if not data["items"]:
                     ui.label(L("沒有符合的人員。", "No matching people."))
                 _pager(data, load, prefix="head-availability-people", alive=lifetime.alive)
-        ui.button(L("搜尋", "Search"), on_click=lambda: load()).props("outline")
         search.on("keydown.enter", lambda: load())
+        search.on("clear", lambda: load())
         await load(snapshot=initial)
 
 
@@ -768,7 +777,7 @@ async def head_availability_person(person_id: str):
             portal = get_member_portal()
             person = await run.io_bound(lambda: portal.head_person_availability(person_id))
         except (PermissionError, WorkflowConflictError):
-            ui.label(L("無法維護此人員。請核對 Head 身份及現行名冊；Head 可直接處理自己的變更。", "Maintenance unavailable. Check Head access and the current directory. Head may handle their own changes directly.")).props("role=alert")
+            ui.label(L("未能開啟這位成員的可當值日。請核對 Head 權限及成員名單。", "Could not open this member’s availability. Check Head access and the team list.")).props("role=alert")
             return
         if main.is_deleted:
             return
@@ -779,11 +788,13 @@ async def head_availability_person(person_id: str):
         ), label=L("可當值日相關入口", "Availability shortcuts"))
         questionnaire = person.get('questionnaire', {})
         if questionnaire.get('managed'):
-            review_heading(L('問卷管理的恆常可當值日', 'Questionnaire-managed recurring availability'))
-            ui.label(L('恆常星期請由成員修改問卷；Head 可在問卷進度頁跟進待套用回覆。',
-                'Members correct recurring weekdays through the questionnaire. Head follows up pending applications in collection progress.'))
+            ui.label(L('每週可當值日：', 'Weekly availability: ') + days_label(person['days'])).props(
+                'data-testid=head-managed-effective')
+            review_heading(L('透過問卷更改可當值日', 'Update availability by questionnaire'))
+            ui.label(L('請成員在問卷更改每週可當值日。收到回覆後，請到「問卷進度」核對及套用。',
+                'Ask the member to update their weekly availability in the questionnaire. Review and apply their reply in Questionnaire progress.'))
             ui.link(L('查看問卷進度', 'Open collection progress'),
                 '/members/head/availability-collections/' + questionnaire['collectionId'])
             return
-        ui.label(L("以 Head 身份直接核對及批准恆常星期變更；可明確保留或逐項協調發布安排，不冒稱本人或替補已同意互調。", "Review and approve recurring weekdays as Head. Explicitly retain or coordinate published duties; no member or replacement exchange consent is implied."))
+        ui.label(L("先選擇每週可當值日，再預覽受影響的當值。更改可當值日不代表成員已同意互調。", "Choose the available days, then review any duties affected. This change does not count as consent to a swap."))
         AvailabilityEditor(portal, person, protected=main, person_id=person_id)

@@ -119,7 +119,7 @@ class DatedEditor:
         self.saving = True
         return self._intent
 
-    def review_rebase(self, latest):
+    def review_rebase(self, latest, *, keep_saved=()):
         """Build a validated local proposal on a newer base, without saving either.
 
         Only local assignment/lock deltas are carried forward. Unrelated remote
@@ -133,20 +133,25 @@ class DatedEditor:
             raise WorkflowError("Review a newer version of this same draft.")
         if not self.changed_keys <= {cell.key for cell in latest.draft.cells}:
             raise WorkflowError("An edited seat was removed; resolve that local edit first.")
+        # Keep an assignment and its lock together. A mixed choice still has to
+        # pass the same whole-draft validation as every other edit.
+        keep_saved = set(keep_saved)
+        if not keep_saved <= self.changed_keys:
+            raise WorkflowError("Review only seats edited on this page.")
         proposal = DatedEditor(latest)
-        removed = set(self.snapshot.draft.locks) - set(self.locks)
-        added = set(self.locks) - set(self.snapshot.draft.locks)
+        removed = set(self.snapshot.draft.locks) - set(self.locks) - keep_saved
+        added = set(self.locks) - set(self.snapshot.draft.locks) - keep_saved
         for key in canonical_locks(tuple(removed)):
             proposal.stage_lock(key, False)
-        proposal.stage_changes(self.pending)
+        proposal.stage_changes({k: v for k, v in self.pending.items() if k not in keep_saved})
         for key in canonical_locks(tuple(added)):
             proposal.stage_lock(key, True)
         return proposal
 
-    def accept_rebase(self, latest, *, expected_generation):
+    def accept_rebase(self, latest, *, expected_generation, keep_saved=()):
         if expected_generation != self.generation:
             raise WorkflowError("Local changes changed during review; review again.")
-        proposal = self.review_rebase(latest)
+        proposal = self.review_rebase(latest, keep_saved=keep_saved)
         self.snapshot = latest
         self.pending = dict(proposal.pending)
         self._locks = proposal._locks

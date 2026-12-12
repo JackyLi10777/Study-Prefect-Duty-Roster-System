@@ -301,6 +301,17 @@ body:has(.workbench-controls) :is(.q-dialog,.q-menu) :focus-visible {outline:2px
 }
 /* Each reviewed duty keeps its time and place together above the two people. */
 .duty-change {width:100%;min-width:0;max-width:70ch;border-block-start:1px solid var(--sy-line);padding-block:10px;color:var(--sy-ink)}
+.return-planning-list {container-type:inline-size}
+.return-planning-item {border-block-start:1px solid var(--sy-line);min-width:0}
+.return-planning-duty,.return-planning-effect {width:100%;min-width:0}
+.return-planning-item .duty-change {padding-block:0;border:0}
+@container (min-width:46rem) {
+  .return-planning-list>.return-planning-item {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;column-gap:2rem}
+  .return-planning-item .duty-change-totals {max-width:none}
+  .return-planning-item>button {justify-self:start}
+}
+.return-planning-item .duty-change-context {text-wrap:pretty}
+.return-planning-item .duty-change-person {overflow-wrap:anywhere}
 .duty-change-context {font-size:.875rem;line-height:1.5;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .duty-change>.duty-change-context:first-child {font-weight:650}
 .duty-change-effect {width:100%;max-width:70ch;border-inline-start:3px solid var(--sy-role-action);padding:6px 12px;line-height:1.55;overflow-wrap:anywhere}

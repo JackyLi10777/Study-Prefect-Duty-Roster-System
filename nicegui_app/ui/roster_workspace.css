@@ -64,6 +64,7 @@
 .weave-day-row+.weave-day-row {border-top:1px solid var(--weave-line)}
 .weave-day-row .weave-cell {padding-inline-end:28px}
 .weave-day-row .weave-swap-cell .weave-cell {padding-inline-end:48px}
+.weave-table .weave-cell:has(>.material-icons) {padding-inline-end:24px}
 .weave-cell>.material-icons {position:absolute;right:4px;font-size:18px;color:var(--weave-muted)}
 .weave-inspector {position:static;margin:0;padding:0;border:0;border-left:1px solid var(--weave-line);width:100%;max-width:none;max-height:none;background:var(--weave-paper);color:var(--weave-ink)}
 .weave-inspector:not([open]) {display:none}

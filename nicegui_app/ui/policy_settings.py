@@ -257,7 +257,7 @@ def _render_editor(workflow, year, *, on_return=None, on_saved=None, parent_dirt
                 value=value.get("display_name", ""),
                 validation={L('請填寫服務英文名稱。', 'Enter the service name in English.'): lambda entered: bool(entered.strip())} if custom_service else None
                 ).classes("w-full").props(f"maxlength=80 data-testid=policy-{identity}-display-name")
-            controls["display_name_zh"] = ui.input(L('中文名稱（選填，供操作介面使用）', 'Chinese name (optional, for the interface)'),
+            controls["display_name_zh"] = ui.input(L('中文顯示名稱（選填）', 'Chinese label (optional)'),
                 value=value.get('display_name_zh', '')).classes('w-full').props(f'maxlength=80 data-testid=policy-{identity}-display-name-zh')
             location_host = ui.column().classes('w-full gap-2')
             with location_host:

@@ -1,6 +1,7 @@
 """Member exchange proposals and truthful consent/review/application stages."""
-from nicegui_app.ui.date_display import date_range_text
+from urllib.parse import urlencode
 from uuid import uuid4
+from nicegui_app.ui.date_display import date_range_text
 from nicegui_app.ui.collaboration_policy_labels import missing_policy_settings
 from nicegui import run, ui
 from nicegui_app.runtime import get_member_portal
@@ -144,9 +145,18 @@ def next_actor_text(request, actions):
     if request["status"] == "WAITING_RECIPIENT":
         return L("請先查看申請內容，再選擇同意或不同意。", "Read the request, then choose whether to agree.") if "accept" in actions else L(
             "等候受邀人核對及回覆。", "The invited member reviews and replies next.")
-    return {"WAITING_HEAD": L("請核對申請，再決定是否批准。", "Review the request, then decide whether to approve.") if "approve" in actions else L(
-                "等待 Head 核對並決定是否批准。", "The Head reviews and decides whether to approve."),
-        "APPLIED": L("下一步：返回我的當值，核對目前安排。", "Next: return to My duties and check the current arrangement.")}.get(request["status"])
+    if request["status"] == "WAITING_HEAD" and "approve" in actions:
+        return L("請核對申請，再決定是否批准。", "Review the request, then decide whether to approve.")
+
+
+def current_duty_link(proposal, *, head):
+    # A restoration can span more than one roster. Show all duties in that case.
+    query = {"task": "published"} if head else {}
+    if proposal.get("scheduleId") and len(proposal.get("reviewedPublications", ())) <= 1:
+        query["publication"] = proposal["scheduleId"]
+    path = "/members/head" if head else "/members"
+    label = L("核對已發布更表", "Review published rosters") if head else L("核對我的最新當值", "Check my current duties")
+    return label, path + ("?" + urlencode(query) if query else "")
 
 
 def duty_label(item, name=None, *, show_identifier=False):
@@ -170,6 +180,10 @@ def proposal_view(proposal, *, consented_scopes=(), status=None, effective_at=No
 
     def effect():
         with ui.element("section").classes("duty-change-effect").props("data-testid=request-effect"):
+            if applied and effective_at and proposal.get("kind") in {None, "DIRECT", "ONE_WAY_COVER"}:
+                ui.label(L("生效時間", "Effective time")).classes("font-semibold")
+                ui.label(effective_at)
+                return
             ui.label(L("生效安排", "When it takes effect")).classes("font-semibold")
             line = ui.label(effect_text(proposal, status))
             if proposal.get("kind") == "DRAFT_RECIPROCAL_RETURN":
@@ -271,8 +285,8 @@ def proposal_view(proposal, *, consented_scopes=(), status=None, effective_at=No
                 "This newly agreed restoration uses the current return post, not the superseded post. The current dates, posts and times below stay unchanged; fresh consent from both parties is required.")).props("data-testid=reversal-current-return")
         ui.label(L("這是新的雙方恢復申請，不是撤回邀請或單方面取消當值。只恢復下列當值，其他安排不變。",
             "This is a new bilateral restoration, not an invitation withdrawal or unilateral duty cancellation. Only the following assignments change."))
-        ui.label(L("下列當值已一併恢復。補當值仍未記為完成或豁免。請到「我的當值」核對。",
-            "The assignments below were restored together, not fulfilled or waived. Check My duties for the latest arrangements.") if applied else
+        ui.label(L("下列當值已一併恢復。補當值仍未記為完成或豁免。",
+            "The assignments below were restored together, not fulfilled or waived.") if applied else
             L("安排生效前，仍按原更表當值。代崗及補當值會一併恢復，不會記為已完成或豁免。",
             "Current duties remain effective until application. Cover and effective return legs are restored together, not marked fulfilled or waived."))
         if proposal.get("obligationException"):
@@ -490,7 +504,9 @@ async def request_list(*, head=False, phase="", group=""):
     title = L("Head 調更審核", "Head exchange review") if head else t("member_exchange_requests_and_replies")
     with surface(title) as protected:
         (head_exchange_chrome if head else exchange_chrome)(protected, title,
-            [(L("審核說明", "Review guide") if head else L("調更說明", "Exchange guide"), "/members/help#head" if head else "/members/help#exchange"), (L("我的當值", "My duties"), "/members")])
+            [(L("補當值紀錄", "Return-cover obligations"), "/members/head/reciprocal"),
+             (L("審核說明", "Review guide"), "/members/help#head")] if head else
+            [(L("調更說明", "Exchange guide"), "/members/help#exchange"), (L("我的當值", "My duties"), "/members")])
         if not head:
             render_task_navigation((
                 ('requests', title, '/members/exchanges'),
@@ -623,7 +639,19 @@ def render_request_deadline(request, key, *, test_id, historical=False):
 def render_request_deadlines(request, *, historical=False):
     if request["status"] not in {"WAITING_HEAD", "AWAITING_PUBLICATION"}:
         render_request_deadline(request, "reply", test_id="exchange-reply-deadline", historical=historical)
-    render_request_deadline(request, "final", test_id="exchange-final-deadline", historical=historical)
+    original = request["proposal"].get("finalCutoff")
+    if original and original != request["effectiveFinalDeadline"]:
+        from nicegui_app.services.member_display_time import school_deadlines
+        zone = request.get("displayTime", {}).get("timezone")
+        local = school_deadlines(zone, reply=None, final=original)["final"]
+        previous = readable_deadline(local or original, english=L(False, True), zone=zone or "UTC")
+        _deadline_line(L("延長前", "Previous cutoff"), previous).props("data-testid=exchange-original-cutoff")
+        render_request_deadline(request, "final", test_id="exchange-final-deadline")
+        ui.label(L("期限已延長，雙方的同意及審批要求維持不變。",
+            "The deadline was extended. Existing consent and review requirements are unchanged.")).props(
+            "role=status data-testid=exchange-deadline-exception")
+    else:
+        render_request_deadline(request, "final", test_id="exchange-final-deadline", historical=historical)
     if not request.get("displayTime", {}).get("timezone"):
         ui.label(L("學校時區未設定；期限以 UTC 顯示，沒有推算本地時間。", "School timezone is unconfigured; deadlines are shown in UTC, not guessed local time.")).classes("text-sm")
     if request["status"] == "WAITING_HEAD" and any(e["action"] == "ROUTED_TO_HEAD" and e["basis"] == "policy_boundary" for e in request["events"]):
@@ -745,7 +773,7 @@ async def request_detail(identity, *, head=False, phase="", group=""):
             render_back_action(L("返回原列表", "Back to the filtered list"), return_to_list, test_id="head-review-return")
         receipt = ui.label().props("role=status aria-live=polite tabindex=-1 data-testid=exchange-action-receipt")
         mutation = MemberMutation(protected, receipt, describe=lambda value: status_label(value["status"], value["proposal"].get("kind")), test_id="exchange-action", retry_backup=True, receipt_feedback=True)
-        inbox_receipt = ui.row()
+        inbox_receipt = ui.row().classes("exchange-inbox-return")
         result_path = result_base
         if inbox:
             guarded_navigation_link(mutation.result_link)
@@ -769,15 +797,26 @@ async def request_detail(identity, *, head=False, phase="", group=""):
                 return
             mutation.projection_loaded()
             body.clear()
+            destination = None
             with body:
                 with ui.column().classes("exchange-state-block"):
-                    ui.label(L("申請狀態", "Request status")).classes("font-semibold")
                     actions = request_actions(request, head=head)
-                    ui.label(status_label(request["status"], request["proposal"].get("kind"),
+                    state = ui.label(status_label(request["status"], request["proposal"].get("kind"),
                         awaiting_your_reply="accept" in actions)).classes("text-xl font-semibold").props("data-testid=exchange-state")
+                    # The live receipt already names the state. Bring the heading back
+                    # on a new decision, a warning, or a later change by either party.
+                    settled = mutation.settled_receipt
+                    if settled and (settled["id"], settled["version"], settled["status"]) == (
+                            request["id"], request["version"], request["status"]):
+                        committed = mutation.committed_text()
+                        state.bind_visibility_from(receipt, "text", backward=lambda text: text != committed)
                     next_actor = next_actor_text(request, actions)
                     if next_actor:
                         ui.label(next_actor).props("data-testid=exchange-next-actor")
+                    if request["status"] == "APPLIED":
+                        label, destination = current_duty_link(request["proposal"], head=head)
+                        with ui.element("div").classes("sy-page-shortcuts"):
+                            guarded_navigation_link(ui.link(label, destination).props("data-testid=exchange-current-duties"))
                     if not head and request["role"] == "applicant":
                         from nicegui_app.ui.member_message import show_request_reminder
                         show_request_reminder(portal, request, mutation)
@@ -797,7 +836,7 @@ async def request_detail(identity, *, head=False, phase="", group=""):
                 active = request["status"] in {"WAITING_RECIPIENT", "WAITING_HEAD", "AWAITING_PUBLICATION"}
                 if active:
                     render_request_deadlines(request)
-                if head and request["role"] in {"applicant", "recipient"}:
+                if head and active and request["role"] in {"applicant", "recipient"}:
                     ui.label(L("你可使用本隊 Head 權限直接處理；對方仍須親自同意。", "You may act directly as this team's Head; counterpart consent is still required.")).props("role=status")
                 if request["administrativeExceptionAvailable"]:
                     ui.link(L("核對管理員例外安排", "Review an administrative arrangement"),
@@ -817,9 +856,6 @@ async def request_detail(identity, *, head=False, phase="", group=""):
                     ui.label(L("審核政策已明確遷移至", "Review policy explicitly migrated to")+f' v{request["policyRevision"]} · '+
                         L("政策遷移本身不是 Head 批准；下方保留原始同意內容。", "Migration itself is not Head approval; original consent terms are retained below.")).props("data-testid=exchange-policy-migration")
                 render_workload_summary(request["proposal"].get("workload"), history=request["status"] == "APPLIED")
-                if request["effectiveFinalDeadline"] != request["proposal"].get("finalCutoff"):
-                    ui.label(L("期限例外（UTC）：", "Deadline exception (UTC): ")+request["effectiveFinalDeadline"]+" · "+
-                        L("原同意及審核規則不變", "Original consent and review rules unchanged")).props("role=status data-testid=exchange-deadline-exception").style("overflow-wrap:anywhere")
                 if request["proposal"]["reason"]:
                     with ui.element("details").classes("duty-change-details"):
                         with ui.element("summary"):
@@ -829,7 +865,9 @@ async def request_detail(identity, *, head=False, phase="", group=""):
                     ui.label(L("下載的圖片及 PDF 是當時版本的快照。請查看網站上的最新正式安排。",
                         "Downloaded images and PDFs are snapshots. Check the website for the latest official arrangement."))
                 action_slot = ui.column().classes("w-full gap-3").props("data-testid=exchange-next-action")
-                ui.link(L("我的當值", "My duties"), "/members")
+                if not head and destination != "/members":
+                    all_duties = L("查看全部當值", "View all my duties") if request["status"] == "APPLIED" else L("我的當值", "My duties")
+                    guarded_navigation_link(ui.link(all_duties, "/members").classes("min-h-11"))
                 from nicegui_app.ui.lazy_sections import lazy_expansion
                 def comparison():
                     render_workload(request["proposal"].get("workload"), history=request["status"] == "APPLIED")
@@ -853,8 +891,8 @@ async def request_detail(identity, *, head=False, phase="", group=""):
                 render_request_history(request, active=active)
                 async def presented(result):
                     if result["backupStatus"] != "pending":
-                        if head or inbox and (request["role"] != "applicant" or request["status"] != "WAITING_RECIPIENT"):
-                            client.run_javascript("document.body.dataset.syFormDirty = 'false'")
+                        # The sole action form on this detail page has settled, regardless of entry route.
+                        client.run_javascript("document.body.dataset.syFormDirty = 'false'")
                         inbox_receipt.clear()
                         with inbox_receipt:
                             render_inbox_receipt_return(inbox, result, picture_guide=not head)
@@ -864,6 +902,9 @@ async def request_detail(identity, *, head=False, phase="", group=""):
 
                 render_request_actions(portal, request, actions, action_slot, mutation, receipt, head=head,
                     after=presented, result_path=result_path)
+            # Only replace the recovery link when the committed detail rendered here.
+            if mutation.settled_receipt and request["id"] == mutation.settled_receipt["id"]:
+                mutation.result_link.set_visibility(False)
         await load()
 
 

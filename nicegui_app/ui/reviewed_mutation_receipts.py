@@ -91,8 +91,8 @@ def deadline_receipt_matches(result, attempt):
         review, payload = attempt['expected']['review'], attempt['kwargs']
         identity, = attempt['args']
         exception = result['deadlineException']
-        return (_base(result,attempt, notification_recorded='scope' not in review)
-            and exception.get('scope') == review.get('scope') and result.get('id') == identity == review['id']
+        return (_base(result,attempt)
+            and result.get('scope') == exception.get('scope') == review.get('scope') and result.get('id') == identity == review['id']
             and _integer(result.get('version'), payload['expected_version']+1)
             and payload['expected_version'] == review['version']
             and result.get('role') == 'system_administrator' and result.get('status') == review['status']

@@ -191,7 +191,7 @@ async def system_obligations():
                 reviewed["id"], reviewed["version"], reviewed["fingerprint"], state["command"], reason.value or "")))
             await execute_attempt(attempt)
 
-        choice = ui.select(options(initial["items"]), label=L("選擇補當值安排", "Choose a return duty"), with_input=True, on_change=changed).classes("w-full sy-choice-wrap").props("data-testid=global-waiver-choice", remove="hide-selected fill-input")
+        choice = ui.select(options(initial["items"]), label=L("選擇補當值安排", "Choose a return duty"), with_input=True, on_change=changed).classes("w-full sy-choice-wrap").props("data-testid=global-waiver-choice data-sy-browse-only", remove="hide-selected fill-input")
         with ui.row().classes("gap-2"):
             previous = ui.button(L("上一頁", "Previous"), on_click=lambda: load(state["page"]-1)).props("flat")
             previous.disable()

@@ -280,8 +280,8 @@ async def obligations(*, head=False, identity=None):
     with surface(title) as protected:
         inbox = InboxOrigin.from_task()
         exchange_chrome(protected, title, (
+            (L("調更審批", "Exchange review"), "/members/head/exchanges") if head else (L("我的當值", "My duties"), "/members"),
             (L("代崗與補當值說明", "Cover and return guide"), "/members/help#return-cover"),
-            (L("我的當值", "My duties"), "/members"),
         ))
         receipt = ui.label().props("role=status aria-live=polite tabindex=-1 data-testid=obligation-head-receipt")
         mutation = MemberMutation(protected, receipt, describe=lambda value: obligation_status(value["status"]), test_id="obligation-head", retry_backup=True)

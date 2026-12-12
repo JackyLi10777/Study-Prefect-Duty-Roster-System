@@ -232,7 +232,7 @@ class PublicationDialogAttempt:
             if valid:
                 # Preserve the typed service result before every presentation effect.
                 self.result, self.state = result, "committed"
-            elif self.operation == "published" and error[0] is not None:
+            elif error[0] is not None and (self.operation == "published" or self.on_not_committed is not None):
                 from nicegui_app.services.command_outcome import failure_outcome
                 evidence = failure_outcome(error[0]).evidence
                 self.state = "not_committed" if evidence == "not_committed" or (

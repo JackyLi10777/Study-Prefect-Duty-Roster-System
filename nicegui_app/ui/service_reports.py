@@ -38,21 +38,21 @@ def _deliver_report_output(output, *, member):
 
 
 class ReportPdfPreview(Element, component="report_pdf_preview.js"):
-    def __init__(self, url, filename, *, page_label=None):
+    def __init__(self, url, filename, *, page_label=None, zoomable=False):
         super().__init__()
-        self._props.update(url=url, filename=filename, english=current_locale() == "en", pageLabel=page_label)
+        self._props.update(url=url, filename=filename, english=current_locale() == "en", pageLabel=page_label, zoomable=zoomable)
 
 
 def _show_report_pdf(output, title):
     ticket, filename, media_type = output
     if media_type != "application/pdf":
         raise ValueError("Expected an issued PDF.")
-    with native_dialog(title=title, description=L("核對排版和內容，再下載同一份 PDF。",
-            "Review the layout and contents, then download this PDF."), test_id="report-pdf-dialog") as dialog:
+    with native_dialog(title=title, description="", test_id="report-pdf-dialog") as dialog:
         dialog.classes("sy-report-pdf-dialog")
-        ReportPdfPreview("/api/generated-download/" + ticket.token, filename).classes("w-full")
-        ui.button(L("關閉預覽", "Close preview"), on_click=lambda: dialog.run_method("close")).props(
-            "flat no-caps data-testid=report-pdf-close")
+        close_label = L("關閉預覽", "Close preview")
+        ui.button(icon="close", on_click=lambda: dialog.run_method("close")).props(
+            f'flat round aria-label="{attr(close_label)}" title="{attr(close_label)}" data-testid=report-pdf-close')
+        ReportPdfPreview("/api/generated-download/" + ticket.token, filename, zoomable=True).classes("w-full")
     dialog.on("close", dialog.delete)
     dialog.run_method("showModal")
 
@@ -69,7 +69,25 @@ def render_service_reports(workflow, *, pdf_preview=False):
     .sy-service-report .q-item {min-width:0}
     .sy-service-report .q-item__label {overflow-wrap:anywhere}
     .workbench-controls dialog.sy-report-pdf-dialog {width:min(880px,calc(100% - 24px))}
-    .sy-report-pdf-dialog .sy-dialog {max-width:none}
+    .sy-service-report [role=status]:empty,.sy-service-report .sy-report-options:empty {display:none}
+    .sy-service-report .sy-report-options {display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px}
+    .sy-service-report .sy-report-options .q-expansion-item {width:auto;flex:1 1 14rem}
+    .sy-service-report .sy-report-options .q-expansion-item--expanded {flex-basis:100%}
+    .workbench-controls .sy-report-pdf-dialog>.sy-dialog {
+      display:grid;grid-template-columns:minmax(0,1fr) auto;
+      max-width:none;padding:clamp(12px,3vw,24px);gap:8px;grid-template-rows:auto minmax(0,1fr)
+    }
+    .sy-report-pdf-dialog .sy-dialog-title {align-self:center}
+    .sy-report-pdf-dialog .sy-dialog-content {display:contents}
+    .sy-report-pdf-dialog [data-testid=report-pdf-close] {grid-row:1;grid-column:2;width:44px;min-width:44px;padding:0}
+    .sy-report-pdf-dialog .sy-report-pdf-view {grid-column:1/-1;align-self:stretch;min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain}
+    @media(min-height:32rem) {
+      .sy-report-pdf-dialog .sy-report-pdf-view {display:flex;flex-direction:column}
+      .sy-report-pdf-dialog .sy-report-pdf-sheet {min-height:10rem}
+    }
+    .sy-report-pdf-dialog .sy-report-pdf-sheet {overflow:auto;overscroll-behavior-x:contain}
+    .sy-report-pdf-dialog .sy-report-pdf-sheet.is-enlarged .sy-report-pdf-page {width:62rem;max-width:none}
+    .sy-report-pdf-dialog a.sy-report-pdf-download {text-decoration:none}
     .sy-report-pdf-actions {display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap;margin-bottom:12px}
     .sy-report-pdf-page {display:block;width:min(100%,46rem);height:auto;margin:0 auto;border:1px solid var(--sy-line);background:#fff}
     """)
@@ -244,7 +262,8 @@ def _render_period_summary(workflow, *, pdf_preview=False):
     from nicegui_app.services.period_report import report_weeks
     from nicegui_app.services.period_report_export import (
         build_period_report_json, build_period_report_pdf, period_allocation_label, period_domain_label,
-        period_fairness_source_label, period_scope_notes, period_summary_metrics, period_version_label,
+        period_exclusions, period_fairness_source_label, period_scope_notes, period_summary_metrics, period_version_label,
+        supervisor_count_label,
     )
     from nicegui_app.ui.reference_details import reference_details
     demo = is_demo_export()
@@ -254,14 +273,14 @@ def _render_period_summary(workflow, *, pdf_preview=False):
     monday = today - timedelta(days=today.weekday())
     state = {"report": None, "selection": None, "busy": False, "epoch": 0}
     statement = {"person": None, "buttons": []}
-    ui.label(L("整週期間總結", "Whole-week period summary")).classes("text-xl font-semibold")
-    ui.label(L("選起迄星期一；常規週工作量與累積公平趨勢分開閱讀。CP 及自訂表的逐日分鐘請用「服務時數」。",
-        "Select inclusive Monday week starts. Read regular-week workload separately from cumulative fairness. Use Service hours for CP/custom actual-date minutes.")).classes("text-sm")
+    ui.label(L("常規週表總結", "Regular roster summary")).classes("text-xl font-semibold")
+    ui.label(L("按週查看人手和公平負擔。查 CP 或自訂更表的時數，請選「服務時數」。",
+        "Review weekly staffing and fairness. For CP or custom rosters, choose Service hours.")).classes("text-sm")
     domains = getattr(workflow, "period_report_domains", ("dated", "legacy"))
     with ui.element("fieldset").classes("w-full flex flex-wrap gap-4 border-0 p-0").props(
             f'aria-label="{attr(L("來源制度", "Source records"))}"') as source_controls:
         for value in domains:
-            label = L("日期制發布", "Dated publications") if value == "dated" else L("舊制週表帳本", "Legacy week records")
+            label = period_domain_label(value, language="en" if current_locale() == "en" else "zh")
             with ui.element("label").classes("flex items-center gap-2 min-h-11"):
                 ui.element("input").props(f'type=radio name=period-domain value={value}' + (" checked" if value == "dated" else ""))
                 ui.label(label)
@@ -270,8 +289,10 @@ def _render_period_summary(workflow, *, pdf_preview=False):
             "type=date data-testid=period-start").classes("flex-1 min-w-40")
         end = ui.input(L("最後一週（星期一）", "Last week (Monday)"), value=monday.isoformat()).props(
             "type=date data-testid=period-end").classes("flex-1 min-w-40")
-    status = ui.label().props("role=status aria-live=polite data-testid=period-status")
-    result_area = ui.column().classes("w-full").props("data-testid=period-results")
+    with ui.row().classes("w-full items-center flex-wrap gap-2"):
+        generate = ui.button(L("生成期間總結", "Generate period summary"), icon="analytics").props(
+            "unelevated no-caps data-testid=period-generate")
+        status = ui.label().classes("text-sm").props("role=status aria-live=polite data-testid=period-status")
 
     def invalidate(_=None):
         state["epoch"] += 1
@@ -357,7 +378,10 @@ def _render_period_summary(workflow, *, pdf_preview=False):
         with result_area:
             language = "en" if current_locale() == "en" else "zh"
             scope_label = period_domain_label(report.source_domain, language=language)
-            ui.label(f"{date_range_text(report.period_start, report.period_end)} · {scope_label}").props("data-testid=period-reviewed-scope")
+            bounds = date_range_text(report.period_start, report.period_end)
+            week_label = (L(f"{bounds} 起的一週", f"Week of {bounds}") if report.period_start == report.period_end else
+                          L(f"起止週（星期一） · {bounds}", f"Weeks starting {bounds}"))
+            ui.label(f"{scope_label} · {week_label}").props("data-testid=period-reviewed-scope")
             coverage, *metrics = period_summary_metrics(report, language=language)
             ui.label(coverage).classes("text-lg font-semibold")
             with ui.row().classes("w-full gap-x-5 gap-y-1"):
@@ -367,21 +391,18 @@ def _render_period_summary(workflow, *, pdf_preview=False):
                 ui.label(L("人手及時數按發布更表計算。未當值更正會扣減公平負擔。",
                     "Coverage and hours follow the issued roster. Recorded non-service reduces fairness load.")).classes(
                     "text-sm").props("data-testid=period-fairness-scope")
-                ui.label(L("排除的整日停開／業務停開／批准不開：", "Excluded day/business closed/approved unavailable: ")
-                    + f"{report.day_closed_count} / {report.business_closed_count} / {report.unavailable_count}")
+            ui.label(period_exclusions(report, language=language)).classes("text-sm")
+            if report.source_domain == "dated":
                 _render_coverage_issues(report, language=language)
             with ui.expansion(L("統計方式", "How figures are calculated")).classes("w-full").props(
                     "data-testid=period-calculation-details"):
                 for note in period_scope_notes(report, language=language):
                     ui.label(note).classes("text-sm")
-            ui.label(L("舊制請假調整／替補：", "Legacy leave adjustments / replacements: ") +
-                ("N/A" if report.leave_adjustment_count is None else f"{report.leave_adjustment_count} / {report.replacement_count}"))
             with ui.row().classes("w-full gap-2 flex-wrap"):
                 for kind, label in (("zh", L("預覽中文 PDF", "Preview Chinese PDF") if pdf_preview else "中文 PDF"),
                     ("en", L("預覽英文 PDF", "Preview English PDF") if pdf_preview else "English PDF"),
                     ("json", L("下載資料（JSON）", "Download data (JSON)"))):
                     ui.button(label, on_click=lambda kind=kind: export(kind)).props(f"outline data-testid=period-download-{kind}")
-            ui.label(L("下載使用這份預覽快照；新發布或調整後請重新核對。", "Downloads use this captured preview; review again after publications or corrections.")).classes("text-sm")
             with ui.expansion(L("個人當值時數紀錄", "Individual scheduled duty hours"), icon="assignment_ind").classes("w-full").props("data-testid=period-statements"):
                 ui.label(L("選擇人員及文件語言。核對實際出席並完成首席及老師簽署後，才可作已完成服務證明。",
                     "Choose a person and statement language. Use the statement as completed-service evidence after checking attendance and obtaining Head and Teacher signatures.")).classes("text-sm")
@@ -417,7 +438,7 @@ def _render_period_summary(workflow, *, pdf_preview=False):
                     {"field": "duties", "label": L("次數", "Duties"), "align": "right", "sort_by": "duties", "sort_type": "number"},
                     {"field": "points", "label": L("負擔分", "Points"), "align": "right", "sort_by": "points", "sort_type": "number"},
                     {"field": "minutes", "label": L("分鐘", "Minutes"), "align": "right", "sort_by": "minutes", "sort_type": "number"},
-                    {"field": "assist", "label": "Assist. in charge", "align": "right", "sort_by": "assist", "sort_type": "number"},
+                    {"field": "assist", "label": supervisor_count_label(report, language=language), "align": "right", "sort_by": "assist", "sort_type": "number"},
                 ], label=L("個人服務總結", "Individual service summary"), classes="sy-responsive-table--wide")
             if report.trend:
                 ui.label(L("依目前有效來源重算的累積公平趨勢", "Current-restated cumulative fairness trend")).classes("font-semibold")
@@ -481,15 +502,13 @@ def _render_period_summary(workflow, *, pdf_preview=False):
                 return
             state["report"], state["selection"] = report, reviewed_scope
             display(report)
-            status.set_text(L("總結已生成。核對範圍後，可預覽 PDF 或下載資料。", "Summary generated. Check the scope, then preview the PDF or download the data.")
-                if pdf_preview else L("總結已生成。核對範圍後可下載。", "Summary generated. Check the scope before downloading."))
+            status.set_text(L("已生成總結。發布或調更後請重新生成。", "Summary ready. Regenerate after publishing or changing duties."))
         except (ValueError, TypeError, TimeoutError):
             status.set_text(L("請選有效且順序正確的起迄星期一。", "Select valid inclusive Monday week bounds in order."))
         finally:
             busy(False)
 
-    generate = ui.button(L("生成期間總結", "Generate period summary"), on_click=preview).props(
-        "unelevated no-caps data-testid=period-generate")
+    generate.on_click(preview)
     if "dated" in domains and callable(getattr(workflow, "dated_roster_summaries", None)):
         with ui.expansion(L("從已發布週選取", "Choose a published week"), icon="date_range").classes("w-full").props("data-testid=period-published-weeks"):
             ui.label(L("選取後只填入起迄週；請再核對總結。亦可自行調整為多週範圍。", "A selection fills both week bounds only. Review the summary, or adjust the dates for multiple weeks."))
@@ -535,6 +554,7 @@ def _render_period_summary(workflow, *, pdf_preview=False):
                     paging["busy"] = False
 
             ui.button(L("核對已發布週", "Check published weeks"), on_click=lambda: load_weeks(paging["page"])).props("outline data-testid=period-load-weeks")
+    result_area = ui.column().classes("w-full gap-3").props("data-testid=period-results")
     start.on_value_change(invalidate)
     end.on_value_change(invalidate)
     source_controls.on("change", invalidate)
@@ -553,11 +573,7 @@ def _render_service_hours(workflow, *, pdf_preview=False):
     start_year = today.year if today.month >= 9 else today.year - 1
     with ui.column().classes("sy-service-report"):
         ui.label(L("已編排服務時數", "Scheduled service hours")).classes("text-xl font-semibold")
-        ui.label(L("選擇日期及範圍，生成報表後可核對已發布當值的時數。",
-                   "Choose dates and scope, then generate the report to check hours from published duties.")).classes("text-sm")
-        if pdf_preview:
-            ui.label(L("生成後按「預覽中文 PDF」或「預覽英文 PDF」，即可在本頁查看排版。",
-                       "After generating, choose Preview Chinese PDF or Preview English PDF to see the layout here.")).classes("text-sm")
+        ui.label(L("按已發布更表計算，未核實出席。", "Based on published duties. Attendance is unverified.")).classes("text-sm")
         with ui.element("fieldset").classes("w-full flex flex-wrap gap-x-4 border-0 p-0 m-0").props(
                 f'data-testid=service-mode aria-label="{attr(L("報告範圍", "Report scope"))}"') as modes:
             for value, label in (("all", L("合計", "Combined")), ("weekly", L("常規週表", "Regular")), ("cp", "CP Test Revision")):
@@ -568,15 +584,16 @@ def _render_service_hours(workflow, *, pdf_preview=False):
         with ui.row().classes("w-full gap-3 flex-wrap"):
             start = ui.input(L("開始日期（包括）", "Start date (inclusive)"), value=f"{start_year}-09-01").props("type=date data-testid=service-start").classes("grow basis-48")
             end = ui.input(L("結束日期（包括）", "End date (inclusive)"), value=today.isoformat()).props("type=date data-testid=service-end").classes("grow basis-48")
-        generate = ui.button(L("生成時數報表", "Generate hours report"), icon="analytics").props(
-            "unelevated no-caps data-testid=service-generate")
-        status = ui.label().props("role=status data-testid=service-status")
-        with ui.expansion(L("PDF 主題與配色", "PDF theme and colors")).classes("w-full").props("data-testid=service-appearance") as appearance_section:
-            appearance_status = ui.label(L("選擇主題後，可預覽和下載同一款式的 PDF。", "Choose a theme to use for the PDF.")).props(
-                "role=status data-testid=service-appearance-status")
-        if pdf_preview:
-            appearance_section.set_visibility(False)
-        filter_area = ui.row().classes("w-full")
+        with ui.row().classes("w-full items-center flex-wrap gap-2"):
+            generate = ui.button(L("生成時數報表", "Generate hours report"), icon="analytics").props(
+                "unelevated no-caps data-testid=service-generate")
+            status = ui.label().classes("text-sm").props("role=status data-testid=service-status")
+        with ui.element("div").classes("w-full sy-report-options"):
+            filter_area = ui.element("div").classes("sy-report-options max-w-full")
+            with ui.expansion(L("PDF 主題與配色", "PDF theme and colors")).props("data-testid=service-appearance") as appearance_section:
+                appearance_status = ui.label().classes("text-sm").props("role=status data-testid=service-appearance-status")
+            if pdf_preview:
+                appearance_section.set_visibility(False)
         result_area = ui.column().classes("w-full gap-3").props("data-testid=service-result")
 
         def ensure_palette():
@@ -706,10 +723,9 @@ def _render_service_hours(workflow, *, pdf_preview=False):
                 appearance_section.set_visibility(True)
             with result_area:
                 ui.label(f"{duration_text(report.total_minutes)} · {len(report.people)} " + L("人", "people")).classes("text-xl font-semibold").props("data-testid=service-total")
-                ui.label(date_range_text(report.start, report.end)).props("data-testid=service-reviewed-range")
-                ui.label(report_scope_label(report.mode, language="en" if current_locale() == "en" else "zh")).props("data-testid=service-reviewed-mode")
-                ui.label(L("有新發布或調更時，重新生成即可計入最新安排。",
-                    "Regenerate after publishing or changing duties to include the latest assignments.")).classes("text-sm")
+                with ui.row().classes("w-full flex-wrap gap-x-4 gap-y-1 text-sm"):
+                    ui.label(date_range_text(report.start, report.end)).props("data-testid=service-reviewed-range")
+                    ui.label(report_scope_label(report.mode, language="en" if current_locale() == "en" else "zh")).props("data-testid=service-reviewed-mode")
                 with ui.row().classes("w-full gap-2 flex-wrap"):
                     for kind, label in (("zh", L("預覽中文 PDF", "Preview Chinese PDF") if pdf_preview else "中文 PDF"),
                         ("en", L("預覽英文 PDF", "Preview English PDF") if pdf_preview else "English PDF"),
@@ -837,8 +853,7 @@ def _render_service_hours(workflow, *, pdf_preview=False):
                     invalidate()
                     return
                 show_report(report)
-                status.set_text(L("報表已生成。核對人員和時數後，可預覽 PDF 或下載資料。", "Report generated. Check people and hours, then preview the PDF or download the data.")
-                    if pdf_preview else L("報表已生成。核對人員和時數後可下載。", "Report generated. Check people and hours before downloading."))
+                status.set_text(L("報表已生成。發布或調更後請重新生成。", "Report ready. Regenerate after publishing or changing duties."))
             except (ValueError, TypeError, TimeoutError):
                 invalidate()
             finally:

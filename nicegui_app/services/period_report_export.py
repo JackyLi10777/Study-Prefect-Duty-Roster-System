@@ -40,7 +40,7 @@ def period_allocation_version(entry, *, language):
 
 
 def period_allocation_label(entry, *, language):
-    place = report_duty_label(entry.business, entry.room)
+    place = entry.published_location or report_duty_label(entry.business, entry.room)
     duration = f"{entry.minutes} min" if language == "en" else f"{entry.minutes} 分鐘"
     version = period_allocation_version(entry, language=language)
     return f"{entry.published_name} · {entry.duty_date} · {place} · {entry.start}–{entry.end} · {duration} · {version}"
@@ -77,8 +77,30 @@ def build_period_report_json(report, *, demo=False):
     return ServiceReportDownload(_filename(report, demo, "json"), content, "application/json")
 
 
+def period_exclusions(report, *, language):
+    """Keep seat counts distinct from dates and from legacy leave records."""
+    if report.source_domain == "dated":
+        day, duty, unavailable = report.day_closed_count, report.business_closed_count, report.unavailable_count
+        if language == "en":
+            return f"Excluded seats · Closed days {day} · Closed duties {duty} · Approved unavailable {unavailable}"
+        return f"不計入所需人次 · 整日停開 {day} 席 · 崗位停開 {duty} 席 · 已批准不安排 {unavailable} 席"
+    if report.leave_adjustment_count is None:
+        return "Leave adjustments and replacements unavailable" if language == "en" else "未有請假調整及替補資料"
+    if language == "en":
+        return f"Leave adjustments {report.leave_adjustment_count} · Replacements {report.replacement_count}"
+    return f"請假調整 {report.leave_adjustment_count} 次 · 替補 {report.replacement_count} 次"
+
+
+def supervisor_count_label(report, *, language):
+    # One period can include more than one saved name for the same post.
+    if report.source_domain == "legacy":
+        return "Assist. in charge"
+    return "Supervisor duties" if language == "en" else "主管當值"
+
+
 def period_summary_metrics(report, *, language):
     en = language == "en"
+    supervisor = supervisor_count_label(report, language=language)
     coverage = ("N/A" if en else "不適用") if report.coverage_rate is None else f"{report.coverage_rate:.2f}%"
     coverage_label = (
         f"Staffing {coverage} · {report.active_assignment_count} of {report.recorded_slot_count} required duties assigned"
@@ -88,8 +110,8 @@ def period_summary_metrics(report, *, language):
         coverage_label,
         f"Scheduled minutes {report.scheduled_minutes}" if en else f"已安排當值 {report.scheduled_minutes} 分鐘",
         f"Scheduled ordinary workload {report.workload_points:g} points" if en else f"已安排負擔 {report.workload_points:g} 分",
-        (f"Assist. in charge · {report.assist_filled_count} of {report.assist_required_count} required duties assigned"
-         if en else f"Assist. in charge · 已安排 {report.assist_filled_count}/{report.assist_required_count} 人次"),
+        (f"{supervisor} · {report.assist_filled_count} of {report.assist_required_count} required duties assigned"
+         if en else f"{supervisor} · 已安排 {report.assist_filled_count}/{report.assist_required_count} 人次"),
         f"Published weeks {report.published_week_count}" if en else f"已發布週次 {report.published_week_count} 週",
     )
 
@@ -105,19 +127,18 @@ def build_period_report_pdf(report, *, demo=False, language="zh", person_id=None
                            textColor=colors.HexColor("#17333A"), wordWrap="CJK")
     def p(text):
         return Paragraph(escape(str(text)), style)
-    title = "Whole-week period summary" if en else "整週期間總結"
+    title = "Regular roster summary" if en else "常規週表總結"
     story = [p(title), Spacer(1, 3 * mm),
-             p(f"{period_domain_label(report.source_domain, language=language)} · {_period_dates(report, english=en)}")]
+             p(period_domain_label(report.source_domain, language=language) + " · " +
+               (("Weeks starting " if en else "週一日期 ") if report.period_start is not None and report.period_end is not None else "") +
+               _period_dates(report, english=en))]
     if demo:
         story.append(p("DEMO — Fictional data / 虛構示範資料"))
     story.extend(p(metric) for metric in period_summary_metrics(report, language=language))
     story.extend(p(note) for note in period_scope_notes(report, language=language))
-    if report.source_domain == "dated":
-        story.append(p(("Excluded day/business closed/approved unavailable: " if en else "排除的整日停開／業務停開／批准不開：")
-            + f"{report.day_closed_count} / {report.business_closed_count} / {report.unavailable_count}"))
-    story.append(p(("Legacy leave adjustments / replacements: " if en else "舊制請假調整／替補：")
-        + ("N/A" if report.leave_adjustment_count is None else f"{report.leave_adjustment_count} / {report.replacement_count}")))
-    headings = ("Name", "Duties", "Points", "Minutes", "Assist. in charge") if en else ("姓名", "次數", "負擔分", "分鐘", "Assist. in charge")
+    story.append(p(period_exclusions(report, language=language)))
+    supervisor = supervisor_count_label(report, language=language)
+    headings = ("Name", "Duties", "Points", "Minutes", supervisor) if en else ("姓名", "次數", "負擔分", "分鐘", supervisor)
     rows = [[p(item) for item in headings]] + [[p(person.name), p(person.duty_count), p(person.workload_points),
         p(person.scheduled_minutes), p(person.assist_count)] for person in report.contributions]
     table = Table(rows, colWidths=[76 * mm, 24 * mm, 28 * mm, 25 * mm, 25 * mm], repeatRows=1)
@@ -185,7 +206,7 @@ def _build_allocation_statement(report, person_id, *, demo, language):
         "日期", "崗位／地點", "時段", "分鐘", "版本")
     rows = [[p(label) for label in headings]]
     for entry in person.allocations:
-        rows.append([p(entry.duty_date), p(report_duty_label(entry.business, entry.room)),
+        rows.append([p(entry.duty_date), p(entry.published_location or report_duty_label(entry.business, entry.room)),
             p(f"{entry.start}–{entry.end}"), p(entry.minutes),
             p(period_allocation_version(entry, language=language))])
     if not person.allocations:
@@ -246,6 +267,9 @@ def period_scope_notes(report, *, language="zh"):
         "演練只使用目前合成名冊，不宣稱歷史人員範圍。") if "practice_current_directory_not_historical_cohort" in report.note_codes else
         ("Cohort uses the original created/active/updated timestamp heuristic; it is not exact historic membership." if en else
         "人員範圍沿用原建立／啟用／更新時間推估，不宣稱精確歷史隊籍。"))
-    state = "N/A" if report.fairness_ledger_balanced is None else ("balanced" if report.fairness_ledger_balanced else "REVIEW REQUIRED")
-    notes.append(("Legacy ledger (current directory scope): " if en else "舊制帳本（目前名冊核對範圍）：") + state)
+    if report.fairness_ledger_balanced is not None:
+        if en:
+            notes.append("Legacy records (current team) · " + ("Balanced" if report.fairness_ledger_balanced else "Review required"))
+        else:
+            notes.append("舊制週表與現有名冊核對 · " + ("相符" if report.fairness_ledger_balanced else "需要覆核"))
     return tuple(notes)

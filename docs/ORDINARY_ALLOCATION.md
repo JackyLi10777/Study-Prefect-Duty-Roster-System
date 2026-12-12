@@ -61,6 +61,15 @@ against their final set, avoiding false conflicts against an intermediate versio
 Repair still prioritises retaining unaffected assignments; the bounded search
 does not claim a globally optimal solution.
 
+For ordinary duties the first feasible choice in the established order gives
+a fallback. A complete first pass needs no backtracking. When seats remain
+open, the solver tries to fill more seats, even if one day has no eligible
+member. It skips impossible totals using an upper bound on capacity from
+non-consecutive days and applicable caps. Fixed selections already placed
+in the fallback are protected in a partial improvement. If the search
+budget runs out or no improvement is found, the fallback remains available
+for review. Supervisor fallback and CP rules are separate.
+
 A/B comparisons retain one raw input snapshot but apply each proposal's own
 policy. The people table shows separate existing A/B counts and points when a
 new strategy is used, with the Monday summary window explicitly stated. Daily
@@ -93,3 +102,8 @@ Head's A/B comparison apply the same non-service correction. Withdrawal restores
 the contribution. When Head reopens a seat on the same published roster, the live candidate
 order, rotation, duty count, workload and caps also omit the corrected person
 and seat. This prevents a missed Monday duty from consuming the only weekly
+place on Friday. Same-day conflicts, leave and seat qualifications still apply.
+A subsequent revision freezes that calculation without changing earlier versions.
+Coverage, scheduled hours and the published roster still
+describe the issued arrangements. The period report puts the distinction
+beside the totals and offers the calculation details on demand.

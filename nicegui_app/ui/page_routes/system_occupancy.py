@@ -55,7 +55,7 @@ async def system_occupancy(request_id: str = "", version: int = 0, disposition: 
             row = next((item for item in state['page']['publications'] if item['id'] == identity), None)
             if row:
                 modes = {'weekly': L('常規更表', 'Regular roster'), 'cp': 'CP Test Revision', 'custom': L('自訂更表', 'Custom roster')}
-                return f"{row['start']} · {modes.get(row['mode'], L('更表', 'Roster'))}"
+                return f"{date_range_text(row['start'], row['start'])} · {modes.get(row['mode'], L('更表', 'Roster'))}"
             dates = sorted({item['seat']['date'] for item in state['batch'] if item['scheduleId'] == identity})
             from nicegui_app.ui.date_display import date_selection_text
             return date_selection_text(dates).replace('\n', ' · ') if dates else L('相關更表', 'Related roster')
@@ -84,7 +84,7 @@ async def system_occupancy(request_id: str = "", version: int = 0, disposition: 
             submit.set_enabled(bool(not locked and not mutation.blocked() and state["review"] and not state["review"]["blockers"] and consent.value))
             review_button.set_enabled(not locked and not mutation.blocked() and bool(state["batch"] or request_ref))
 
-        mutation = AccountMutation(protected, status, test_id="occupancy",
+        mutation = AccountMutation(protected, status, test_id="occupancy", concise=True,
             describe=lambda result: (L("申請已結束。", "Request closed.") if retiring else L("行政例外已生效。", "Administrative exception applied."))+" · "+backup_label(result,L("備份已核對","Backup verified"),L("備份待修復","Backup repair pending")),
             validator=retirement_receipt_matches if retiring else occupancy_receipt_matches, on_terminal=terminal, on_idle=sync)
 
@@ -307,7 +307,7 @@ async def system_occupancy(request_id: str = "", version: int = 0, disposition: 
                         for assignment in conflict["assignments"]:
                             post_label = result.get('sourcePostLabels', {}).get(assignment[0], {}).get(assignment[1][1]) or result.get('postLabels', {}).get(assignment[1][1])
                             post_label_zh = result.get('sourcePostLabelsZh', {}).get(assignment[0], {}).get(assignment[1][1]) or result.get('postLabelsZh', {}).get(assignment[1][1])
-                            ui.label(f"{assignment[1][0]} · {business_label(parse_business_id(assignment[1][1]), post_label, post_label_zh)} · {assignment[1][2]} · {person_name(assignment[2])}").style("overflow-wrap:anywhere")
+                            ui.label(f"{date_range_text(assignment[1][0], assignment[1][0])} · {business_label(parse_business_id(assignment[1][1]), post_label, post_label_zh)} · {assignment[1][2]} · {person_name(assignment[2])}").style("overflow-wrap:anywhere")
                     for blocker in result["blockers"]:
                         message = L("沒有新例外，請使用一般調整。", "No new exception; use ordinary adjustment.") if blocker == "no_new_occupancy_exception" else L("隊籍、當值安排、跨隊安排或其他規則仍未符合要求；請處理後重新核對。", "Membership, duty arrangements, external duties or other rules still prevent this change. Resolve these issues and review again.")
                         if blocker == "review_pending_request_override":

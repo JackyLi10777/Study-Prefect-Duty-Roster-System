@@ -239,10 +239,10 @@ async def notifications():
             action_controls.clear()
 
         descriptions = {
-            'read': ('已標為已讀；申請及當值維持原狀', 'Marked as read; requests and duties unchanged'),
-            'unread': ('已標為未讀；申請及當值維持原狀', 'Marked as unread; requests and duties unchanged'),
+            'read': ('已標為已讀。申請及當值維持原狀。', 'Read state saved. Requests and duties are unchanged.'),
+            'unread': ('已標為未讀。申請及當值維持原狀。', 'Marked as unread. Requests and duties are unchanged.'),
             'archive': ('通知已封存。未完成的工作仍在「待處理」', 'Notification archived. Unfinished tasks stay in Needs action'),
-            'restore': ('通知已還原；已讀狀態沒有更改', 'Notification restored; read state unchanged'),
+            'restore': ('通知已還原，已讀狀態維持不變。', 'Notification restored. Read status is unchanged.'),
         }
         class InboxMutation(MemberMutation):
             async def retry_original(self):
@@ -252,7 +252,7 @@ async def notifications():
                     sync_controls()
 
         mutation = InboxMutation(protected, receipt, describe=lambda value: L(*descriptions[value['action']]),
-            test_id='notification', validator=_state_receipt_matches, on_terminal=terminal)
+            test_id='notification', validator=_state_receipt_matches, on_terminal=terminal, concise=True)
         view_labels = {'unread': L('未讀', 'Unread'), 'all': L('收件匣', 'Inbox'),
                        'needs_action': L('待處理', 'Needs action'), 'archived': L('已封存', 'Archived')}
         with ui.element('div').classes('member-notification-toolbar') as toolbar:
@@ -384,13 +384,12 @@ async def notifications():
             if trial or return_focus:
                 location = InboxOrigin(view, order, data['page']).href()
                 ui.run_javascript('history.replaceState(history.state, "", ' + json.dumps(location) + ')')
-            if view == 'needs_action':
+            if view == 'needs_action' and data['total']:
                 summary.set_text(L(f"{data['unreadTotal']} 則未讀 · {data['total']} 項待處理",
                     f"{data['unreadTotal']} unread · {data['total']} awaiting action"))
             else:
-                summary.set_text(L(f"{data['unreadTotal']} 則未讀 · 這個分類有 {data['total']} 則",
-                    f"{data['unreadTotal']} unread · {data['total']} in this view"))
-            if order == 'deadline':
+                summary.set_text(L(f"{data['unreadTotal']} 則未讀", f"{data['unreadTotal']} unread"))
+            if order == 'deadline' and data['total']:
                 summary.set_text(summary.text + L(' · 未能確認截止時間的項目排在最後', ' · Items without a verified deadline appear last'))
             action_controls.clear()
             body.clear()
@@ -404,6 +403,7 @@ async def notifications():
                     await change(keys, 'read', turn, data['page'], portal)
                 button = ui.button(L('將本頁通知標為已讀', 'Mark this page as read'), on_click=mark).classes('min-h-11')\
                     .props('flat no-caps data-testid=notification-mark-page')
+                button.set_visibility(bool(keys))
                 action_controls.append((button, bool(keys), turn))
                 for position, (item, state) in enumerate(zip(data['items'], states)):
                     with ui.column().classes('w-full gap-1 border-b py-3').props('data-testid=notification-item') as card:
@@ -429,11 +429,11 @@ async def notifications():
                                 current = data['publicationDuties'][publication['scheduleId']]
                                 if current['dates']:
                                     period = date_selection_text(current['dates'])
-                                    ui.label(L(f'更表日期：{period}', f'Roster dates: {period}')).classes('font-semibold whitespace-pre-line')\
+                                    ui.label(period).classes('font-semibold whitespace-pre-line')\
                                         .props('data-testid=notification-publication-period')
                                 if current['status'] == 'assigned':
                                     count = len(current['duties'])
-                                    text = L(f'此更表共有 {count} 項我的當值。', f'My assignments on this roster: {count}.')
+                                    text = L(f'你有 {count} 項當值。', 'You have one duty.' if count == 1 else f'You have {count} duties.')
                                 else:
                                     text = L(*{
                                         'empty': ('已核對，此更表目前沒有你的當值。', 'Checked: you have no current assignments on this roster.'),
@@ -496,10 +496,6 @@ async def notifications():
                                 'datetime="'+item['createdAt']+'" data-testid=notification-time')
                             if not publication:
                                 ui.label(f"v{item['version']}").props('data-testid=notification-item-version')
-                        if publication:
-                            reference = L(f"此通知記錄 v{notice_version}", f"Roster version this notice records v{notice_version}")
-                            with ui.expansion(L('通知當時的更表版本', 'Roster version at the time of this notice')).classes('w-full'):
-                                ui.label(reference).props('data-testid=notification-publication-reference').style('overflow-wrap:anywhere')
                         with ui.row().classes('w-full gap-2'):
                             for action in (('read' if state['readAt'] is None else 'unread'),
                                     ('archive' if state['archivedAt'] is None else 'restore')):
@@ -512,7 +508,8 @@ async def notifications():
                     ui.label(_notification_empty_text(view)).props('data-testid=notification-empty')
                     ui.label(_notification_empty_next(view)).props('data-testid=notification-empty-next')
                     ui.link(L('了解通知與申請狀態', 'Understand notices and request states'), '/members/help#status').props('tabindex=0 data-testid=notification-empty-help')
-                _pager(data, load, prefix='notification-list')
+                elif data['pages'] > 1 or view in ('all', 'archived'):
+                    _pager(data, load, prefix='notification-list')
             displayed = view, order, summary.text, bool(states)
             body.set_visibility(True)
             sync_controls()

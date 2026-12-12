@@ -1,7 +1,8 @@
 /* A workbench: exact arrangement data, restrained rules and real controls. */
 .exchange-workbench .exchange-source {width:100%;max-width:78ch;padding:12px 16px;border-inline-start:3px solid var(--sy-role-action);background:var(--sy-role-action-soft)}
 .exchange-workbench .exchange-source [role=heading] {font-size:var(--sy-text-small);font-weight:600;color:var(--sy-role-action);margin-bottom:4px}
-.exchange-workbench [role=status]:empty {display:none}
+.exchange-workbench [role=status]:empty,.exchange-workbench .exchange-inbox-return:empty {display:none}
+.exchange-workbench .workbench-receipt {text-wrap:balance}
 .exchange-workbench .exchange-source+.q-btn {align-self:flex-start}
 .exchange-workbench .exchange-person {font-size:18px;font-weight:700;line-height:1.5}
 .exchange-workbench .exchange-duty-time {font-variant-numeric:tabular-nums}
@@ -20,6 +21,7 @@ body:has(.exchange-workbench [data-testid=member-stale]) #popup.nicegui-error-po
 .exchange-workbench .exchange-arrangement-label {font-size:14px;font-weight:600;margin-bottom:8px;color:var(--sy-ink)}
 .exchange-workbench dd {margin:0;line-height:1.65}
 .exchange-workbench .exchange-state-block {border-block:1px solid var(--sy-line);padding-block:16px;width:100%;gap:8px}
+.exchange-workbench .exchange-state-block:not(:has(> :not(.hidden))) {display:none}
 .exchange-workbench [data-testid=exchange-state] {font-size:21px;line-height:1.5;font-weight:700}
 .exchange-workbench [data-testid=exchange-next-actor],.exchange-workbench [data-testid=exchange-list-next-actor] {font-weight:600;max-width:78ch}
 .exchange-workbench [data-testid=exchange-request] {width:100%;padding-block:24px;gap:12px}

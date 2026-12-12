@@ -3,6 +3,7 @@ from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import Literal
 
+from roster_core.candidate_review import CandidateReview
 from roster_core.publication import ApprovalEvidence, PublicationError, PublicationId, PublicationRevision, ordinary_contributions
 from roster_core.publication import effective_occupancy
 from roster_core.dated_draft import DutyCommitment, _excluded_dates
@@ -20,6 +21,12 @@ class ApprovalAttestation:
     def __post_init__(self):
         if type(self.reason) is str and not self.reason.strip():
             object.__setattr__(self, "reason", "")
+
+
+@dataclass(frozen=True, kw_only=True)
+class OpenSeatReview(CandidateReview):
+    notify_team_if_vacant: bool
+    notify_head: bool
 
 
 @dataclass(frozen=True)

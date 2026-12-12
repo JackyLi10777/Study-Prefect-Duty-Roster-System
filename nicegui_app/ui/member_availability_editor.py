@@ -3,7 +3,7 @@
 Only selection, reviewed intent and recovery preview live here. Authority and
 transactions remain in MemberPortal; conflict recovery stages, never saves.
 """
-from nicegui_app.ui.date_display import date_range_text
+from nicegui_app.ui.date_display import date_range_text, weekday_selection_text as days_label
 from uuid import uuid4
 from copy import deepcopy
 
@@ -19,11 +19,6 @@ from nicegui_app.ui.member_availability_outcomes import (
     availability_receipt_matches, availability_receipt_summary, availability_receipt_details,
 )
 from nicegui_app.ui.member_availability_coordination import CoordinationEditor, affected_duty_label
-
-
-def days_label(values):
-    return " · ".join(L("星期六", "Saturday") if day == "SATURDAY" else L("星期日", "Sunday")
-        if day == "SUNDAY" else day_label(day) for day in values) or L("無", "None")
 
 
 def restriction_label(record):
@@ -53,15 +48,22 @@ def render_dated_impact(preview, *, member=False):
                     change = L(f"維持{after}", f"Unchanged · {after}")
                 else:
                     change = f"{before} → {after}"
-                ui.label(f"{date_range_text(item['date'], item['date'])} · {change}")
+                if item.get("restrictionCount") and preview.get("allowed"):
+                    count = item["restrictionCount"]
+                    change += L(f"\n保留 {count} 項限制",
+                        "\n1 restriction remains" if count == 1 else f"\n{count} restrictions remain")
+                ui.label(f"{date_range_text(item['date'], item['date'])} · {change}").classes("whitespace-pre-line")
         dates(calendar[:5])
         if len(calendar) > 5:
             remaining = len(calendar) - 5
             with ui.expansion(L(f"查看其餘 {remaining} 日", f"Show {remaining} more dates")).classes("w-full"):
                 dates(calendar[5:])
         if any(item.get("restrictionCount") for item in calendar):
-            ui.label(L("已批准的個別時段或崗位限制仍然生效。", "Existing time and duty restrictions still apply.")).classes(
-                "font-medium").props("data-testid=availability-restrictions-retained")
+            retained = L("已批准的個別時段或崗位限制仍然生效。", "Existing time and duty restrictions still apply.")
+            if member and preview["allowed"]:
+                retained = L("如要恢復個別時段或崗位，請到「申請及調整紀錄」按「解除這項限制」。",
+                    "To restore a time or duty, choose Lift this restriction in Requests and adjustments.")
+            ui.label(retained).classes("font-medium").props("data-testid=availability-restrictions-retained")
     if not preview.get("allowed"):
         render_affected(preview["affected"], passive=False)
 
@@ -102,7 +104,7 @@ class AvailabilityEditor:
             window.__syMemberAvailabilityDirty = false;
         ''')
         self.effective = ui.label(L("目前生效：", "Currently effective: ") + days_label(snapshot["days"])).props(f"data-testid={self.prefix}-effective")
-        ui.label(L("選擇恆常可當值星期", "Select recurring available weekdays")).classes("font-semibold")
+        ui.label(L("選擇每週可當值日", "Select weekly availability")).classes("font-semibold")
         if not self.head:
             ui.label(L("少選日子不代表減少當值。新增星期儲存後生效；減少須經 Head 批准，等候期間原安排仍然有效。",
                 "Choosing fewer days does not guarantee fewer duties. Added weekdays take effect when saved; reductions need Head approval. Existing duties remain in effect while you wait.")).classes("text-sm")

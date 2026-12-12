@@ -36,16 +36,23 @@ def install_roster_styles():
     """)
 
 
-async def run_roster_action(call, *, on_settled=None):
+async def run_roster_action(call, *, on_settled=None, conflict_receipt=None):
     # asyncio callbacks preserve ContextVars, but NiceGUI's slot stack is
     # task-owned. Re-enter the originating slot for labels, locale and JS.
     settlement_slot = context.slot if on_settled is not None else None
     def settle_in_page(result):
         with settlement_slot:
             on_settled(result)
+    def show_conflict(_):
+        # A captured attempt already explains the result. A second notice
+        # can cover the review controls and outlive the conflict on phones.
+        if not conflict_receipt.is_deleted:
+            ui.run_javascript(f"document.getElementById('{conflict_receipt.html_id}')?.scrollIntoView({{block:'center'}})")
+
     result = await _run_with_progress(call, title_key="progress_generate_title",
         working_key="progress_generate_working", icon="event_available", success_feedback=False,
-        on_settled=settle_in_page if on_settled is not None else None)
+        on_settled=settle_in_page if on_settled is not None else None,
+        on_conflict=show_conflict if conflict_receipt is not None else None)
     from nicegui_app.services.publication_types import PublicationCommandResult
     if isinstance(result, PublicationCommandResult):
         from nicegui_app.ui.access_control import flush_publication_revocations

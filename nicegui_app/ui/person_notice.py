@@ -10,7 +10,7 @@ ADMINISTRATOR_NOTICE_LABELS = {
 
 ROSTER_NOTICE_LABELS = {
     'roster_published': ('更表已發布', 'Roster published'),
-    'roster_revised': ('已發布更表已修訂', 'Published roster revised'),
+    'roster_revised': ('更表已修訂', 'Published roster revised'),
     'roster_withdrawn': ('更表已撤回', 'Roster withdrawn'),
     'roster_republished': ('更表已重新發布', 'Roster republished'),
 }

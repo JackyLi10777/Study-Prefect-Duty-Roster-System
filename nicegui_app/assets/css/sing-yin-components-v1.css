@@ -170,6 +170,21 @@
 .sy-roster-export-dialog .sy-roster-preview-zoom canvas {
   min-width: 720px !important;
 }
+/* Both the roster and the reports embed this PDF viewer. */
+.sy-report-pdf-paging {
+  display: grid;
+  grid-template-columns: 44px minmax(0, auto) 44px;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.sy-report-pdf-paging .sy-native-action {
+  min-height: 44px;
+  padding: 0;
+}
 .sy-roster-export-dialog .sy-report-pdf-actions {display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap;margin-bottom:12px}
 .sy-roster-export-dialog .sy-report-pdf-page {display:block;width:100%;height:auto;border:1px solid var(--sy-line);background:#fff}
 

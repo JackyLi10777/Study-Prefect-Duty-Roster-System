@@ -26,7 +26,7 @@ def template_dialog(workflow, *, source=None, template=None, on_saved=None):
                 with ui.expansion(business_label(post.business, post.display_name, post.display_name_zh)).classes("w-full"):
                     display = ui.input(L("英文名稱（選填）", "English name (optional)"),
                         value=post.display_name or "").props("maxlength=80").classes("w-full")
-                    display_zh = ui.input(L('中文名稱（選填，供操作介面使用）', 'Chinese name (optional, for the interface)'),
+                    display_zh = ui.input(L('中文顯示名稱（選填）', 'Chinese label (optional)'),
                         value=post.display_name_zh or '').props('maxlength=80').classes('w-full')
                     room = ui.input(L("預設地點", "Default location"), value=post.room or "").props("maxlength=80").classes("w-full")
                     seats = SeatDisplayEditor(json.dumps(post.seat_display)).classes("w-full")

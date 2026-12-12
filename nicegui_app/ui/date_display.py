@@ -12,13 +12,14 @@ def _day(value):
     return date.fromisoformat(value) if isinstance(value, str) else value
 
 
-def history_time_text(value, *, language=None):
+def history_time_text(value, *, language=None, seconds=False):
     """Display stored UTC events in Hong Kong time, without ISO syntax noise."""
     instant = datetime.fromisoformat(value) if isinstance(value, str) else value
     if instant.tzinfo is None:
         instant = instant.replace(tzinfo=timezone.utc)
     local = instant.astimezone(timezone(timedelta(hours=8)))
-    return f'{date_range_text(local.date(), local.date(), language=language)} · {local:%H:%M}'
+    clock = local.strftime('%H:%M:%S' if seconds else '%H:%M')
+    return f'{date_range_text(local.date(), local.date(), language=language)} · {clock}'
 
 
 def date_range_text(start, end, *, language=None):
@@ -41,6 +42,23 @@ def date_range_text(start, end, *, language=None):
     last = (f'{end.year}年' if start.year != end.year else '')
     last += (f'{end.month}月' if (start.year, start.month) != (end.year, end.month) else '') + f'{end.day}日'
     return f'{first}至{last}'
+
+
+def weekday_selection_text(values, *, language=None):
+    """Summarise recurring weekdays without implying any unselected day."""
+    english = (language or current_locale()) == 'en'
+    codes = {name.upper(): index for index, name in enumerate(_WEEKDAYS)}
+    days = sorted({codes[value if isinstance(value, str) else value.name] for value in values})
+    if not days:
+        return 'None' if english else '無'
+    if len(days) == 1:
+        return _WEEKDAYS[days[0]] if english else '星期' + '一二三四五六日'[days[0]]
+    continuous = len(days) >= 3 and days[-1] - days[0] + 1 == len(days)
+    if english:
+        names = [_WEEKDAYS[index][:3] for index in days]
+        return f'{names[0]}–{names[-1]}' if continuous else ', '.join(names)
+    names = ['一二三四五六日'[index] for index in days]
+    return '星期' + (f'{names[0]}至{names[-1]}' if continuous else '、'.join(names))
 
 
 def date_selection_text(values, *, language=None):

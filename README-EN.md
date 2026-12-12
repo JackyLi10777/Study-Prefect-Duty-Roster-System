@@ -12,10 +12,12 @@ The Head builds duty rosters from availability, reviews exceptions and publishes
 | --- | --- | --- |
 | Head | Open or create a draft, review it, then publish | Dates, posts, availability, closed seats and pending return duties |
 | Study prefect | Open the notification, then check the relevant duty | Date, time, location and approval status |
-| Teacher adviser | Open published rosters and reports | Version, exceptions and subsequent changes |
+| Authorized teacher reader | View current published regular, CP and custom rosters | Dates, version and duties |
 | Successor | Practise with synthetic records | Complete a roster, review it and handle a change independently |
 
 Fairness counts published assignments and their weights. When the Head confirms that a duty was missed, a correction can remove its contribution without erasing the roster or correction history. The Head can choose weekday supervisors and the Friday rotation separately. See [Duty Supervisor rotation](docs/ROSTER_POLICY_MODES.md).
+
+Heads can filter scheduled hours by service and preview the PDF before downloading it. These hours do not certify attendance. Teacher access covers current published rosters only.
 
 An approved Wednesday restriction from 15:30 to 16:00 stays in effect when the member makes Wednesdays available again. Only an explicit release by the member lifts that restriction. If a new restriction overlaps a pending duty change, submit a fresh request for consent. [See the scheduling example](tests/test_effective_availability.py).
 

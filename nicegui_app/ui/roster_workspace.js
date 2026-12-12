@@ -7,7 +7,7 @@ export default {
     return {compact: window.innerWidth < 1100, view: "auto", day: this.model.days[0]?.id,
       selected: null, sequence: 0, candidateSequence: 0, activeAction: null,
       people: [], excluded: [], ruleDetails: null, showRanking: false, showExcluded: false, candidateLimit: 20, excludedLimit: 20,
-      loading: false, error: "", query: "", eligibilityReview: false, moving: null, dragging: null, dropTarget: null,
+      loading: false, candidateStale: false, error: "", query: "", eligibilityReview: false, moving: null, dragging: null, dropTarget: null,
       moveFeedback: "", moveSequence: null, dragPointer: null, returnId: null,
       rangeStart: null, rangeEnd: null, rangePicking: false, focusedSeat: null, lastSeat: null, copied: null, pasteTarget: null,
       batch: null, rangeRequest: null, rangeMessage: "", rangeReturn: null,
@@ -301,8 +301,11 @@ export default {
       });
     },
     locateVacancy(id, version, generation) {
+      this.locateSeat(id, version, generation, true);
+    },
+    locateSeat(id, version, generation, vacantOnly = false) {
       const cell = this.model.cells.find(item => item.id === id);
-      if (!this.model.editable || this.model.readOnly || this.disabled || cell?.state !== "vacant"
+      if (!this.model.editable || !this.interactive(cell) || this.disabled || (vacantOnly && cell.state !== "vacant")
           || this.model.version !== version || this.model.generation !== generation) return;
       this.cancelSwap(false);
       this.moveFeedback = "";
@@ -378,7 +381,7 @@ export default {
         return;
       }
       this.moveFeedback = "";
-      this.returnId = cell.id; this.selected = cell.id; this.error = ""; this.query = ""; this.people = [];
+      this.returnId = cell.id; this.selected = cell.id; this.candidateStale = false; this.error = ""; this.query = ""; this.people = [];
       this.eligibilityReview = false;
       if (this.model.openSeatActions?.[cell.id]) {
         this.emitAction("open-seat");
@@ -406,7 +409,7 @@ export default {
     },
     closePanel(restoreFocus = true) {
       const returning = this.returnId;
-      this.$refs.panel?.close(); this.selected = null; this.loading = false;
+      this.$refs.panel?.close(); this.selected = null; this.loading = false; this.candidateStale = false;
       this.eligibilityReview = false;
       this.candidateSequence = ++this.sequence;
       if (restoreFocus && returning) this.focusCell(returning);
@@ -419,8 +422,9 @@ export default {
       this.loading = true;
       this.candidateSequence = this.emitAction("candidates");
     },
-    receiveCandidates(sequence, generation, key, people, error, excluded = [], rules = null) {
+    receiveCandidates(sequence, generation, key, people, error, excluded = [], rules = null, stale = false) {
       if (sequence !== this.candidateSequence || generation !== this.model.generation || key !== this.selected) return;
+      this.candidateStale = stale;
       this.people = people; this.excluded = excluded; this.ruleDetails = rules; this.error = error; this.loading = false;
     },
     stage(person) {if (!this.disabled) this.activeAction = this.emitAction("stage", {person});},
@@ -618,6 +622,7 @@ export default {
                 @click="chooseCell($event, cell(value.id,row.id))">
                   <span>{{rosterText(cell(value.id,row.id))}}</span><small v-if="contextText(cell(value.id,row.id))" class="weave-context">{{contextText(cell(value.id,row.id))}}</small><small v-if="rangeLabel(cell(value.id,row.id))">{{rangeLabel(cell(value.id,row.id))}}</small><small v-if="moveLabel(cell(value.id,row.id))" class="weave-move-label">{{moveLabel(cell(value.id,row.id))}}</small><small v-if="cell(value.id,row.id).occupancyException">{{labels.occupancyException}}</small><small v-if="cell(value.id,row.id).assignmentException">{{labels.assignmentException}}</small><small v-if="cell(value.id,row.id).pending">{{labels.pending}}</small>
                   <i v-if="cell(value.id,row.id).locked" class="material-icons" aria-hidden="true">lock</i>
+                  <i v-else-if="model.openSeatActions?.[cell(value.id,row.id).id]" class="material-icons" aria-hidden="true">chevron_right</i>
                 </component>
                 <button v-if="swapHandle(cell(value.id,row.id))" type="button" class="weave-drag-handle"
                   :disabled="disabled" :draggable="!disabled && dragPointer !== 'touch'" :aria-pressed="moving === cell(value.id,row.id).id"
@@ -656,6 +661,12 @@ export default {
             <header><h2>{{labels.edit}}</h2><button ref="close" type="button" :aria-label="labels.close" @click="closePanel" data-testid="workspace-close"><i class="material-icons" aria-hidden="true">close</i></button></header>
             <p class="weave-inspector-meta">{{activeDay?.displayDate || activeCell.day}} · {{activeRow.displayLabel || activeRow.title}} · {{activeRow.time}}</p>
             <div class="weave-current"><span>{{labels.selected}}</span><strong>{{text(activeCell)}}</strong></div>
+            <template v-if="candidateStale">
+              <p class="weave-note" role="status">{{labels.draftChanged}}</p>
+              <button type="button" class="weave-primary" :disabled="disabled" @click="external('review-version')"
+                data-testid="workspace-review-version">{{labels.reviewVersion}}</button>
+            </template>
+            <template v-else>
             <template v-if="model.editable && activeCell.person">
               <button type="button" class="weave-text-action" :disabled="disabled" :aria-pressed="activeCell.locked" @click="toggleLock" data-testid="workspace-lock">{{activeCell.locked ? labels.unlock : labels.lock}}</button>
               <p v-if="activeCell.locked" class="weave-note">{{labels.lockHint}}</p>
@@ -721,6 +732,7 @@ export default {
             <div v-if="error" role="alert" class="weave-error">{{error}}
               <button v-if="canLoadCandidates" type="button" :disabled="disabled || loading" @click="retry">{{labels.retry}}</button>
             </div>
+            </template>
           </div>
         </dialog>
       </div>
