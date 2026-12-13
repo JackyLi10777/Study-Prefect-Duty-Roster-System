@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import logging
 from datetime import datetime
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
+from nicegui_app.ui.date_display import date_range_text
 from nicegui import ui
 
 from nicegui_app.access_context import Capability
@@ -86,7 +88,7 @@ async def _copy_value(value: str) -> None:
 
 
 def _show_share_receipt(receipt) -> None:  # type: ignore[no-untyped-def]
-    with ui.dialog().props(
+    with ui.context.client.content, ui.element("div").classes("hidden") as owner, ui.dialog().props(
         "persistent data-testid=public-share-receipt-dialog"
     ) as dialog, ui.card().classes("sy-surface w-full max-w-2xl p-6"):
         with ui.row().classes("items-start gap-3 no-wrap"):
@@ -109,14 +111,15 @@ def _show_share_receipt(receipt) -> None:  # type: ignore[no-untyped-def]
                 icon="content_copy",
                 on_click=lambda: _copy_value(str(link_input.value or receipt.share_url)),
             ).props("color=primary data-testid=copy-public-share")
-    _delete_dialog_after_close(dialog)
+    _delete_dialog_after_close(dialog, lifetime_owner=owner)
     dialog.open()
 
 
-def _open_create_confirmation(service: PublicRosterShareService, roster_week_id: int) -> None:
+def _open_create_confirmation(service: PublicRosterShareService, roster_week_id, *, expected_version=None) -> None:
     current_page_context().require(Capability.EXTERNAL_DELIVERY)
     share_command_id = f"public-share-create-ui:{uuid4().hex}"
-    with ui.dialog().props(
+    submitted = False
+    with ui.element("div").classes("hidden") as owner, ui.dialog().props(
         "data-testid=public-share-confirm-dialog"
     ) as dialog, ui.card().classes("sy-surface w-full max-w-lg p-6"):
         ui.label(t("public_share_confirm_title")).classes("text-lg font-semibold")
@@ -125,29 +128,37 @@ def _open_create_confirmation(service: PublicRosterShareService, roster_week_id:
         )
 
         async def create_share() -> None:
+            nonlocal submitted
+            if submitted:
+                return
             current_page_context().require(Capability.EXTERNAL_DELIVERY)
+            submitted = True
             dialog.close()
-            receipt = await _run_with_progress(
-                lambda: service.create_share(
-                    roster_week_id,
-                    command_id=share_command_id,
-                ),
-                title_key="public_share_progress_title",
-                working_key="public_share_progress_working",
-                icon="encrypted",
-            )
-            if receipt is not _OPERATION_FAILED:
-                _show_share_receipt(receipt)
+            # Progress and receipt must outlive the closing confirmation owner.
+            with dialog.client.content:
+                receipt = await _run_with_progress(
+                    lambda: service.create_share(
+                        roster_week_id,
+                        command_id=share_command_id,
+                        **({"expected_version": expected_version} if expected_version is not None else {}),
+                    ),
+                    title_key="public_share_progress_title",
+                    working_key="public_share_progress_working",
+                    icon="encrypted",
+                )
+                if receipt is not _OPERATION_FAILED:
+                    _show_share_receipt(receipt)
 
         with ui.row().classes("sy-mobile-actions w-full justify-end gap-3 mt-5 flex-wrap"):
             ui.button(t("cancel"), icon="close", on_click=dialog.close).props("flat")
             ui.button(
                 t("public_share_confirm_action"), icon="link", on_click=create_share
             ).props("color=primary data-testid=confirm-create-public-share")
+    _delete_dialog_after_close(dialog, lifetime_owner=owner)
     dialog.open()
 
 
-def render_roster_share_action(workflow, roster_week_id: int) -> None:  # type: ignore[no-untyped-def]
+def render_roster_share_action(workflow, publication) -> None:  # type: ignore[no-untyped-def]
     """Render the deliberate share decision beside one published roster."""
     if not _external_share_allowed():
         _render_external_share_restricted()
@@ -172,12 +183,41 @@ def render_roster_share_action(workflow, roster_week_id: int) -> None:  # type: 
                 "text-sm text-[var(--sy-muted)] mt-3"
             )
             return
+        from nicegui_app.services.dated_document import internal_only_duties
+        hidden = internal_only_duties(publication.plan)
+        if not any((seat.key.duty_date, seat.key.business) not in hidden
+                   for row in publication.plan.schedule.rows for seat in row.seats):
+            ui.label(t("public_share_no_services")).classes("text-sm mt-3").props("role=status")
+            return
         service = _public_share_service(workflow, settings=settings)
         ui.button(
             t("public_share_create"),
             icon="link",
-            on_click=lambda: _open_create_confirmation(service, roster_week_id),
+            on_click=lambda: _open_create_confirmation(service, publication.identity, expected_version=publication.version),
         ).props("color=primary data-testid=create-public-share").classes("mt-4")
+
+
+async def flush_publication_revocations(workflow, identity) -> None:
+    """Delivery is outside the publication transaction; failures stay recoverable."""
+    if not _external_share_allowed():
+        return
+    from nicegui import run
+    try:
+        pending = await run.io_bound(workflow.pending_external_share_revocations, source=identity, limit=256)
+    except Exception as error:
+        # The publication is already committed. A failed follow-up must never
+        # suppress its receipt or invite resubmission of the roster change.
+        logging.getLogger(__name__).warning("public_share_revocation_check_failed error_type=%s", type(error).__name__)
+        ui.notify(t("public_share_pending_check_failed"), type="warning", timeout=12000)
+        return
+    share_ids = tuple(item["shareId"] for item in pending)
+    if not share_ids:
+        return
+    result = await _run_with_progress(lambda: revoke_roster_shares(workflow, share_ids),
+        title_key="public_share_revoke_progress_title", working_key="public_share_revoke_progress_working", icon="link_off")
+    if result is _OPERATION_FAILED or result[1]:
+        ui.notify(t("public_share_pending_partial", count=len(share_ids) if result is _OPERATION_FAILED else result[1]),
+            type="warning", timeout=12000)
 
 
 def revoke_roster_shares(workflow, share_ids: tuple[str, ...]) -> tuple[int, int]:  # type: ignore[no-untyped-def]
@@ -288,7 +328,7 @@ def _render_active_shares(
                         ui.label(t("access_permission_label", value=t("access_viewer_title"))).classes(
                             "font-semibold"
                         )
-                        ui.label(t("access_week_label", value=share.week_start.isoformat())).classes(
+                        ui.label(t("access_week_label", value=date_range_text(share.week_start, share.week_start))).classes(
                             "text-sm text-[var(--sy-muted)]"
                         )
                         ui.label(t("public_share_expiry", value=_format_timestamp(share.expires_at))).classes(
@@ -376,26 +416,10 @@ def render_access_control_console(workflow) -> None:  # type: ignore[no-untyped-
                     "text-sm text-[var(--sy-muted)] mt-4"
                 )
             else:
-                published = [item for item in workflow.roster_weeks() if item["status"] == "published"]
-                if not published:
-                    ui.label(t("access_no_published_roster")).classes(
-                        "text-sm text-[var(--sy-muted)] mt-4"
-                    )
-                else:
-                    options = {
-                        int(item["id"]): f"{item['weekStart']} · v{item['version']}"
-                        for item in published
-                    }
-                    roster_select = ui.select(
-                        label=t("access_select_roster"),
-                        options=options,
-                        value=next(iter(options)),
-                    ).classes("w-full mt-4")
-                    ui.button(
-                        t("public_share_create"),
-                        icon="link",
-                        on_click=lambda: _open_create_confirmation(service, int(roster_select.value)),
-                    ).props("color=primary data-testid=console-create-public-share").classes("mt-3")
+                ui.label(t("access_share_from_roster")).classes("text-sm text-[var(--sy-muted)] mt-4")
+                ui.button(t("access_open_rosters"), icon="calendar_view_week",
+                    on_click=lambda: navigate_to("/rosters/history")).props(
+                    "outline data-testid=console-open-rosters").classes("mt-3")
 
     pending_area = ui.column().classes("w-full")
     _render_pending_revocations(pending_area, workflow, settings=settings)

@@ -60,3 +60,33 @@ def navigate_to(route: str) -> None:
 
     mark_route_focus()
     ui.navigate.to(route)
+
+
+def install_route_focus_management() -> None:
+    """Consume one shared navigation intent on workbench and member surfaces."""
+    ui.run_javascript("""
+        (() => {
+          window.__syRouteFocusCleanup?.();
+          // NiceGUI supplies a single default language for its connection
+          // notice. The selected workbench language belongs to this page.
+          const popup = document.querySelector('#popup.nicegui-error-popup');
+          if (popup) {
+            popup.setAttribute('role', 'status');
+            if (document.documentElement.lang.startsWith('zh')) {
+              const [title, message] = popup.querySelectorAll('span');
+              if (title && message) {
+                title.textContent = '連線中斷';
+                message.textContent = '正在重新連線，請留在本頁。';
+              }
+            }
+          }
+          const key = 'sy:route-focus';
+          const shouldFocus = sessionStorage.getItem(key) === 'main';
+          sessionStorage.removeItem(key);
+          window.__syRouteFocusCleanup = () => {};
+          if (!shouldFocus || location.hash) return;
+          requestAnimationFrame(() => requestAnimationFrame(() => {
+            document.getElementById('main-content')?.focus({preventScroll: true});
+          }));
+        })();
+    """)

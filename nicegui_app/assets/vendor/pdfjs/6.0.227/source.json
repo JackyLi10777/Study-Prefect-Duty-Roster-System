@@ -1,0 +1,13 @@
+{
+  "package": "pdfjs-dist",
+  "version": "6.0.227",
+  "release": "https://github.com/mozilla/pdf.js/releases/tag/v6.0.227",
+  "license": "Apache-2.0",
+  "source": "https://registry.npmjs.org/pdfjs-dist/-/pdfjs-dist-6.0.227.tgz",
+  "integrity": "sha512-/P6M4SXw+70waMVLUM7rdRtvo+dEzqE1t6W/zQNvBETo2MaRa5rrvCcAYdfWGiUzadTgM0lJmRApUrW0d9zgKg==",
+  "files": {
+    "pdf.min.mjs": "5f336daac015dc195e39abebb8f5da11bd93460331f4dda863ce3bf08178daa9",
+    "pdf.worker.min.mjs": "630e9622a4e3b72ecc2e668b1d662bc83931482cbc31265c73992f8f6da5b070",
+    "LICENSE": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
+  }
+}

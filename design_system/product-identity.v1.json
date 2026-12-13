@@ -15,8 +15,8 @@
       "en": "Service Weave software mark"
     },
     "institutionalCrest": {
-      "zh-HK": "聖言中學校徽",
-      "en": "Sing Yin Secondary School crest"
+      "zh-HK": "服事經緯軟件標誌",
+      "en": "Service Weave software mark"
     }
   },
   "productMarkVariants": [
@@ -95,30 +95,30 @@
     {
       "key": "crest-favicon",
       "theme": "adaptive",
-      "purpose": "legacy institutional favicon and compatibility use",
-      "relativePath": "nicegui_app/assets/brand/sing-yin-crest-favicon.png",
-      "publicUrl": "/assets/brand/sing-yin-crest-favicon.png"
+      "purpose": "browser and Cloudflare product icon",
+      "relativePath": "nicegui_app/assets/brand/service-weave/service-weave-favicon-512-v1.png",
+      "publicUrl": "/assets/brand/service-weave/service-weave-favicon-512-v1.png"
     },
     {
       "key": "crest-navigation",
-      "theme": "adaptive",
-      "purpose": "compact institutional attribution",
-      "relativePath": "nicegui_app/assets/brand/sing-yin-crest-navigation.png",
-      "publicUrl": "/assets/brand/sing-yin-crest-navigation.png"
+      "theme": "light",
+      "purpose": "compact navigation mark on light surfaces",
+      "relativePath": "nicegui_app/assets/brand/service-weave/service-weave-navigation-light-256-v1.png",
+      "publicUrl": "/assets/brand/service-weave/service-weave-navigation-light-256-v1.png"
     },
     {
       "key": "crest-display-web",
-      "theme": "adaptive",
-      "purpose": "institutional attribution on web pages",
-      "relativePath": "nicegui_app/assets/brand/sing-yin-crest-display-web.png",
-      "publicUrl": "/assets/brand/sing-yin-crest-display-web.png"
+      "theme": "light",
+      "purpose": "standalone product mark on light surfaces",
+      "relativePath": "nicegui_app/assets/brand/service-weave/service-weave-mark-light-v1.png",
+      "publicUrl": "/assets/brand/service-weave/service-weave-mark-light-v1.png"
     },
     {
       "key": "crest-display-print",
-      "theme": "print",
-      "purpose": "institutional attribution on formal documents",
-      "relativePath": "nicegui_app/assets/brand/sing-yin-crest-display-print.png",
-      "publicUrl": "/assets/brand/sing-yin-crest-display-print.png"
+      "theme": "monochrome-dark",
+      "purpose": "single-colour product mark on light surfaces",
+      "relativePath": "nicegui_app/assets/brand/service-weave/service-weave-mark-ink-v1.png",
+      "publicUrl": "/assets/brand/service-weave/service-weave-mark-ink-v1.png"
     }
   ],
   "delivery": {

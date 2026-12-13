@@ -1,0 +1,26 @@
+{
+  "preset": "sing_yin_regular_weekly_v1",
+  "source": "Study_Prefect_Roster_Blank_Template_REGENERATED.xlsx",
+  "sha256": "46e1b9a9ae11fffbe944b3fe20f7981740fe166bbba8423bef623c57c1d30fdf",
+  "worksheet": "值班表",
+  "font": "Carlito",
+  "renderedFont": "Bundled Noto Sans HK (Carlito is not bundled)",
+  "columns": [
+    30,
+    18,
+    18,
+    18,
+    18,
+    18
+  ],
+  "title": "#173B57",
+  "header": "#245B86",
+  "pale": "#EAF2F8",
+  "body": "#F7FAFC",
+  "border": "#C8D6E2",
+  "privacy": "Formatting-only; no support tabs, names, comments, links, macros or contacts",
+  "sheets": {
+    "sing_yin_regular_weekly_v1.sheet.xml": "5381a69034a5f704c9483128977463bfc00fa1cafd46f634bb4749f672997df8",
+    "sing_yin_regular_weekly_v1.styles.xml": "97ad053368f123c717ac1ac162b1c904a7f9aa4772113be93e405e2facab9802"
+  }
+}

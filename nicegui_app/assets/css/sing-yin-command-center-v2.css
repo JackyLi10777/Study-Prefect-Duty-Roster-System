@@ -26,7 +26,6 @@
   --sy-v2-shadow-float: var(--sy-shadow-float);
   --sy-v2-header-height: 64px;
   /* Kept in executable parity with shell.py DESKTOP_DRAWER_WIDTH_PX. */
-  --sy-v2-rail-width: 264px;
   --sy-v2-content-gutter: clamp(20px, 2.35vw, 38px);
 }
 
@@ -72,6 +71,10 @@ body {
   content: none !important;
 }
 
+.nicegui-drawer.sy-sidebar {
+  padding: 0;
+}
+
 .sy-sidebar-body {
   display: flex !important;
   flex-direction: column;
@@ -100,12 +103,39 @@ body {
 
 .sy-sidebar-navigation {
   flex: 1 1 auto;
+  width: 100%;
   min-width: 0;
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior-y: contain;
   scrollbar-width: thin;
+}
+
+/* Disclosures share the navigation row geometry, including the narrow desktop rail. */
+.sy-sidebar-navigation .nicegui-expansion-content {
+  min-width: 0;
+  padding: 4px 0;
+  gap: 4px;
+}
+
+.sy-sidebar-navigation .q-expansion-item > .q-expansion-item__container > .q-item {
+  min-height: 44px;
+  padding: 8px 10px;
+  color: var(--sy-nav-ink);
+}
+
+.sy-sidebar-navigation .q-expansion-item .q-item__section--avatar {
+  min-width: 30px;
+  padding-right: 10px;
+}
+
+.sy-sidebar-navigation .q-expansion-item .q-item__section--side > .q-icon {
+  font-size: 20px;
+}
+
+.sy-sidebar-navigation .q-expansion-item .q-item__section--main ~ .q-item__section--side {
+  padding-left: 6px;
 }
 
 .sy-sidebar-footer {
@@ -140,7 +170,7 @@ body {
 .sy-brand-eyebrow {
   color: var(--sy-role-stable);
   font-size: 10px;
-  font-weight: 820;
+  font-weight: 700;
   letter-spacing: .045em;
   line-height: 1.25;
   text-transform: uppercase;
@@ -180,7 +210,7 @@ body {
   margin: 15px 8px 5px;
   color: color-mix(in srgb, var(--sy-muted) 88%, transparent);
   font-size: 9px;
-  font-weight: 820;
+  font-weight: 700;
   letter-spacing: .105em;
   line-height: 1.3;
   text-transform: uppercase;
@@ -207,7 +237,7 @@ body {
   gap: 10px;
   flex-wrap: nowrap;
   font-size: 12px;
-  font-weight: 650;
+  font-weight: 700;
   line-height: 1.25;
   text-align: left;
 }
@@ -233,7 +263,7 @@ body {
 }
 
 .sy-nav-control.sy-nav-active .q-btn__content {
-  font-weight: 780;
+  font-weight: 700;
 }
 
 .sy-nav-control.sy-nav-active .q-icon {
@@ -241,6 +271,7 @@ body {
 }
 
 .sy-sidebar-portals {
+  grid-template-columns: minmax(0, 1fr);
   margin-top: 6px;
   padding-top: 4px;
   border-top: 1px solid var(--sy-v2-hairline);
@@ -273,7 +304,7 @@ body {
 .sy-header-eyebrow {
   color: var(--sy-muted);
   font-size: 9px;
-  font-weight: 780;
+  font-weight: 700;
   letter-spacing: .085em;
   text-transform: uppercase;
 }
@@ -364,7 +395,7 @@ body {
   color: var(--sy-role-stable);
   font-family: ui-monospace, SFMono-Regular, "Cascadia Code", monospace;
   font-size: 10px;
-  font-weight: 820;
+  font-weight: 700;
 }
 
 .sy-page-context-icon {
@@ -373,7 +404,7 @@ body {
 
 .sy-page-context-label {
   font-size: 10px;
-  font-weight: 720;
+  font-weight: 700;
   letter-spacing: .065em;
   text-transform: uppercase;
 }
@@ -415,7 +446,7 @@ body {
 .sy-page-atmosphere-kicker {
   color: var(--sy-muted);
   font-size: 9px;
-  font-weight: 790;
+  font-weight: 700;
   letter-spacing: .085em;
   line-height: 1.35;
   text-transform: uppercase;
@@ -425,7 +456,7 @@ body {
   overflow: hidden;
   color: var(--sy-ink);
   font-size: clamp(18px, 1.65vw, 23px);
-  font-weight: 770;
+  font-weight: 700;
   line-height: 1.22;
   letter-spacing: -.025em;
   text-overflow: ellipsis;
@@ -511,7 +542,7 @@ body {
 
 .sy-main .q-btn .q-btn__content {
   gap: 8px;
-  font-weight: 690;
+  font-weight: 700;
 }
 
 .sy-main .q-btn:focus-visible,
@@ -540,7 +571,7 @@ body {
   height: 44px;
   color: var(--sy-muted);
   font-size: 11px;
-  font-weight: 780;
+  font-weight: 700;
   letter-spacing: .035em;
 }
 
@@ -587,7 +618,7 @@ body {
 
 .sy-workbench-title {
   font-size: clamp(24px, 2.05vw, 31px);
-  font-weight: 790;
+  font-weight: 700;
   letter-spacing: -.035em;
 }
 
@@ -621,7 +652,7 @@ body {
   color: color-mix(in srgb, var(--sy-role-action) 72%, var(--sy-muted));
   content: "→";
   font-size: 18px;
-  font-weight: 720;
+  font-weight: 700;
   line-height: 1;
   transform: translateY(-50%);
 }
@@ -673,7 +704,7 @@ body {
 
 .sy-dashboard-history-title {
   font-size: 17px;
-  font-weight: 760;
+  font-weight: 700;
 }
 
 .sy-dashboard-history-header {
@@ -901,16 +932,11 @@ body {
   }
 }
 
-@media (min-width: 1200px) {
-  .sy-app-header {
-    padding-right: 16px !important;
-    padding-left: calc(var(--sy-v2-rail-width) + var(--sy-v2-content-gutter)) !important;
-  }
-}
-
 @media (max-width: 900px) {
   :root {
-    --sy-v2-header-height: 58px;
+    /* Keep the shared 64px minimum across the drawer breakpoint. Changing
+       header height here makes QHeader adjust the observed QLayout again
+       during the same resize delivery in WebKit. Content may still grow. */
     --sy-v2-content-gutter: clamp(14px, 4vw, 20px);
   }
 
@@ -928,10 +954,14 @@ body {
     padding: calc(16px + env(safe-area-inset-top)) 12px 4px !important;
   }
 
+  .sy-sidebar-brand {
+    align-self: stretch;
+  }
+
   .sy-mobile-drawer-close {
     position: absolute !important;
     z-index: 2;
-    top: 0;
+    top: 7px;
     right: 0;
     display: inline-flex !important;
     width: 44px !important;
@@ -943,6 +973,12 @@ body {
     background: var(--sy-rotary-well) !important;
     box-shadow: var(--sy-rotary-shadow) !important;
     color: var(--sy-nav-ink) !important;
+  }
+
+  .body--dark .sy-mobile-drawer-close {
+    border-color: var(--sy-line) !important;
+    background: transparent !important;
+    box-shadow: none !important;
   }
 
   .sy-brand-lockup {

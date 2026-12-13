@@ -39,6 +39,7 @@ class PrefectRole(str, Enum):
     policy decisions must never depend on translated text.
     """
 
+    HEAD = "head"
     ASSISTANT_HEAD = "assistant_head"
     STUDY_PREFECT = "study_prefect"
 

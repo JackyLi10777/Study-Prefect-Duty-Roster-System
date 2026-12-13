@@ -39,6 +39,19 @@ MESSAGES = {'start_step_opened': {'zh-HK': '已開啟系統', 'en': 'System open
  'restore_warning': {'zh-HK': '系統會先自動備份目前資料，然後以所選快照取代現況。',
                      'en': 'The system first snapshots current data, then replaces it with the selected snapshot.'},
  'confirm_restore': {'zh-HK': '確認還原', 'en': 'Confirm restore'},
+ 'restore_review_action': {'zh-HK': '核對所選備份', 'en': 'Review selected backup'},
+ 'restore_review_working': {'zh-HK': '正在核對所選復原點…', 'en': 'Checking the selected recovery point…'},
+ 'restore_confirmation_phrase': {'zh-HK': '確認還原備份', 'en': 'RESTORE BACKUP'},
+ 'restore_confirmation_label': {'zh-HK': '確認文字', 'en': 'Confirmation text'},
+ 'restore_type_confirmation': {'zh-HK': '請輸入「{phrase}」確認', 'en': 'Type "{phrase}" to confirm'},
+ 'restore_verified_summary': {'zh-HK': '已驗證快照；資料庫版本：{revision}。提交時會再次核對相同檔案內容。',
+                              'en': 'Verified snapshot; database revision: {revision}. Submission checks that its contents still match.'},
+ 'restore_demo_warning': {'zh-HK': '僅還原本次練習的記憶體檢查點；不讀取檔案、不驗證檔案校驗碼，也不更改正式資料。',
+                         'en': 'Restores this practice memory checkpoint only. No files, file checksum verification, or official data changes.'},
+ 'restore_demo_complete': {'zh-HK': '練習檢查點已還原；正式資料不受影響。重新載入以核對練習結果。',
+                          'en': 'Practice checkpoint restored; official data is unchanged. Reload to review the practice result.'},
+ 'restore_failed_review_again': {'zh-HK': '未取得還原成功結果。請查看操作提示，重新載入核對狀態；再次還原前須重新核對及確認。',
+                                 'en': 'No successful restore result was received. Check the operation message and reload to review the state; review and confirm again before another restore.'},
  'backup_restored': {'zh-HK': '備份已還原，還原前的資料亦已自動備份。', 'en': 'Backup restored. The pre-restore state was saved automatically.'},
  'verified': {'zh-HK': '已驗證', 'en': 'Verified'},
  'export_pdf': {'zh-HK': '匯出與分享', 'en': 'Export & share'},
@@ -83,8 +96,8 @@ MESSAGES = {'start_step_opened': {'zh-HK': '已開啟系統', 'en': 'System open
  'pdf_share_failed': {'zh-HK': '未能開啟分享面板。請下載 PDF，再到 WhatsApp 加入附件。',
                       'en': 'The share sheet could not be opened. Download the PDF, then attach it in WhatsApp.'},
  'roster_image_export_title': {'zh-HK': 'WhatsApp 圖片', 'en': 'WhatsApp images'},
- 'roster_image_export_notice': {'zh-HK': '群組頭像及詳表均包含完整五日、六個崗位、姓名及每行時間。系統只生成檔案，不會代你選擇群組、發送或更換頭像。',
-                                'en': 'Both images contain all five days, six duty rows, names, and each row\'s time. The system only creates files; it never chooses a group, sends, or changes its icon for you.'},
+ 'roster_image_export_notice': {'zh-HK': 'PDF、群組頭像及詳表共用款式，包含本週全部崗位、姓名及時間。系統只生成檔案，不會代你發送或更換頭像。',
+                                'en': 'PDF and both images share one style and include every configured duty row, name and time. The system only creates files; it never sends them or changes a group icon for you.'},
  'roster_export_language': {'zh-HK': '圖片及週表語言', 'en': 'Image and roster language'},
  'roster_export_language_zh': {'zh-HK': '繁體中文', 'en': 'Traditional Chinese'},
  'roster_export_language_en': {'zh-HK': 'English', 'en': 'English'},
@@ -117,7 +130,7 @@ MESSAGES = {'start_step_opened': {'zh-HK': '已開啟系統', 'en': 'System open
  'roster_export_options_changed': {'zh-HK': '匯出選項已更改，舊檔案已清除；請重新生成。',
                                    'en': 'Export options changed. The old files were cleared; create them again.'},
  'roster_image_unavailable_withdrawn': {'zh-HK': '已撤回週表不提供可派發圖片。', 'en': 'A withdrawn roster has no distributable images.'},
- 'pdf_advanced_options': {'zh-HK': 'PDF 進階選項', 'en': 'Advanced PDF options'},
+ 'pdf_advanced_options': {'zh-HK': 'PDF／圖片進階選項', 'en': 'PDF / image options'},
  'internal_audit_export': {'zh-HK': '內部公平審計（不建議發群組）', 'en': 'Internal fairness audit (do not send to group by default)'},
  'internal_audit_export_notice': {'zh-HK': '含個人累計點數及次數，只供首席導學風紀及老師顧問核對。',
                                   'en': 'Contains individual history weights and duty counts; for the Head Study Prefect and teacher '
@@ -137,7 +150,7 @@ MESSAGES = {'start_step_opened': {'zh-HK': '已開啟系統', 'en': 'System open
  'handover_intro': {'zh-HK': '交接不是交出密碼或資料庫，而是讓下一位首席導學風紀能安全地理解、核對和承擔。',
                     'en': 'Handover is not passing on passwords or a database; it enables the next Head Study Prefect to understand, '
                           'verify, and serve safely.'},
- 'handover_step_one': {'zh-HK': '1. 在「導學風紀名單」核對本學年名單、職務與可值班日。', 'en': "1. In Prefects, verify this year's names, roles, and available days."},
+ 'handover_step_one': {'zh-HK': '1. 在「導學風紀名單」核對本學年名單、職務與可當值日。', 'en': "1. In Prefects, verify this year's names, roles, and available days."},
  'handover_step_two': {'zh-HK': '2. 用草稿週表演練生成、請假登記、發布及請假調整；不要直接以真實資料試錯。',
                        'en': '2. Rehearse drafting, leave recording, publishing, and adjustment with a test week; do not learn through '
                              'real-data mistakes.'},
@@ -157,6 +170,18 @@ MESSAGES = {'start_step_opened': {'zh-HK': '已開啟系統', 'en': 'System open
                                        'and cancels unused pre-generation leave. Existing rosters, the fairness ledger, and audit history '
                                        'remain intact. A second verified backup is created afterward.'},
  'school_year_rollover_action': {'zh-HK': '準備新學年名單', 'en': 'Prepare the new school-year directory'},
+ 'school_year_rollover_policy_unavailable': {
+     'zh-HK': '目前的備份政策不支援一次封存全體名冊。請由具權限的 Head 或 System Administrator 在「新學年隊籍」逐一確認隊籍，沿用已確認的恆常可當值日。',
+     'en': 'Bulk directory archive is unavailable under the current backup policy. An authorized Head or System Administrator can confirm each membership in New school-year membership and carry forward confirmed recurring availability.'},
+ 'school_year_rollover_guest_safety': {
+     'zh-HK': '這項練習只影響目前的示範工作區。',
+     'en': 'This practice action applies only to the current demo workspace.'},
+ 'school_year_rollover_guest_confirm_body': {
+     'zh-HK': '這會將目前所有示範風紀移出可用名單。請確認後再繼續練習。',
+     'en': 'This removes all demo prefects from the active practice directory. Confirm to continue the exercise.'},
+ 'progress_school_year_rollover_guest': {
+     'zh-HK': '正在封存示範名單。請保持頁面開啟。',
+     'en': 'Archiving the demo directory. Keep this page open.'},
  'school_year_rollover_empty_action': {'zh-HK': '匯入新學年名單', 'en': 'Import the new school-year directory'},
  'school_year_rollover_confirm_title': {'zh-HK': '確認封存本學年名單', 'en': 'Confirm current-directory archive'},
  'school_year_rollover_confirm_body': {'zh-HK': '這會令目前所有風紀立即不再出現在可用名單。請先確認本學年工作已完成；如需返回舊狀態，可由「系統設定」使用操作前備份受控還原。',
@@ -174,7 +199,7 @@ MESSAGES = {'start_step_opened': {'zh-HK': '已開啟系統', 'en': 'System open
                                            'en': 'Locking writes, creating the pre-operation backup, archiving the current directory, and verifying '
                                                  'the post-operation backup. Keep this page open.'},
  'handover_prefects_ready': {'zh-HK': '現有導學風紀名單', 'en': 'Active prefect directory'},
- 'handover_rosters_ready': {'zh-HK': '現有週表', 'en': 'Existing roster history'},
+ 'handover_rosters_ready': {'zh-HK': '現有值班表', 'en': 'Existing rosters'},
  'handover_backup_ready': {'zh-HK': '最近備份', 'en': 'Latest backup'},
  'handover_ready': {'zh-HK': '已準備', 'en': 'Ready'},
  'handover_attention': {'zh-HK': '需要處理', 'en': 'Needs attention'},
@@ -184,7 +209,7 @@ MESSAGES = {'start_step_opened': {'zh-HK': '已開啟系統', 'en': 'System open
                             'practice, and custody still require people to review them.'},
  'acceptance_machine_title': {'zh-HK': '機器證據', 'en': 'Machine evidence'},
  'acceptance_human_title': {'zh-HK': '真人驗收', 'en': 'Human acceptance'},
- 'acceptance_human_required': {'zh-HK': '仍需首席導學風紀及教師顧問確認', 'en': 'Head Study Prefect and teacher-advisor sign-off still required'},
+ 'acceptance_human_required': {'zh-HK': '仍需首席導學風紀及顧問老師確認', 'en': 'Head Study Prefect and teacher-advisor sign-off still required'},
  'acceptance_human_body': {'zh-HK': '即使所有機器檢查全部通過，系統也不會代替你核對真實資料、學校做法、加密離機備份及交接責任。',
                            'en': 'Even when every machine check passes, the system cannot approve real data, school practice, encrypted '
                                  'off-device backup, or handover responsibility for you.'},
@@ -192,7 +217,7 @@ MESSAGES = {'start_step_opened': {'zh-HK': '已開啟系統', 'en': 'System open
  'practice_mode_body': {'zh-HK': '這裏只使用虛構名單及獨立練習資料；匯出的 PDF 均不可作正式發布。',
                         'en': 'This workspace uses fictional names and isolated practice data; exported PDFs are not for official '
                               'distribution.'},
- 'acceptance_role_summary': {'zh-HK': '首席導學風紀 {operator_count} 項實務核對｜教師顧問 {advisor_count} 項治理確認',
+ 'acceptance_role_summary': {'zh-HK': '首席導學風紀 {operator_count} 項實務核對｜顧問老師 {advisor_count} 項治理確認',
                              'en': '{operator_count} operator checks | {advisor_count} teacher-advisor governance checks'},
  'acceptance_status_pass': {'zh-HK': '當前機器驗證已通過', 'en': 'Current machine verification passed'},
  'acceptance_status_running': {'zh-HK': '機器驗證正在進行', 'en': 'Machine verification is running'},
@@ -228,8 +253,8 @@ MESSAGES = {'start_step_opened': {'zh-HK': '已開啟系統', 'en': 'System open
  'acceptance_session_access_body': {'zh-HK': '在真實手機及桌面核對登入首屏、主題、語言、重新連線、登出與私有維護邊界。',
                                     'en': 'Verify the entrance, themes, language, reconnection, logout, and private maintenance boundary on real phones and desktops.'},
  'acceptance_session_directory_title': {'zh-HK': '名單、規則與草稿可行性', 'en': 'Directory, policy & draft feasibility'},
- 'acceptance_session_directory_body': {'zh-HK': '核對正式名單、可值班日、職務邊界、請假與兩種 Assist. 分配模式，再確認完整週表規則。',
-                                       'en': 'Check the official directory, available days, role boundaries, leave, both Assist. assignment modes, and complete-roster rules.'},
+ 'acceptance_session_directory_body': {'zh-HK': '核對正式名單、可當值日、職務邊界、請假與兩種 Assist. in charge 分配模式，再確認完整週表規則。',
+                                       'en': 'Check the official directory, available days, role boundaries, leave, both Assist. in charge assignment modes, and complete-roster rules.'},
  'acceptance_session_publish_title': {'zh-HK': '草稿、發布、調整與衝突復原', 'en': 'Draft, publish, adjust & recover'},
  'acceptance_session_publish_body': {'zh-HK': '演練草稿格修改、全天停開、發布、發布後請假、Viewer 撤銷及舊分頁衝突，確認不會重複入帳或靜默覆蓋。',
                                      'en': 'Rehearse draft-cell edits, whole-day closure, publication, post-publication leave, Viewer revocation, and a stale-tab conflict without duplicate posting or silent overwrite.'},
@@ -271,7 +296,7 @@ MESSAGES = {'start_step_opened': {'zh-HK': '已開啟系統', 'en': 'System open
                                 'en': 'Double-click START_SING_YIN_ROSTER.cmd in the system folder; your browser opens automatically.'},
  'new_user_step_address': {'zh-HK': '若瀏覽器沒有自動開啟，請輸入：', 'en': 'If your browser does not open automatically, enter:'},
  'new_user_step_prepare': {'zh-HK': '2. 先核對名單', 'en': '2. Check the directory first'},
- 'new_user_step_prepare_detail': {'zh-HK': '進入「導學風紀名單」，核對中文姓名、職務及可值班日；未核對前不要發布週表。',
+ 'new_user_step_prepare_detail': {'zh-HK': '進入「導學風紀名單」，核對中文姓名、職務及可當值日；未核對前不要發布週表。',
                                   'en': 'Open Prefects and check Chinese names, roles, and available days; do not publish before this '
                                         'check.'},
  'new_user_step_week': {'zh-HK': '3. 生成本週草稿', 'en': "3. Generate this week's draft"},
@@ -288,7 +313,7 @@ MESSAGES = {'start_step_opened': {'zh-HK': '已開啟系統', 'en': 'System open
  'draft_preview_notice': {'zh-HK': '先逐項核對本週安排；草稿可安全修改，未會影響公平帳本。',
                           'en': 'Check every assignment. A draft can be changed safely and does not affect the fairness ledger.'},
  'manual_draft_change': {'zh-HK': '手動修改草稿', 'en': 'Manually adjust draft'},
- 'manual_draft_change_notice': {'zh-HK': '系統只會列出仍符合職務、可值班日、請假、同日不重複及不連續規則的人選。每次修改都會建立備份及審計紀錄；原因可按需要補充。',
+ 'manual_draft_change_notice': {'zh-HK': '系統只會列出仍符合職務、可當值日、請假、同日不重複及不連續規則的人選。每次修改都會建立備份及審計紀錄；原因可按需要補充。',
                                 'en': 'Only candidates meeting role, availability, leave, same-day uniqueness, and no-consecutive-duty '
                                       'rules are offered. Every change creates a backup and audit record; add a reason only when useful.'},
  'select_draft_assignment': {'zh-HK': '選擇要修改的崗位', 'en': 'Select an assignment to change'},
@@ -358,7 +383,7 @@ MESSAGES = {'start_step_opened': {'zh-HK': '已開啟系統', 'en': 'System open
      'en': 'A vacant cell cannot be used as a move source.',
  },
  'draft_move_policy_rejected': {
-     'zh-HK': '這次移動不符合職務、可值班日或同日安排規則；草稿沒有改動。',
+     'zh-HK': '這次移動不符合職務、可當值日或同日安排規則；草稿沒有改動。',
      'en': 'This move conflicts with role, availability, or same-day rules. The draft was not changed.',
  },
  'draft_slot_unavailable': {'zh-HK': '本週不開放', 'en': 'Unavailable'},
@@ -478,27 +503,20 @@ MESSAGES = {'start_step_opened': {'zh-HK': '已開啟系統', 'en': 'System open
                                    'en': 'Do not regenerate or edit the roster directly. Use Leave adjustments to select the original post '
                                          'and an eligible substitute; the reason and fairness weights are handled safely.'},
  'generation_requirements': {'zh-HK': '本週崗位與空缺預覽', 'en': "This week's posts and vacancy preview"},
- 'generation_requirements_notice': {'zh-HK': '以下是生成前必須填滿的崗位。可安排人數為零代表此崗位目前無法生成；先核對名單、可值班日與請假。',
+ 'generation_requirements_notice': {'zh-HK': '以下是生成前必須填滿的崗位。可安排人數為零代表此崗位目前無法生成；先核對名單、可當值日與請假。',
                                     'en': 'These posts must be filled before generation. Zero eligible candidates means that post cannot '
                                           'currently be generated; check the directory, availability, and leave first.'},
  'eligible_count': {'zh-HK': '可安排人數', 'en': 'Eligible candidates'},
  'awaiting_generation': {'zh-HK': '尚待生成', 'en': 'Awaiting generation'},
  'vacancy_risk': {'zh-HK': '目前無合資格人選', 'en': 'No eligible candidate now'},
  'download_import_template': {'zh-HK': '下載名單 CSV 格式範例', 'en': 'Download CSV import template'},
- 'import_template_notice': {'zh-HK': '範例只含虛構資料。請以本校資料取代示例，然後貼上 CSV 並先驗證預覽。',
-                            'en': 'The template contains fictional data only. Replace it with school data, paste the CSV, then validate '
-                                  'the preview first.'},
- 'guide_intro': {'zh-HK': '這是給首席導學風紀的完整日常操作手冊。每個步驟均會保護校規、公平帳本及可復原性。',
-                 'en': 'This is the complete day-to-day guide for a Head Study Prefect. Every step protects policy, the fairness ledger, '
-                       'and recoverability.'},
- 'guide_open_title': {'zh-HK': '1. 每次開啟：先安靜開始，再處理本週工作', 'en': '1. Each opening: begin calmly, then work on the week'},
- 'guide_open_body': {'zh-HK': '在系統資料夾雙擊 '
-                              'START_SING_YIN_ROSTER.cmd。啟動器會重用已在執行的系統，並在真正準備好後才開啟瀏覽器；若沒有自動開啟，請使用黑色視窗顯示的完整本機網址。首頁先閱讀每日經文，然後按「本週值班工作台」最突出的下一步前往處理。',
-                     'en': 'Double-click START_SING_YIN_ROSTER.cmd in the system folder. The launcher reuses an already running system and '
-                           'opens the browser only after it is ready; if it does not open, use the full local address shown in the black '
-                           "window. Read the Daily Verse first, then follow the most prominent next step in This week's roster desk."},
+ 'import_template_notice': {'zh-HK': '下方為現有 CSV 格式的虛構範例；負責人將另行提供新版示範及整理提示詞。可手動準備檔案；如自行使用外部 AI，請按校方規則只提供必要資料，本網站不控制外部留存。',
+                            'en': 'The download is the existing CSV example with fictional data, not the forthcoming owner demo/prompt. Prepare files manually or independently with an external AI under school rules, using only necessary data. This website does not control external retention.'},
+ 'guide_intro': {'zh-HK': '按目前工作查閱名單、草稿、發布及交接步驟。可隨時返回，不必依次完成。', 'en': 'Use the relevant directory, draft, publication or handover section. Revisit any time; there is no required sequence.'},
+ 'guide_open_title': {'zh-HK': '1. 由目前工作開始', 'en': '1. Start with your current task'},
+ 'guide_open_body': {'zh-HK': '你已在網站內。先在首頁核對所選星期的狀態，再按目前可用的下一步。管理操作需要相應權限；經文閱讀屬選讀。', 'en': 'You are already in the website. On Home, check the selected week and follow the available next action. Management actions require the appropriate access; scripture reading is optional.'},
  'guide_directory_title': {'zh-HK': '2. 名單與格式範例', 'en': '2. Directory and import template'},
- 'guide_directory_body': {'zh-HK': '先在「導學風紀名單」核對中文姓名、職務和可值班日。需要大量更新時，下載 CSV 格式範例、填入資料、貼上並驗證預覽；不要直接匯入未核對的資料。',
+ 'guide_directory_body': {'zh-HK': '先在「導學風紀名單」核對中文姓名、職務和可當值日。需要大量更新時，下載 CSV 格式範例、填入資料、貼上並驗證預覽；不要直接匯入未核對的資料。',
                           'en': 'First check Chinese names, roles, and available days in Prefects. For bulk updates, download the CSV '
                                 'template, fill it in, paste it, and validate the preview; never import unchecked data.'},
  'guide_draft_title': {'zh-HK': '3. 請假、生成與草稿預覽', 'en': '3. Leave, generation, and draft preview'},
@@ -519,7 +537,7 @@ MESSAGES = {'start_step_opened': {'zh-HK': '已開啟系統', 'en': 'System open
                          'en': 'Fairness audit explains persistent history weight; Settings restores verified snapshots only. Before '
                                'handover, use Handover guide to check the directory, roster history, and backups.'},
  'guide_support_title': {'zh-HK': '7. 找到空缺、失敗或疑問時', 'en': '7. When you see a vacancy, failure, or question'},
- 'guide_support_body': {'zh-HK': '空缺不是要跳過的警告：先回到名單，檢查職務、可值班日和請假；只有有合資格人選時才生成。若畫面顯示 OP- 支援編號，這次資料不會自動發布。先安全重試一次；問題持續時，只把編號交給教師顧問或 IT '
+ 'guide_support_body': {'zh-HK': '空缺不是要跳過的警告：先回到名單，檢查職務、可當值日和請假；只有有合資格人選時才生成。若畫面顯示 OP- 支援編號，這次資料不會自動發布。先安全重試一次；問題持續時，只把編號交給顧問老師或 IT '
                                  '支援，由他們在受控電腦查閱本機日誌。',
                         'en': 'A vacancy is not a warning to skip: return to Prefects and check role, availability, and leave; generate '
                               'only when an eligible candidate exists. If the screen shows an OP support reference, nothing was published '
@@ -532,29 +550,29 @@ MESSAGES.update({
     'guide_group_week_start_title': {'zh-HK': '每週開始前', 'en': 'Before the week starts'},
     'guide_week_start_title': {'zh-HK': '入口、資料核對與草稿', 'en': 'Entry, source checks, and draft'},
     'guide_week_start_body': {
-        'zh-HK': '入口：總覽 → 導學風紀名單 → 值班表。1. 先閱讀每日經文。2. 核對中文姓名、職務、可值班日及本週請假。3. 查看空缺預覽後生成草稿。成功結果：草稿顯示完整星期與崗位，但公平帳本尚未改變。停止條件：資料不確定、出現空缺或草稿過時。安全下一步：回到名單或請假資料修正，再重新生成。',
-        'en': 'Path: Overview → Prefects → Rosters. 1. Read the Daily Verse. 2. Check Chinese names, roles, available days, and this week’s leave. 3. Review vacancies, then generate the draft. Success: the full week and posts are visible while the fairness ledger is unchanged. Stop if source data is uncertain, a vacancy remains, or the draft is stale. Next: correct the directory or leave data, then regenerate.',
+        'zh-HK': '入口：工作臺 → 人員與公平 → 排表與發布。1. 核對中文姓名、職務、可當值日及本週請假。2. 選擇週次、核對開放規則及停開日期，再生成草稿。3. 在生成後的草稿核對每個崗位與空缺；生成不會自動發布。停止條件：資料不確定、空缺未處理或草稿過時。安全下一步：先修正來源資料，再明確重新生成及核對，不直接發布。',
+        'en': 'Path: Workbench → People and fairness → Rostering and publication. 1. Check Chinese names, roles, available days and this week’s leave. 2. Select the week, review opening rules and closure dates, then generate a draft. 3. Review every duty and vacancy in the generated draft; generation does not publish it. Stop if source data is uncertain, vacancies remain unresolved or the draft is stale. Correct the source, then explicitly regenerate and review before publishing.',
     },
     'guide_group_before_publish_title': {'zh-HK': '發布前', 'en': 'Before publication'},
     'guide_before_publish_title': {'zh-HK': '逐格核對、必要修改與雙語輸出', 'en': 'Review every cell, make necessary changes, and prepare bilingual output'},
     'guide_before_publish_body': {
-        'zh-HK': '入口：值班表 → 草稿預覽。1. 按星期與崗位逐格核對中文姓名。2. 只在需要時手動修改並補充選填原因。3. 確認沒有同日重複、不合職務或連續生成當值。4. 發布前再核對繁中與英文 PDF；兩份姓名均保持中文。成功結果：畫面清楚顯示可發布草稿。停止條件：任何空缺、資格或姓名仍不確定。安全下一步：不要發布，返回來源資料核對。',
-        'en': 'Path: Rosters → Draft preview. 1. Check every Chinese name by weekday and post. 2. Make only necessary manual changes; the reason is optional. 3. Confirm no same-day duplicate, wrong role, or consecutive generated duty. 4. Check both Chinese and English PDFs; names remain Chinese in both. Success: the draft is clearly ready to publish. Stop if any vacancy, eligibility, or name remains uncertain. Next: do not publish; return to the source data.',
+        'zh-HK': '入口：值班表 → 草稿與歷史 → 核對草稿。1. 按星期與崗位逐格核對姓名、日期、房間與時間，必要時編輯並按「保存修改」。2. 按「核對並發布」，核對目前草稿版本、所有空缺及停開安排；空缺不能略過，停開須依原流程明確核准及保存。3. 確認沒有同日重複、不合職務或連續生成當值，再勾選核對確認，按「確認發布」。發布前以草稿畫面核對，不要為取得 PDF 而提早發布。成功後才按「查看已發布週表／下載」→「下載 PDF／圖片」取得正式輸出。任何空缺、資格、姓名或批准仍不確定時，停止發布，先核對來源資料。',
+        'en': 'Path: Rosters → Drafts and history → Review draft. 1. Check each name, date, room and time by weekday and post; edit only where needed and choose Save changes. 2. Choose Review and publish, then check the current draft version, vacancies and unavailable seats. Vacancies cannot be skipped; unavailability requires explicit approval and saving through the existing workflow. 3. Confirm no same-day duplicate, wrong role or consecutive generated duty, check the review confirmation and choose Publish. Review the draft on screen before publication; do not publish early merely to obtain a PDF. After success, use View published roster / download → Download PDF / images for official output. Stop if any vacancy, eligibility, name or approval remains uncertain and check the source first.',
     },
     'guide_group_after_publish_title': {'zh-HK': '已發布後請假', 'en': 'After-publication leave'},
     'guide_after_publish_title': {'zh-HK': '只調整受影響崗位', 'en': 'Adjust only the affected duty'},
     'guide_after_publish_body': {
-        'zh-HK': '入口：值班表 → 查看週表 → 請假調整。1. 選擇原崗位。2. 載入並核對合資格替補，或保留空缺。3. 原因可選填；儲存前核對日期與姓名。成功結果：系統扣回／轉移公平負荷並留下審計。停止條件：沒有合資格替補或週次不正確。安全下一步：保留空缺或返回週表重新核對；不要重生成整週。',
-        'en': 'Path: Rosters → View week → Leave adjustment. 1. Select the original duty. 2. Load and check an eligible substitute, or keep the vacancy. 3. The reason is optional; verify the date and name before saving. Success: fairness workload is reversed or transferred with an audit record. Stop if no substitute is eligible or the week is wrong. Next: keep the vacancy or return to the week; never regenerate the whole published roster.',
+        'zh-HK': '入口：值班表 → 已發布週表。1. 先在已發布週表核對版本與日期，再選原崗位開啟「調整這個崗位」，核對房間、姓名及變更摘要。2. 載入並選擇合資格替補；需要時使用畫面提供的「明確設為空缺」，不要勉強指派不合資格人員。3. 填寫「調整原因」，核對變更摘要後按「確認調整」。成功結果：只更新受影響安排，保留版本與審計並調整相應公平負荷。週次或資格未能確認時，取消並返回週表核對；不要重新生成整週。',
+        'en': 'Path: Rosters → Published roster. 1. First verify the version and date on the published roster page, then select the original seat and open Adjust this seat to check the room, name and change summary. 2. Load and select an eligible replacement; when needed, use Leave vacant if that option is offered, never an ineligible assignment. 3. Complete Reason for change, review the summary and choose Confirm change. Success updates only the affected assignment, preserves versions and audit, and adjusts its fairness workload. Cancel and review the roster if the week or eligibility is uncertain; never regenerate the entire published week.',
     },
     'guide_group_fairness_review_title': {'zh-HK': '每月／學期公平核對', 'en': 'Monthly or term fairness review'},
     'guide_fairness_review_title': {'zh-HK': '解釋累計負荷，而非只看單週', 'en': 'Explain cumulative workload, not one week alone'},
     'guide_fairness_review_body': {
-        'zh-HK': '入口：導學風紀名單 → 公平審核。1. 選擇有界期間。2. 比較累計點數、次數及趨勢。3. 查看不平衡是否來自可值班日、請假或職務限制。4. 需要存檔時下載公平與服務總結。成功結果：帳本對帳通過且差異有可解釋原因。停止條件：出現對帳差異或報告範圍錯誤。安全下一步：保留畫面及支援編號，不手動改 SQLite。',
-        'en': 'Path: Prefects → Fairness audit. 1. Select a bounded period. 2. Compare cumulative points, duties, and trends. 3. Check whether differences come from availability, leave, or role constraints. 4. Download the fairness and service summary when evidence is needed. Success: reconciliation passes and differences have explainable causes. Stop on a reconciliation discrepancy or wrong period. Next: keep the screen and support reference; never edit SQLite manually.',
+        'zh-HK': '入口：人員與公平 → 公平審核。這裏分為「服務時數」及「公平負擔」。「服務時數」選擇「開始日期（包括）」與「結束日期（包括）」，按「生成預覽」核對範圍及已編排時數，再下載本次預覽快照；它不代表出席或已完成服務。「公平負擔」顯示目前有效發布負擔加人工基準，不受服務時數日期範圍影響，也不是服務分鐘；載入失敗可用「重新載入公平負擔」。差異或對帳錯誤未解釋時保留畫面及支援編號，不手動改資料庫。',
+        'en': 'Path: People and fairness → Fairness audit. Service hours and Fairness load are separate tasks. In Service hours, choose Start date (inclusive) and End date (inclusive), Generate preview, review the range and scheduled hours, then download that preview snapshot; it proves neither attendance nor completed service. Fairness load shows current published load plus manual anchors, independent of the service-hours date range and not service minutes. Use Reload fairness load after a loading failure. Retain the screen and support reference for unexplained differences or reconciliation errors; never edit the database manually.',
     },
     'guide_group_annual_handover_title': {'zh-HK': '年度交接', 'en': 'Annual handover'},
-    'guide_annual_handover_title': {'zh-HK': '先驗證，再封存及移交', 'en': 'Verify before archiving and handing over'},
+    'guide_annual_handover_title': {'zh-HK': '核對隊籍、資料與復原準備', 'en': 'Review memberships, data and recovery preparation'},
     'guide_annual_handover_body': {
         'zh-HK': '入口：交接指引 → 系統設定。1. 核對名單、週表與公平帳本。2. 重新核對備份證據時間。3. 建立已驗證快照及交接包。4. 在隔離位置完成受控還原演練。5. 完成後才準備新學年名單。成功結果：快照、manifest、checksum、還原證據及操作說明齊全。停止條件：任何備份未驗證、還原失敗或發布證據過期。安全下一步：停止交接寫入，保留支援編號並由受控 IT 支援處理。',
         'en': 'Path: Handover guide → Settings. 1. Check the directory, rosters, and fairness ledger. 2. Recheck the backup evidence timestamp. 3. Create a verified snapshot and handover package. 4. Complete a managed restore rehearsal in isolation. 5. Only then prepare the new school-year directory. Success: snapshot, manifest, checksum, restore evidence, and operating instructions are complete. Stop if any backup is unverified, restore fails, or release evidence is stale. Next: stop handover writes, retain the support reference, and use controlled IT support.',
@@ -570,10 +588,16 @@ MESSAGES.update({
     'guide_issue_network_next': {'zh-HK': '重新連線後先重新載入並核對狀態；只有確認未完成才重試，不可連續按同一按鈕。', 'en': 'Reconnect, reload, and check the state first; retry only after confirming it did not complete, and never press the same action repeatedly.'},
     'guide_issue_withdraw_seen': {'zh-HK': '已發布值班表需要撤回', 'en': 'A published roster must be withdrawn'},
     'guide_issue_withdraw_meaning': {'zh-HK': '撤回會保留歷史與審計、補償公平點數並停止新分享；它不是物理刪除。', 'en': 'Withdrawal preserves history and audit, compensates fairness points, and stops new sharing; it is not physical deletion.'},
-    'guide_issue_withdraw_next': {'zh-HK': '在該週「調整與編輯」選擇撤回，核對週次；原因可選填。完成後才重新生成正確版本。', 'en': 'Choose Withdraw in that week’s Adjust and edit view, verify the week, and optionally add a reason. Generate the corrected version only after withdrawal completes.'},
+    'guide_issue_withdraw_next': {'zh-HK': '開啟該份已發布週表，按「撤回這份週表」，核對週次及畫面要求後明確確認。撤回成功後，使用該版本的「重建草稿」，核對並明確確認重建，再審核草稿及走原發布流程；不要另外生成同一週的重複草稿。', 'en': 'Open the published roster and choose Withdraw roster. Verify the week and the displayed requirements, then explicitly confirm. After withdrawal succeeds, use Rebuild draft on that version, review and explicitly confirm the rebuild, then review the draft through the existing publication workflow. Do not separately generate a duplicate draft for the same week.'},
     'backup_evidence_time': {
-        'zh-HK': '備份證據核對時間：{time}',
-        'en': 'Backup evidence checked at: {time}',
+        'zh-HK': '備份列表讀取時間：{time}',
+        'en': 'Backup list read at: {time}',
+    },
+    'backup_last_observed_valid': {'zh-HK': '上次核對通過', 'en': 'Last verification passed'},
+    'backup_unchecked_count': {'zh-HK': '{count} 個檔案尚待重新核對；不是已確認損毀。', 'en': '{count} files need a recheck; they are not confirmed corrupt.'},
+    'backup_last_observed_notice': {
+        'zh-HK': '此處顯示本次啟動後已記錄的核對結果，不會開頁便重掃備份。未知或已變動的檔案請按「重新核對」；恢復前仍會重新驗證所選檔案。',
+        'en': 'This list reuses verification recorded since startup, without rescanning on page load. Recheck unknown or changed files; restore always verifies the selected file again.',
     },
     'backup_recheck_now': {
         'zh-HK': '重新核對備份證據',
@@ -613,7 +637,7 @@ MESSAGES.update({
     'guide_issue_meaning': {'zh-HK': '代表甚麼', 'en': 'What it means'},
     'guide_issue_next': {'zh-HK': '安全下一步', 'en': 'Safe next action'},
     'guide_issue_vacancy_seen': {'zh-HK': '草稿顯示空缺', 'en': 'The draft shows a vacancy'},
-    'guide_issue_vacancy_meaning': {'zh-HK': '目前沒有同時符合職務、可值班日及請假限制的人選。', 'en': 'No candidate currently satisfies role, availability, and leave constraints together.'},
+    'guide_issue_vacancy_meaning': {'zh-HK': '目前沒有同時符合職務、可當值日及請假限制的人選。', 'en': 'No candidate currently satisfies role, availability, and leave constraints together.'},
     'guide_issue_vacancy_next': {'zh-HK': '回到名單與請假核對資料；只在資料正確後重新生成草稿。', 'en': 'Review directory and leave data; regenerate only after the source data is correct.'},
     'guide_issue_stale_seen': {'zh-HK': '草稿已過時或不可發布', 'en': 'The draft is stale or cannot be published'},
     'guide_issue_stale_meaning': {'zh-HK': '生成後的名單或請假資料已改變，原草稿不再代表目前狀態。', 'en': 'Directory or leave data changed after generation, so the draft no longer represents the current state.'},
@@ -632,5 +656,5 @@ MESSAGES.update({
     'guide_issue_session_next': {'zh-HK': '返回正式入口重新登入；分享連結失效時由管理員重新建立。', 'en': 'Return to the official entrance and sign in again; an administrator can create a new share if needed.'},
     'guide_issue_support_seen': {'zh-HK': '畫面顯示 OP／REQ 支援編號', 'en': 'An OP/REQ support reference appears'},
     'guide_issue_support_meaning': {'zh-HK': '系統已記錄一個不包含姓名的調查索引，方便在本機日誌定位。', 'en': 'The system recorded a name-free investigation index for locating the event in local logs.'},
-    'guide_issue_support_next': {'zh-HK': '安全重試一次；持續發生時只提供該編號，不要傳送名單、備份或日誌。', 'en': 'Retry safely once; if it continues, share only the reference—not the directory, backups, or logs.'},
+    'guide_issue_support_next': {'zh-HK': '先核對原操作結果及 OP／REQ 編號；結果未知時不要再送。只在確認原操作未完成、且原介面明確容許時才重試，不自動重試。求助只提供該編號，不要傳送名單、備份或日誌。', 'en': 'Reconcile the original result and OP/REQ reference first. Do not resubmit an unknown outcome. Retry only when non-completion is confirmed and the original interface explicitly permits it; never retry automatically. Share only the reference—not the directory, backups or logs.'},
 })

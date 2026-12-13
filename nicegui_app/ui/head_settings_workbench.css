@@ -1,0 +1,13 @@
+.head-settings-workbench .head-membership-grid {display:grid;grid-template-columns:minmax(280px,340px) minmax(0,1fr);gap:32px;width:100%;align-items:start}
+.head-membership-person,.head-membership-enrol {display:flex;flex-direction:column;gap:20px;min-width:0}
+.head-membership-person {border-right:1px solid var(--sy-line);padding-right:24px}
+.head-membership-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;width:100%;align-items:start}
+.head-membership-note {max-width:68ch;font-size:14px;color:var(--sy-muted)}
+.head-settings-workbench .q-field {width:100%;min-width:0}
+.head-settings-workbench .q-field__label,.head-settings-workbench .q-checkbox__label {overflow-wrap:anywhere}
+.head-settings-workbench [data-testid=membership-classification-section]:empty {display:none}
+.head-settings-workbench [data-testid=membership-status] {overflow-wrap:anywhere}
+.head-settings-workbench [data-testid=profile-setting-editor] {border-top:1px solid var(--sy-line);padding-top:20px}
+@media(max-width:900px) {.head-settings-workbench .head-membership-grid {grid-template-columns:minmax(0,1fr);gap:28px}.head-membership-person {border-right:0;border-bottom:1px solid var(--sy-line);padding:0 0 24px}}
+@media(max-width:540px) {.head-membership-fields {grid-template-columns:minmax(0,1fr)}.head-membership-person,.head-membership-enrol {gap:16px}}
+@media(forced-colors:active) {.head-membership-person,.head-settings-workbench [data-testid=profile-setting-editor] {border-color:CanvasText}}

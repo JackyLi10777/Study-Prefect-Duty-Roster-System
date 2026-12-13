@@ -6,6 +6,8 @@ from typing import Any
 
 from nicegui import events, run, ui
 
+from nicegui_app.access_context import Capability, PageContext
+from nicegui_app.runtime import current_page_context, require_runtime_principal_active
 from nicegui_app.services.music_library import MUSIC_CONTEXTS, MusicLibraryError
 from nicegui_app.services.online_music import (
     YouTubePlaylistLibrary,
@@ -18,7 +20,21 @@ from nicegui_app.ui.html_safety import attr
 from nicegui_app.ui.i18n import t
 
 
+def _require_media_management(context: PageContext, *capabilities: Capability) -> None:
+    """Revalidate the captured owner at the actual effect entry, including queued work."""
+    context.require_all((Capability.PERSISTENT_WRITE, *capabilities))
+    require_runtime_principal_active(context.principal)
+
+
+def _require_media_callback(context: PageContext, *capabilities: Capability) -> None:
+    if current_page_context() is not context:
+        raise PermissionError("media controls belong to a different page context")
+    _require_media_management(context, *capabilities)
+
+
 def render_youtube_settings() -> None:
+    page_context = current_page_context()
+    _require_media_callback(page_context)
     settings = YouTubeSettings.from_environment()
     library = YouTubePlaylistLibrary()
     context_options = {context: t(f"music_context_{context}") for context in MUSIC_CONTEXTS}
@@ -45,6 +61,7 @@ def render_youtube_settings() -> None:
 
         def save() -> None:
             try:
+                _require_media_callback(page_context)
                 library.add(title=str(title.value or ""), url_or_id=str(url.value or ""), context=str(context.value))
             except MusicLibraryError as error:
                 ui.notify(t(f"music_error_{error.code}"), type="negative")
@@ -63,7 +80,7 @@ def render_youtube_settings() -> None:
                             ui.label(t(f"music_context_{playlist.context}")).classes("text-xs text-[var(--sy-muted)]")
                         ui.button(
                             icon="delete_outline",
-                            on_click=lambda playlist_id=playlist.id: _remove_playlist(library, playlist_id),
+                            on_click=lambda playlist_id=playlist.id: _remove_playlist(library, playlist_id, page_context),
                         ).props(
                             f'flat round color=negative aria-label="{attr(t("remove_music_item"))}"'
                         )
@@ -176,8 +193,9 @@ def _render_search_result(item: dict[str, Any], show) -> None:  # type: ignore[n
             )
 
 
-def _remove_playlist(library: YouTubePlaylistLibrary, playlist_id: str) -> None:
+def _remove_playlist(library: YouTubePlaylistLibrary, playlist_id: str, page_context: PageContext) -> None:
     try:
+        _require_media_callback(page_context)
         library.remove(playlist_id)
     except MusicLibraryError as error:
         ui.notify(t(f"music_error_{error.code}"), type="negative")

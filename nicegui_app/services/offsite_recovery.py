@@ -18,7 +18,6 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
-import sqlite3
 import stat
 import tempfile
 from time import perf_counter
@@ -27,6 +26,7 @@ from uuid import uuid4
 from zipfile import BadZipFile, ZipFile
 
 from nicegui_app.services.roster_workflow import RosterWorkflow
+from nicegui_app.persistence.recovery_evidence import operational_snapshot, RecoveryEvidenceError
 
 
 _RECEIPT_NAME = "OFFSITE_RECEIPT.json"
@@ -42,25 +42,6 @@ _SAFE_ARTIFACT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,179}$")
 _MAX_PACKAGE_BYTES = 512 * 1024 * 1024
 _MAX_METADATA_BYTES = 256 * 1024
 _MAX_TEXT_LENGTH = 128
-_COUNTED_TABLES = (
-    "prefects",
-    "prefect_availability",
-    "roster_weeks",
-    "roster_assignments",
-    "fairness_ledger",
-    "leave_adjustments",
-    "leave_declarations",
-)
-_TABLE_COUNT_SQL = {
-    "prefects": 'SELECT COUNT(*) FROM "prefects"',
-    "prefect_availability": 'SELECT COUNT(*) FROM "prefect_availability"',
-    "roster_weeks": 'SELECT COUNT(*) FROM "roster_weeks"',
-    "roster_assignments": 'SELECT COUNT(*) FROM "roster_assignments"',
-    "fairness_ledger": 'SELECT COUNT(*) FROM "fairness_ledger"',
-    "leave_adjustments": 'SELECT COUNT(*) FROM "leave_adjustments"',
-    "leave_declarations": 'SELECT COUNT(*) FROM "leave_declarations"',
-    "audit_events": 'SELECT COUNT(*) FROM "audit_events"',
-}
 
 
 class OffsiteRecoveryError(RuntimeError):
@@ -120,6 +101,7 @@ class OffsiteDrillResult:
     snapshot_age_seconds: float
     rto_seconds: float
     row_counts_matched: bool
+    operational_content_matched: bool
     fairness_balanced: bool
     restore_audit_appended: bool
 
@@ -133,6 +115,8 @@ class OffsiteDrillResult:
             "snapshotAgeSeconds": self.snapshot_age_seconds,
             "rtoSeconds": self.rto_seconds,
             "rowCountsMatched": self.row_counts_matched,
+            "recoveryContractVersion": 2,
+            "operationalContentMatched": self.operational_content_matched,
             "fairnessBalanced": self.fairness_balanced,
             "restoreAuditAppended": self.restore_audit_appended,
         }
@@ -155,6 +139,7 @@ def export_offsite_recovery(
     target: OffsiteTargetEvidence,
     release: OffsiteReleaseIdentity,
     now: datetime | None = None,
+    expected_snapshot: Path | None = None,
 ) -> OffsiteExportResult:
     """Atomically export the latest verified handover package to an approved volume."""
 
@@ -168,6 +153,8 @@ def export_offsite_recovery(
 
     package = workflow.build_verified_handover_package()
     source_path = Path(package.source_backup_path)
+    if expected_snapshot is not None and source_path != expected_snapshot:
+        raise OffsiteRecoveryError("The newly created export snapshot was not selected.")
     source_verification = workflow.verify_backup(source_path)
     if not source_verification.get("valid"):
         raise OffsiteRecoveryError("The selected source snapshot is no longer verified.")
@@ -229,6 +216,9 @@ def export_offsite_recovery(
 
     try:
         partial_dir.mkdir()
+    except FileExistsError as error:
+        raise OffsiteRecoveryError("The off-site bundle destination already exists.") from error
+    try:
         _write_bytes_exclusive(partial_dir / package_name, package_content)
         _write_json_exclusive(partial_dir / _RECEIPT_NAME, receipt)
         inspected = _inspect_bundle(partial_dir, expected_bundle_id=bundle_name)
@@ -294,9 +284,13 @@ def drill_offsite_recovery(
         if verification.get("schemaRevision") != source_receipt.get("schemaRevision"):
             raise OffsiteRecoveryError("The off-site snapshot schema does not match its receipt.")
 
-        source_counts = _operational_row_counts(snapshot_path)
-        source_audits = _table_count(snapshot_path, "audit_events")
+        source_counts, source_content, source_audits = _operational_snapshot(snapshot_path)
         restored_database = workspace / "restored.sqlite3"
+        # The lost-host drill has only the exported snapshot's authority.
+        # Seed the private scratch target with those verified bytes so the
+        # normal restore can reconcile against that frontier. A live restore
+        # still takes current authority from its own database.
+        _write_bytes_exclusive(restored_database, inspected.snapshot_content)
         restored = RosterWorkflow(
             database_path=restored_database,
             backup_dir=backups,
@@ -306,18 +300,18 @@ def drill_offsite_recovery(
             restored.bootstrap()
             restored.restore_backup(snapshot_path)
             fairness = restored.reconcile_fairness()
-            restored_counts = _operational_row_counts(restored_database)
-            restored_audits = _table_count(restored_database, "audit_events")
+            restored_counts, restored_content, restored_audits = _operational_snapshot(restored_database)
         finally:
-            if restored.sessions is not None:
-                restored.sessions.kw["bind"].dispose()
-                restored.sessions = None
+            restored._dispose_database_connections()
 
     row_counts_matched = source_counts == restored_counts
+    operational_content_matched = source_content == restored_content
     fairness_balanced = bool(fairness.balanced)
     restore_audit_appended = restored_audits == source_audits + 1
     if not row_counts_matched:
         raise OffsiteRecoveryError("The isolated restore changed operational row counts.")
+    if not operational_content_matched:
+        raise OffsiteRecoveryError("The isolated restore changed operational content.")
     if not fairness_balanced:
         raise OffsiteRecoveryError("The isolated restore failed fairness reconciliation.")
     if not restore_audit_appended:
@@ -332,6 +326,7 @@ def drill_offsite_recovery(
         snapshot_age_seconds=round(snapshot_age, 3),
         rto_seconds=round(perf_counter() - started, 3),
         row_counts_matched=row_counts_matched,
+        operational_content_matched=operational_content_matched,
         fairness_balanced=fairness_balanced,
         restore_audit_appended=restore_audit_appended,
     )
@@ -442,6 +437,11 @@ def _inspect_bundle(
         raise OffsiteRecoveryError("The off-site backup manifest is unreadable.") from error
     if not isinstance(manifest, Mapping) or manifest.get("sha256") != expected_snapshot_sha256:
         raise OffsiteRecoveryError("The off-site backup manifest does not identify the snapshot.")
+    manifest_created_at = _parse_utc_timestamp(
+        manifest.get("createdAt"), "backup manifest creation", allow_legacy_naive_utc=True,
+    )
+    if source_created_at != manifest_created_at:
+        raise OffsiteRecoveryError("The off-site snapshot creation time does not match its backup manifest.")
 
     return _InspectedBundle(
         receipt=receipt,
@@ -603,20 +603,8 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _operational_row_counts(path: Path) -> dict[str, int]:
-    return {table: _table_count(path, table) for table in _COUNTED_TABLES}
-
-
-def _table_count(path: Path, table: str) -> int:
-    # A self-contained snapshot is verified separately with immutable=1.  The
-    # freshly restored database is a live WAL database, so evidence reads must
-    # remain read-only while still observing its committed WAL frames.
-    connection = sqlite3.connect(f"file:{path.resolve().as_posix()}?mode=ro", uri=True)
+def _operational_snapshot(path: Path) -> tuple[dict[str, int], dict[str, str], int]:
     try:
-        try:
-            statement = _TABLE_COUNT_SQL[table]
-        except KeyError as error:  # internal callers must use the closed evidence set
-            raise OffsiteRecoveryError("The requested recovery evidence table is unsupported.") from error
-        return int(connection.execute(statement).fetchone()[0])
-    finally:
-        connection.close()
+        return operational_snapshot(path)
+    except RecoveryEvidenceError as error:
+        raise OffsiteRecoveryError(str(error)) from error

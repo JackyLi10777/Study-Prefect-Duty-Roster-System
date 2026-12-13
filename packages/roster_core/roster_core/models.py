@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from roster_policy import DutyPost, PrefectRole, SchoolDay
+from roster_core.effective_availability import AvailabilityDecision
+from roster_core.external_duties import ExternalDuties
 
 
 _LEGACY_ROLE_CODES = {
@@ -38,6 +40,9 @@ class Prefect:
     needs_mentoring: bool = False
     fixed_general_duty: str = "NONE"
     remarks: str = ""
+    dated_availability: tuple[AvailabilityDecision, ...] | None = None
+    availability_fingerprint: str | None = None
+    external_duties: ExternalDuties | None = None
 
     @classmethod
     def from_seed(cls, raw: dict[str, Any]) -> "Prefect":

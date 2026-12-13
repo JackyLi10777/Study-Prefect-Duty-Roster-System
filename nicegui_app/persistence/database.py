@@ -15,6 +15,12 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from nicegui_app.config import DEFAULT_DATABASE_PATH, PROJECT_ROOT, SQLITE_BUSY_TIMEOUT_MS
 from nicegui_app.persistence.models import Base
+from nicegui_app.persistence import coordination_models  # register the neutral contract tables
+from nicegui_app.persistence import notification_delivery_models
+from nicegui_app.persistence import attendance_models
+from nicegui_app.persistence import data_lifecycle_models
+from nicegui_app.persistence import export_profile_models
+from nicegui_app.persistence import policy_calendar_models
 from nicegui_app.persistence.sql_diagnostics import install_sql_diagnostics
 from roster_policy.configurable import ConfigurationError
 from roster_policy.policy_codec import decode_weekly_policy, encode_weekly_policy
@@ -55,9 +61,10 @@ def _fairness_is_reconciled(connection: sqlite3.Connection) -> bool:
     discrepancy = connection.execute(
         """
         SELECT 1
-        FROM prefects AS p
-        LEFT JOIN fairness_ledger AS f ON f.prefect_id = p.id
-        GROUP BY p.id
+        FROM team_memberships AS p
+        LEFT JOIN fairness_ledger AS f ON f.prefect_id = p.person_id
+        WHERE p.team_id = 'study_prefects' AND p.is_current = 1
+        GROUP BY p.membership_id
         HAVING
             ABS(
                 (p.history_weight_anchor + COALESCE(SUM(f.delta), 0.0))
@@ -91,6 +98,33 @@ def required_database_tables() -> frozenset[str]:
     return frozenset({"alembic_version", *Base.metadata.tables.keys()})
 
 
+def _schema_readiness(connection: sqlite3.Connection) -> str:
+    tables = {str(row[0]) for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    if required_database_tables() - tables:
+        return "schema_incomplete"
+    versions = {str(row[0]) for row in connection.execute("SELECT version_num FROM alembic_version")}
+    return "ok" if versions == current_migration_heads() else "migration_pending"
+
+
+def database_availability(database_path: Path) -> str:
+    """Bounded live probe, not an integrity certificate or write admission.
+
+    Bootstrap/restore/deployment still run database_readiness. Routine probes
+    read schema metadata only; they never scan the ledger or revision history.
+    """
+    if not database_path.is_file():
+        return "missing"
+    try:
+        connection = sqlite3.connect(f"{database_path.resolve().as_uri()}?mode=ro", uri=True, timeout=0.25)
+        try:
+            connection.execute("BEGIN DEFERRED")
+            return _schema_readiness(connection)
+        finally:
+            connection.close()
+    except sqlite3.Error:
+        return "unavailable"
+
+
 def database_readiness(database_path: Path) -> str:
     """Verify SQLite bytes, full table contract, and the current Alembic head read-only."""
     if not database_path.is_file():
@@ -106,25 +140,58 @@ def database_readiness(database_path: Path) -> str:
             integrity = connection.execute("PRAGMA quick_check").fetchone()
             if not integrity or integrity[0] != "ok":
                 return "failed"
-            tables = {
-                str(row[0])
-                for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
-            }
-            if required_database_tables() - tables:
-                return "schema_incomplete"
-            versions = {
-                str(row[0])
-                for row in connection.execute("SELECT version_num FROM alembic_version").fetchall()
-            }
-            if versions != current_migration_heads():
-                return "migration_pending"
+            schema = _schema_readiness(connection)
+            if schema != "ok":
+                return schema
+            from nicegui_app.persistence.backup_policy import backup_policy_is_valid
+            if not backup_policy_is_valid(connection):
+                return "backup_policy_invalid"
             if not _fairness_is_reconciled(connection):
                 return "fairness_unreconciled"
             if not policy_storage_is_valid(connection):
                 return "policy_invalid"
+            from nicegui_app.persistence.export_profiles import export_profiles_are_valid
+            if not export_profiles_are_valid(connection):
+                return "export_profile_invalid"
+            from nicegui_app.persistence.policy_calendars import policy_calendars_are_valid
+            if not policy_calendars_are_valid(connection):
+                return "policy_calendar_invalid"
             from nicegui_app.persistence.dated_drafts import dated_drafts_are_valid
             if not dated_drafts_are_valid(connection):
                 return "dated_draft_invalid"
+            from nicegui_app.persistence.publications import publications_are_valid
+            if not publications_are_valid(connection):
+                return "publication_invalid"
+            from nicegui_app.persistence.coordination_proofs import coordination_is_valid
+            if not coordination_is_valid(connection):
+                return "coordination_invalid"
+            from nicegui_app.persistence.departure_proofs import departures_are_valid
+            if not departures_are_valid(connection):
+                return "departure_invalid"
+            from nicegui_app.persistence.custom_templates import custom_templates_are_valid
+            if not custom_templates_are_valid(connection):
+                return "custom_template_invalid"
+            from nicegui_app.persistence.data_lifecycle import lifecycle_storage_is_valid
+            if not lifecycle_storage_is_valid(connection):
+                return 'data_lifecycle_invalid'
+            from nicegui_app.persistence.availability_collections import collection_records_are_valid
+            if not collection_records_are_valid(connection):
+                return "availability_collection_invalid"
+            from nicegui_app.persistence.member_profile_settings import profile_settings_are_valid
+            if not profile_settings_are_valid(connection):
+                return "member_profile_settings_invalid"
+            from nicegui_app.persistence.notification_state import notification_state_is_valid
+            if not notification_state_is_valid(connection):
+                return 'notification_state_invalid'
+            from nicegui_app.persistence.notification_delivery_exclusions import delivery_exclusions_are_valid
+            if not delivery_exclusions_are_valid(connection):
+                return 'notification_delivery_policy_invalid'
+            from nicegui_app.persistence.teacher_readers import teacher_readers_are_valid
+            if not teacher_readers_are_valid(connection):
+                return 'teacher_reader_invalid'
+            from nicegui_app.persistence.attendance_proofs import attendance_storage_is_valid
+            if not attendance_storage_is_valid(connection):
+                return 'attendance_invalid'
         finally:
             connection.close()
     except sqlite3.Error:
@@ -137,6 +204,12 @@ def database_url(database_path: Path) -> str:
 
 
 def migrate_database(database_path: Path) -> None:
+    # The prelaunch baseline is deliberately not an upgrade of rehearsal data.
+    # Inspect existing paths read-only before Alembic can alter a single byte.
+    if database_path.exists():
+        if database_availability(database_path) != "ok":
+            raise RuntimeError("This release requires a separate fresh database; retain the old database with its matching release.")
+        return
     database_path.parent.mkdir(parents=True, exist_ok=True)
     command.upgrade(_alembic_config(database_path), "head")
     # Run once at process bootstrap after additive migrations.  Modern SQLite
@@ -153,6 +226,7 @@ def migrate_database(database_path: Path) -> None:
 def create_sqlite_engine(database_path: Path) -> Engine:
     engine = create_engine(
         database_url(database_path),
+        hide_parameters=True,
         connect_args={
             "check_same_thread": False,
             "timeout": SQLITE_BUSY_TIMEOUT_MS / 1_000,
@@ -191,4 +265,9 @@ def create_session_factory(database_path: Path) -> sessionmaker[Session]:
             raise sqlite3.OperationalError("SQLite did not enable WAL journal mode")
     finally:
         connection.close()
-    return sessionmaker(bind=create_sqlite_engine(database_path), expire_on_commit=False, future=True)
+    factory = sessionmaker(bind=create_sqlite_engine(database_path), expire_on_commit=False, future=True)
+    from nicegui_app.persistence.notification_outbox import enqueue_committed, forget
+    event.listen(factory, "before_commit", enqueue_committed)
+    event.listen(factory, "after_commit", forget)
+    event.listen(factory, "after_rollback", forget)
+    return factory

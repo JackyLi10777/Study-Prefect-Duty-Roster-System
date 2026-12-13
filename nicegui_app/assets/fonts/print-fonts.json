@@ -1,0 +1,16 @@
+{
+  "source": "https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans/Variable/TTF/NotoSansCJKhk-VF.ttf",
+  "sourceSha256": "c485d72ca089ce65a83c483c1ddbf1791828b4c8e3c45ea5eae8063fe2164495",
+  "license": "OFL-Noto-CJK.txt",
+  "fontTools": "4.63.0",
+  "weights": {
+    "Regular": 400,
+    "Medium": 500,
+    "SemiBold": 600
+  },
+  "assets": {
+    "NotoSansHK-Regular.ttf": "f2dc33db03c012041f19f732a180d92d79c4c633b80f7b466eb4685e4f7110df",
+    "NotoSansHK-Medium.ttf": "99effd9ed994af25dc06e38916c39059b433eb55d5fb8f1b2a708902975b8b98",
+    "NotoSansHK-SemiBold.ttf": "9b528bbd4618132dfb12fb55fcf4feb38c7b624a981847c483e5a4484baa0ce1"
+  }
+}

@@ -60,7 +60,7 @@ body.body--dark:has(.sy-page-shell) {
   min-height: 26px;
   color: var(--sy-muted);
   font-size: 11px;
-  font-weight: 780;
+  font-weight: 700;
   letter-spacing: .095em;
   line-height: 1.2;
   text-transform: uppercase;
@@ -159,7 +159,7 @@ body.body--dark:has(.sy-page-shell) {
   margin-bottom: 3px;
   color: var(--sy-role-neutral);
   font-size: 11px;
-  font-weight: 820;
+  font-weight: 700;
   letter-spacing: .11em;
   line-height: 1.25;
 }
@@ -183,7 +183,7 @@ body.body--dark:has(.sy-page-shell) {
   content: attr(data-sy-section);
   font-family: ui-monospace, "SFMono-Regular", "Cascadia Code", monospace;
   font-size: 11px;
-  font-weight: 820;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
   letter-spacing: .02em;
 }
@@ -232,7 +232,7 @@ body.body--dark:has(.sy-page-shell) {
   overflow: hidden;
   color: var(--sy-muted);
   font-size: 11px;
-  font-weight: 790;
+  font-weight: 700;
   letter-spacing: .09em;
   line-height: 1.25;
   text-overflow: ellipsis;
@@ -318,7 +318,7 @@ body .sy-page-dashboard .sy-daily-start {
   content: counter(sy-roster-history, decimal-leading-zero);
   font-family: ui-monospace, "SFMono-Regular", "Cascadia Code", monospace;
   font-size: 11px;
-  font-weight: 820;
+  font-weight: 700;
 }
 
 .sy-page-dashboard .sy-dashboard-history-empty {
@@ -360,7 +360,7 @@ body .sy-page-dashboard .sy-daily-start {
   content: counter(sy-devotional-companion, decimal-leading-zero);
   font-family: ui-monospace, "SFMono-Regular", "Cascadia Code", monospace;
   font-size: 11px;
-  font-weight: 820;
+  font-weight: 700;
   letter-spacing: .08em;
 }
 
@@ -395,7 +395,7 @@ body .sy-page-dashboard .sy-daily-start {
 .sy-platform-brand-name {
   color: var(--sy-ink);
   font-size: 15px;
-  font-weight: 720;
+  font-weight: 700;
   letter-spacing: .06em;
 }
 
@@ -426,7 +426,7 @@ body .sy-page-dashboard .sy-daily-start {
   content: counter(sy-editorial-section, decimal-leading-zero);
   font-family: ui-monospace, "SFMono-Regular", "Cascadia Code", monospace;
   font-size: 11px;
-  font-weight: 820;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
 

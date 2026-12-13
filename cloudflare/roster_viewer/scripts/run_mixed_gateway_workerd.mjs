@@ -10,7 +10,9 @@ import { fileURLToPath } from 'node:url';
 
 const WORKER_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PROJECT_ROOT = path.resolve(WORKER_ROOT, '..', '..');
-const WORKER_ENTRY = path.join(WORKER_ROOT, 'worker.js');
+const WORKER_ENTRY = process.env.SING_YIN_LOAD_REDIRECT_ORIGINS
+  ? path.join(PROJECT_ROOT, 'scripts', 'fixtures', 'availability_gateway_guard.js')
+  : path.join(WORKER_ROOT, 'worker.js');
 const ORIGIN_PROXY_ENTRY = path.join(
   PROJECT_ROOT,
   'scripts',
@@ -128,7 +130,13 @@ async function main() {
           { type: 'ESModule', include: ['**/*.js', '**/*.mjs'] },
         ],
         compatibilityDate: COMPATIBILITY_DATE,
+        ...(process.env.SING_YIN_LOAD_MEMBER_JWKS ? {
+          outboundService: async request => request.url === 'https://mixed-load.cloudflareaccess.com/cdn-cgi/access/certs'
+            ? new Response(process.env.SING_YIN_LOAD_MEMBER_JWKS, {headers: {'Content-Type':'application/json'}})
+            : new Response('External network is disabled in this synthetic fixture', {status:403}),
+        } : {}),
         bindings: {
+          ...(process.env.SING_YIN_LOAD_REDIRECT_ORIGINS ? {AVAILABILITY_DEV_ORIGINS:process.env.SING_YIN_LOAD_REDIRECT_ORIGINS} : {}),
           ACCESS_TEAM_DOMAIN: 'https://mixed-load.cloudflareaccess.com',
           ACCESS_AUD: 'mixed-load-access-audience',
           ADMIN_BEARER_TOKEN: adminBearerToken,
@@ -139,6 +147,11 @@ async function main() {
           ORIGIN_PORT: originPort,
           ORIGIN_PRINCIPAL_KID: 'mixed-load-origin-v1',
           ORIGIN_PRINCIPAL_SECRET: originPrincipalSecret,
+          MEMBER_ACCESS_ENABLED: process.env.SING_YIN_LOAD_MEMBERS === '1' ? '1' : '0',
+          MEMBER_ACCESS_AUD: 'isolated-member-access-audience',
+          ...(process.env.SING_YIN_LOAD_MEMBERS === '1' ? {
+            MEMBER_SESSION_SECRET: requiredSecret('SING_YIN_LOAD_MEMBER_SESSION_SECRET'),
+          } : {}),
         },
         serviceBindings: {
           ROSTER_ORIGIN: 'sing-yin-mixed-load-origin-proxy',
@@ -147,6 +160,9 @@ async function main() {
           ROSTER_SHARES: 'sing-yin-mixed-load-roster-shares',
         },
         ratelimits: {
+          MEMBER_AUTH_RATE_LIMITER: {
+            namespace_id: '1999004', simple: { limit: 20, period: 60 },
+          },
           GUEST_START_RATE_LIMITER: {
             namespace_id: '1999001',
             simple: { limit: 20, period: 60 },
@@ -154,6 +170,10 @@ async function main() {
           PUBLIC_VIEW_RATE_LIMITER: {
             namespace_id: '1999002',
             simple: { limit: 120, period: 60 },
+          },
+          PUBLIC_SUPPORT_RATE_LIMITER: {
+            namespace_id: '1999003',
+            simple: { limit: 6, period: 60 },
           },
         },
       },

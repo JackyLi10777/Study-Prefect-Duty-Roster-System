@@ -37,6 +37,42 @@ _CURRENT_ACTOR: ContextVar[OperationActor | None] = ContextVar(
     default=None,
 )
 
+# Only the fixed MemberPortal roster methods establish this transient scope.
+# Keep it outside OperationActor, whose fields are serialized in existing audit.
+_HEAD_ROSTER: ContextVar[Any] = ContextVar('sing_yin_head_roster', default=None)
+
+
+@contextmanager
+def bind_head_roster(workflow, authorize, outcome, *, registration=None, operations=None, children=None):
+    operations = frozenset(operations if operations is not None else
+                          {'publication_corrected'} if registration is not None else
+                          {'dated_draft_created', 'publication_published'})
+    token = _HEAD_ROSTER.set((workflow, authorize, outcome, operations, registration, children or {}))
+    try:
+        yield
+    finally:
+        _HEAD_ROSTER.reset(token)
+
+
+@contextmanager
+def independent_roster_automation():
+    """The existing reconciler owns its automation actor, not the caller's Head scope."""
+    token = _HEAD_ROSTER.set(None)
+    try:
+        yield
+    finally:
+        _HEAD_ROSTER.reset(token)
+
+
+def head_roster_scope(workflow):
+    scope = _HEAD_ROSTER.get()
+    if scope is None:
+        return None
+    actor = current_operation_actor()
+    if scope[0] is not workflow or actor is None or actor.mode != 'member':
+        raise PermissionError('The Head roster scope differs from its workflow identity.')
+    return scope
+
 
 def current_operation_actor() -> OperationActor | None:
     """Return the actor bound to the current workflow call, if any."""
@@ -48,9 +84,12 @@ def current_operation_actor() -> OperationActor | None:
 def bind_operation_actor(actor: OperationActor) -> Iterator[None]:
     """Bind one actor without leaking it into later requests."""
 
+    from nicegui_app.observability import bind_actor_request_reference
+
     token: Token[OperationActor | None] = _CURRENT_ACTOR.set(actor)
     try:
-        yield
+        with bind_actor_request_reference(actor.request_reference):
+            yield
     finally:
         _CURRENT_ACTOR.reset(token)
 

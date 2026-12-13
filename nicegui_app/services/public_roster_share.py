@@ -10,7 +10,7 @@ boundary.
 from __future__ import annotations
 
 from base64 import urlsafe_b64encode
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta, timezone
 import hashlib
 import json
@@ -21,14 +21,15 @@ from time import monotonic, sleep
 from typing import Any, Callable, Mapping, Protocol, Sequence
 from urllib.error import HTTPError, URLError
 from urllib.parse import urljoin, urlparse
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 from zoneinfo import ZoneInfo
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from nicegui_app.access_context import AccessMode, Capability, CapabilityPolicy
 from nicegui_app.services.workflow_types import WorkflowError
-from nicegui_app.services.roster_document import capture_roster_document
+from nicegui_app.services.dated_document import capture_dated_document
+from roster_core.publication import PublicationId
 from nicegui_app.services.roster_presentation import (
     RosterPresentationError,
 )
@@ -114,7 +115,7 @@ class PublicRosterShareReceipt:
 @dataclass(frozen=True)
 class PublicRosterShareMetadata:
     share_id: str
-    roster_week_id: int | None
+    roster_week_id: int | str | None
     week_start: date
     created_at: datetime
     expires_at: datetime
@@ -128,6 +129,17 @@ class PublicRosterShareGateway(Protocol):
     def revoke(self, share_id: str) -> None: ...
 
 
+class _RejectPublicShareRedirects(HTTPRedirectHandler):
+    """Privileged share requests never leave their admitted endpoint via 30x."""
+
+    def redirect_request(self, request, response, code, message, headers, new_url):
+        raise HTTPError(request.full_url, code, "Public roster redirects are not permitted.", headers, response)
+
+
+def _open_public_share_request(request: Request, *, timeout: float):
+    return build_opener(_RejectPublicShareRedirects()).open(request, timeout=timeout)
+
+
 class CloudflarePublicRosterShareGateway:
     """Authenticated HTTP adapter for the Cloudflare Worker/KV outer layer."""
 
@@ -135,7 +147,7 @@ class CloudflarePublicRosterShareGateway:
         self,
         settings: PublicRosterShareSettings,
         *,
-        opener: Callable[..., Any] = urlopen,
+        opener: Callable[..., Any] = _open_public_share_request,
         sleeper: Callable[[float], None] = sleep,
         clock: Callable[[], float] = monotonic,
     ) -> None:
@@ -145,6 +157,8 @@ class CloudflarePublicRosterShareGateway:
         self._clock = clock
 
     def create(self, payload: Mapping[str, object]) -> Mapping[str, object]:
+        from nicegui_app.release_access import require_public_share_creation
+        require_public_share_creation(os.environ)
         share_id = str(payload.get("shareId") or "")
         _require_share_id(share_id)
         result = self._request_json("POST", "/api/admin/shares", payload)
@@ -378,14 +392,19 @@ class PublicRosterShareService:
 
     def create_share(
         self,
-        roster_week_id: int,
+        roster_week_id: PublicationId,
         *,
         expires_at: datetime | None = None,
         command_id: str | None = None,
+        expected_version: int | None = None,
     ) -> PublicRosterShareReceipt:
+        from nicegui_app.release_access import require_public_share_creation
+        require_public_share_creation(os.environ)
         self._require_external_delivery()
         self.settings.require_configured()
         snapshot = self._build_snapshot(roster_week_id)
+        if expected_version is not None and (type(expected_version) is not int or snapshot["version"] != expected_version):
+            raise PublicRosterShareError("The publication changed; reload before creating a share.")
         now = _as_utc(self._now())
         week_start = date.fromisoformat(str(snapshot["weekStart"]))
         roster_version = int(snapshot["version"])
@@ -506,11 +525,6 @@ class PublicRosterShareService:
     def list_shares(self) -> list[PublicRosterShareMetadata]:
         self._require_external_delivery()
         self.settings.require_configured()
-        local_weeks = {
-            _coerce_date(item.get("weekStart")): int(item["id"])
-            for item in self.workflow.roster_weeks()
-            if isinstance(item, Mapping) and item.get("id") is not None and item.get("weekStart") is not None
-        }
         shares: list[PublicRosterShareMetadata] = []
         for item in self.gateway.list():
             try:
@@ -524,19 +538,26 @@ class PublicRosterShareService:
             shares.append(
                 PublicRosterShareMetadata(
                     share_id=share_id,
-                    roster_week_id=local_weeks.get(week_start),
+                    roster_week_id=None,
                     week_start=week_start,
                     created_at=created_at,
                     expires_at=expires_at,
                 )
             )
+        for offset in range(0, len(shares), 256):
+            batch = shares[offset:offset + 256]
+            references = self.workflow.external_share_sources(tuple(item.share_id for item in batch))
+            shares[offset:offset + 256] = [replace(item, roster_week_id=references.get(item.share_id, item.roster_week_id)) for item in batch]
         return sorted(shares, key=lambda item: item.created_at, reverse=True)
 
     def revoke_share(self, share_id: str) -> None:
         self._require_external_delivery()
         self.settings.require_configured()
         _require_share_id(share_id)
+        locally_owned = self.workflow._prepare_direct_external_share_revocation(share_id)
         self.gateway.revoke(share_id)
+        if locally_owned:
+            self.workflow.complete_external_share_revocation(share_id)
 
     def _require_external_delivery(self) -> None:
         """Reject guest/public adapters even when a caller bypasses the UI."""
@@ -553,12 +574,16 @@ class PublicRosterShareService:
             raise PublicRosterShareError("The public-share access mode is invalid.") from error
         CapabilityPolicy.require(mode, Capability.EXTERNAL_DELIVERY)
 
-    def _build_snapshot(self, roster_week_id: int) -> dict[str, object]:
+    def _build_snapshot(self, roster_week_id: PublicationId) -> dict[str, object]:
+        if not isinstance(roster_week_id, PublicationId):
+            raise PublicRosterShareError("A public link requires an explicit published roster identity.")
         try:
-            document = capture_roster_document(self.workflow, roster_week_id)
+            document = capture_dated_document(self.workflow, roster_week_id)
             if document.snapshot.status != "published":
                 raise PublicRosterShareError("Only a published roster can receive a public view link.")
-            public_matrix = document.presentation.to_public_dict()
+            public_matrix = document.public_matrix()
+            if not public_matrix["rows"]:
+                raise PublicRosterShareError("This roster has no services included in public sharing.")
         except RosterPresentationError as error:
             raise PublicRosterShareError(str(error)) from error
         return {

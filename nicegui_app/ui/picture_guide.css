@@ -1,0 +1,44 @@
+.help-guide-caption {color:var(--sy-muted);font-size:var(--sy-text-small,14px)}
+.help-guide-steps {width:100%;margin:0;padding-inline-start:24px;list-style:decimal}
+.help-guide-step {padding:12px 0;line-height:1.6}
+.help-guide-step + .help-guide-step {border-top:1px solid var(--sy-line)}
+.help-guide-title {font-weight:700;margin-bottom:4px}
+.help-guide-figure {width:100%;max-width:390px;margin:8px 0 0}
+.help-guide-figure img {display:block;width:100%;height:auto;border:1px solid var(--sy-line);border-radius:var(--sy-radius-control)}
+.help-guide-figure a {display:inline-flex;align-items:center;min-height:44px}
+@media(min-width:700px) {
+  .member-help-workbench .help-guide-content {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start}
+  .member-help-workbench .help-guide-figure {margin-top:0}
+}
+
+.help-guide-key {margin:8px 0 0;padding-inline-start:24px;list-style:decimal;font-size:var(--sy-text-small)}
+.help-guide-key li + li {margin-top:4px}
+.help-guide-image {position:relative;width:100%}
+.help-guide-mark {
+  position:absolute;pointer-events:none;border:2px solid #a22627;border-radius:6px;
+  box-shadow:0 0 0 1px white;
+}
+.help-guide-mark > div {
+  position:absolute;top:0;right:0;transform:translate(25%,-58%);
+  display:grid;place-items:center;width:1.4rem;height:1.4rem;border-radius:50%;
+  background:#a22627;color:white;border:1px solid white;font-weight:700;line-height:1;
+}
+.sy-native-dialog.sy-picture-guide {inset:0;margin:auto;width:min(calc(100% - 24px),36rem)}
+.sy-picture-guide > .sy-dialog {display:flex;flex-direction:column;overflow:hidden;border-radius:var(--sy-radius-control);background:var(--sy-surface)}
+.sy-picture-guide .sy-dialog-content {display:flex;flex-direction:column;min-height:0}
+.sy-picture-guide .help-guide-figure {margin-inline:auto}
+.picture-guide-close {align-self:flex-end}
+.picture-guide-example {line-height:1.7;overflow-wrap:anywhere}
+.picture-guide-example li+li {margin-top:8px}
+.picture-guide-example img {align-self:center}
+@media(min-width:860px) {
+  .sy-native-dialog.sy-picture-guide:has(.picture-guide-example) {width:min(54rem,calc(100% - 48px))}
+  .picture-guide-example.nicegui-column {display:grid;grid-template-columns:minmax(0,340px) minmax(0,1fr);gap:12px 28px;align-items:start}
+  .picture-guide-example > :not(.guide-body) {grid-column:1}
+  .picture-guide-example > .guide-body {grid-column:2;grid-row:1 / span 3}
+}
+.picture-guide-scroll {overflow:auto;overscroll-behavior:contain;min-height:0;padding:4px}
+@media(forced-colors:active) {
+  .help-guide-step + .help-guide-step,.help-guide-figure img,.help-guide-mark {border-color:CanvasText}
+  .help-guide-mark > div {forced-color-adjust:none;background:CanvasText;color:Canvas;border-color:Canvas}
+}

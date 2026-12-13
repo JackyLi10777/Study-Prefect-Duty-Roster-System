@@ -1,6 +1,8 @@
 """Bilingual copy for deliberate, read-only roster sharing."""
 
 MESSAGES = {
+    "access_share_from_roster": {"zh-HK": "先開啟已發布的常規週表，核對內容與版本，再建立只讀分享。CP Test Revision 和自訂表使用檔案下載。", "en": "Open a published regular roster, review its contents and revision, then create a read-only link. CP Test Revision and Custom use file downloads."},
+    "access_open_rosters": {"zh-HK": "開啟值班表紀錄", "en": "Open roster history"},
     "access_summary_title": {"zh-HK": "目前存取狀態", "en": "Current access status"},
     "access_summary_identity": {"zh-HK": "身份", "en": "Identity"},
     "access_summary_session": {"zh-HK": "工作階段", "en": "Session"},
@@ -129,13 +131,17 @@ MESSAGES = {
         "zh-HK": "建立唯讀查看連結",
         "en": "Create read-only viewing link",
     },
+    "public_share_no_services": {
+        "zh-HK": "這個發布版本沒有列入對外分享的崗位。可在學年規則調整日後更表的分享範圍。",
+        "en": "This published version has no duties included for public sharing. Set visibility for future rosters in the school-year rules.",
+    },
     "public_share_confirm_title": {
         "zh-HK": "確認建立對外查看連結",
         "en": "Confirm external viewing link",
     },
     "public_share_confirm_body": {
-        "zh-HK": "連結只包含週次、日期、崗位、當值時間及中文姓名；不包含請假原因、班別、角色、公平點數、審計、備份或日誌。任何取得完整連結的人都可在到期或撤銷前查看。",
-        "en": "The link contains only the roster week, dates, duty posts, duty times, and Chinese names. It excludes leave reasons, classes, roles, fairness points, audit records, backups, and logs. Anyone with the complete link can view it until it expires or is revoked.",
+        "zh-HK": "連結只顯示發布版本中列入對外分享的崗位、日期、當值時間及中文姓名；不包含請假原因、班別、角色、公平點數、審計、備份或日誌。任何取得完整連結的人都可在到期或撤銷前查看。",
+        "en": "The link shows the duty posts, dates, duty times and Chinese names included for public sharing in the published version. It excludes leave reasons, classes, roles, fairness points, audit records, backups and logs. Anyone with the complete link can view it until it expires or is revoked.",
     },
     "public_share_confirm_action": {
         "zh-HK": "確認並建立連結",
@@ -208,6 +214,10 @@ MESSAGES = {
     "public_share_pending_retry": {
         "zh-HK": "重試待完成撤銷",
         "en": "Retry pending revocations",
+    },
+    "public_share_pending_check_failed": {
+        "zh-HK": "值班變更已保存，但未能確認舊公開連結的撤銷狀態。請到存取控制台檢查；不要重複提交值班變更。",
+        "en": "The roster change is saved, but old public links' revocation status could not be checked. Open Access Control to recover; do not resubmit the roster change.",
     },
     "public_share_pending_cleared": {
         "zh-HK": "待完成的舊 Viewer 連結已撤銷。",

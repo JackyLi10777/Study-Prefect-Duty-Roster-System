@@ -1,1 +1,2 @@
 nicegui_app/assets/vendor/*.min.js -text
+nicegui_app/assets/vendor/pdfjs/** -text

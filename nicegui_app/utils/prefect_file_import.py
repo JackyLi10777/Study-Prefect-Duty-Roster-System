@@ -32,8 +32,8 @@ MAX_XLSX_MEMBER_UNCOMPRESSED_BYTES = 32 * 1024 * 1024
 MAX_XLSX_COMPRESSION_RATIO = 250.0
 MIN_XLSX_RATIO_CHECK_BYTES = 128 * 1024
 REQUIRED_XLSX_MEMBERS = frozenset({"[Content_Types].xml", "xl/workbook.xml"})
-TARGET_FIELDS = ("name_zh", "form", "class_name", "role", "available_days", "remarks")
-REQUIRED_TARGET_FIELDS = frozenset({"name_zh", "form", "class_name", "role", "available_days"})
+TARGET_FIELDS = ("name_zh", "form", "class_name", "role", "available_days", "remarks", "source_namespace", "source_key")
+REQUIRED_TARGET_FIELDS = frozenset({"name_zh", "form", "class_name", "role"})
 
 _HEADER_LABEL_MARKERS = (
     "姓名",
@@ -132,7 +132,7 @@ def validate_target_mapping(target_to_source: dict[str, str], headers: tuple[str
     if missing:
         raise PrefectFileImportError(
             "mapping_required",
-            "Map Chinese name, form, class, role, and available days before previewing.",
+            "Map Chinese name, form, class and role before previewing. Leave unknown weekdays empty; do not invent availability.",
         )
     sources = list(target_to_source.values())
     if len(sources) != len(set(sources)):

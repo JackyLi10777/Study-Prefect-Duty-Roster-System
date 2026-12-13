@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
+import re
 
 
 @dataclass(frozen=True)
@@ -25,9 +26,9 @@ def resolve_dashboard_next_action(
 ) -> DashboardNextAction:
     """Use the generation page's exact week, never an unrelated latest roster.
 
-    Both workflow adapters return only active records from their exact-week
-    lookup. The latest history item may supply a withdrawn status, but only for
-    that same week and only when there is no active record.
+    The current dated projection includes explicit withdrawals and rebuilds.
+    A legacy history fallback is accepted only for this same week and only
+    when the caller has no selected-week record.
     """
     if week_start.weekday() != 0:
         raise ValueError("The Dashboard roster week must start on a Monday.")
@@ -53,7 +54,9 @@ def resolve_dashboard_next_action(
     if status not in {"draft", "published"}:
         raise ValueError("Unknown Dashboard roster status.")
     roster_id = record.get("id")
-    if type(roster_id) is not int or roster_id <= 0:
+    legacy = type(roster_id) is int and roster_id > 0
+    dated = type(roster_id) is str and re.fullmatch(r"(?:DRAFT|ROSTER)-[0-9a-f]{32}", roster_id) is not None
+    if not legacy and not dated:
         raise ValueError("The Dashboard requires a valid roster identifier.")
     if status == "draft":
         return DashboardNextAction(

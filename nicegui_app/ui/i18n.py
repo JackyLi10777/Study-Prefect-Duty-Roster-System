@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from threading import local
+
 from roster_policy import DutyPost, SchoolDay
 from nicegui_app.ui.preferences import preference_get, preference_set
 
@@ -22,25 +25,45 @@ DAY_LABELS = {
 
 POST_LABELS = {
     DutyPost.ASSIST_IN_CHARGE: {ZH_HK: "Assist. in charge", EN: "Assist. in charge"},
-    DutyPost.ROOM_302: {ZH_HK: "Room 302 Study Room", EN: "Room 302 Study Room"},
-    DutyPost.ROOM_303: {ZH_HK: "Homework Completion Room", EN: "Homework Completion Room"},
+    DutyPost.ROOM_302: {ZH_HK: "Study Room", EN: "Study Room"},
+    DutyPost.ROOM_303: {ZH_HK: "Homework Completion room", EN: "Homework Completion room"},
     DutyPost.ROOM_202: {ZH_HK: "Room 202 F1 Study Group", EN: "Room 202 F1 Study Group"},
 }
 
 OFFICIAL_ROLE_TERMS = {
-    "head_study_prefect": {ZH_HK: "首席導學風紀", EN: "Head Study Prefect"},
-    "assistant_head_study_prefect": {ZH_HK: "助理首席導學風紀", EN: "Assistant Head Study Prefect"},
-    "study_prefect": {ZH_HK: "導學風紀", EN: "Study Prefect"},
+    "head_study_prefect": {ZH_HK: "首席導學風紀員", EN: "Head Study Prefect"},
+    "assistant_head_study_prefect": {ZH_HK: "助理首席導學風紀員", EN: "Assistant Head Study Prefect"},
+    "study_prefect": {ZH_HK: "導學風紀員", EN: "Study Prefect"},
 }
 
 ROLE_LABELS = {
+    "head": OFFICIAL_ROLE_TERMS["head_study_prefect"],
     "assistant_head": OFFICIAL_ROLE_TERMS["assistant_head_study_prefect"],
     "study_prefect": OFFICIAL_ROLE_TERMS["study_prefect"],
 }
 
 
+_render = local()
+
+
+@contextmanager
+def render_locale(locale: str):
+    """Reuse display text settings only during synchronous UI construction.
+
+    Never span an await. A thread-local value is not inherited by tasks created
+    while mounting the UI. New actions read live preferences and permissions.
+    """
+    previous = getattr(_render, "locale", None)
+    _render.locale = locale
+    try:
+        yield
+    finally:
+        _render.locale = previous
+
+
 def current_locale() -> str:
-    return str(preference_get("locale", ZH_HK))
+    locale = getattr(_render, "locale", None)
+    return locale if locale is not None else str(preference_get("locale", ZH_HK))
 
 
 def t(key: str, **values: object) -> str:

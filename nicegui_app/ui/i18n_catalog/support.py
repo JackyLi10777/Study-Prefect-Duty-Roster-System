@@ -1,6 +1,7 @@
 """Bilingual local-first support and incident-report messages."""
 
 MESSAGES = {
+    "progress_policy_working": {"zh-HK": "正在核對學年規則與版本；請等候實際結果…", "en": "Checking school-year rules and revision; waiting for the actual result…"},
     "report_problem": {"zh-HK": "報告問題", "en": "Report a problem"},
     "support_hero_kicker": {"zh-HK": "本機診斷支援", "en": "LOCAL DIAGNOSTIC SUPPORT"},
     "support_hero_title": {"zh-HK": "三項資料，建立可重現的問題報告", "en": "Three details for a reproducible issue report"},
@@ -64,6 +65,13 @@ MESSAGES = {
     "support_reference_error": {"zh-HK": "支援編號格式不正確；請使用 OP-XXXXXXXX 或 REQ-XXXXXXXX。", "en": "The reference format is invalid. Use OP-XXXXXXXX or REQ-XXXXXXXX."},
     "support_consent_error": {"zh-HK": "請先確認保存同意。", "en": "Confirm consent before saving."},
     "support_saved": {"zh-HK": "事件記錄已安全保存。", "en": "The incident record was saved safely."},
+    "support_upload_pending": {"zh-HK": "附件仍在讀取；請完成後再確認保存。", "en": "An attachment is still being read. Wait before confirming the save."},
+    "support_save_pending": {"zh-HK": "原報告正在保存，請勿重送。操作支援編號：{reference}", "en": "The original report is being saved. Do not resend. Operation reference: {reference}"},
+    "support_save_unknown": {"zh-HK": "原報告結果尚未確認；本頁不會重送或另建同份報告。請保留此頁及操作支援編號以核對本機收件箱：{reference}", "en": "The original report result is unresolved. This page will not resend or recreate it. Retain the page and operation reference to reconcile the local inbox: {reference}"},
+    "support_saved_view_failed": {"zh-HK": "報告已保存，但畫面未能更新。請重新顯示已保存收據，勿重送。事件：{incident}；支援編號：{reference}", "en": "The report was saved but the view could not update. Show saved receipts again; do not resend. Incident: {incident}; reference: {reference}"},
+    "support_read_saved_receipt": {"zh-HK": "重新顯示已保存收據", "en": "Show saved receipts again"},
+    "support_new_report": {"zh-HK": "建立新報告", "en": "Start a new report"},
+    "support_new_report_ready": {"zh-HK": "新報告表單已清空；請重新填寫及確認同意。先前收據仍保留在下方。", "en": "The new report form is empty. Complete it and consent again. Earlier receipts remain below."},
     "support_save_failed": {"zh-HK": "未能保存事件記錄。請稍後重試並保留支援編號：{reference}", "en": "The incident record could not be saved. Retry later and keep support reference: {reference}"},
     "support_incident_id": {"zh-HK": "事件編號", "en": "Incident ID"},
     "support_copy_id": {"zh-HK": "複製事件編號", "en": "Copy incident ID"},

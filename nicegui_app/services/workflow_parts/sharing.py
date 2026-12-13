@@ -10,13 +10,14 @@ share rather than creating a second one.
 from __future__ import annotations
 
 import re
+from roster_core.publication import PublicationId
+from roster_core.schedule_draft import draft_kind
 
 from nicegui_app.services.workflow_dependencies import (
     datetime,
     ExternalShareOutboxRecord,
     MaintenanceModeError,
     OperationCommandRecord,
-    RosterWeekRecord,
     Session,
     WorkflowConflictError,
     WorkflowError,
@@ -34,11 +35,32 @@ _OUTBOX_OPERATION = "external_share_create"
 class ExternalShareOutboxMixin:
     """Persistence boundary for replay-safe public roster deliveries."""
 
+    @staticmethod
+    def _share_reference(identity):
+        if isinstance(identity, PublicationId):
+            return identity.value, {"publication_id": identity.value, "roster_week_id": None}, ExternalShareOutboxRecord.publication_id
+        raise WorkflowError("Use a published roster identity, not a draft or untyped identifier.")
+
+    def _share_source_state(self, session, identity):
+        self._share_reference(identity)
+        value = self._read_publication(session, identity)
+        if draft_kind(value.plan) != "weekly":
+            raise WorkflowError("Only regular publications use the public viewer.")
+        return value.status, value.version
+
+    def _share_is_current(self, session, outbox):
+        # Keep old/unknown share IDs revocable, but never resume delivering
+        # envelopes from a retired numeric-week source.
+        if not outbox.publication_id:
+            return False
+        identity = PublicationId(outbox.publication_id)
+        return self._share_source_state(session, identity) == ("published", outbox.roster_version)
+
     def _queue_obsolete_external_share_revocations(
         self,
         session: Session,
         *,
-        roster_week_id: int,
+        roster_week_id: PublicationId,
         current_version: int | None,
         invalidated_by: str,
         now: datetime,
@@ -52,9 +74,10 @@ class ExternalShareOutboxMixin:
         them; revocation remains retryable by stable share ID.
         """
 
+        reference, _, column = self._share_reference(roster_week_id)
         share_rows = session.scalars(
             select(ExternalShareOutboxRecord)
-            .where(ExternalShareOutboxRecord.roster_week_id == roster_week_id)
+            .where(column == reference)
             .order_by(ExternalShareOutboxRecord.id)
         ).all()
         share_ids_to_revoke: list[str] = []
@@ -77,7 +100,7 @@ class ExternalShareOutboxMixin:
                         "invalidatedBy": invalidated_by,
                         "receipt": {
                             "shareId": share.share_id,
-                            "rosterWeekId": share.roster_week_id,
+                            "rosterWeekId": share.publication_id or share.roster_week_id,
                             "rosterVersion": share.roster_version,
                         },
                     },
@@ -92,7 +115,7 @@ class ExternalShareOutboxMixin:
         self,
         *,
         command_id: str,
-        roster_week_id: int,
+        roster_week_id: PublicationId,
         roster_version: int,
         content_digest: str,
         share_id: str,
@@ -101,11 +124,12 @@ class ExternalShareOutboxMixin:
         receipt_metadata: dict[str, object],
     ) -> dict[str, object]:
         """Persist an exact delivery envelope before contacting the gateway."""
-
-        from nicegui_app.services.dated_draft_types import reject_dated_draft
-        reject_dated_draft(roster_week_id)
+        import os
+        from nicegui_app.release_access import require_public_share_creation
+        require_public_share_creation(os.environ)
+        reference, source_columns, _ = self._share_reference(roster_week_id)
         operation_id = self._operation_command_id(_OUTBOX_OPERATION, command_id)
-        if roster_week_id <= 0 or roster_version <= 0:
+        if type(roster_version) is not int or roster_version <= 0:
             raise WorkflowError("The public share roster reference is invalid.")
         if not _CONTENT_DIGEST.fullmatch(content_digest):
             raise WorkflowError("The public share content digest is invalid.")
@@ -117,7 +141,7 @@ class ExternalShareOutboxMixin:
             raise WorkflowError("The public share delivery envelope is invalid.")
 
         fingerprint_payload = {
-            "rosterWeekId": roster_week_id,
+            "rosterWeekId": reference,
             "rosterVersion": roster_version,
             "contentDigest": content_digest,
             "expiresAt": receipt_metadata.get("expiresAt"),
@@ -163,16 +187,17 @@ class ExternalShareOutboxMixin:
                             "attempts": outbox.attempts,
                         }
 
-                    week = session.get(RosterWeekRecord, roster_week_id)
-                    if week is None or week.status != "published":
+                    status, version = self._share_source_state(session, roster_week_id)
+                    if status != "published":
                         raise WorkflowError("Only a published roster can be shared externally.")
-                    if int(week.version) != roster_version:
+                    if version != roster_version:
                         raise WorkflowConflictError(
                             "The published roster changed before sharing. Reload it and create a new link."
                         )
 
                     command = OperationCommandRecord(
                         command_id=operation_id,
+                        backup_policy_version=self._new_command_backup_policy_version(),
                         operation_type=_OUTBOX_OPERATION,
                         request_fingerprint=request_fingerprint,
                         status="pending",
@@ -191,7 +216,7 @@ class ExternalShareOutboxMixin:
                         ExternalShareOutboxRecord(
                             command_id=operation_id,
                             share_id=share_id,
-                            roster_week_id=roster_week_id,
+                            **source_columns,
                             roster_version=roster_version,
                             content_digest=content_digest,
                             status="pending",
@@ -205,7 +230,7 @@ class ExternalShareOutboxMixin:
                     self._audit(
                         session,
                         "external_share_queued",
-                        roster_week_id,
+                        source_columns["roster_week_id"],
                         {
                             "shareIdSuffix": share_id[-8:],
                             "rosterVersion": roster_version,
@@ -226,7 +251,7 @@ class ExternalShareOutboxMixin:
     def retryable_external_share_command(
         self,
         *,
-        roster_week_id: int,
+        roster_week_id: PublicationId,
         roster_version: int,
         content_digest: str,
         expires_at: str,
@@ -235,6 +260,7 @@ class ExternalShareOutboxMixin:
 
         if not _CONTENT_DIGEST.fullmatch(content_digest):
             raise WorkflowError("The public share content digest is invalid.")
+        reference, _, column = self._share_reference(roster_week_id)
         with self._session() as session:
             candidates = session.execute(
                 select(ExternalShareOutboxRecord, OperationCommandRecord)
@@ -243,7 +269,7 @@ class ExternalShareOutboxMixin:
                     OperationCommandRecord.command_id == ExternalShareOutboxRecord.command_id,
                 )
                 .where(
-                    ExternalShareOutboxRecord.roster_week_id == roster_week_id,
+                    column == reference,
                     ExternalShareOutboxRecord.roster_version == roster_version,
                     ExternalShareOutboxRecord.content_digest == content_digest,
                     ExternalShareOutboxRecord.status.in_(("pending", "delivering")),
@@ -261,7 +287,9 @@ class ExternalShareOutboxMixin:
 
     def begin_external_share_delivery(self, command_id: str) -> dict[str, object]:
         """Claim one attempt and return the exact previously queued envelope."""
-
+        import os
+        from nicegui_app.release_access import require_public_share_creation
+        require_public_share_creation(os.environ)
         operation_id = self._operation_command_id(_OUTBOX_OPERATION, command_id)
         try:
             with self.maintenance.serialized_operation():
@@ -276,11 +304,8 @@ class ExternalShareOutboxMixin:
                     )
                     if command is None or outbox is None:
                         raise WorkflowError("The public-share outbox receipt was not found.")
-                    week = session.get(RosterWeekRecord, outbox.roster_week_id)
                     if (
-                        week is None
-                        or week.status != "published"
-                        or week.version != outbox.roster_version
+                        not self._share_is_current(session, outbox)
                         or outbox.status in ("cancelled", "revocation_pending", "revoked")
                     ):
                         raise WorkflowConflictError(
@@ -338,11 +363,8 @@ class ExternalShareOutboxMixin:
                         )
                     if command.status == "committed" and outbox.status == "delivered":
                         return self._decode_share_command(command.result_json)
-                    week = session.get(RosterWeekRecord, outbox.roster_week_id)
                     if (
-                        week is None
-                        or week.status != "published"
-                        or week.version != outbox.roster_version
+                        not self._share_is_current(session, outbox)
                         or outbox.status != "delivering"
                     ):
                         raise WorkflowConflictError(
@@ -401,7 +423,7 @@ class ExternalShareOutboxMixin:
                     )
                     if outbox is None:
                         raise WorkflowError("The public-share outbox receipt was not found.")
-                    if outbox.status == "delivered":
+                    if outbox.status not in {"pending", "delivering"}:
                         session.rollback()
                         return
                     outbox.status = "pending"
@@ -426,7 +448,7 @@ class ExternalShareOutboxMixin:
             return {
                 "commandId": outbox.command_id,
                 "shareIdSuffix": outbox.share_id[-8:],
-                "rosterWeekId": outbox.roster_week_id,
+                "rosterWeekId": outbox.publication_id or outbox.roster_week_id,
                 "rosterVersion": outbox.roster_version,
                 "contentDigest": outbox.content_digest,
                 "status": outbox.status,
@@ -435,31 +457,66 @@ class ExternalShareOutboxMixin:
                 "deliveredAt": outbox.delivered_at,
             }
 
+    def external_share_sources(self, share_ids: tuple[str, ...]) -> dict[str, int | str]:
+        """Map gateway metadata to exact local sources, never guess by week date."""
+        if type(share_ids) is not tuple or len(share_ids) > 256 or any(type(value) is not str or not _SHARE_ID.fullmatch(value) for value in share_ids):
+            raise WorkflowError("Invalid share metadata batch.")
+        with self._session() as session:
+            rows = session.scalars(select(ExternalShareOutboxRecord).where(ExternalShareOutboxRecord.share_id.in_(share_ids)))
+            return {row.share_id: row.publication_id or row.roster_week_id for row in rows}
+
     def pending_external_share_revocations(
         self,
         *,
         limit: int = 64,
+        source: int | PublicationId | None = None,
     ) -> list[dict[str, object]]:
         """Return durable revocation work without exposing roster content."""
 
-        if limit < 1 or limit > 256:
+        if type(limit) is not int or limit < 1 or limit > 256:
             raise WorkflowError("Share revocation batch size must be between 1 and 256.")
 
+        statement = select(ExternalShareOutboxRecord).where(ExternalShareOutboxRecord.status == "revocation_pending")
+        if source is not None:
+            reference, _, column = self._share_reference(source)
+            statement = statement.where(column == reference)
         with self._session() as session:
             rows = session.scalars(
-                select(ExternalShareOutboxRecord)
-                .where(ExternalShareOutboxRecord.status == "revocation_pending")
+                statement
                 .order_by(ExternalShareOutboxRecord.updated_at, ExternalShareOutboxRecord.id)
                 .limit(limit)
             ).all()
             return [
                 {
                     "shareId": row.share_id,
-                    "rosterWeekId": row.roster_week_id,
+                    "rosterWeekId": row.publication_id or row.roster_week_id,
                     "attempts": row.attempts,
                 }
                 for row in rows
             ]
+
+    def _prepare_direct_external_share_revocation(self, share_id: str) -> bool:
+        """Retain direct-revoke intent for retries without rewriting its create receipt."""
+        if type(share_id) is not str or not _SHARE_ID.fullmatch(share_id):
+            raise WorkflowError("The public share identifier is invalid.")
+        with self._session() as session:
+            self._begin_serialized_write(session)
+            row = session.scalar(select(ExternalShareOutboxRecord).where(ExternalShareOutboxRecord.share_id == share_id))
+            # The gateway may list a share absent from this local generation.
+            if row is None:
+                session.rollback()
+                return False
+            if row.status in {"revocation_pending", "revoked"}:
+                session.rollback()
+                return True
+            if row.status not in {"pending", "delivering", "delivered"}:
+                raise WorkflowConflictError("This public share has invalid delivery evidence.")
+            row.status = "revocation_pending"
+            row.error = None
+            row.updated_at = self._now()
+            self._audit(session, "external_share_revocation_requested", row.roster_week_id, {"shareIdSuffix": row.share_id[-8:]})
+            session.commit()
+            return True
 
     def complete_external_share_revocation(self, share_id: str) -> None:
         normalized = share_id.strip()

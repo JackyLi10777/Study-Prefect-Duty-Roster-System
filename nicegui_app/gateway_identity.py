@@ -166,6 +166,8 @@ def verify_origin_principal(
         "kid",
         "request_binding",
     }
+    if isinstance(payload, dict) and payload.get("mode") == "member":
+        required.add("login")
     if (
         not isinstance(payload, dict)
         or frozenset(payload) not in {frozenset(required), frozenset({*required, "theme"})}
@@ -177,15 +179,30 @@ def verify_origin_principal(
         mode = AccessMode(mode_value)
     except (TypeError, ValueError) as error:
         raise OriginPrincipalError("origin principal mode is invalid") from error
-    if mode not in {AccessMode.ADMIN, AccessMode.GUEST, AccessMode.PUBLIC}:
+    if mode not in {AccessMode.ADMIN, AccessMode.GUEST, AccessMode.PUBLIC, AccessMode.MEMBER}:
         raise OriginPrincipalError("origin principal mode is invalid")
+    if mode is AccessMode.MEMBER:
+        from nicegui_app.member_identity import valid_member_subject, federated_subject
+        if env.get("MEMBER_ACCESS_ENABLED", "0") != "1" or not valid_member_subject(payload["subject"]):
+            raise OriginPrincipalError("member verification is not configured or the identity is invalid")
+        login = payload["login"]
+        if (type(login) is not dict or set(login) != {"issuer", "subject", "mailbox", "issuedAt"}
+                or type(login["issuedAt"]) is not int or not 0 <= login["issuedAt"] <= current + ORIGIN_PRINCIPAL_FRESHNESS_SECONDS
+                or not valid_member_subject(login["mailbox"])):
+            raise OriginPrincipalError("member login evidence is invalid")
+        try:
+            if federated_subject(login["issuer"], login["subject"]) != payload["subject"]:
+                raise ValueError("Identity mismatch")
+        except ValueError as error:
+            raise OriginPrincipalError("member login evidence is invalid") from error
     maximum_session = {
         AccessMode.GUEST: GUEST_SESSION_MAX_SECONDS,
         AccessMode.ADMIN: ADMIN_SESSION_MAX_SECONDS,
+        AccessMode.MEMBER: ADMIN_SESSION_MAX_SECONDS,
         AccessMode.PUBLIC: PUBLIC_PRINCIPAL_MAX_SECONDS,
     }[mode]
     if (
-        payload["v"] != ORIGIN_PRINCIPAL_VERSION
+        payload["v"] != (3 if mode is AccessMode.MEMBER else ORIGIN_PRINCIPAL_VERSION)
         or payload["aud"] != ORIGIN_PRINCIPAL_AUDIENCE
         or not isinstance(payload["subject"], str)
         or not payload["subject"]
@@ -213,6 +230,10 @@ def verify_origin_principal(
         auth_epoch=payload["auth_epoch"],
         key_id=payload["kid"],
         theme_handoff=payload.get("theme"),
+        identity_issuer=payload["login"]["issuer"] if mode is AccessMode.MEMBER else None,
+        identity_subject=payload["login"]["subject"] if mode is AccessMode.MEMBER else None,
+        verified_mailbox=payload["login"]["mailbox"] if mode is AccessMode.MEMBER else None,
+        provider_token_issued_at=payload["login"]["issuedAt"] if mode is AccessMode.MEMBER else None,
     )
 
 
@@ -226,13 +247,27 @@ def principal_from_request(
 
     env = os.environ if environment is None else environment
     token = request.headers.get(ORIGIN_PRINCIPAL_HEADER, "") if request is not None else ""
+    from nicegui_app.release_access import validate_origin_release
+    try:
+        profile = validate_origin_release(env)
+    except ValueError as error:
+        raise OriginPrincipalError("release audience configuration is invalid") from error
     if token:
-        return verify_origin_principal(
+        principal = verify_origin_principal(
             token,
             expected_binding=request_binding_for(request),
             environment=env,
             now=now,
         )
+        from nicegui_app.release_access import require_origin_release_mode
+        try:
+            require_origin_release_mode(principal.mode.value, env, method=request.method,
+                                        path=request.url.path, query=request.url.query)
+        except (ValueError, PermissionError) as error:
+            raise OriginPrincipalError("release audience admission refused this principal") from error
+        return principal
+    if profile == "internal":
+        raise OriginPrincipalError("internal release requires a verified gateway principal")
     e2e_mode = env.get("SING_YIN_E2E_ACCESS_MODE", "").strip().lower()
     e2e_run_id = env.get("SING_YIN_E2E_RUN_ID", "").strip()
     if (

@@ -9,6 +9,7 @@ from nicegui import ui
 from nicegui_app.access_context import PageContext
 from nicegui_app.ui.design_token_contract import quasar_palette
 from nicegui_app.ui.preferences import preference_get, preference_set
+from nicegui_app.ui.site_appearance import site_appearance_head_html
 from nicegui_app.ui.theme_markup import THEME_HEAD_HTML
 from nicegui_app.ui.motion import MOTION_HEAD_HTML
 
@@ -16,7 +17,7 @@ from nicegui_app.ui.motion import MOTION_HEAD_HTML
 ATMOSPHERE_THEME_PAIRS = {
     "sidebar": ("sidebar-stewardship-light-v1.webp", "sidebar-stewardship-dark-v1.webp"),
     "weekly-pulse": ("weekly-pulse-light-v1.webp", "weekly-pulse-dark-v1.webp"),
-    "devotional": ("devotional-sacred-light-v2.webp", "devotional-sacred-dark-v2.webp"),
+    "devotional": ("devotional-sacred-light-v3.webp", "devotional-sacred-dark-v3.webp"),
     "weekly-operations": ("weekly-operations-light-v1.webp", "weekly-operations-dark-v1.webp"),
     "people-fairness": ("people-fairness-light-v1.webp", "people-fairness-dark-v1.webp"),
     "administration-recovery": (
@@ -41,16 +42,9 @@ QUASAR_DARK_PALETTE = quasar_palette(mode="dark")
 
 
 def theme_preference() -> str:
-    """Return the operator's stable appearance choice.
-
-    A missing or invalid preference follows the client operating system.
-    ``system`` is an unset state; the browser supplies a short resolved hint
-    through the same Admin/Guest preference adapter before theme-dependent
-    server content is kept on screen.
-    """
-
-    value = str(preference_get("theme", "system"))
-    return value if value in {"system", "light", "dark"} else "system"
+    """Default to light while honoring explicit light, dark and system choices."""
+    value = str(preference_get("theme", "light"))
+    return value if value in {"system", "light", "dark"} else "light"
 
 
 def system_theme_resolution() -> str:
@@ -121,13 +115,13 @@ def next_explicit_theme(resolved_theme: str) -> str:
 def sound_feedback_enabled() -> bool:
     """Return the effective interaction-sound preference.
 
-    A missing value defaults to enabled, while either explicit boolean is
+    A missing value defaults to quiet, while either explicit boolean is
     authoritative.  Reading the default never writes it back, so a Guest
     session stays temporary and an operator opt-out is never migrated away.
     """
 
     value = preference_get("sound_feedback", None)
-    return True if value is None else bool(value)
+    return value is True
 
 
 def toggle_sound_feedback() -> None:
@@ -169,11 +163,20 @@ def initial_theme_head_html(preference: str) -> str:
         theme_blocks.append(
             f':root[data-sy-resolved-theme="{appearance}"]{{{declarations}}}'
         )
+    page_images = "".join(
+        f"--sy-image-{slot}:var(--sy-page-background);"
+        for slot in ATMOSPHERE_THEME_PAIRS if slot != "sidebar"
+    )
+    # The dark token layer also declares images on the body. Apply the user's
+    # background choice there so it works in both light and dark appearances.
+    theme_blocks.append(f":root[data-sy-page-background] body{{{page_images}}}")
+    theme_blocks.append(":root[data-sy-site-sidebar-background] body{--sy-image-sidebar:var(--sy-site-sidebar-background);}")
     return (
         resolved_script
         + '<style data-sy-initial-atmosphere-tokens="current-theme-only">'
         + "".join(theme_blocks)
         + "</style>"
+        + site_appearance_head_html()
     )
 
 

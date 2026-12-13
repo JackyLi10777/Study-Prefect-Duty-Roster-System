@@ -56,8 +56,9 @@ class PolicyCommandResult:
 
     command_id: str
     policy_revision: PolicyRevision
-    backup_status: Literal["verified", "pending", "not_applicable"]
+    backup_status: Literal["verified", "pending", "not_applicable", "not_required"]
     replayed: bool = False
+    backup_policy_version: int | None = None
 
 
 @dataclass(frozen=True)
@@ -179,46 +180,6 @@ class DraftSlotStateEdit:
 
 
 @dataclass(frozen=True)
-class DraftCellTarget:
-    """The final state of one cell, rather than ordered partial mutations."""
-
-    cell_key: str
-    state: str
-    prefect_id: str | None = None
-
-    def __post_init__(self) -> None:
-        if self.state not in {"assigned", "vacant", "unavailable"}:
-            raise WorkflowError("A draft target must be assigned, vacant or unavailable.")
-        if self.state == "assigned":
-            if not isinstance(self.prefect_id, str) or not self.prefect_id.strip():
-                raise WorkflowError("An assigned target requires a prefect identifier.")
-        elif self.prefect_id is not None:
-            raise WorkflowError("A vacant or unavailable target cannot contain a prefect.")
-
-
-@dataclass(frozen=True)
-class DraftPatchCommand:
-    """Frozen user intent: every retry includes the same reason and payload."""
-
-    roster_week_id: int
-    expected_week_version: int
-    command_id: str
-    targets: tuple[DraftCellTarget, ...] = ()
-    days: tuple[DraftDayEdit, ...] = ()
-    reason: str | None = None
-
-    def workflow_arguments(self) -> dict[str, object]:
-        cells = tuple(DraftCellEdit(target.cell_key, target.prefect_id)
-                      for target in self.targets if target.state != "unavailable")
-        slots = tuple(DraftSlotStateEdit(target.cell_key, "unavailable" if target.state == "unavailable" else "open")
-                      for target in self.targets)
-        return {"roster_week_id": self.roster_week_id,
-                "expected_week_version": self.expected_week_version,
-                "command_id": self.command_id, "cell_edits": cells,
-                "day_edits": self.days, "slot_edits": slots, "reason": self.reason}
-
-
-@dataclass(frozen=True)
 class WeekScheduleOverrides:
     """Stable-code schedule exceptions stored with one roster week."""
 
@@ -238,109 +199,6 @@ class DraftPatchResult:
 
 
 @dataclass(frozen=True)
-class FairnessAuditSnapshot:
-    """Detached audit facts captured in one database or guest-workspace read.
-
-    The containers belong to the caller; none retain live storage references.
-    Rendering this value must not perform any further workflow reads.
-    """
-
-    week: dict[str, object]
-    active_assignment_count: int
-    fairness_rows: tuple[dict[str, object], ...]
-
-
-@dataclass(frozen=True)
-class ReportRosterSource:
-    """One published roster version used to build a period report."""
-
-    roster_week_id: int
-    week_start: date
-    version: int
-    policy_version: str
-    history_priority_multiplier: float
-
-
-@dataclass(frozen=True)
-class DutyAllocationEntry:
-    """One final published duty used in an allocation-hours statement."""
-
-    roster_week_id: int
-    roster_version: int
-    policy_version: str
-    assignment_id: int
-    duty_date: date
-    day: str
-    post_code: str
-    start_time: str
-    end_time: str
-    scheduled_minutes: int
-
-
-@dataclass(frozen=True)
-class PrefectPeriodContribution:
-    """Final, post-adjustment service contribution within a report period."""
-
-    prefect_id: str
-    name_zh: str
-    role_code: str
-    duty_count: int
-    workload_points: float
-    scheduled_minutes: int
-    assist_in_charge_count: int
-    current_history_weight: float
-    current_history_duties: int
-    status_codes: tuple[str, ...]
-    allocations: tuple[DutyAllocationEntry, ...]
-
-
-@dataclass(frozen=True)
-class FairnessTrendPoint:
-    """Anonymous cumulative fairness distribution after one published week."""
-
-    roster_week_id: int
-    week_start: date
-    version: int
-    minimum: float
-    median: float
-    maximum: float
-    spread: float
-    population_stddev: float
-
-
-@dataclass(frozen=True)
-class PeriodSummaryReport:
-    """Single source shared by the Chinese preview, English PDF, and JSON evidence."""
-
-    schema_version: str
-    generated_at: datetime
-    period_start: date | None
-    period_end: date | None
-    sources: tuple[ReportRosterSource, ...]
-    active_prefect_count: int
-    published_week_count: int
-    recorded_slot_count: int
-    active_assignment_count: int
-    vacant_slot_count: int
-    coverage_rate: float | None
-    workload_points: float
-    scheduled_minutes: int
-    leave_adjustment_count: int
-    replacement_count: int
-    assist_required_count: int
-    assist_filled_count: int
-    fairness_minimum: float
-    fairness_median: float
-    fairness_maximum: float
-    fairness_spread: float
-    fairness_population_stddev: float
-    fairness_ledger_balanced: bool
-    contributions: tuple[PrefectPeriodContribution, ...]
-    trend: tuple[FairnessTrendPoint, ...]
-    note_codes: tuple[str, ...]
-
-
-@dataclass(frozen=True)
 class PrefectInput:
     """Validated identity and availability fields accepted from management pages."""
 
@@ -355,6 +213,9 @@ class PrefectInput:
     remarks: str = ""
     history_weight: float = 0.0
     history_duties: int = 0
+    year_start: int | None = None
+    source_namespace: str | None = None
+    source_key: str | None = None
 
 
 PREFECT_PATCH_FIELDS = frozenset(
@@ -436,20 +297,15 @@ __all__ = [
     "DraftDayEdit",
     "DraftPatchResult",
     "DraftSlotStateEdit",
-    "DutyAllocationEntry",
     "FairnessDiscrepancy",
     "FairnessReconciliationReport",
-    "FairnessTrendPoint",
     "FLEXIBLE_WEEKLY",
     "HandoverBackupPackage",
     "LeaveAdjustmentResult",
     "LEGACY_FIXED_WEEKDAY",
-    "PeriodSummaryReport",
     "PREFECT_PATCH_FIELDS",
     "PrefectInput",
     "PrefectPatch",
-    "PrefectPeriodContribution",
-    "ReportRosterSource",
     "ROLE_CODES",
     "RosterWeekResult",
     "RosterWithdrawalResult",

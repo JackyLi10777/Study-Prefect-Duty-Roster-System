@@ -3,10 +3,11 @@
 from nicegui import ui
 from zoneinfo import ZoneInfo
 
-from nicegui_app.access_context import Capability
+from nicegui_app.access_context import AccessMode, Capability
 from nicegui_app.runtime import current_page_context, get_workflow
 from nicegui_app.ui.access_control import render_access_control_console
 from nicegui_app.ui.i18n import t
+from nicegui_app.ui.member_surface import L
 from nicegui_app.ui.lazy_sections import lazy_expansion
 from nicegui_app.ui.page_access import (
     is_guest_mode as _is_guest_mode,
@@ -45,6 +46,9 @@ def access_control_page() -> None:
         if _is_guest_mode():
             _render_restricted_capability(icon="admin_panel_settings")
         else:
+            if principal.mode is AccessMode.LOCAL_MAINTENANCE:
+                ui.link(L("設定成員授權信箱（本機維護）", "Configure authorized member mailboxes (local maintenance)"),
+                    "/members/setup").classes("min-h-11").props("data-testid=access-member-setup")
             def render_technical() -> None:
                 current_page_context().require(Capability.EXTERNAL_DELIVERY)
                 render_access_control_console(get_workflow())

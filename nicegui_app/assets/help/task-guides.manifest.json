@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "captureDate": "2026-11-24",
+  "files": [
+    {
+      "file": "guide-head-download-en.png",
+      "locale": "en",
+      "theme": "light",
+      "width": 716,
+      "height": 1100,
+      "sha256": "c18bc723d6b333af40e1164b12df7ff084e85a287fb866b3729c8bde2b673a72"
+    },
+    {
+      "file": "guide-head-download-zh.png",
+      "locale": "zh",
+      "theme": "light",
+      "width": 716,
+      "height": 1012,
+      "sha256": "e66c04a0823cac21abac58a7659cde56e296800e8069de637311fbca43ef4845"
+    },
+    {
+      "file": "guide-head-draft-en.png",
+      "locale": "en",
+      "theme": "light",
+      "width": 716,
+      "height": 456,
+      "sha256": "b2b6ed192fa3aa42f3d5b4d85f831967eac14aee404ce7a028fc8d63420a9dec"
+    },
+    {
+      "file": "guide-head-draft-zh.png",
+      "locale": "zh",
+      "theme": "light",
+      "width": 716,
+      "height": 336,
+      "sha256": "6ef04eba07d37a6c4792947abcbf27eda163d6cb06cfc9268ba0eba50e5d6f86"
+    },
+    {
+      "file": "guide-head-publish-en.png",
+      "locale": "en",
+      "theme": "light",
+      "width": 716,
+      "height": 1120,
+      "sha256": "b19c26b7886189b9e2b204a55e4cb57c337dd462fe611f567abc7de8197ff317"
+    },
+    {
+      "file": "guide-head-publish-zh.png",
+      "locale": "zh",
+      "theme": "light",
+      "width": 716,
+      "height": 944,
+      "sha256": "b7d0d48a462a279d7a60f0d42661dc8ae9029a1fb21f69ec42040fe3496e955e"
+    },
+    {
+      "file": "guide-member-receipt-en.png",
+      "locale": "en",
+      "theme": "light",
+      "width": 708,
+      "height": 368,
+      "sha256": "8f64971cb5243fc35a083ecd5957663badfda7b0aae94c05d2abd9a1b4446de0"
+    }
+  ]
+}

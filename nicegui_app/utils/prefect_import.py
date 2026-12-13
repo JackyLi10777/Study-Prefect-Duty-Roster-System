@@ -29,11 +29,13 @@ class ImportPreview:
 
 
 FIELD_ALIASES = {
+    "source_namespace": ("source_namespace", "來源命名空間", "來源系統"),
+    "source_key": ("source_key", "來源識別碼", "來源編號"),
     "name_zh": ("name_zh", "name", "姓名", "中文姓名", "風紀姓名"),
     "form": ("form", "級別", "年級"),
     "class_name": ("class", "class_name", "班別", "班級"),
     "role": ("role", "職務", "職位"),
-    "available_days": ("available_days", "available", "可值班日", "可用日"),
+    "available_days": ("available_days", "available", "可當值日", "可值班日", "可用日"),
     "remarks": ("remarks", "備註"),
 }
 
@@ -59,9 +61,10 @@ DAY_ALIASES = {
 def prefect_import_template_csv() -> bytes:
     """Return a fictional, Traditional-Chinese CSV example for safe local import practice."""
     return (
-        "\ufeff姓名,級別,班別,職務,可值班日,備註\n"
+        "\ufeff姓名,年級,班別,職務,可當值日,備註\n"
         "範例風紀甲,F.3,3A,導學風紀,星期一、星期三、星期五,請以本校資料取代此示例\n"
-        "範例風紀乙,F.5,5B,助理首席導學風紀,星期二、星期四,助理首席只可安排 Assist. in charge\n"
+        "範例風紀乙,F.5,5B,助理首席導學風紀,星期二、星期四,常規只安排 Assist. in charge；CP 另按活動安排\n"
+        "範例風紀丙,F.6,6A,首席導學風紀,,首席不參加常規排班；CP 按實際日期安排\n"
     ).encode("utf-8")
 
 
@@ -167,8 +170,8 @@ def _normalize_row(row: dict[str, Any]) -> PrefectInput:
         raise ValueError("Form is required.")
     if not class_name:
         raise ValueError("Class is required.")
-    if not available_days:
-        raise ValueError("At least one available day is required.")
+    # A verified roster can be prepared before questionnaire responses exist.
+    # Empty input is unknown availability, not invented weekday consent.
     return PrefectInput(
         name_zh=name_zh,
         form=form,
@@ -176,6 +179,8 @@ def _normalize_row(row: dict[str, Any]) -> PrefectInput:
         role_code=role_code,
         available_days=available_days,
         remarks=_value(row, "remarks"),
+        source_namespace=_value(row, "source_namespace") or None,
+        source_key=_value(row, "source_key") or None,
     )
 
 
@@ -198,12 +203,16 @@ def _normalize_form(value: str) -> str:
 
 
 def _normalize_role(value: str) -> str:
-    normalized = value.strip().casefold()
-    if normalized in {"assistant_head", "ahp"} or "assistant head study prefect" in normalized or "助理首席導學風紀" in value:
-        return "assistant_head"
-    if normalized in {"study_prefect", "prefect"} or "study prefect" in normalized or "導學風紀" in value:
-        return "study_prefect"
-    raise ValueError("Role must identify a Study Prefect or Assistant Head Study Prefect.")
+    normalized = re.sub(r"\s+", " ", value.strip()).casefold()
+    aliases = {
+        "head": {"head", "head_study_prefect", "head study prefect", "head prefect", "hp", "首席導學風紀", "首席导学风纪", "首席導學風紀員"},
+        "assistant_head": {"assistant_head", "assistant_head_study_prefect", "assistant head", "assistant head study prefect", "ahp", "助理首席導學風紀", "助理首席导学风纪", "助理首席導學風紀員"},
+        "study_prefect": {"study_prefect", "study prefect", "prefect", "導學風紀", "导学风纪", "導學風紀員"},
+    }
+    for role, choices in aliases.items():
+        if normalized in choices:
+            return role
+    raise ValueError("Role must explicitly identify Head, Assistant Head or Study Prefect; ambiguous labels need review.")
 
 
 def _normalize_days(value: str) -> tuple[str, ...]:

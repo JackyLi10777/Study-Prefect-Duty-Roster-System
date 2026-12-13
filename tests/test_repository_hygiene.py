@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tomllib
 
 import pytest
@@ -74,6 +75,27 @@ def _initialize_committed_repository(root: Path) -> None:
         (".env", "environment"),
         (".env.school", "environment"),
         (".env.example", None),
+        ("deployment/cloudflare/REMOTE_ACCESS_VALUES.example", None),
+        ("deployment/cloudflare/REMOTE_ACCESS_VALUES", "local_access"),
+        ("worker/.env.local", "environment"),
+        ("worker/.env.example", "environment"),
+        ("worker/.dev.vars", "environment"),
+        ("worker/.dev.vars.production", "environment"),
+        ("worker/.wrangler/state/session", "local_access"),
+        ("cloudflared/origin.pem", "private_key"),
+        ("client_secret_demo.json", "credential_file"),
+        ("backup.db-shm", "runtime_database"),
+        ("copy.sqlite-wal", "runtime_database"),
+        ("operators/storageState.json", "browser_session"),
+        ("archive/cookies.json", "browser_session"),
+        ("data/local_secrets/config.ini", "browser_session"),
+        ("playwright/.auth/role.json", "browser_session"),
+        ("logs/capture.har", "browser_session"),
+        ("output/seat.png", "local_evidence"),
+        ("test-results/trace.json", "local_evidence"),
+        ("data/practice/trial.json", "runtime_database"),
+        ("requirements-dev.lock", None),
+        ("cloudflare/roster_viewer/pnpm-lock.yaml", None),
         ("demo_code2/service_account.json", "credential_file"),
         ("demo_code2/JSON 金钥.json", "credential_file"),
         ("demo_code2/service_account.example.json", None),
@@ -112,6 +134,9 @@ def test_current_repository_hygiene_requires_real_history() -> None:
         ("nicegui_app/new_module.py", True),
         ("migrations/versions/9999_release.py", True),
         ("cloudflare/roster_viewer/new_worker.js", True),
+        ("cloudflare/roster_viewer/new_worker.mjs", True),
+        ("tests/availability_form_contract.mjs", True),
+        ("scripts/nested/verification.MJS", True),
         ("cloudflare/roster_viewer/package.json", True),
         ("cloudflare/roster_viewer/wrangler.jsonc", True),
         ("design_system/product-identity.v1.json", True),
@@ -126,10 +151,14 @@ def test_release_source_classifier_ignores_unrelated_temporary_files(path: str, 
     assert is_release_source(path) is expected
 
 
-def test_hygiene_audit_blocks_an_untracked_release_source_without_naming_it(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "source_path",
+    ("cloudflare/roster_viewer/new_worker.js", "cloudflare/roster_viewer/new_worker.mjs", "scripts/upgrade.psm1"),
+)
+def test_hygiene_audit_blocks_an_untracked_release_source_without_naming_it(tmp_path: Path, source_path: str) -> None:
     repository = tmp_path / "repository"
     _initialize_committed_repository(repository)
-    release_source = repository / "cloudflare" / "roster_viewer" / "new_worker.js"
+    release_source = repository / source_path
     release_source.parent.mkdir(parents=True)
     release_source.write_text("export default {};\n", encoding="utf-8")
 
@@ -191,7 +220,7 @@ def test_cli_report_never_exposes_a_sensitive_filename(tmp_path: Path) -> None:
     _git(repository, "add", "-f", private_filename)
 
     result = subprocess.run(
-        ["python", "-X", "utf8", str(PROJECT_ROOT / "scripts" / "check_repository_hygiene.py"), "--root", str(repository)],
+        [sys.executable, "-X", "utf8", str(PROJECT_ROOT / "scripts" / "check_repository_hygiene.py"), "--root", str(repository)],
         capture_output=True,
         text=True,
         encoding="utf-8",

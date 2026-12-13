@@ -9,6 +9,7 @@
 /nicegui_app/gateway_identity.py @JackyLi10777
 /nicegui_app/persistence/ @JackyLi10777
 /nicegui_app/services/ @JackyLi10777
-/scripts/deploy_cloudflare_worker.ps1 @JackyLi10777
-/scripts/deploy_windows_release.ps1 @JackyLi10777
-/scripts/run_security_checks.py @JackyLi10777
+/scripts/check_repository_hygiene.py @JackyLi10777
+/.gitignore @JackyLi10777
+/requirements*.lock @JackyLi10777
+/SECURITY.md @JackyLi10777

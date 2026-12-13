@@ -1,0 +1,11 @@
+/* A workbench reading surface: existing tokens, disclosures and real links. */
+.member-help-workbench.member-workbench {max-width:1120px}
+.member-help-workbench .help-recovery-summary {max-width:72ch;padding-block:12px;line-height:1.7}
+.member-help-workbench .help-recovery-summary>div+div {margin-top:8px}
+.member-help-workbench>section {width:100%;max-width:72ch;scroll-margin-top:20px}
+.member-help-workbench .q-markdown {max-width:72ch;overflow-wrap:anywhere}
+.member-help-workbench .q-markdown p,.member-help-workbench .q-markdown li {line-height:1.75}
+.member-help-workbench .q-markdown li+li {margin-top:10px}
+.member-help-workbench>section>.q-expansion-item {border-bottom:1px solid var(--sy-line)}
+.member-help-workbench #contacts,.member-help-workbench #sound-preferences {border-top:1px solid var(--sy-line);padding-top:20px;display:flex;flex-direction:column;gap:8px}
+@media(forced-colors:active){.member-help-workbench>section>.q-expansion-item,.member-help-workbench #contacts,.member-help-workbench #sound-preferences {border-color:CanvasText}}

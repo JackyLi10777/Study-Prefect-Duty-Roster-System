@@ -1,0 +1,100 @@
+"""Contact and routing card shared by the role guide and the handover rehearsal."""
+import json
+
+from nicegui import ui
+
+from nicegui_app.contact import mailto_href
+from nicegui_app.ui.member_surface import L
+from nicegui_app.ui.trial_navigation import guarded_navigation_link
+
+
+def handover_contacts(*, audience: str, contacts: dict | None = None) -> None:
+    """Only include destinations and contact fields available on the hosting surface."""
+    title = L('交接速查：遇到問題找誰？', 'Handover directory: who can help?')
+    with ui.element('section').classes('w-full space-y-2').props(
+        'aria-labelledby=handover-directory-heading data-testid=handover-directory'
+    ):
+        ui.label(title).classes('text-xl font-semibold').props(
+            'id=handover-directory-heading role=heading aria-level=2')
+        with ui.column().classes('w-full gap-3').props('data-testid=handover-directory-body') as body:
+            ui.label(L('換屆時由新任 Head 接手隊務；網站營運及備份保管各有負責人。',
+                       'The incoming Head takes over team duties. Website operation and backup custody have separate owners.'))
+            with ui.element('article').classes('w-full').props('data-testid=handover-directory-roster'):
+                ui.label(L('更表或名冊更正 · 當屆 Head Study Prefect',
+                           'Roster or member list corrections · Current Head Study Prefect')).classes('font-semibold')
+                if audience in ('head', 'member'):
+                    head = contacts and contacts.get('head')
+                    if head:
+                        contact_fields(head, 'head')
+                    else:
+                        ui.label(L('Head 聯絡資料待本屆確認。', 'Head contact pending confirmation for this year.')
+                                 if contacts is not None else L('暫時無法讀取 Head 聯絡資料；請重新載入核對。',
+                                 'Head contact could not be read. Reload to check again.')).props('data-testid=member-head-contact-pending')
+                    if audience == 'head':
+                        destination('排表與發布', 'Prepare and publish rosters', '/members/head/rosters')
+                        destination('學年隊籍', 'School-year memberships', '/members/head/memberships')
+                    else:
+                        destination('我的當值', 'My duties', '/members')
+                elif audience == 'reader':
+                    destination('已發布當值表', 'Published duty rosters', '/members/rosters')
+                else:
+                    destination('使用說明：學年交接', 'Guide: annual handover', '/guide#guide-annual-handover')
+            with ui.element('article').classes('w-full').props('id=handover-site-contact data-testid=handover-directory-site'):
+                ui.label(L('網站故障 · 持續網站營運者',
+                           'Website faults · Continuing website operator')).classes('font-semibold')
+                operator = contacts and contacts.get('operator')
+                if operator and operator.get('configured'):
+                    contact_fields(operator, 'operator')
+                elif contacts is not None:
+                    ui.label(L('網站營運者聯絡資料待設定。', 'Website operator contact is not configured.'))
+                elif audience in ('head', 'member'):
+                    ui.label(L('暫時無法讀取網站聯絡資料；請重新載入核對。',
+                               'Website contact could not be read. Reload to check again.'))
+                if audience in ('head', 'member', 'reader'):
+                    destination('報告問題', 'Report a problem', '/members/support')
+                elif audience == 'operator':
+                    destination('支援中心', 'Support centre', '/support')
+                else:
+                    destination('使用說明', 'Operator guide', '/guide')
+            with ui.element('article').classes('w-full').props('data-testid=handover-directory-custody'):
+                ui.label(L('備份或復原 · 獲授權的維護／保管人',
+                           'Backup or restore · Authorised maintainer or custodian')).classes('font-semibold')
+                ui.label(L('請由持續網站營運者確認現任保管人及聯絡方式。只有獲授權人員可核對副本及執行復原。',
+                           'Ask the continuing operator to confirm the current custodian and contact details. Only authorised staff can verify backups or perform a restore.'))
+                if audience == 'operator':
+                    destination('設定 → 備份與復原', 'Settings → Backup and restore',
+                                '/settings?task=maintenance').props('data-testid=handover-maintenance-guidance')
+                else:
+                    ui.link(L('查看網站營運者聯絡方法', 'Find the website operator’s contact details'),
+                            '#handover-site-contact').classes('min-h-11 inline-flex items-center')
+
+        copied = ui.label().classes('text-sm').props('role=status aria-live=polite')
+        copy = ui.button(L('複製交接速查', 'Copy handover directory'), icon='content_copy').props(
+            'flat data-testid=handover-directory-copy')
+        # A user-initiated copy contains only the visible card. Exclude hrefs, tokens and backend paths.
+        copy.on('click', js_handler="""async () => {
+            const content = document.getElementById('c%s')?.innerText;
+            const notice = document.getElementById('c%s');
+            if (!content || !notice) return;
+            try {
+                await navigator.clipboard.writeText(content);
+                notice.textContent = %s;
+            } catch {
+                window.prompt(%s, content);
+                notice.textContent = %s;
+            }
+        }""" % (body.id, copied.id, json.dumps(L('已複製交接速查。', 'Handover directory copied.')),
+                json.dumps(L('請選取並複製速查內容。', 'Select and copy the directory text.')),
+                json.dumps(L('可手動複製速查內容。', 'You can copy the directory manually.'))))
+
+
+def contact_fields(value, kind):
+    if kind == 'operator':
+        ui.label(value['name']).props('data-testid=member-operator-name')
+    ui.link(value['email'], mailto_href(value['email'])).props(f'data-testid=member-{kind}-email')
+    if value.get('phone'):
+        ui.label(value['phone']).props(f'data-testid=member-{kind}-phone')
+
+
+def destination(zh, en, path):
+    return guarded_navigation_link(ui.link(L(zh, en), path).classes('mr-3 min-h-11 inline-flex items-center'))

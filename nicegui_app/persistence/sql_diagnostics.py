@@ -69,7 +69,9 @@ def install_sql_diagnostics(engine: Engine) -> None:
 
     @event.listens_for(engine, "before_cursor_execute")
     def before_cursor_execute(_conn, _cursor, _statement, _parameters, context, _executemany) -> None:  # type: ignore[no-untyped-def]
-        context._sing_yin_started_at = perf_counter()
+        context._sing_yin_started_at = (
+            perf_counter() if SQL_DIAGNOSTICS_ENABLED or _CAPTURE.get() is not None else None
+        )
 
     @event.listens_for(engine, "after_cursor_execute")
     def after_cursor_execute(_conn, cursor, statement, _parameters, context, _executemany) -> None:  # type: ignore[no-untyped-def]
@@ -77,11 +79,14 @@ def install_sql_diagnostics(engine: Engine) -> None:
         if started_at is None:
             return
         duration_ms = (perf_counter() - started_at) * 1_000
-        fingerprint = statement_fingerprint(statement)
         snapshot = _CAPTURE.get()
+        slow = SQL_DIAGNOSTICS_ENABLED and duration_ms >= SLOW_SQL_MS
+        if snapshot is None and not slow:
+            return
+        fingerprint = statement_fingerprint(statement)
         if snapshot is not None:
             snapshot.record(duration_ms=duration_ms, fingerprint=fingerprint)
-        if SQL_DIAGNOSTICS_ENABLED and duration_ms >= SLOW_SQL_MS:
+        if slow:
             logger().warning(
                 "event=slow_sql operation=%s fingerprint=%s duration_ms=%.2f row_count=%s request_reference=%s",
                 _operation(statement),

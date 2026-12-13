@@ -16,7 +16,29 @@ frontend/.next/
 # Local environment
 .env
 .env.*
-!.env.example
+!/.env.example
+.dev.vars
+.dev.vars.*
+.npmrc
+.netrc
+.pypirc
+.gh/
+.ssh/
+.cloudflared/
+*.pem
+*.key
+*.p12
+*.pfx
+credentials.json
+client_secret*.json
+*_secrets/
+cookies.json
+cookies.txt
+cookies-*.json
+auth-state.json
+wrangler.local.*
+/deployment/cloudflare/REMOTE_ACCESS_VALUES*
+!/deployment/cloudflare/REMOTE_ACCESS_VALUES.example
 **/service_account.json
 **/JSON 金钥.json
 **/JSON 金鑰.json
@@ -30,6 +52,27 @@ support/
 logs/
 *.sqlite3
 *.sqlite3-*
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+*.bak
+*.dump
+*.log
+*.har
+*.dmp
+*.bundle
+# Local run artefacts can contain roster data, browser sessions or operator paths.
+/runtime/
+/backups/
+/exports/
+/output/
+/test-results/
+/playwright-report/
+playwright/.auth/
+storageState.json
+storage-state.json
+**/admin-operations/
 *.pdf
 *.zip
 *.csv
@@ -37,27 +80,24 @@ logs/
 *.xlsx
 incident-*.zip
 
-# Curated built-in .m4a files are versioned so a clean deployment receives the
-# same light/dark listening profiles. Duplicate downloads and operator imports
-# remain local-only.
-music/*(1).m4a
-music/*.mp3
-music/*.ogg
-music/*.wav
-music/custom/
-music/custom-library.json
-music/youtube-playlists.json
-music/.custom-library.json.lock
-music/.youtube-playlists.json.lock
-music/youtube-imports/
-music/.youtube-import-staging/
+# Only reviewed sample files and the audio directory note are public.
+/data/*
+!/data/demo/
+!/data/devotional/
+/data/demo/*
+!/data/demo/prefects.zh-HK.seed.json
+/data/devotional/*
+!/data/devotional/daily-verses.seed.json
+/music/*
+!/music/README.md
+/cloudflare/roster_viewer/wrangler*.jsonc
+/cloudflare/roster_viewer/wrangler*.toml
 local-imports/
 .codex-remote-attachments/
 .codex/
 .nicegui/
 tmp/
 .superdesign/tmp/
-test-results/narrative-verification/
 
 # OS / editor
 .DS_Store

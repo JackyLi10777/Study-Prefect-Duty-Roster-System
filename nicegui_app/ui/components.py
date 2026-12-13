@@ -263,7 +263,8 @@ def native_dialog(
             ui.label(title).classes("sy-dialog-title").props(
                 f'id="{attr(title_id)}" role=heading aria-level=2'
             )
-            ui.label(description).classes("sy-dialog-description")
+            if description:
+                ui.label(description).classes("sy-dialog-description")
             with ui.element("div").classes("sy-dialog-content w-full"):
                 yield element
 
@@ -353,24 +354,88 @@ def progress_state(
             ).classes("w-full")
 
 
+_SORT_TABLE = """event => {
+    const reset = event.type === 'sy-reset-table-sort';
+    const button = event.target.closest('button[data-sy-table-sort]');
+    if (!reset && !button) return;
+    const table = event.currentTarget.querySelector('table');
+    const header = button?.closest('th');
+    const state = header?.getAttribute('aria-sort');
+    const direction = reset || state === 'descending' ? null : state === 'ascending' ? 'descending' : 'ascending';
+    table.querySelector('[aria-sort]')?.removeAttribute('aria-sort');
+    if (direction) header.setAttribute('aria-sort', direction);
+
+    const body = table.tBodies[0];
+    const column = header?.cellIndex;
+    const collator = new Intl.Collator(header?.dataset.syTableLocale || document.documentElement.lang || undefined,
+        {numeric: true, sensitivity: 'base'});
+    const rows = Array.from(body.rows);
+    rows.sort((a, b) => {
+        const original = Number(a.dataset.syTableOrder) - Number(b.dataset.syTableOrder);
+        if (!direction) return original;
+        const left = a.cells[column].dataset.syTableValue;
+        const right = b.cells[column].dataset.syTableValue;
+        if (!left || !right) return left === right ? original : left ? -1 : 1;
+        const compared = header.hasAttribute('data-sy-table-numeric') ? Number(left) - Number(right) : collator.compare(left, right);
+        return (direction === 'ascending' ? compared : -compared) || original;
+    });
+    body.append(...rows);
+}"""
+
+
 def responsive_table(
     *,
     rows: list[dict[str, object]],
-    columns: list[dict[str, object]],
-    row_key: str,
+    columns: list[dict[str, str]],
+    label: str,
     classes: str = "",
     test_id: str | None = None,
 ) -> None:
-    """Use one data model for ordered desktop and labelled phone views."""
+    """Render one table with a focusable scroll area for narrow layouts."""
 
-    props = f"data-testid={test_id}" if test_id else ""
-    with ui.element("div").classes(f"sy-responsive-table w-full {classes}".strip()).props(props):
-        ui.table(rows=rows, columns=columns, row_key=row_key).classes(
-            "sy-table sy-responsive-table-desktop w-full"
-        )
-        ui.table(rows=rows, columns=columns, row_key=row_key).props("grid hide-header").classes(
-            "sy-table sy-responsive-table-mobile w-full"
-        )
+    def column_class(column):
+        return ' class="sy-table-number"' if column.get("align") == "right" else ""
+
+    sortable = any("sort_by" in column for column in columns)
+
+    def render_header(column):
+        label = text(column["label"])
+        attrs = column_class(column)
+        if "sort_by" in column:
+            hint = attr(column.get("sort_hint") or t("directory_preview_sort_order"))
+            label = (f'<button type="button" class="sy-table-sort" data-sy-table-sort title="{hint}">'
+                     f'{label}<span class="sy-table-sort-icon" aria-hidden="true"></span></button>')
+            attrs += f' data-sy-table-field="{attr(column["field"])}"'
+            if column.get("sort_type") == "number":
+                attrs += " data-sy-table-numeric"
+            if locale := column.get("sort_locale"):
+                attrs += f' data-sy-table-locale="{attr(locale)}"'
+        return f'<th scope="col"{attrs}>{label}</th>'
+
+    def render_row(row, order):
+        cells = []
+        for index, column in enumerate(columns):
+            value = text(row.get(column["field"], ""))
+            sort_key = column.get("sort_by")
+            sort_attr = f' data-sy-table-value="{attr(row.get(sort_key, ""))}"' if sort_key else ""
+            if index == 0:
+                cells.append(f'<th scope="row"{sort_attr}>{value}</th>')
+            else:
+                cells.append(f'<td{column_class(column)}{sort_attr}>{value}</td>')
+        order_attr = f' data-sy-table-order="{order}"' if sortable else ""
+        return f"<tr{order_attr}>" + "".join(cells) + "</tr>"
+
+    headers = "".join(render_header(column) for column in columns)
+    body = "".join(render_row(row, index) for index, row in enumerate(rows))
+    props = f'role="region" aria-label="{attr(label)}" tabindex="0"'
+    if test_id:
+        props += f' data-testid="{attr(test_id)}"'
+    surface = ui.html(f'<table><thead><tr>{headers}</tr></thead><tbody>{body}</tbody></table>').classes(
+        f"sy-table sy-responsive-table w-full {classes}".strip()
+    ).props(props)
+    if sortable:
+        surface.on("click", js_handler=_SORT_TABLE)
+        surface.on("sy-reset-table-sort", js_handler=_SORT_TABLE)
 
 
 def workflow_step(

@@ -16,7 +16,7 @@ from typing import Literal, Protocol
 from .command_identity import CommandIdentityError, normalize_command_id
 
 from roster_policy.configurable import (
-    BusinessId, BusinessSettings, ConfigurationError, DutyTimes, TimeWindow, WeeklyPolicy, default_weekly_policy,
+    BusinessId, BusinessSettings, ConfigurationError, DutyTimes, OrdinaryEligibility, SupervisorRotation, TimeWindow, WeeklyPolicy, allocation_people, default_weekly_policy, is_business_id,
 )
 from roster_policy.policy_codec import decode_weekly_policy, encode_weekly_policy
 
@@ -74,7 +74,8 @@ class PolicyRevision:
             raise PolicySettingsError("A policy revision requires WeeklyPolicy.")
 
 
-ChangeValue = str | int | bool | None | tuple[int, ...] | TimeWindow
+ChangeValue = (str | int | float | bool | None | tuple[int, ...] | tuple[tuple[int, int, str], ...]
+               | tuple[tuple[int, str | None, str | None], ...] | tuple[tuple[str, ...], ...] | OrdinaryEligibility | TimeWindow)
 
 
 @dataclass(frozen=True)
@@ -85,18 +86,31 @@ class PolicyChange:
     after: ChangeValue
 
     def __post_init__(self) -> None:
-        if not isinstance(self.business, BusinessId) or type(self.field) is not str:
+        if not is_business_id(self.business) or type(self.field) is not str:
             raise PolicySettingsError("A policy change requires a stable business identity.")
         for value in (self.before, self.after):
             valid = False
-            if self.field == "room":
+            if self.field in {"room", "display_name", "display_name_zh"}:
                 valid = value is None or type(value) is str
             elif self.field == "capacity":
                 valid = type(value) is int
-            elif self.field in {"enabled", "linked"}:
+            elif self.field == "workload_weight":
+                valid = value is None or type(value) in (int, float)
+            elif self.field == "eligibility":
+                valid = value is None or type(value) is OrdinaryEligibility
+            elif self.field in {"enabled", "linked", "supervisor_rotation"}:
                 valid = type(value) is bool
             elif self.field == "weekdays":
                 valid = type(value) is tuple and all(type(day) is int for day in value)
+            elif self.field == "assist_owners":
+                valid = type(value) is tuple and all(type(row) is tuple and len(row) == 3
+                    and type(row[0]) is int and type(row[1]) is int and type(row[2]) is str for row in value)
+            elif self.field == "seat_display":
+                valid = type(value) is tuple and all(type(row) is tuple and len(row) == 3
+                    and type(row[0]) is int and all(item is None or type(item) is str for item in row[1:]) for row in value)
+            elif self.field == "fallback_groups":
+                valid = type(value) is tuple and all(type(group) is tuple and group
+                    and all(type(person) is str for person in group) for group in value)
             elif self.field in {"opening", "service"}:
                 valid = type(value) is TimeWindow
             if not valid:
@@ -131,7 +145,102 @@ class StoredPolicyRevision:
     document: str
 
 
-PolicyOperation = Literal["initialize", "save", "reset"]
+PolicyOperation = Literal["initialize", "initialize_configured", "save", "reset"]
+
+
+@dataclass(frozen=True)
+class PolicyCopyPreview:
+    source_year: int
+    source_revision: int
+    target_year: int
+    sections: tuple[str, ...]
+    policy: WeeklyPolicy
+
+
+def validate_supervisor_fallback_people(policy: WeeklyPolicy, active_ids) -> None:
+    """Only live local people can receive an explicit Supervisor fallback scope.
+
+    Availability, leave and conflicts are evaluated for each actual duty date
+    by the scheduler; this does not grant an account role or Friday eligibility.
+    """
+    rotation = policy.supervisor_rotation
+    supervisor = next(post for post in policy.businesses if post.business is BusinessId.ASSIST_IN_CHARGE)
+    if not supervisor.archived and rotation is not None and rotation.fallback_groups:
+        known = frozenset(active_ids)
+        if any(person not in known for group in rotation.fallback_groups for person in group):
+            raise PolicySettingsError("Choose active people from this school year's directory for each Supervisor fallback group.")
+
+
+def validate_service_eligibility_people(policy: WeeklyPolicy, active_ids) -> None:
+    """Unarchived qualifications must belong to the current active directory."""
+    known = frozenset(active_ids)
+    if any(person not in known for post in policy.businesses if not post.archived and post.eligibility is not None
+           for person in (*post.eligibility.included_ids, *post.eligibility.excluded_ids)):
+        raise PolicySettingsError("Choose active people from this school year's directory for service eligibility.")
+
+
+def validate_service_training_people(policy: WeeklyPolicy, active_ids, previous=None) -> None:
+    previous_people = {(post.business, record.person_id) for post in previous.businesses
+                       for record in post.training_records} if previous is not None else set()
+    known = frozenset(active_ids)
+    if any(record.person_id not in known and (post.business, record.person_id) not in previous_people
+           for post in policy.businesses for record in post.training_records):
+        raise PolicySettingsError("New training records must identify an active member in this school-year directory.")
+
+
+def validate_service_assignment_people(policy: WeeklyPolicy, active_ids, previous=None) -> None:
+    def links(config):
+        return {(post.business, scope, person) for post in config.businesses if not post.archived
+                for scope, order in post.allocation_orders for person in allocation_people(order)}
+    changes = links(policy) - (links(previous) if previous is not None else set())
+    if any(person not in active_ids for _, _, person in changes):
+        raise PolicySettingsError("Choose fixed and rotation members from this school year's active directory.")
+
+
+def copy_policy_sections(source: PolicyRevision, target_year: int, sections: tuple[str, ...]) -> PolicyCopyPreview:
+    """Carry operational settings forward; people and duty history stay in their year."""
+    _year(target_year)
+    supported = {"posts", "locations", "calendar", "hours"}
+    if (target_year <= source.year_start or type(sections) is not tuple or not sections
+            or any(type(item) is not str or item not in supported for item in sections)
+            or len(set(sections)) != len(sections)):
+        raise PolicySettingsError("Select settings from an earlier school year.")
+    result = []
+    defaults = {post.business: post for post in default_weekly_policy().businesses}
+    for previous in source.policy.businesses:
+        default = defaults.get(previous.business)
+        if default is None:
+            if "posts" not in sections:
+                continue
+            # A new service's name and location are its operational definition;
+            # there is no unrelated built-in service to use as its default.
+            default = replace(previous, assist_owners=(), seat_display=(), eligibility=None)
+        capacity = previous.capacity if "posts" in sections else default.capacity
+        seats = tuple((index, label if "posts" in sections else None, room if "locations" in sections else None)
+            for index, label, room in previous.seat_display if index <= capacity
+            and (label and "posts" in sections or room and "locations" in sections))
+        result.append(replace(default,
+            capacity=capacity, display_name=previous.display_name if "posts" in sections else default.display_name,
+            display_name_zh=previous.display_name_zh if "posts" in sections else default.display_name_zh,
+            workload_weight=previous.workload_weight if "posts" in sections else default.workload_weight,
+            allocation_orders=tuple((scope, order) for scope, order in previous.allocation_orders
+                                    if not allocation_people(order)) if "posts" in sections else (),
+            training_required=previous.training_required if "posts" in sections else default.training_required,
+            training_records=(),
+            eligibility=(replace(previous.eligibility, included_ids=(), excluded_ids=())
+                         if "posts" in sections and previous.eligibility is not None else default.eligibility),
+            room=previous.room if "locations" in sections else default.room,
+            location_id=previous.location_id if "locations" in sections else None,
+            archived=previous.archived,
+            public_visible=previous.public_visible,
+            enabled=False if previous.archived else previous.enabled if "calendar" in sections else default.enabled,
+            open_weekdays=previous.open_weekdays if "calendar" in sections else default.open_weekdays,
+            times=previous.times if "hours" in sections else default.times, seat_display=seats))
+    order = source.policy.display_order if "posts" in sections else ()
+    return PolicyCopyPreview(source.year_start, source.revision, target_year, tuple(sorted(sections)),
+                             WeeklyPolicy(tuple(result), display_order=order,
+                                          allocation=source.policy.allocation if "posts" in sections else None,
+                                          locations=source.policy.locations if "locations" in sections else ()))
 
 
 def policy_request_digest(
@@ -176,7 +285,12 @@ def _encoded(policy: WeeklyPolicy) -> str:
         # Validate the entire document before storage, even when a caller has
         # bypassed a frozen dataclass's constructor or supplied a subclass.
         # Re-encoding also fixes business/day order for command fingerprints.
-        validated = WeeklyPolicy(tuple(posts))
+        rotation = policy.supervisor_rotation
+        if rotation is not None and not isinstance(rotation, SupervisorRotation):
+            raise PolicySettingsError("Supervisor rotation requires validated typed settings.")
+        validated = WeeklyPolicy(tuple(posts), replace(rotation) if rotation is not None else None,
+                                 policy.display_order, replace(policy.allocation) if policy.allocation is not None else None,
+                                 tuple(replace(location) for location in policy.locations))
         return encode_weekly_policy(decode_weekly_policy(encode_weekly_policy(validated)))
     except ConfigurationError as error:
         raise PolicySettingsError("The requested weekly policy is invalid.") from error
@@ -190,20 +304,47 @@ def _decoded(stored: StoredPolicyRevision) -> PolicyRevision:
 
 
 def _preview(current: PolicyRevision) -> ResetPreview:
-    target = default_weekly_policy()
+    default = default_weekly_policy()
+    builtins = {post.business for post in default.businesses}
+    retained = {post.business: post for post in current.policy.businesses if post.archived}
+    settings = {post.business: post for post in current.policy.businesses}
+    target = replace(default, businesses=(*(retained.get(post.business, replace(post,
+        public_visible=settings[post.business].public_visible, location_id=settings[post.business].location_id,
+        training_required=settings[post.business].training_required, training_records=settings[post.business].training_records))
+        for post in default.businesses), *(replace(post, enabled=False)
+        for post in current.policy.businesses if post.business not in builtins)), display_order=current.policy.display_order,
+        supervisor_rotation=current.policy.supervisor_rotation if BusinessId.ASSIST_IN_CHARGE in retained else None,
+        locations=current.policy.locations)
     changes = []
-    for before, after in zip(current.policy.businesses, target.businesses, strict=True):
+    targets = {post.business: post for post in target.businesses}
+    for before in current.policy.businesses:
+        after = targets[before.business]
         for field, old, new in (
             ("room", before.room, after.room),
             ("capacity", before.capacity, after.capacity),
             ("enabled", before.enabled, after.enabled),
+            ("archived", before.archived, after.archived),
             ("weekdays", before.open_weekdays, after.open_weekdays),
             ("opening", before.times.opening, after.times.opening),
             ("service", before.times.service, after.times.service),
             ("linked", before.times.linked, after.times.linked),
+            ("assist_owners", before.assist_owners, after.assist_owners),
+            ("display_name", before.display_name, after.display_name),
+            ("display_name_zh", before.display_name_zh, after.display_name_zh),
+            ("workload_weight", before.workload_weight, after.workload_weight),
+            ("allocation_orders", before.allocation_orders, after.allocation_orders),
+            ("eligibility", before.eligibility, after.eligibility),
+            ("seat_display", before.seat_display, after.seat_display),
         ):
             if old != new:
                 changes.append(PolicyChange(before.business, field, old, new))
+    if current.policy.supervisor_rotation is not None and current.policy.supervisor_rotation != target.supervisor_rotation:
+        if current.policy.supervisor_rotation.fallback_groups:
+            changes.append(PolicyChange(BusinessId.ASSIST_IN_CHARGE, "fallback_groups",
+                                        current.policy.supervisor_rotation.fallback_groups, ()))
+        changes.append(PolicyChange(BusinessId.ASSIST_IN_CHARGE, "supervisor_rotation", True, False))
+    if current.policy.allocation is not None:
+        changes.append(PolicyChange(BusinessId.STUDY_ROOM, "allocation", current.policy.allocation, None))
     return ResetPreview(current.year_start, current.revision, tuple(changes), target)
 
 
@@ -213,6 +354,9 @@ class PolicySettings:
 
     def initialize(self, year_start: int, *, command_id: str) -> PolicyRevision:
         return self._commit("initialize", year_start, 0, default_weekly_policy(), command_id)
+
+    def initialize_configured(self, year_start: int, policy: WeeklyPolicy, *, command_id: str) -> PolicyRevision:
+        return self._commit("initialize_configured", year_start, 0, policy, command_id)
 
     def current(self, year_start: int) -> PolicyRevision:
         _year(year_start)
