@@ -1,0 +1,24 @@
+# yaml-language-server: $schema=https://www.coderabbit.ai/integrations/schema.v2.json
+language: zh-TW
+tone_instructions: "用香港繁體中文。先說誰在甚麼操作會遇到甚麼問題，指出相關程式位置和可重現的例子。只建議能驗出該問題的最小檢查。"
+reviews:
+  profile: chill
+  auto_review:
+    enabled: false
+  auto_approvals:
+    enabled: false
+  commit_status: false
+  high_level_summary: false
+  suggested_reviewers: false
+  in_progress_fortune: false
+  disable_cache: true
+  path_filters:
+    - "!nicegui_app/assets/vendor/**"
+    - "!nicegui_app/assets/fonts/**"
+chat:
+  allow_non_org_members: false
+  auto_reply: false
+knowledge_base:
+  code_guidelines:
+    filePatterns:
+      - ".github/copilot-instructions.md"
