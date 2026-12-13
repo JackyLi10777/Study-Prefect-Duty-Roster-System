@@ -14,17 +14,17 @@ _TEACHER_TOPICS = (
     ("published-rosters", "teacher", ("查看已發布更表", "Read published rosters"), (
         """1. 選「已發布更表」，核對週次、日期及已發布版本；草稿不會在這裏顯示。
 2. 使用「按日閱表」或「整週概覽」，核對相關日期的崗位、房間及時段。
-3. 這是唯讀安排；如需更正，請聯絡 Head Study Prefect。閱表權不包含成員的私人通知、私人當值頁面或修改當值的權限。""",
+3. 如要更正安排，請聯絡 Head Study Prefect。閱表權只供查看更表，不能更改當值或查閱風紀的私人通知。""",
         """1. Open **Published rosters** and check the week, dates and published version. Drafts are not shown.
 2. Use **Daily view** or **Week overview** to check the relevant post, room and time.
-3. This is read-only information. Contact the Head Study Prefect for corrections. Reader access does not include private Member notifications, private duty pages or permission to change duties.""")),
+3. Contact the Head Study Prefect for corrections. Reader access lets you view the roster only. You cannot change duties or read a prefect’s private notifications.""")),
     ("reader-access", "teacher", ("授權失效或無法核對時", "When reader access cannot be verified"), (
-        """若畫面顯示未能核對最新授權，使用原頁的重新核對操作；不要把未核對的舊畫面當作目前安排。
+        """如未能核對最新安排，請在原頁按「重新核對」。核對完成前，請勿依照舊畫面當值。
 
-若登入或閱表授權已失效，重新登入只能核對身份，不能自行恢復已撤銷的閱表權。請由網站管理員核對授權；出席例外亦須另有相應授權。""",
-        """If current access cannot be verified, use the original page's refresh control. Do not treat an unverified old view as the current arrangement.
+如登入已失效，請重新登入。若仍未能閱表，請聯絡系統管理員核對閱表權限。「記錄出席例外」只會向已獲相關授權的老師顯示。""",
+        """Select **Refresh** on the roster page. Wait for the latest arrangements before relying on an older view.
 
-If sign-in or reader access has expired, signing in again only verifies identity; it cannot restore revoked access. Ask the website administrator to review the grant. Attendance exceptions also require their own permission.""")),
+If your session has expired, sign in again. If you still cannot see rosters, ask the system administrator to check your access. **Record attendance exceptions** appears only for teachers with that permission.""")),
 )
 
 
@@ -80,29 +80,25 @@ async def member_help():
             except Exception:
                 contacts = None
         topics = permitted_topics(context)
-        with ui.element('nav').classes('sy-page-shortcuts help-task-links').props('aria-label="'+L('按任務找說明','Find guidance by task')+'" data-testid=help-task-links'):
-            links = (('published-rosters', '查看已發布更表', 'Read published rosters'),
-                     ('reader-access', '授權或核對問題', 'Access and refresh issues')) if reader_only else (
-                ('roster', '查看我的當值', 'Find my duties'),
-                ('availability', '更改可當值日', 'Change availability'),
-                ('status', '從通知回覆調更', 'Reply to requests'),
-                ('recovery', '斷線與重試', 'Connection lost or no result'))
-            if not reader_only and has_study_work_access(context):
-                links = (('head-rosters', '建立草稿、發布與下載', 'Create, publish and download a roster'),) + links
-            for key, zh, en in links:
-                ui.link(L(zh,en), '#'+key).props(f'data-sy-toc-target={key} tabindex=0')
-            ui.link(L('當值及網站聯絡人', 'Roster and website contacts'), '#contacts').props('tabindex=0')
-        with ui.element('aside').classes('help-recovery-summary').props('data-testid=help-recovery-summary'):
-            if reader_only:
-                ui.label(L('閱表權與其他操作權限分開', 'Reader access is separate from other permissions')).classes('font-semibold')
-                ui.label(L('此說明不會建立隊籍、恢復授權或開啟成員私人資料。',
-                    'This guide does not create membership, restore access or open private Member data.'))
-            else:
+        if not reader_only:
+            with ui.element('nav').classes('sy-page-shortcuts help-task-links').props('aria-label="'+L('按任務找說明','Find guidance by task')+'" data-testid=help-task-links'):
+                links = (
+                    ('roster', '查看我的當值', 'Find my duties'),
+                    ('availability', '更改可當值日', 'Change availability'),
+                    ('status', '從通知回覆調更', 'Reply to requests'),
+                    ('recovery', '斷線與重試', 'Connection lost or no result'))
+                if has_study_work_access(context):
+                    links = (('head-rosters', '建立草稿、發布與下載', 'Create, publish and download a roster'),) + links
+                for key, zh, en in links:
+                    ui.link(L(zh,en), '#'+key).props(f'data-sy-toc-target={key} tabindex=0')
+                ui.link(L('當值及網站聯絡人', 'Roster and website contacts'), '#contacts').props('tabindex=0')
+            with ui.element('aside').classes('help-recovery-summary').props('data-testid=help-recovery-summary'):
                 ui.label(L('提交後未見結果？', 'No result after submitting?')).classes('font-semibold')
                 ui.label(L('留在原頁查閱結果，或按提示重試原操作。即使清單未更新，也不要重複提交。',
                     'Stay on the page to check the result or retry the original action when offered. Even if the list is unchanged, do not start another request.'))
         navigation = ReadingNavigation()
-        reading_toc([(key, title[english]) for key, _, title, _ in topics], translated_labels=True)
+        if not reader_only:
+            reading_toc([(key, title[english]) for key, _, title, _ in topics], translated_labels=True)
         for key, role, title, body in topics:
             def render(key=key, role=role, body=body):
                 # Recheck retained callbacks. No identities, grants or private
@@ -116,9 +112,6 @@ async def member_help():
                     with protected:
                         ui.label(L("登入或權限已失效；請重新驗證。", "Access changed; verify again.")).props("role=alert data-testid=help-denied")
                     return
-                if key in ('quick-start', 'published-rosters'):
-                    ui.label(L("本機試用版尚未驗證實際收取登入驗證碼、WhatsApp 傳送及手機實機操作。",
-                               "This local trial has not verified live sign-in codes, WhatsApp delivery or use on a physical phone.")).classes("text-sm")
                 def details():
                     ui.markdown(body[english]).classes("w-full").style("overflow-wrap:anywhere;font-size:1rem;line-height:1.75")
                 if key in GUIDED_STEPS:

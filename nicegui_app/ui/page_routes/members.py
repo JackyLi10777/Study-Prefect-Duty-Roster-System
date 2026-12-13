@@ -634,9 +634,8 @@ async def head_settings(publication: str = ''):
             return
         original = CollaborationPolicy(**snapshot["policy"])
         with protected:
-            settings = ui.expansion(L('聯絡資料與設定', 'Contact information and settings')).classes('head-desk-settings').props('data-testid=head-desk-settings')
+            settings = ui.column().classes('head-desk-settings w-full gap-4').props('data-testid=head-desk-settings')
         desk.bind_settings(settings, lambda: contact_editor[0])
-        keep_recovery_visible(settings, mutation, lambda: contact_editor[0])
         with settings:
             if not grants['teamHead']:
                 year = grants.get('studyWorkYear')

@@ -12,18 +12,10 @@ def render_head_availability_tasks(root, current, *, blocked, initial_year=None)
         ('collections', L('問卷進度', 'Questionnaire progress'), '/members/head/availability-collections'),
         ('people', L('人員可當值日', "People's availability"), '/members/head/availability/manage'),
     )
-    titles = {key: title for key, title, _ in tasks}
-    if current not in titles:
+    if current not in {key for key, _, _ in tasks}:
         raise ValueError('Use an existing availability view.')
-    title = L('可當值日管理', 'Availability management') if current == 'requests' else titles[current]
-    ui.label(title).classes('text-2xl font-semibold').props(
+    ui.label(L('可當值日管理', 'Availability management')).classes('text-2xl font-semibold').props(
         'role=heading aria-level=1 data-testid=availability-hub-heading')
-    description = {
-        'requests': L('審核請假及可當值日變更。', 'Review time off and changes to availability.'),
-        'collections': L('追蹤問卷收集及待套用回覆。', 'Track questionnaire collection and pending applications.'),
-        'people': L('查看每週可當值日，或一次過為多位成員設定指定日期。', 'Review weekly availability or set dates for several members.'),
-    }
-    ui.label(description[current]).classes('text-sm text-[var(--sy-muted)]')
     status = ui.label().props('role=status aria-live=polite data-testid=availability-task-status')
     client, opening = ui.context.client, False
 
@@ -35,8 +27,8 @@ def render_head_availability_tasks(root, current, *, blocked, initial_year=None)
             if root.is_deleted or status.is_deleted:
                 return True
             if blocked():
-                status.set_text(L('原操作仍在處理或結果未明；請先在本頁核對原結果。',
-                    'An original operation is in flight or unresolved. Reconcile its result on this page first.'))
+                status.set_text(L('上次操作的結果未明，請先留在本頁核對。',
+                    'The last action has no confirmed result yet. Check it here before switching tasks.'))
                 return True
             return False
         if cannot_leave():

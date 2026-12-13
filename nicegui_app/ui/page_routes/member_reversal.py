@@ -22,7 +22,7 @@ async def render_reversal(identity, *, obligation=False):
     with surface(L("商議恢復原安排", "Propose restoration")) as protected:
         inbox = InboxOrigin.from_task()
         receipt = ui.label().props("role=status aria-live=polite tabindex=-1 data-testid=reversal-receipt")
-        mutation = MemberMutation(protected, receipt, describe=lambda value: status_label(value["status"], value.get("proposal", {}).get("kind")), test_id="reversal", retry_backup=True, receipt_feedback=True)
+        mutation = MemberMutation(protected, receipt, describe=lambda value: status_label(value["status"], value.get("proposal", {}).get("kind")), test_id="reversal", concise=True, retry_backup=True, receipt_feedback=True)
         client = ui.context.client
         result_options = inbox_submission_options(inbox, mutation)
         inbox_task_link(inbox, L("返回補當值紀錄", "Back to current obligation") if obligation else L("返回原申請", "Back to original request"),

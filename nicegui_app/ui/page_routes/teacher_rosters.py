@@ -21,8 +21,6 @@ async def teacher_rosters(identity: str | None = None):
         protected.classes('teacher-workbench')
         ui.add_css(Path(__file__).parents[1].joinpath('teacher_workbench.css').read_text(encoding='utf8'))
         ui.label(L('已發布更表', 'Published rosters')).classes('text-2xl font-semibold').props('role=heading aria-level=1')
-        ui.label(L('只供查閱現行常規、CP 及自訂更表。',
-                   'View current regular, CP and custom rosters only.')).classes('teacher-reader-scope')
         def language():
             toggle_locale()
             ui.navigate.reload()
@@ -45,8 +43,8 @@ async def teacher_rosters(identity: str | None = None):
             state['denied'] = True
             content.clear()
             with content:
-                ui.label(L('登入或唯讀授權已失效，更表已移除。',
-                    'Sign-in or reader access is no longer valid. Roster content removed.')).props('role=alert data-testid=reader-denied')
+                ui.label(L('登入或閱表權限已失效。請重新登入，如仍未能閱表，請聯絡系統管理員。',
+                    'Sign in again. If you still cannot view rosters, contact the system administrator.')).props('role=alert data-testid=reader-denied')
                 ui.link(L('重新登入', 'Sign in again'), '/auth/member')
         def stale(*, initial=False):
             if alive():
@@ -60,13 +58,13 @@ async def teacher_rosters(identity: str | None = None):
             if alive():
                 content.clear()
                 with content:
-                    ui.label(L('這份更表目前不可查閱。可返回已發布更表清單。',
-                        'This roster is currently unavailable. Return to the published rosters list.')).props(
+                    ui.label(L('這份更表目前不可查閱。',
+                        'This roster is currently unavailable.')).props(
                         'role=status data-testid=reader-roster-unavailable')
                     from nicegui_app.ui.trial_navigation import guarded_navigation_link
                     guarded_navigation_link(ui.link(L('查看已發布更表清單', 'View the published rosters list'),
                         '/members/rosters')).classes('min-h-11')
-        def render(snapshot):
+        def render(snapshot, can_record):
             if not alive():
                 return
             content.clear()
@@ -74,13 +72,17 @@ async def teacher_rosters(identity: str | None = None):
                 with ui.row().classes('teacher-reader-actions w-full'):
                     ui.label(snapshot['name']).classes('teacher-reader-name').props('data-testid=reader-name')
                     from nicegui_app.ui.trial_navigation import guarded_navigation_link
-                    guarded_navigation_link(ui.link(L('出席例外（另需授權）', 'Attendance exceptions (separate grant)'),
-                        '/members/attendance')).classes('min-h-11')
+                    if can_record:
+                        guarded_navigation_link(ui.link(L('記錄出席例外', 'Record attendance exceptions'),
+                            '/members/attendance')).classes('min-h-11')
+                    elif can_record is None:
+                        ui.label(L('暫時未能核對出席紀錄權限，請重新載入。',
+                            'Could not check attendance access. Reload to try again.')).props('role=status')
                     guarded_navigation_link(ui.link(L('閱表說明', 'Reader guide'),
                         '/members/help#published-rosters')).props('data-testid=reader-help-link')
                 if not snapshot['publications']:
-                    ui.label(L('目前沒有已發布的當值表；草稿不會在此顯示。',
-                        'No roster is currently published. Drafts are not displayed here.')).props('data-testid=reader-empty')
+                    ui.label(L('暫時沒有已發布的更表。',
+                        'There are no published rosters at the moment.')).props('data-testid=reader-empty')
                 if len(snapshot['publications']) > 1:
                     with ui.element('nav').classes('teacher-roster-navigation').props(
                             'aria-label="' + L('跳至更表', 'Jump to roster') + '"'):
@@ -111,8 +113,21 @@ async def teacher_rosters(identity: str | None = None):
                 return
             state['loading'] = True
             try:
-                service = get_member_portal().teacher_readers()
-                snapshot = await run.io_bound(lambda: service.snapshot(identity=identity))
+                portal = get_member_portal()
+                service = portal.teacher_readers()
+
+                def read_page():
+                    roster = service.snapshot(identity=identity)
+                    try:
+                        can_record = portal.attendance_exceptions().can_record()
+                    except PermissionError:
+                        raise
+                    except Exception:
+                        # Attendance is optional. A failed check must not hide the roster.
+                        can_record = None
+                    return roster, can_record
+
+                snapshot, can_record = await run.io_bound(read_page)
             except TeacherRosterUnavailable:
                 unavailable()
                 return
@@ -126,16 +141,16 @@ async def teacher_rosters(identity: str | None = None):
                 state['loading'] = False
             if not alive():
                 return
-            render(snapshot)
+            render(snapshot, can_record)
 
             async def refresh(_revision):
                 try:
-                    current = await run.io_bound(lambda: service.snapshot(identity=identity))
+                    current, allowed = await run.io_bound(read_page)
                 except TeacherRosterUnavailable:
                     unavailable()
                     return
                 if alive():
-                    render(current)
+                    render(current, allowed)
 
             # Foreground and socket reconnect still check the grant even
             # when the selected publication does not change.

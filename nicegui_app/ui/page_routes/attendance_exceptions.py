@@ -8,6 +8,7 @@ from nicegui import run, ui
 from nicegui_app.attendance_contract import canonical, decode, synthetic_policy
 from nicegui_app.runtime import get_member_portal
 from nicegui_app.ui.member_surface import surface, L
+from nicegui_app.ui.html_safety import attr
 from nicegui_app.ui.member_mutation import MemberMutation
 from nicegui_app.ui.member_live import MemberLive
 from nicegui_app.ui.business_labels import business_label
@@ -31,6 +32,23 @@ def receipt_matches(result, attempt):
         and result.get('version') == expected['version'] + 1
         and result.get('target') == expected['target'] and result.get('effect') == 'RECORD_ONLY'
         and result.get('status') in ('PENDING_REVIEW', 'RECORDED', 'REVIEWED', 'REJECTED'))
+
+
+def history_caption(row):
+    label = row['stateLabel']
+    status = {
+        'PENDING_REVIEW': L('待覆核', 'Awaiting review'),
+        'REVIEWED': L('覆核通過', 'Accepted'),
+        'REJECTED': L('覆核不通過', 'Rejected'),
+        'RECORDED': L('已記錄', 'Recorded'),
+    }[row['status']]
+    return f"{L(label['zh-HK'], label['en'])} · {status} · v{row['version']}"
+
+
+def attendance_back(reviewer):
+    ui.link(L('返回系統管理', 'Back to system administration') if reviewer else
+        L('返回已發布更表', 'Back to published rosters'),
+        '/members/security/manage' if reviewer else '/members/rosters').classes('min-h-11')
 
 
 def mutation(protected, prefix):
@@ -67,8 +85,9 @@ async def attendance_history_page(identity, *, reviewer):
             if not protected.is_deleted:
                 protected.clear()
                 with protected:
-                    ui.label(L('目前權限或已發布表不可用；歷史已移除。',
-                        'Current access or publication is unavailable; history removed.')).props('role=alert')
+                    ui.label(L('現時無法查看這份紀錄，請核對閱表權限及更表是否仍然有效。',
+                        'You cannot view this record. Check your access and whether the roster is still published.')).props('role=alert')
+                    attendance_back(reviewer)
         try:
             initial = await run.io_bound(lambda: service.revision(reviewer=reviewer))
             rows = await run.io_bound(lambda: service.audit_history(identity, reviewer=reviewer))
@@ -87,12 +106,17 @@ async def attendance_history_page(identity, *, reviewer):
         ui.label(L('例外紀錄歷史', 'Exception record history')).classes('text-2xl font-semibold').props('role=heading aria-level=1')
         ui.link(L('返回目前紀錄', 'Back to current records'),
             '/members/security/attendance' if reviewer else '/members/attendance').classes('min-h-11')
+        if not rows:
+            ui.label(L('沒有可查看的紀錄。', 'There are no records to show.')).props('role=status')
+        else:
+            ui.label(L('更表版本 ', 'Roster version ') + str(rows[0]['target']['publicationVersion']))
         for row in rows:
-            ui.label(f"v{row['version']} · {row['state']} · {row['status']}")
-            ui.label(L('原已發布表版本：', 'Original publication version: ') + str(row['target']['publicationVersion']))
-            ui.label(row['reason']).style('white-space:pre-wrap;overflow-wrap:anywhere')
+            ui.label(history_caption(row)).classes('font-medium')
             if row.get('reviewReason'):
+                ui.label(L('覆核原因', 'Reason for review')).classes('text-sm')
                 ui.label(row['reviewReason']).style('white-space:pre-wrap;overflow-wrap:anywhere')
+            else:
+                ui.label(row['reason']).style('white-space:pre-wrap;overflow-wrap:anywhere')
         async def changed(_revision):
             ui.navigate.reload()
         MemberLive(SimpleNamespace(home_revision=lambda: service.revision(reviewer=reviewer)), initial,
@@ -105,12 +129,10 @@ async def attendance_page(*, reviewer, page=1):
         signals = {'stale': False, 'denied': False}
         owners = []
         ui.label(L('出席例外紀錄', 'Attendance exception records')).classes('text-2xl font-semibold').props('role=heading aria-level=1')
-        ui.label(L('此功能只記錄政策列明的例外；不改更表、服務分鐘、公平帳或補當值結算。',
-            'Records only policy-defined exceptions; duties, scheduled minutes, fairness and reciprocal settlement stay unchanged.'))
+        ui.label(L('記錄出席例外不會改動更表、已編排時數、公平排序或補當值紀錄。',
+            'Recording an exception leaves the roster, scheduled hours, fairness ranking and make-up duties unchanged.'))
         if not reviewer or not getattr(protected, '_trial_navigation_enabled', False):
-            ui.link(L('系統管理', 'System administration') if reviewer else
-                L('返回已發布表', 'Back to published rosters'),
-                '/members/security/manage' if reviewer else '/members/rosters').classes('min-h-11')
+            attendance_back(reviewer)
         service = get_member_portal().attendance_exceptions()
         if reviewer:
             try:
@@ -124,18 +146,24 @@ async def attendance_page(*, reviewer, page=1):
                 return
             if protected.is_deleted:
                 return
-            with ui.expansion(L('明示政策設定', 'Explicit policy configuration')).classes('w-full'):
-                editor = ui.textarea(L('版本化政策 JSON', 'Versioned policy JSON'),
+            if policy_data['policy'] is None:
+                ui.label(L('請先設定出席例外規則，才可授權老師記錄。',
+                    'Set the attendance policy before granting teachers access.')).props('role=status')
+            with ui.expansion(L('設定出席例外規則', 'Attendance policy')).classes('w-full'):
+                editor = ui.textarea(L('出席例外規則（JSON）', 'Attendance policy (JSON)'),
                     value=canonical(policy_data['policy']) if policy_data['policy'] else '').classes('w-full')
-                ui.button(L('填入明示的本地合成例子', 'Fill explicit local synthetic example'),
+                ui.button(L('填入模擬範例', 'Insert sample policy'),
                     on_click=lambda: editor.set_value(canonical(synthetic_policy()))).classes('min-h-11')
-                ui.label(L('合成例子不是學校規則；Production 另需精確批准政策設定。',
-                    'The synthetic example is not school policy. Production requires the exact approved policy configuration.'))
-                confirmed = ui.checkbox(L('我已核對此明示政策及用途', 'I reviewed this explicit policy and context'))
+                ui.label(L('範例只供模擬。正式使用時，規則須與校方已批准的設定完全相符。',
+                    'Use the example for practice only. Live use requires the exact policy approved by the school.'))
+                confirmed = ui.checkbox(L('我已核對規則及適用範圍', 'I have checked the policy and its scope'))
                 policy_owner = mutation(protected, 'attendance-policy')
                 owners.append(policy_owner)
                 async def save_policy():
-                    if policy_owner.blocked() or signals['stale'] or signals['denied'] or not confirmed.value:
+                    if policy_owner.blocked() or signals['stale'] or signals['denied']:
+                        return
+                    if not confirmed.value:
+                        policy_owner.note(L('請先核對規則及適用範圍，再勾選確認。', 'Check the policy and its scope, then tick to confirm.'))
                         return
                     try:
                         document = decode(editor.value)
@@ -145,7 +173,7 @@ async def attendance_page(*, reviewer, page=1):
                     await policy_owner.submit(service.save_policy, [deepcopy(document)], dict(
                         expected_revision=policy_data['policyRevision'], confirmed=True, command_id=str(uuid4())),
                         expected={'kind': 'policy', 'version': policy_data['policyRevision']}, result_path=None)
-                ui.button(L('保存明示政策', 'Save explicit policy'), on_click=save_policy).classes('min-h-11')
+                ui.button(L('儲存規則', 'Save policy'), on_click=save_policy).classes('min-h-11')
             if policy_data['policy'] is None:
                 return
             try:
@@ -156,7 +184,7 @@ async def attendance_page(*, reviewer, page=1):
                 return
             if protected.is_deleted:
                 return
-            with ui.expansion(L('獨立出席例外權限', 'Separate attendance-exception capabilities')).classes('w-full'):
+            with ui.expansion(L('管理老師的出席紀錄權限', 'Teacher attendance access')).classes('w-full'):
                 for row in grants['items']:
                     owners.append(grant_form(service, protected, row, grants['policyRevision'], signals))
         try:
@@ -166,8 +194,13 @@ async def attendance_page(*, reviewer, page=1):
                 if not reviewer:
                     protected.clear()
                 with protected:
-                    ui.label(L('需要目前有效的閱表及獨立出席例外權限，並已配置明示政策。',
-                        'Current reader access, a separate attendance capability and an explicit policy are required.')).props('role=alert')
+                    if reviewer:
+                        ui.label(L('未能開啟紀錄，請核對管理權限及出席例外規則。',
+                            'Check your administrator access and the attendance policy.')).props('role=alert')
+                    else:
+                        ui.label(L('暫時無法記錄出席例外。請聯絡系統管理員核對閱表及出席紀錄權限。',
+                            'Attendance recording is unavailable. Ask the system administrator to check your roster and attendance access.')).props('role=alert')
+                        attendance_back(False)
             return
         except Exception:
             if not protected.is_deleted:
@@ -176,16 +209,22 @@ async def attendance_page(*, reviewer, page=1):
         if protected.is_deleted:
             return
         if data['policy']['context'] == 'local_synthetic':
-            ui.label(L('本地合成紀錄；不是實際學校出席證明。',
-                'Local synthetic records; not evidence of actual school attendance.')).props('role=note')
-        ui.label(L(f"政策版本 {data['policyRevision']}", f"Policy version {data['policyRevision']}"))
-        ui.button(L('重新載入目前紀錄', 'Reload current records'), on_click=ui.navigate.reload).classes('min-h-11')
+            ui.label(L('模擬資料，不能用作出席證明。', 'Sample data only. These are not school attendance records.')).props('role=note')
+        if reviewer:
+            ui.label(L(f"規則版本 {data['policyRevision']}", f"Policy version {data['policyRevision']}"))
+        ui.button(L('重新載入紀錄', 'Reload records'), on_click=ui.navigate.reload).props('outline').classes('min-h-11')
         stale_status = ui.label().props('role=status aria-live=polite')
-        for item in data['items']:
+        items = [item for item in data['items'] if not reviewer or item['history'] or item['auditHistories']]
+        if not items:
+            if reviewer:
+                ui.label(L('本頁暫時沒有出席例外紀錄。', 'No attendance exceptions on this page.')).props('role=status')
+            else:
+                ui.label(L('本頁沒有可記錄的當值。', 'There are no assigned duties on this page.')).props('role=status')
+        for item in items:
             item_owner = exception_form(service, protected, item, data, reviewer=reviewer, signals=signals)
             if item_owner is not None:
                 owners.append(item_owner)
-        with ui.row():
+        if data['page'] > 1 or data['page'] < data['pages']:
             path = '/members/security/attendance' if reviewer else '/members/attendance'
             if data['page'] > 1:
                 ui.link(L('上一頁', 'Previous'), path + '?page=' + str(data['page'] - 1)).classes('min-h-11')
@@ -194,8 +233,8 @@ async def attendance_page(*, reviewer, page=1):
         def stale():
             signals['stale'] = True
             if not protected.is_deleted and not signals['denied']:
-                stale_status.set_text(L('目前資料或連線已變更；輸入保留，請重新載入後再作新操作。原指令重試仍只沿用原內容。',
-                    'Data or connectivity changed. Inputs retained; reload before a new action. Original retry keeps the original input.'))
+                stale_status.set_text(L('資料或連線有變。請先複製需要保留的內容，再重新載入。重試只會提交原來的內容。',
+                    'Data or connection changed. Copy any edits you want to keep before reloading. Retry uses the original details.'))
         def denied():
             signals['denied'] = True
             for owner in owners:
@@ -203,8 +242,8 @@ async def attendance_page(*, reviewer, page=1):
             if not protected.is_deleted:
                 protected.clear()
                 with protected:
-                    ui.label(L('登入或權限已失效；受保護內容已移除。',
-                        'Access expired or was revoked; protected content removed.')).props('role=alert')
+                    ui.label(L('登入或權限已失效，請重新登入。', 'Your access has expired. Sign in again.')).props('role=alert')
+                    ui.link(L('重新登入', 'Sign in again'), '/auth/member').classes('min-h-11')
         async def changed(_revision):
             stale()
         try:
@@ -226,12 +265,19 @@ async def attendance_page(*, reviewer, page=1):
 def grant_form(service, protected, row, policy_revision, signals):
     with ui.column().classes('w-full border-b py-3'):
         ui.label(row['name'] + ' · ' + row['email']).style('overflow-wrap:anywhere')
-        ui.label(L(f"獨立權限版本 {row['grantVersion']}", f"Separate grant version {row['grantVersion']}"))
+        ui.label(L('可記錄出席例外', 'Can record attendance exceptions') if row['attendanceActive'] else
+            L('尚未授權', 'Access not granted'))
         reason = ui.input(L('原因', 'Reason')).classes('w-full')
-        confirmed = ui.checkbox(L('明確確認獨立授權／撤銷', 'Explicitly confirm separate grant/revocation'))
+        confirmed = ui.checkbox(L('我已核對老師身份及權限變更', 'I have checked the teacher and the change in access'))
         owner = mutation(protected, 'attendance-grant-' + row['readerId'])
         async def change():
-            if owner.blocked() or signals['stale'] or signals['denied'] or not confirmed.value:
+            if owner.blocked() or signals['stale'] or signals['denied']:
+                return
+            if not (reason.value or '').strip():
+                owner.note(L('請填寫更改權限的原因。', 'Enter a reason for the change in access.'))
+                return
+            if not confirmed.value:
+                owner.note(L('請先核對老師身份及權限變更，再勾選確認。', 'Check the teacher and the change in access, then tick to confirm.'))
                 return
             active = not row['attendanceActive']
             await owner.submit(service.change_grant, [row['accountId']], dict(active=active,
@@ -239,46 +285,81 @@ def grant_form(service, protected, row, policy_revision, signals):
                 reason=reason.value, confirmed=True, command_id=str(uuid4())), expected={'kind': 'grant',
                     'after': {'accountId': row['accountId'], 'capability': 'teacher_attendance_exception',
                         'active': active, 'version': row['grantVersion'] + 1}}, result_path=None)
-        ui.button(L('撤銷獨立權限', 'Revoke separate capability') if row['attendanceActive'] else
-            L('授予獨立權限', 'Grant separate capability'), on_click=change).classes('min-h-11')
+        ui.button(L('撤銷出席紀錄權限', 'Revoke attendance access') if row['attendanceActive'] else
+            L('授權記錄出席例外', 'Grant attendance access'), on_click=change).classes('min-h-11')
         return owner
 
 
 def exception_form(service, protected, item, data, *, reviewer, signals):
-    with ui.column().classes('w-full border-b py-3'):
+    with ui.column().classes('w-full gap-1 border-b py-3') as entry:
         target = item['target']
-        ui.label(item['name'] + ' · ' + date_range_text(item['date'], item['date'])).classes('font-semibold').style('overflow-wrap:anywhere')
-        ui.label(business_label(parse_business_id(item['post']), item.get('postLabel'), item.get('postLabelZh')) + ' · ' + str(item['seatIndex'])
-            + f" · v{target['publicationVersion']}").style('overflow-wrap:anywhere')
+        day = date_range_text(item['date'], item['date'])
+        post = business_label(parse_business_id(item['post']), item.get('postLabel'), item.get('postLabelZh'))
+        place = post + (f" · {item['room']}" if item['room'] else '')
+        seat = L(f"第 {item['seatIndex']} 席", f"Seat {item['seatIndex']}")
+        ui.label(item['name'] + ' · ' + day).classes('font-semibold').style('overflow-wrap:anywhere')
+        ui.label(f"{item['serviceStart']}–{item['serviceEnd']} · {place} · {seat}").style('overflow-wrap:anywhere')
+        ui.label(L('更表', 'Roster') + f" v{target['publicationVersion']}").classes('text-sm')
         history = item['history']
-        for row in history:
-            ui.label(f"v{row['version']} · {row['state']} · {row['status']}")
+        if history:
+            row = history[-1]
+            ui.label(history_caption(row)).classes('font-medium')
             ui.label(row['reason']).style('white-space:pre-wrap;overflow-wrap:anywhere')
             if row.get('reviewReason'):
+                ui.label(L('覆核原因', 'Reason for review')).classes('text-sm')
                 ui.label(row['reviewReason']).style('white-space:pre-wrap;overflow-wrap:anywhere')
         for audit in item['auditHistories']:
             path = '/members/security/attendance/history/' if reviewer else '/members/attendance/history/'
-            ui.link(L('查看已發布表版本 ', 'View publication version ') + str(audit['publicationVersion'])
-                + L(' 的不可變紀錄', ' immutable records'), path + audit['identity']).classes('min-h-11')
+            ui.link(L(f"查看更表 v{audit['publicationVersion']} 的紀錄", f"View records for roster v{audit['publicationVersion']}"),
+                path + audit['identity']).classes('min-h-11')
         version = len(history)
         if reviewer and (not history or history[-1]['status'] != 'PENDING_REVIEW'):
             return
-        selected = None if reviewer else ui.select({key: value['zh-HK'] + ' / ' + value['en']
-            for key, value in data['policy']['states'].items()}, label=L('明示例外類別', 'Explicit exception state'))
-        disposition = ui.checkbox(L('覆核接受此紀錄', 'Accept this record on review')) if reviewer else None
-        reason = ui.textarea(L('原因', 'Reason')).classes('w-full')
-        confirmed = ui.checkbox(L('我已核對此人、當值格及版本', 'I reviewed this person, duty cell and version'))
-        owner = mutation(protected, 'attendance-exception-' + item['exceptionId'])
-        async def save():
-            if owner.blocked() or signals['stale'] or signals['denied'] or not confirmed.value:
-                return
-            kwargs = dict(expected_version=version, policy_revision=data['policyRevision'],
-                reason=reason.value, confirmed=True, command_id=str(uuid4()))
-            kwargs.update(approved=bool(disposition.value)) if reviewer else kwargs.update(state=selected.value)
-            await owner.submit(service.review if reviewer else service.record,
-                [target['publicationId'], target['publicationVersion'], target['cell']], kwargs,
-                expected={'kind': 'exception', 'identity': item['exceptionId'], 'version': version,
-                    'target': deepcopy(target)}, result_path=None)
-        ui.button(L('保存覆核', 'Save review') if reviewer else L('保存例外／更正', 'Save exception/correction'),
-            on_click=save).classes('min-h-11')
+        if not reviewer and not item['canCorrect']:
+            ui.label(L('只有最初記錄的老師可更正。', 'Only the teacher who made this record can correct it.'))
+            return
+        form = entry
+        if not reviewer:
+            form = ui.element('details').classes('w-full').props('data-testid=attendance-editor')
+            action = L('更正出席紀錄', 'Correct record') if history else L('記錄出席例外', 'Record exception')
+            with form:
+                name = f"{action} · {item['name']} · {day} · {place} · {seat}"
+                with ui.element('summary').props(f'aria-label="{attr(name)}"').classes('cursor-pointer min-h-11 py-2 font-medium'):
+                    ui.label(action).style('display:inline')
+                form = ui.column().classes('w-full gap-3 pt-3')
+        with form:
+            if reviewer:
+                decision = ui.select({'accept': L('接受', 'Accept'), 'reject': L('不接受', 'Reject')},
+                    label=L('覆核決定', 'Review decision')).classes('w-full')
+            else:
+                decision = ui.select({key: L(value['zh-HK'], value['en']) for key, value in data['policy']['states'].items()},
+                    label=L('出席例外類別', 'Exception type')).classes('w-full')
+            reason = ui.textarea(L('原因', 'Reason')).props('autogrow rows=2 maxlength=1000').classes('w-full')
+            confirmed = ui.checkbox(L('我已核對人員、當值及更表版本', 'I have checked the person, duty and roster version'))
+            owner = mutation(protected, 'attendance-exception-' + item['exceptionId'])
+            async def save():
+                if owner.blocked() or signals['stale'] or signals['denied']:
+                    return
+                if not decision.value:
+                    owner.note(L('請選擇覆核決定。', 'Choose a review decision.') if reviewer else
+                        L('請選擇出席例外類別。', 'Choose an exception type.'))
+                    return
+                if not (reason.value or '').strip():
+                    owner.note(L('請填寫原因。', 'Enter a reason.'))
+                    return
+                if not confirmed.value:
+                    owner.note(L('請先核對人員、當值及版本，再勾選確認。', 'Check the person, duty and version, then tick to confirm.'))
+                    return
+                kwargs = dict(expected_version=version, policy_revision=data['policyRevision'],
+                    reason=reason.value, confirmed=True, command_id=str(uuid4()))
+                if reviewer:
+                    kwargs['approved'] = decision.value == 'accept'
+                else:
+                    kwargs['state'] = decision.value
+                await owner.submit(service.review if reviewer else service.record,
+                    [target['publicationId'], target['publicationVersion'], target['cell']], kwargs,
+                    expected={'kind': 'exception', 'identity': item['exceptionId'], 'version': version,
+                        'target': deepcopy(target)}, result_path=None)
+            ui.button(L('儲存覆核決定', 'Save review') if reviewer else L('儲存出席例外', 'Save attendance exception'),
+                on_click=save).classes('min-h-11')
         return owner

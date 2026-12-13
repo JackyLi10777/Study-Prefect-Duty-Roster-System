@@ -67,16 +67,16 @@ GUIDED_STEPS = {
           "One unsaved change above the Save changes and Save and review publication buttons.")),
         ("guide-head-publish",
          ("核對並親自發布", "Review and confirm publication"),
-         ("從已儲存草稿按「核對並發布」。核對日期、草稿版號及例外。未勾選「我已核對安排及上述例外」時，「確認發布」按鈕會停用。補齊畫面列出的項目並勾選後，按「確認發布」一次。收到正式版號才算發布完成。",
-          "Choose Review and publish from the saved draft. Check dates, draft version and exceptions. Publish stays disabled while “I have reviewed the assignments and exceptions” is unchecked. Complete any listed requirements, tick the box, then select Publish once. Check the published version in the receipt."),
+         ("在已儲存的草稿按「核對並發布」。核對日期、草稿版本及停開安排，補齊畫面列出的項目。勾選「我已核對整份更表」後，按「確認發布」一次。收到正式版號才算完成。",
+          "On the saved draft, choose Review and publish. Check the dates, draft version and any closures. Complete the listed items, tick “I have checked the whole roster” and select Publish once. Check the published version in the receipt."),
          ("發布確認框顯示草稿版號和整表核對項目，確認發布尚未啟用。",
           "Publication confirmation shows the draft version and review checkbox. The final action is still disabled.")),
         ("guide-head-download",
          ("下載這個版本", "Download this version"),
          ("在「已發布更表」選對週次及版本，按「匯出／下載」，選擇格式及款式。PDF 可按「預覽款式」核對實際頁面，再按「下載此 PDF」；其他格式按「下載此版本」。更表預設使用英文；草稿亦可預覽及下載。",
           "In Published rosters, check the week and version, then select Export / download and choose a format and style. For PDF, use Preview style to review the actual pages and Download this PDF to save that file. For other formats, use Download this version. English is the default; saved drafts can also be previewed and downloaded."),
-         ("下載視窗顯示週次、正式版號、English 和格式選項。",
-          "The export dialog shows the week, published version, English and format options.")),
+         ("下載視窗顯示更表日期、正式版號、格式及款式。",
+          "The download window shows the dates, published version, format and style.")),
     ),
     "status": (
         ("guide-member-inbox",
@@ -86,17 +86,17 @@ GUIDED_STEPS = {
          ("已選「待處理」，可在通知下方按「回覆代崗與補當值條件」。",
           "Needs action is selected and the notice has a link to respond to cover and return terms.")),
         ("guide-member-review",
-         ("核對提案後才回覆", "Review the proposal before responding"),
-         ("核對日期、原安排、建議安排、期限和條件，再回覆是否同意。提交後查看最新狀態。等候審核期間，仍按原更表當值。",
-          "Check dates, current and proposed assignments, deadlines and terms for the swap, one-way cover or return duty. Confirm the exact proposal, then choose the applicable accept or decline action. Check the result; a change awaiting review has yet to take effect."),
+         ("核對申請後回覆", "Check the request before replying"),
+         ("核對日期、當值安排、回覆期限和補當值條件。勾選確認後，選擇同意或不同意。等候審核期間，仍按原更表當值。",
+          "Check the dates, duties, deadline and any return terms. Tick the checkbox, then accept or decline. Follow the current roster while a decision is pending."),
          ("代崗及補當值申請的確認框，下方可選同意或不同意。",
-          "A cover-and-return example with the exact-proposal checkbox and accept or decline actions.")),
+          "A request for cover with return terms. The checkbox is above the accept and decline buttons.")),
         ("guide-member-receipt",
          ("從收據接續", "Continue from the receipt"),
          ("收到已確認的結果後，可按「返回原通知檢視」回到原篩選、排序及頁次。有「處理下一項」時可繼續，系統會重新查找仍可處理的待辦。結果未明或備份待修時，留在原頁處理原操作。",
           "Once the result is confirmed, use Back to this inbox view to keep your filter, sort and page. If Open next task is offered, it checks for another task you can act on. For an unknown outcome or pending backup repair, stay with the original action."),
-         ("已確認的拒絕收據，以及返回原通知檢視和處理下一項。",
-          "A confirmed decline receipt with Back to this inbox view and Open next task.")),
+         ("選擇「不同意」後，當值不變。可返回原通知檢視或處理下一項。",
+          "A declined request with no change to duties. You can return to the inbox or open the next task.")),
     ),
 }
 
@@ -108,7 +108,7 @@ TOPICS = (
 
 1. 在「成員登入」按「驗證學校電郵」。學生用 @syss.edu.hk，教職員用 @singyin.edu.hk。若入口尚未啟用，請等候學校通知。
 2. 驗證後，只有符合已核對身份及隊籍的人可啟用自己的帳戶。若由調更連結進入，成功登入後會返回該申請；仍須另行核對及同意。
-3. 在「我的當值」先看「下一次／進行中的當值」的日期、時段、房間及崗位。
+3. 在「我的當值」核對當前或下一次當值的日期、時段、房間及崗位。
 4. 選「調更申請與回覆」查看進度及下一步。
 
 **完成標誌：** 你能指出自己要在哪裏、甚麼時間當值。沒有當值不等於登入失敗。
@@ -118,7 +118,7 @@ TOPICS = (
 
 1. On **Member sign-in**, choose **Verify email**. Students use @syss.edu.hk and staff use @singyin.edu.hk. If sign-in is unavailable, wait for the school to open access.
 2. After verification, activate only your matched account when offered. A supported exchange link returns to that request after sign-in; signing in does not accept it.
-3. On **My duties**, read **Next / current duty**: date, time, room and post.
+3. In **My duties**, check the date, time, room and post for your current or next duty.
 4. Check **My Requests** and open the relevant request to find whose action is needed next.
 
 **Success:** you can identify where and when you are responsible. An empty duty list is not necessarily a login failure.
@@ -334,8 +334,8 @@ The recipient must reply on the website. Opening or copying a message does not s
 ### 核對後明確發布
 
 4. 在「按日操作」或「整週概覽」核對人選、日期、房間、時段、空缺及停開。選「儲存修改」繼續編輯，或選「儲存並核對發布」。後者在確認本次儲存版本、沒有新修改且備份無阻後開啟發布確認框。已儲存的草稿可預覽、下載，或稍後選「核對並發布」。
-5. 在確認框核對日期、模式及草稿版號。若有空缺，先回原班格處理。有適用的待審補當值時，可逐筆按「核對補當值安排」。批准、拒絕或申請失效取得原收據，且備份狀態允許後，同一框會更新餘下待辦和發布條件。等候對方同意時，按畫面所示處理。若無法更新，保留輸入及收據，再按「重新核對此草稿的發布」。
-6. 有停開的當值安排時，須填寫「批准來源」；「停開原因」可選填。已有同意的補當值可一併發布時，核對替換並另行勾選。若核對依據已變，須重新確認適用項目。最後親自勾選「我已核對安排及上述例外」，按「確認發布」一次。收到正式版號後，選「查看已發布更表／下載」核對日期和版本。
+5. 在確認框核對日期、模式及草稿版號。若有空缺，先回原班格處理。有適用的待審補當值時，可逐筆按「核對補當值安排」。批准、拒絕或申請失效取得原收據，且備份狀態允許後，同一框會更新餘下待辦和發布條件。等候對方同意時，按畫面所示處理。若無法更新，保留輸入及收據，再按「重新核對草稿」。
+6. 有停開的當值安排時，須填寫「批准來源」；「停開原因」可選填。已有同意的補當值可一併發布時，核對替換並另行勾選。若核對依據已變，須重新確認適用項目。最後勾選「我已核對整份更表」（如有停開，則為「我已核對整份更表及停開安排」），按「確認發布」一次。收到正式版號後，選「查看已發布更表／下載」核對日期和版本。
 
 ### 已發布後的同表互調
 
@@ -372,8 +372,8 @@ Choose the correct mode in the full workspace, then **Drafts and history → Vie
 ### Review and explicitly publish
 
 4. Use **Daily view** or **Period overview** to review assignees, dates, rooms, hours, vacancies and closures. Choose **Save changes** to keep editing, or **Save and review publication** to open confirmation once the exact saved version is verified, there are no new edits and backup is clear. You can preview or download a saved draft, or choose **Review and publish** later.
-5. In the confirmation dialog, verify the dates, mode and draft version. Resolve vacancies in the original seats. For a pending return-cover review, choose **Review return cover here** and handle each request individually. Once an approval, rejection or invalidation has a confirmed receipt and backup permits it, the same dialog refreshes remaining requests and publishing requirements. Follow the on-screen instructions if the counterpart still needs to consent. If refresh fails, keep the receipt and inputs and choose **Review publication for this draft again**.
-6. For closed seats, enter the **Approval source**. The **Closure reason** is optional. Review and separately confirm any agreed return-cover replacements that can be included. Confirm the applicable items again if what you reviewed has changed. Personally tick **I have reviewed the assignments and exceptions**, then select **Publish** once. Once the receipt shows a published version, use **View published roster / download** to verify dates and version.
+5. In the confirmation dialog, verify the dates, mode and draft version. Resolve vacancies in the original seats. For a pending return-cover review, choose **Review return cover here** and handle each request individually. Once an approval, rejection or invalidation has a confirmed receipt and backup permits it, the same dialog refreshes remaining requests and publishing requirements. Follow the on-screen instructions if the counterpart still needs to consent. If refresh fails, keep the receipt and inputs and choose **Review draft again**.
+6. For closed seats, enter the **Approval source**. The **Closure reason** is optional. Review and separately confirm any agreed return-cover replacements that can be included. Confirm the applicable items again if what you reviewed has changed. Tick **I have checked the whole roster** (or **I have checked the whole roster and the closures**), then select **Publish** once. Once the receipt shows a published version, use **View published roster / download** to verify dates and version.
 
 ### Swap duties after publication
 

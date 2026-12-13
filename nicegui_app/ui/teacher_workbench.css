@@ -1,5 +1,4 @@
 /* Reader-only presentation. The granted projection and renderer own the data. */
-.teacher-workbench .teacher-reader-scope {max-width:72ch;color:var(--sy-muted)}
 .teacher-workbench .teacher-reader-actions {display:flex;flex-wrap:wrap;align-items:center;gap:4px 16px}
 .teacher-workbench .teacher-reader-name {margin-inline-end:auto;overflow-wrap:anywhere}
 .teacher-workbench .teacher-reader-name {font-size:14px;color:var(--sy-muted);overflow-wrap:anywhere}
@@ -13,7 +12,7 @@
 .teacher-workbench .teacher-publication-heading>.column {min-width:0;flex:1 1 220px}
 .teacher-workbench .teacher-publication-title[role=heading] {font-size:var(--sy-text-section);line-height:1.35;font-weight:700;margin:0;overflow-wrap:anywhere}
 .teacher-workbench .teacher-publication-dates {font-size:15px;color:var(--sy-muted);font-variant-numeric:tabular-nums}
-.teacher-workbench .teacher-publication-version {font-size:15px;font-weight:600;line-height:1.5;color:var(--sy-role-action);white-space:nowrap;font-variant-numeric:tabular-nums}
+.teacher-workbench .teacher-publication-version {font-size:15px;font-weight:600;line-height:1.5;color:var(--sy-muted);white-space:nowrap;font-variant-numeric:tabular-nums}
 .teacher-workbench .weave-viewbar {justify-content:flex-start;margin-bottom:8px;padding:0}
 /* The same exact version remains visible in the publication heading. */
 .teacher-workbench .weave-version {display:none}

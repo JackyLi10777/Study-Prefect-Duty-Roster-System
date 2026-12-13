@@ -107,9 +107,8 @@ def render_service_reports(workflow, *, pdf_preview=False):
                 else:
                     _render_service_hours(workflow)
             with ui.tab_panel("fairness").classes("px-0").props("data-testid=service-fairness-panel") as fairness:
-                ui.label(L("公平負擔", "Fairness load")).classes("text-xl font-semibold")
-                ui.label(L("目前有效發布負擔加人工基準；不受服務時數的日期範圍影響，也不是服務分鐘。",
-                    "Current published load plus manual anchors; independent of the service-hours date range, and not service minutes.")).classes(
+                ui.label(L("按已發布的有效安排及人工基準計分。分數不代表服務分鐘，也不受服務時數的日期範圍影響。",
+                    "Scores use current published duties and manual adjustments. They are independent of service minutes and the hours report’s date range.")).classes(
                         "text-sm").props("data-testid=service-fairness-scope")
                 fairness_status = ui.label().props("role=status aria-live=polite data-testid=service-fairness-status")
                 with ui.row().classes("w-full flex-wrap gap-3") as fairness_filters:
@@ -177,8 +176,7 @@ def render_service_reports(workflow, *, pdf_preview=False):
                 show_fairness_rows()
                 state["loaded"] = True
                 checked_at.set_text(L("上次成功核對：", "Last successful check: ") + history_time_text(datetime.now().astimezone()))
-                fairness_status.set_text(L("已載入本次公平負擔；切換分區不會重新計算。",
-                    "Fairness load is loaded; switching tasks does not recalculate it."))
+                fairness_status.set_text("")
             finally:
                 state["busy"] = False
                 retry.set_visibility(True)

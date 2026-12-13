@@ -261,7 +261,7 @@ async def head_collection_index():
             button.set_visibility(not data['total'])
             with rows:
                 if not data['items']:
-                    ui.label(L('尚未建立學年問卷。', 'No questionnaires created yet.'))
+                    ui.label(L('尚未建立學年問卷。', 'No questionnaires created yet.')).props('role=status tabindex=-1 data-testid=head-collections-empty')
                 for item in data['items']:
                     ui.link(f"{item['yearStart']}/{item['yearStart']+1} · " + (L('收集中', 'Open') if item['isOpen'] else L('已暫停', 'Closed')),
                         HEAD_INDEX + '/' + item['collectionId']).props('data-testid=head-collection-link')

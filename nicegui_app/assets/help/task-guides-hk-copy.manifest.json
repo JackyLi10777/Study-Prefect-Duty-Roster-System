@@ -1,14 +1,54 @@
 {
   "schemaVersion": 1,
-  "captureDate": "2026-11-24",
+  "captureDate": "2026-12-13",
   "files": [
+    {
+      "file": "guide-member-inbox-en.png",
+      "locale": "en",
+      "theme": "light",
+      "width": 728,
+      "height": 1058,
+      "sha256": "ffa605e30604d2275cccd9afb723c6a07135a5ee13c131f8a76c4838ed6a5f36"
+    },
+    {
+      "file": "guide-member-inbox-zh.png",
+      "locale": "zh",
+      "theme": "light",
+      "width": 728,
+      "height": 836,
+      "sha256": "e9e5059040981aecc6e2f1feee8a393649394403438513c4152daac208f94988"
+    },
+    {
+      "file": "guide-member-receipt-en.png",
+      "locale": "en",
+      "theme": "light",
+      "width": 728,
+      "height": 368,
+      "sha256": "c12fb2fec51b6fafdb0b3814d4effdfd074c4393437598987208e49d2d95954a"
+    },
     {
       "file": "guide-member-receipt-zh.png",
       "locale": "zh",
       "theme": "light",
-      "width": 708,
+      "width": 728,
       "height": 368,
-      "sha256": "192ca958b7fad62a7e17e47461444281db2ad6ddd857c3172f47638eb1b86f78"
+      "sha256": "0c6863c1be9dabf421e6dd24ffe3b2ca6a63eda9fa26a611795e8e43dbe8ea5c"
+    },
+    {
+      "file": "guide-member-review-en.png",
+      "locale": "en",
+      "theme": "light",
+      "width": 728,
+      "height": 370,
+      "sha256": "96fc04c51dd5727f451389276fde8b77203b40ca2cce0202ddb44899e2237dfe"
+    },
+    {
+      "file": "guide-member-review-zh.png",
+      "locale": "zh",
+      "theme": "light",
+      "width": 728,
+      "height": 364,
+      "sha256": "9b423fded118ab1d20a2a861e27647cec607fdf5b077e469b58226d2317860d8"
     }
   ]
 }

@@ -1,62 +1,54 @@
 {
   "schemaVersion": 1,
-  "captureDate": "2026-11-24",
+  "captureDate": "2026-12-13",
   "files": [
     {
       "file": "guide-head-download-en.png",
       "locale": "en",
       "theme": "light",
       "width": 716,
-      "height": 1100,
-      "sha256": "c18bc723d6b333af40e1164b12df7ff084e85a287fb866b3729c8bde2b673a72"
+      "height": 772,
+      "sha256": "49230f5b771c2840ab685b1964a264c1ef1a903153e87aee97efe786032dc9c6"
     },
     {
       "file": "guide-head-download-zh.png",
       "locale": "zh",
       "theme": "light",
       "width": 716,
-      "height": 1012,
-      "sha256": "e66c04a0823cac21abac58a7659cde56e296800e8069de637311fbca43ef4845"
+      "height": 776,
+      "sha256": "0439bac6c414ef9eabaf43831483b9574377a194e8bd36373918bcd90439f7b4"
     },
     {
       "file": "guide-head-draft-en.png",
       "locale": "en",
       "theme": "light",
       "width": 716,
-      "height": 456,
-      "sha256": "b2b6ed192fa3aa42f3d5b4d85f831967eac14aee404ce7a028fc8d63420a9dec"
+      "height": 438,
+      "sha256": "29f05678366bdef05be65fe0679b17c74dfde986496a7294f69bb298f26a9cab"
     },
     {
       "file": "guide-head-draft-zh.png",
       "locale": "zh",
       "theme": "light",
       "width": 716,
-      "height": 336,
-      "sha256": "6ef04eba07d37a6c4792947abcbf27eda163d6cb06cfc9268ba0eba50e5d6f86"
+      "height": 338,
+      "sha256": "4ceb3a7ab4463330c22b9d69f56c386716ee09cc0675c3fdad532864c2eea373"
     },
     {
       "file": "guide-head-publish-en.png",
       "locale": "en",
       "theme": "light",
       "width": 716,
-      "height": 1120,
-      "sha256": "b19c26b7886189b9e2b204a55e4cb57c337dd462fe611f567abc7de8197ff317"
+      "height": 1068,
+      "sha256": "9df4c994d255e474008ec778b61ccc0c51d5b61264c621b8ed5771931d6cbf79"
     },
     {
       "file": "guide-head-publish-zh.png",
       "locale": "zh",
       "theme": "light",
       "width": 716,
-      "height": 944,
-      "sha256": "b7d0d48a462a279d7a60f0d42661dc8ae9029a1fb21f69ec42040fe3496e955e"
-    },
-    {
-      "file": "guide-member-receipt-en.png",
-      "locale": "en",
-      "theme": "light",
-      "width": 708,
-      "height": 368,
-      "sha256": "8f64971cb5243fc35a083ecd5957663badfda7b0aae94c05d2abd9a1b4446de0"
+      "height": 916,
+      "sha256": "0b96cfd4a452865e883df71b671d5c18816d94908b2f52384dc2ebea2a3c32f4"
     }
   ]
 }

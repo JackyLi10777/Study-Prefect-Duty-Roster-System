@@ -1,8 +1,8 @@
 // A separate cookie/key/purpose for verified members. No directory or role data
 // lives at the edge; the origin rechecks the authorized binding on every action.
 export const MEMBER_COOKIE = '__Host-SingYinMemberSession';
-export const STUDENT_DOMAIN = 'syss.edu.hk';
-export const STAFF_DOMAIN = 'singyin.edu.hk';
+const STUDENT_DOMAIN = 'syss.edu.hk';
+const STAFF_DOMAIN = 'singyin.edu.hk';
 const MAX_AGE = 8 * 60 * 60;
 const encoder = new TextEncoder();
 export class MemberAccessError extends Error {

@@ -5,7 +5,7 @@ import json
 from nicegui import run, ui
 from nicegui_app.ui.member_surface import L
 from nicegui_app.ui.profile_setting_attempt import SettingAttempt
-from roster_core.member_profile_settings import canonical, contact_values, CONTACT_OPERATION, CLASSIFICATION_OPERATION
+from roster_core.member_profile_settings import canonical, contact_values, CONTACT_OPERATION
 from nicegui_app.ui.sound import cue_for_receipt, play_interface_sound
 
 
@@ -32,15 +32,11 @@ class SettingEditor:
             contact = operation == CONTACT_OPERATION
             if contact:
                 ui.label(L('成員如何聯絡 Head', 'How members contact the Head')).classes('text-xl font-semibold').props('role=heading aria-level=2')
-                ui.label(L('風紀發現姓名、班別或當值安排有誤，可用這些資料聯絡你。保存後，已登入的成員可在「使用說明」查看。',
-                    'Members can use these details to contact you about an incorrect name, class or duty. Signed-in members can find the saved details in the user guide.'))
-                ui.link(L('在使用說明查看已保存的聯絡方式', 'See saved contact details in the user guide'),
+                ui.label(L('保存後，已登入的成員可在「使用說明」查看這些資料，聯絡你更正姓名、班別或當值安排。',
+                    'Signed-in members can find these details in the user guide to report an incorrect name, class or duty.'))
+                self.current = ui.label().props('data-testid=profile-setting-current').style('overflow-wrap:anywhere')
+                self.contact_link = ui.link(L('在使用說明查看已保存的聯絡方式', 'See saved contact details in the user guide'),
                     '/members/help#contacts', new_tab=True).classes('min-h-11 inline-flex items-center').props('rel=noopener')
-                ui.label(L(f'{school_year} 學年', f'{school_year} school year')).classes('text-sm')
-            else:
-                ui.label(school_year)
-            self.current = ui.label().props('data-testid=profile-setting-current').style('overflow-wrap:anywhere')
-            if contact:
                 values = snapshot['values']
                 self.email = ui.input(L('聯絡電郵（必填）', 'Contact email (required)'), value=values['email'],
                     on_change=self.changed).props('type=email data-testid=head-contact-email').classes('w-full')
@@ -48,9 +44,10 @@ class SettingEditor:
                     on_change=self.changed).props('type=tel data-testid=head-contact-phone').classes('w-full')
                 self.controls = [self.email, self.phone]
             else:
+                ui.label(school_year)
                 ui.label(snapshot['name']).classes('text-xl font-semibold')
                 ui.label(L('自動判定：', 'Automatic: ') + classification_label(snapshot['automatic']['value']))
-                self.effective = ui.label(L('目前分類：', 'Effective: ') + classification_label(snapshot['effective'])).props('data-testid=classification-effective')
+                self.effective = ui.label().props('data-testid=classification-effective')
                 ui.label(L('此設定不改問卷答案、支援需要或排班資格。', 'This setting does not change answers, support needs or scheduling eligibility.'))
                 self.choice = ui.select({v: classification_label(v) for v in ('automatic', 'new', 'returning')},
                     value='automatic', label=L('分類', 'Classification'), on_change=self.changed).props('data-testid=classification-choice').classes('w-full')
@@ -117,12 +114,13 @@ class SettingEditor:
 
     def render_current(self, snapshot):
         if self.operation == CONTACT_OPERATION:
-            values=snapshot['values']
+            values = snapshot['values']
+            self.contact_link.set_visibility(bool(values['email']))
             self.current.set_text(
                 L('已保存的聯絡方式 · ', 'Saved contact details · ') + ' · '.join(filter(None, (values['email'], values['phone'])))
                 if values['email'] else L('尚未設定成員聯絡方式', 'Member contact details have not been set'))
         else:
-            self.current.set_text(L('有效分類：', 'Current classification: ') + classification_label(snapshot['effective']))
+            self.effective.set_text(L('目前分類：', 'Effective: ') + classification_label(snapshot['effective']))
 
     def dispose(self):
         self.disposed = True
@@ -257,8 +255,6 @@ class SettingEditor:
                     if self.alive():
                         self.snapshot = fresh
                         self.render_current(fresh)
-                        if self.operation == CLASSIFICATION_OPERATION:
-                            self.effective.set_text(L('目前分類：', 'Effective: ') + classification_label(fresh['effective']))
                         await ui.run_javascript(f"document.getElementById('{self.status.html_id}')?.focus()")
                 except PermissionError:
                     self.invalidate()

@@ -3,16 +3,9 @@ import re
 
 from nicegui import ui
 
-from nicegui_app.ui.member_surface import L
-from nicegui_app.ui.trial_navigation import guarded_navigation_link
-
 
 def unavailable_duty(message, *, alert=True):
-    with ui.column().classes('gap-1') as panel:
-        ui.label(message).props(f'role={"alert" if alert else "status"} data-testid=duty-request-unavailable')
-        guarded_navigation_link(ui.link(L('返回我的當值', 'Back to my duties'), '/members')).props(
-            'data-testid=duty-request-back')
-    return panel
+    return ui.label(message).props(f'role={"alert" if alert else "status"} data-testid=duty-request-unavailable')
 
 
 def member_tour_groups(context, path, query, word):
@@ -79,7 +72,8 @@ def member_tour_groups(context, path, query, word):
                      '已輸入搜尋字詞時，可修改或清除，再核對候選名單。',
                      'If you entered a search term, change or clear it and check the list again.', focus=True),
               target('duty-request-back', '返回我的當值', 'Back to my duties',
-                     '從自己的現行當值重新核對。', 'Start again from your own current assignment.', focus=True)),
+                     '從自己的現行當值重新核對。', 'Start again from your own current assignment.', focus=True,
+                     selector='[data-testid="trial-context-back"][href="/members"], [data-testid="trial-context-back"][href^="/members?"], .sy-page-shortcuts a[href="/members"]')),
         group('exchange-before' if swap else 'request-reviewed-arrangement', review,
               *([target('exchange-after', '提議安排', 'Proposed arrangement',
                         '查看互調後的人選，再核對下方另一項當值。',

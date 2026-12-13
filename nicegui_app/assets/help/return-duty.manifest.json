@@ -97,38 +97,6 @@
       "width": 716,
       "height": 1590,
       "sha256": "272df189ad106be260ce7f8e1ebc6211b8870800108ed1576dde536267e7441f"
-    },
-    {
-      "file": "guide-member-inbox-en.png",
-      "locale": "en",
-      "theme": "light",
-      "width": 716,
-      "height": 1078,
-      "sha256": "0477cc6617923e03bee8d8fe6cb01dcd6c2b018edff885b2037783a75008eec3"
-    },
-    {
-      "file": "guide-member-inbox-zh.png",
-      "locale": "zh",
-      "theme": "light",
-      "width": 716,
-      "height": 910,
-      "sha256": "7ab65359639ab7604b43ec5d8ab7511840356d9c4f5ffd7b09a0ed5a165cf00b"
-    },
-    {
-      "file": "guide-member-review-en.png",
-      "locale": "en",
-      "theme": "light",
-      "width": 716,
-      "height": 366,
-      "sha256": "7dd86285966d17941bbc4fc35bf0a1dc1c5aaafb71c020dddf7b85cbedd9b6f0"
-    },
-    {
-      "file": "guide-member-review-zh.png",
-      "locale": "zh",
-      "theme": "light",
-      "width": 716,
-      "height": 358,
-      "sha256": "411307a0837560d4b3fc580264e831117f2186f4ef321cb12742d07b3702b1d8"
     }
   ]
 }

@@ -30,11 +30,15 @@ async def phase_b():
         try:
             service = get_member_portal().phase_b()
             initial = await run.io_bound(service.page)
-        except Exception:
-            ui.label(L("需要獨立授予的 System Administrator 權限。", "A separate System Administrator grant is required.")).props("role=alert data-testid=phase-b-denied")
+        except PermissionError:
+            ui.label(L("只有系統管理員可核對跨隊伍資料。", "Only system administrators can review cross-team data.")).props("role=alert data-testid=phase-b-denied")
             return
-        ui.label(L("目前只有隔離合成介面；尚未實作真實來源連接器。沒有資料不代表全校沒有衝突。",
-            "Synthetic interface only; no real provider adapter is implemented. Missing data is not school-wide clearance.")).props("role=status")
+        except Exception:
+            ui.label(L("暫時無法載入跨隊伍資料。", "Cross-team data is unavailable.")).props("role=alert")
+            ui.button(L("重新載入", "Reload"), on_click=ui.navigate.reload).props("outline")
+            return
+        ui.label(L("這裏只用模擬資料。即使找不到衝突，仍須向其他隊伍核對實際安排。",
+            "This page uses sample data only. Check with the other teams even if no conflicts appear here.")).props("role=note")
         state = {"review": None, "batch": None, "bindings": None, "command": None, "busy": False}
         listing = ui.column().classes("w-full gap-2")
         def show(data):
@@ -76,12 +80,12 @@ async def phase_b():
             try:
                 show(await run.io_bound(service.page))
             except Exception:
-                status.set_text(L("來源暫時無法核對，原有安排未改變。", "Source review unavailable; existing duties are unchanged."))
+                status.set_text(L("暫時無法核對來源，請稍後重試。", "Could not check the source. Try again later."))
         ui.button(L("重新核對狀態", "Refresh source status"), on_click=reload).props("outline data-testid=phase-b-refresh")
         ui.separator()
-        ui.label(L("合成來源測試控制台", "Synthetic source test console")).classes("text-lg font-medium")
-        ui.label(L("只接收 service-weave.phase-b/1；不下載網址、不建立帳戶、不傳送資料。現有身份映射須經身份更正流程修改。",
-            "Accepts service-weave.phase-b/1 only. No URL fetch, account creation or outbound delivery. Existing identity mappings require audited correction."))
+        ui.label(L("匯入模擬安排", "Import sample duties")).classes("text-lg font-medium")
+        ui.label(L("請貼上 service-weave.phase-b/1 格式的資料。匯入不會建立帳戶或傳送資料。已有的身份配對須在「身份更正」修改。",
+            "Paste data in service-weave.phase-b/1 format. Importing does not create accounts or send data. Use identity correction to change an existing match."))
         def invalidate():
             if state["busy"]:
                 return
@@ -143,7 +147,7 @@ async def phase_b():
                 result = await run.io_bound(lambda: service.receive(state["batch"], bindings=state["bindings"],
                     fingerprint=state["review"]["fingerprint"], confirmed=True, command_id=state["command"]))
             except Exception:
-                status.set_text(L("未收到完成確認；輸入及重試編號保留。", "Completion not confirmed; input and retry identity retained."))
+                status.set_text(L("未能確認是否已儲存。請先重新核對狀態，切勿重複提交。", "Could not confirm the save. Refresh the status before trying again."))
             else:
                 state["review"] = None
                 confirm.set_value(False)

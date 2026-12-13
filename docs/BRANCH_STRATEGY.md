@@ -3,21 +3,16 @@
 ## Current workflow
 
 Protected `main` carries the reviewed public source. Use a pull request and the required checks.
-The public `codex/service-weave-20261212` branch is a reviewed source selection based on
-`origin/main`. Its public commit must have no private repository history as a parent.
-Use the active integration source for ongoing work and keep one writer per worktree.
-Preserve uncommitted work. A public review snapshot cannot replace a deployment checkout.
-Record the public commit, internal source, running release and acceptance evidence separately.
-A public push never activates a host.
+Start public contributions from `origin/main` and use a short-lived topic branch.
+Keep private history, operational files and credentials in the integration repository.
+Record each public source selection separately from the release candidate and installed version.
 
-| Branch | Role |
-|---|---|
-| `main` | Reviewed public source and local practice. Verify host activation separately |
-| `codex/service-weave-20261212` | Source review only. Keep the original history and leave host material out |
-| `codex/<task>` | Isolated implementation or review against the current integration source |
-| `codex/mainline` | Historical integration line; not a new base or PR target |
-| `collab/agent-workspace`, `collab/*` | Historical collaboration references; preserve existing work |
-| `nicegui-self-hosted` | Matching platform release snapshot |
+## Historical branches
+
+`codex/mainline`, `codex/rc32-ui-command-id-fix` and `collab/agent-workspace` belong
+to earlier integration work. The `streamlit-cloud` and `nicegui-self-hosted` branches
+have been retired. Use the preserved release tags and the deployment records when
+identifying a historical build.
 
 Full task rules are in [AI Agent Git Guide](AI_AGENT_GIT_GUIDE.md).
 These documentation changes do not change remote protection rules.
@@ -42,5 +37,3 @@ These documentation changes do not change remote protection rules.
   live worktrees and open reviews, verify a recoverable copy, then remove only
   unchanged references. Keep unmerged work and deployment or rollback references.
   See [the Git guide](AI_AGENT_GIT_GUIDE.md#分支整理).
-- `nicegui-self-hosted` is not a second implementation line. Update it only
-  when it represents the matching verified platform release.

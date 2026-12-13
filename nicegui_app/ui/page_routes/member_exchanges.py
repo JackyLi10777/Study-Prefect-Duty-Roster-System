@@ -18,7 +18,7 @@ from nicegui_app.services.roster_presentation import service_search_terms
 from nicegui_app.ui.reference_search_select import ReferenceSearchSelect
 from nicegui_app.services.workflow_types import WorkflowConflictError
 from nicegui_app.ui.member_workload import render_workload, render_workload_summary
-from nicegui_app.ui.member_exchange_workbench import exchange_chrome, request_chrome, source_view, arrangement_view, duty_change, request_method_switch, no_request_candidates, proposal_people
+from nicegui_app.ui.member_exchange_workbench import review_problem, review_failure, exchange_chrome, request_chrome, source_view, arrangement_view, duty_change, request_method_switch, no_request_candidates, proposal_people
 from nicegui_app.ui.workflow_navigation import render_back_action, render_task_navigation
 
 
@@ -100,7 +100,7 @@ def status_label(status, kind=None, *, awaiting_your_reply=False):
         return {"WAITING_RECIPIENT": L("等候對方回覆，暫未豁免補當值", "Waiting for waiver consent; obligation remains open"),
             "WAITING_HEAD": L("雙方同意，等待 Head 豁免審核", "Both consented; awaiting Head waiver review"),
             "APPLIED": L("已豁免；發布當值不變", "Waived; published duties unchanged"),
-            "DECLINED": L("豁免未獲同意／批准", "Waiver declined"), "CANCELLED": L("豁免邀請已撤回", "Waiver invitation withdrawn"),
+            "DECLINED": L("豁免申請未獲接納。", "Waiver request declined."), "CANCELLED": L("豁免邀請已撤回", "Waiver invitation withdrawn"),
             "EXPIRED": L("豁免回覆期限已過；未獲豁免", "Waiver reply expired; not waived"),
             "INVALIDATED": L("補當值安排已更改，豁免申請已失效", "Obligation changed; waiver proposal invalidated")}[status]
     return {
@@ -108,9 +108,9 @@ def status_label(status, kind=None, *, awaiting_your_reply=False):
         "WAITING_HEAD": L("雙方已同意，等待 Head 審核", "Both consented; awaiting Head review"),
         "AWAITING_PUBLICATION": L("已同意，等待套用；當值未改變", "Agreed; awaiting application, duties unchanged"),
         "APPLIED": L("調更已生效", "Duty change effective"),
-        "DECLINED": L("未獲同意／批准；當值未改變", "Declined; duties unchanged"),
+        "DECLINED": L("申請未獲接納，當值不變。", "Request declined. Duties are unchanged."),
         "CANCELLED": L("申請人已撤回邀請", "Applicant withdrew the invitation"),
-        "EXPIRED": L("回覆期限已過；不是拒絕或取消當值", "Reply expired; not rejection or duty cancellation"),
+        "EXPIRED": L("回覆期限已過，當值不變。", "The reply deadline has passed. Duties are unchanged."),
         "INVALIDATED": L("條件已改變，提案失效；請重新核對當值", "Conditions changed; proposal invalidated. Review current duties"),
         "NEEDS_RECONFIRMATION": L("進入緊急時段，需重新提案及同意", "Emergency boundary crossed; a new proposal and consent are required"),
     }[status]
@@ -184,7 +184,7 @@ def proposal_view(proposal, *, consented_scopes=(), status=None, effective_at=No
                 ui.label(L("生效時間", "Effective time")).classes("font-semibold")
                 ui.label(effective_at)
                 return
-            ui.label(L("生效安排", "When it takes effect")).classes("font-semibold")
+            ui.label(L("處理結果", "Outcome") if ended else L("生效安排", "When it takes effect")).classes("font-semibold")
             line = ui.label(effect_text(proposal, status))
             if proposal.get("kind") == "DRAFT_RECIPROCAL_RETURN":
                 line.props("data-testid=draft-return-publication-pending")
@@ -298,9 +298,9 @@ def proposal_view(proposal, *, consented_scopes=(), status=None, effective_at=No
         ui.label(L("這次只需代崗，毋須補當值。",
             "One-way cover for this duty. No return duty is owed.")).props("data-testid=request-mode-terms")
     if proposal.get("kind") == "RECIPROCAL_COVER":
-        ui.label(L("原提案包括補當值條件。", "The proposal included return terms.") if ended else
-            L("可到「補當值安排與進度」核對詳情。", "See Return duty arrangements and progress for this return duty.") if applied else
-            L("代崗生效後，申請人須按以下條件補當值。", "Once cover takes effect, the applicant owes a return duty on these terms.")).props("data-testid=request-mode-terms")
+        if not ended:
+            ui.label(L("可到「補當值安排與進度」核對詳情。", "See Return duty arrangements and progress for this return duty.") if applied else
+                L("代崗生效後，申請人須按以下條件補當值。", "Once cover takes effect, the applicant owes a return duty on these terms.")).props("data-testid=request-mode-terms")
         return_terms()
     if proposal.get("kind") == "RECIPROCAL_RETURN":
         return_terms()
@@ -343,7 +343,7 @@ async def new_exchange(publication: str = "", date: str = "", post: str = "", in
     with surface(title) as protected:
         request_chrome(protected, title)
         receipt = ui.label().props("role=status aria-live=polite data-testid=exchange-receipt")
-        mutation = MemberMutation(protected, receipt, describe=lambda value: status_label(value["status"], value.get("proposal", {}).get("kind")), test_id="exchange", retry_backup=True, receipt_feedback=True)
+        mutation = MemberMutation(protected, receipt, describe=lambda value: status_label(value["status"], value.get("proposal", {}).get("kind")), test_id="exchange", concise=True, retry_backup=True, receipt_feedback=True)
         mutation.result_link.props("data-testid=exchange-open-result")
         reminder = ui.column().classes("w-full gap-0 empty:hidden")
 
@@ -373,7 +373,7 @@ async def new_exchange(publication: str = "", date: str = "", post: str = "", in
         except Exception:
             if not mutation.alive():
                 return
-            unavailable_duty(L("無法使用此當值；請從自己的有效安排重新進入。", "This duty is unavailable. Start from your own effective assignment."))
+            unavailable_duty(L("此當值暫時不能互調。請返回「我的當值」重新選擇。", "This duty is unavailable for a swap. Go back to My duties and choose again."))
             return
         with ui.column().classes("w-full") as editor:
             source_view(choices["source"])
@@ -394,8 +394,6 @@ async def new_exchange(publication: str = "", date: str = "", post: str = "", in
                 no_request_candidates(no_swap, test_id="exchange-recheck")
                 return
             stage = ui.label(L("1 填寫調更安排", "1 Enter the exchange details")).classes('sy-flow-stage').props('role=status aria-live=polite data-testid=exchange-stage')
-            ui.label(L("送出後等對方回覆。互調生效後，更表會自動更新。",
-                "Wait for the other prefect to reply. The roster updates when the swap takes effect."))
             selection = ReferenceSearchSelect({i: duty_label(item)
                 for i, item in targets.items()}, reference=lambda i: service_search_terms(targets[i]["post"], targets[i].get("postLabel")),
                 label=L("對方當值（必選）", "Counterpart duty (required)")).classes("w-full").props("data-testid=exchange-target")
@@ -428,8 +426,12 @@ async def new_exchange(publication: str = "", date: str = "", post: str = "", in
             if one_off:
                 one_off.disable()
             try:
-                if selection.value not in targets or not (reason.value or "").strip():
-                    receipt.set_text(L("請選擇對方當值並填寫原因。", "Select the counterpart duty and provide a reason."))
+                if selection.value not in targets:
+                    review_problem(mutation, L("請選擇對方當值。", "Choose the duty to swap with.") if (reason.value or "").strip() else
+                        L("請選擇對方當值並填寫原因。", "Select the counterpart duty and provide a reason."))
+                    return
+                if not (reason.value or "").strip():
+                    review_problem(mutation, L("請填寫原因。", "Enter a reason."))
                     return
                 item = targets[selection.value]
                 target = {key: item[key] for key in ("date", "post", "seatIndex")}
@@ -437,21 +439,22 @@ async def new_exchange(publication: str = "", date: str = "", post: str = "", in
                     value = await run.io_bound(lambda: portal.preview_exchange(publication, source, target, expected_version=choices["version"]))
                     if not mutation.alive():
                         return
+                    mutation.note('')
                     pending = (value, "exchange-submit:" + uuid4().hex)
                     consent.set_value(False)
                     with preview_body:
                         proposal_view(value, timezone=readiness.get("timezone"))
                         one_off = weekday_checkbox(value, "applicant")
-                        ui.label(L("邀請尚未送出。請核對雙方互調後的安排。", "The invitation has not been sent. Check both duties in the proposed swap."))
+                        ui.label(L("邀請尚未送出。", "The invitation has not been sent."))
                     button.set_text(L("確認並提出邀請", "Confirm and submit invitation"))
                     consent.set_visibility(True)
                     stage.set_text(L("2 核對安排並送出邀請", "2 Check the swap and send the invitation"))
                     return
                 if consent.value is not True:
-                    receipt.set_text(L("請先明確勾選同意。", "Explicit consent is required."))
+                    review_problem(mutation, L("請核對雙方安排，勾選同意後再發出邀請。", "Review both duties and tick the box before sending the invitation."))
                     return
                 if one_off is not None and not one_off.value:
-                    receipt.set_text(L("請先勾選同意這項單次例外。", "Confirm the one-off exception before sending."))
+                    review_problem(mutation, L("請先勾選同意這項單次例外。", "Confirm the one-off exception before sending."))
                     return
                 await mutation.submit(portal.submit_exchange, (publication, source, target), dict(
                     expected_version=choices["version"], preview_fingerprint=pending[0]["fingerprint"],
@@ -460,8 +463,8 @@ async def new_exchange(publication: str = "", date: str = "", post: str = "", in
                     expected={"kind": "submission", "proposal": pending[0]}, after=submitted)
             except PermissionError:
                 lost_access()
-            except Exception:
-                mutation.note(L("未能核對提案；輸入保留，請重新核對。", "The proposal could not be reviewed; input retained. Review again."))
+            except Exception as error:
+                review_problem(mutation, review_failure(error))
             finally:
                 busy = False
                 mutation.controls((selection, reason, button, consent, one_off), submit=(button, consent, one_off))
@@ -615,8 +618,8 @@ async def request_list(*, head=False, phase="", group=""):
                         guarded_navigation_link(ui.link(link_label, destination).classes("min-h-11"))
                 if not data["items"]:
                     ui.label((L('目前沒有符合所選條件的調更申請。', 'No duty change requests match these filters.') if head else
-                        L("目前沒有可查看的申請。需要調更時，先回「我的當值」核對可用入口。", "No requests are available to view. Start from My duties to check which exchanges are available.")) if data["total"] == 0 else
-                        L("此頁沒有申請。請使用分頁或重新核對列表。", "No requests on this page. Use the pager or refresh the list."))
+                        L("暫時沒有調更申請。如需調更，請到「我的當值」選擇當值。", "No requests yet. To request a change, choose a duty in My duties.")) if data["total"] == 0 else
+                        L("此頁沒有申請。請使用分頁或重新核對列表。", "No requests on this page. Use the pager or refresh the list.")).props("role=status tabindex=-1 data-testid=exchange-list-empty")
                 from nicegui_app.ui.page_routes.member_availability import _pager
                 _pager(data, load, prefix="exchange-list", alive=alive)
         ui.button(L("重新核對申請", "Refresh requests"), on_click=lambda: load()).props("outline data-testid=exchange-list-refresh")
@@ -724,7 +727,7 @@ def render_request_actions(portal, request, actions, action_slot, mutation, rece
             action_slot.classes('head-review-actions')
             review_heading(L('Head 決定', 'Head decision'))
         note = ui.textarea(L("決定原因（選填）", "Decision reason (optional)")).props("autogrow maxlength=1000").classes("w-full") if head else None
-        confirm = ui.checkbox(L("我已核對這份申請，確認以下決定", "I reviewed this exact proposal and explicitly confirm the action below"), value=False).classes("min-h-11").props("data-testid=exchange-confirm-action")
+        confirm = ui.checkbox(L("我已核對這份申請，確認以下決定", "I have checked this request and confirm my choice below"), value=False).classes("min-h-11").props("data-testid=exchange-confirm-action")
         one_off = weekday_checkbox(request["proposal"], "recipient") if "accept" in actions else None
     buttons = []
     busy = False
@@ -791,7 +794,7 @@ async def request_detail(identity, *, head=False, phase="", group=""):
         if filtered_queue:
             render_back_action(L("返回原列表", "Back to the filtered list"), return_to_list, test_id="head-review-return")
         receipt = ui.label().props("role=status aria-live=polite tabindex=-1 data-testid=exchange-action-receipt")
-        mutation = MemberMutation(protected, receipt, describe=lambda value: status_label(value["status"], value["proposal"].get("kind")), test_id="exchange-action", retry_backup=True, receipt_feedback=True)
+        mutation = MemberMutation(protected, receipt, describe=lambda value: status_label(value["status"], value["proposal"].get("kind")), test_id="exchange-action", concise=True, retry_backup=True, receipt_feedback=True)
         inbox_receipt = ui.row().classes("exchange-inbox-return")
         result_path = result_base
         if inbox:

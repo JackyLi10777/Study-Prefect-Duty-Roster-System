@@ -46,6 +46,8 @@ The visual direction is inspired by the discipline behind contemporary iOS and A
 2. 修改共用做法及受影響的畫面。在本文件**直接修訂原規則**，記下取代甚麼、為何較好、影響範圍及例外。尚在比較的方案保留為提案，沿用規則的程式修正可直接連回該規則。
 3. 沿受影響的操作看瀏覽器實際畫面，核對桌面及手機的排序、折行、焦點、觸控和遮擋。按改動抽看中英文、深淺色、放大及有關資料狀態。同步更新會誤導人的圖說、指引和驗證。區分已實作、已看過的畫面和待確認的範圍。
 
+設計取捨及實例見[參考紀錄](docs/UI_REFERENCE_DECISIONS.md)。[設計變數](design_system/tokens.v1.json)管理共用數值，[前端架構](docs/FRONTEND_ARCHITECTURE.md)指明元件和載入位置，[用語指引](docs/DOMAIN_LANGUAGE.md)管理香港校務用字。第 11 節交代跨文件更新及適用的保護要求。
+
 ## 公開檢閱版
 
 本版收錄共用原則、設計變數和[前端組合位置](docs/FRONTEND_ARCHITECTURE.md)。

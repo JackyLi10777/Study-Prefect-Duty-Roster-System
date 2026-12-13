@@ -119,6 +119,8 @@
       if (!toggle) return;
       const open = toggle.getAttribute('aria-expanded') !== 'true';
       toggle.setAttribute('aria-expanded', String(open));
+      const heading = initial.querySelector('[data-b-duty-heading]');
+      heading.textContent = open ? heading.dataset.expanded : heading.dataset.collapsed;
       toggle.textContent = open ? toggle.dataset.bHideDuties : toggle.dataset.bShowDuties;
       initial.querySelectorAll('[data-b-next]').forEach(node => {node.hidden = !open && node.dataset.bNext !== 'true';});
     }, {signal});
