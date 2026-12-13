@@ -1,103 +1,62 @@
-# Service Weave · 服事經緯
+# 服事經緯 · Service Weave
+
+## 專案署名 / Project credits
+
+**Study Prefect Team／導學風紀組 · Service Weave 系統共創**
+
+我是 **李創杰**，2026–2027 年度首席導學風紀。我和 Codex 共同開發服事經緯。設計源於我在校內排更的經驗。我們一起完成 NiceGUI 重構、測試、文件及版本發布。
+
+**Study Prefect Team · Service Weave co-creation**
+
+I am **LI Chuangjie Jacky (李創杰)**, Head Study Prefect for 2026–2027. Codex and I created Service Weave around the needs I encountered when planning duties at school. Together we rebuilt the application in NiceGUI, tested it, wrote the documentation and prepared the releases.
 
 ## 原始碼授權 / Source licence
 
 **SPDX-License-Identifier: MIT** · [LICENSE](LICENSE)
 
-原創程式碼及隨附文件按 MIT 條款發布。再分發程式或其主要部分時，請連同版權及授權聲明一併保留。
-MIT 授權不涵蓋學生資料、運行紀錄、學校標誌的使用許可或另有授權的第三方素材。
-請在加入其他學校的資料前，按該校的程序另行取得授權。
+原創程式碼及隨附文件按 MIT 條款發布。再分發程式或其主要部分時，請保留版權及授權聲明。使用學生資料、運作紀錄與學校標誌須另獲授權。第三方程式、字型、音樂及其他素材各按原有條款使用。
 
-The MIT terms cover the project's original code and accompanying documentation.
-Keep the copyright and permission notices with copies or substantial portions.
-Rights to use school insignia, operational data and third-party works are separate.
-Consult the applicable licences and notices before redistributing those assets.
+The MIT License covers the original code and accompanying documentation. Keep the copyright and permission notices with copies or substantial portions. School records, student data and school insignia require separate permission. Third-party software, fonts, music and other media retain their own terms.
 
-## Project credits / 專案署名
+## 介面與字型 / Interface and fonts
 
-I am **LI Chuangjie Jacky (李創杰)**, Head Study Prefect for 2026–2027. I
-worked with Codex on the NiceGUI rebuild and earlier releases. Codex and
-I are the only two co-creators. The work is presented under **Study Prefect
-Team · Service Weave co-creation**; this is a project credit, not a separate
-office, department, rank, or contractor team.
+- **GSAP 3.13.0** — 網頁動效。Interface animation. [Standard “no charge” licence](https://gsap.com/standard-license/) · [套件資料 / Package metadata](nicegui_app/assets/vendor/gsap-package.json)
+- **Mozilla PDF.js 6.0.227** — 業務報表 PDF 預覽。PDF previews for service reports. [Apache-2.0](nicegui_app/assets/vendor/pdfjs/6.0.227/LICENSE) · [來源 / Source](nicegui_app/assets/vendor/pdfjs/6.0.227/source.json)
+- **Source Sans 3** — SWText 的原字型。Source font for SWText. [SIL Open Font License](nicegui_app/assets/fonts/OFL-Source-Sans.txt)
+- **Noto Sans HK · Noto Serif HK** — SWMark 及 SWReading 源自 Noto Serif HK。SWMark and SWReading are derived from Noto Serif HK. [SIL Open Font License](nicegui_app/assets/fonts/OFL-Noto-CJK.txt)
 
-我是 **李創杰**，2026–2027 年度首席導學風紀。過往的 NiceGUI 重構及已發布版本，
-**只由我與 Codex 兩位共創者共同完成**。作品以 **Study Prefect Team／導學風紀組 ·
-Service Weave 系統共創** 呈現；這是項目署名，不是另一個辦公室、部門、職級或外判團隊。
+## 互動設計 / Interaction design
 
-This notice records project authorship and context. It does not modify or
-restrict the MIT License in `LICENSE`. Third-party music, fonts, school identity
-materials, and other externally originating media retain their own applicable
-terms and are not relicensed by the project’s MIT License.
+共用控制元件和登入頁參考以下 Uiverse.io 作品，按 MIT 授權改寫。
 
-此聲明只記錄專案的共創來源與脈絡，不會修改或限制 `LICENSE` 內的 MIT License。第三方
-音樂、字體、學校識別素材及其他外來媒體仍適用其各自條款，不會因本專案採用 MIT License
-而被重新授權。
+The shared controls and sign-in page adapt the following Uiverse.io works under the MIT License.
 
-The local interaction layer includes GSAP 3.13.0 under its published Standard
-“no charge” license. The versioned distribution file and npm package metadata
-are retained in `nicegui_app/assets/vendor/`; the application loads that file
-from its own localhost origin and does not depend on a runtime CDN request.
+- adamgiebl — `massive-insect-65` · 按鈕 / Button
+- andrew-demchenk0 — `afraid-squid-51` · 按鈕 / Button
+- Jay-9527 — `weak-dingo-78` · 切換器 / Switch
+- Gautammsharma — `massive-rabbit-40` · 勾選框 / Checkbox
+- Lanicet — `fluffy-otter-43` · 進度條 / Progress track
+- Li-Deheng — `shy-moth-10` · 箭咀按鈕 / Arrow Flow Button
+- JkHuger — `little-falcon-22` · 載入指示 / Loader
 
-本機互動層使用 GSAP 3.13.0，並依其公布的 Standard “no charge” license
-使用。版本化程式及 npm 套件資料保存在 `nicegui_app/assets/vendor/`；網站只從
-本機 localhost 載入，不會在運行時依賴 CDN。
+### 設計參考 / Design references
 
-業務報表頁面用 Apache-2.0 授權的 Mozilla PDF.js 6.0.227 在瀏覽器內顯示 PDF。
-Business report previews use Mozilla PDF.js 6.0.227 under Apache-2.0.
-The local distribution, license and hashes are in `nicegui_app/assets/vendor/pdfjs/6.0.227/`.
+[設計來源紀錄](design_system/external_design_sources.v1.json)列出各項參考的版本、授權和採用範圍。動效分類參考 IBM Carbon（Apache-2.0），互動方式參考 Motion Primitives 及 Codrops 的 RotatingOnScrollAnimations（MIT）。React Bits（MIT + Commons Clause）只供概念參考，MotionSites.ai 只供視覺參考。
 
-The professional-source native-port work records external design references in
-`design_system/external_design_sources.v1.json`. IBM Carbon (Apache-2.0) informs the
-productive／expressive motion taxonomy; Motion Primitives and the selected Codrops
-RotatingOnScrollAnimations example (MIT) inform neutral interaction behaviour; React
-Bits (MIT + Commons Clause) is a limited concept reference; MotionSites.ai remains
-moodboard-only because no reusable source grant was verified. No source catalogue,
-React／Tailwind runtime, upstream media, font, icon, Lenis code, tracking endpoint or
-remote asset from those references is distributed by this product. Exact revisions,
-license hashes, source-archive hashes, asset decisions and removal procedures are in
-the versioned ledger; raw checkouts stay outside the product repository and release
-inputs.
+The [design references](design_system/external_design_sources.v1.json) record the versions, licences and use of each source. IBM Carbon (Apache-2.0) informed the motion categories. Motion Primitives and the Codrops RotatingOnScrollAnimations example (MIT) informed the interactions. React Bits (MIT + Commons Clause) served as a concept reference and MotionSites.ai as visual inspiration.
 
-「專業來源原生移植」工作以 `design_system/external_design_sources.v1.json` 記錄
-外部設計參考。IBM Carbon（Apache-2.0）只提供 productive／expressive 動效分類；
-Motion Primitives 及指定 Codrops RotatingOnScrollAnimations 示例（MIT）只提供中性
-互動行為參考；React Bits（MIT + Commons Clause）只作有限概念參考；因未核實可重用
-原始碼授權，MotionSites.ai 只作 moodboard。本產品不分發上述來源的元件目錄、
-React／Tailwind runtime、媒體、字體、圖標、Lenis 程式、追蹤端點或遠端資產。精確
-revision、授權雜湊、來源封存雜湊、資產裁決及移除方式均寫入版本化清單；原始 checkout
-留在產品倉庫及發布輸入之外。
+## 音訊與經文 / Audio and Scripture
 
-The shared control family and public gateway include substantially rewritten
-interaction patterns adapted from Uiverse.io under the MIT License. References
-include adamgiebl's “massive-insect-65” button, andrew-demchenk0's
-“afraid-squid-51” button, Jay-9527's “weak-dingo-78” switch, Gautammsharma's
-“massive-rabbit-40” checkbox, Lanicet's “fluffy-otter-43” progress track,
-Li-Deheng's “shy-moth-10” Arrow Flow Button, and JkHuger's “little-falcon-22”
-loader. Production versions use local semantic tokens, scoped Quasar／gateway
-selectors, keyboard and touch states, real busy／disabled／progress semantics,
-and reduced-motion fallbacks. No Uiverse runtime dependency or remote asset is
-loaded.
+本機音訊匯入使用 `yt-dlp` 2026.7.4（Unlicense）及 Deno 2.9.2（MIT License）。錄音按原有授權使用。
 
-共用控制元件及公開入口採用若干經大幅重寫的 Uiverse.io 互動概念，並依 MIT
-License 使用。參考來源包括 adamgiebl 的「massive-insect-65」按鈕、
-andrew-demchenk0 的「afraid-squid-51」按鈕、Jay-9527 的
-「weak-dingo-78」切換器、Gautammsharma 的「massive-rabbit-40」勾選框、
-Lanicet 的「fluffy-otter-43」進度軌道、Li-Deheng 的「shy-moth-10」Arrow
-Flow Button，以及 JkHuger 的「little-falcon-22」載入元件。正式版本改用本專案
-語意色彩變數、限定 Quasar／入口類別、鍵盤／觸控狀態、真實 busy／disabled／
-progress 語意及 reduced-motion 後備；運行時不會載入 Uiverse 依賴或遠端素材。
+The optional local YouTube audio importer uses `yt-dlp` 2026.7.4 (Unlicense) and Deno 2.9.2 (MIT License). Recordings retain their original terms.
 
-## Public source selection / 公開檢閱版
+《使徒行傳》24:16 的經文來源為[和合本修訂版 2010（繁體神版）](https://www.bible.com/bible/2625/ACT.24.16.%E5%92%8C%E5%90%88%E6%9C%AC2010%20-%20%E7%A5%9E%E7%89%88)及[新英王欽定本（NKJV）](https://www.bible.com/bible/114/ACT.24.16.NKJV)。經文及引文的使用按各譯本權利擁有者的條款辦理。
 
-The source selection includes locally hosted Source Sans 3 and Noto fonts. The licence
-texts are [OFL-Source-Sans](nicegui_app/assets/fonts/OFL-Source-Sans.txt) and
-[OFL-Noto-CJK](nicegui_app/assets/fonts/OFL-Noto-CJK.txt). The SWText builds are derived from Source Sans 3. The SWMark and SWReading builds
-use Noto Serif HK. These fonts remain under the SIL Open Font License.
-The optional audio player and its import code are included without recordings. The practice
-readings are original paraphrases with references. This selection omits the
-private reading library, school crest files and personal profile images.
-The software mark stands in for the crest in practice previews.
+The sources for Acts 24:16 are the [Revised Chinese Union Version 2010, Traditional Script, Shen Edition](https://www.bible.com/bible/2625/ACT.24.16.%E5%92%8C%E5%90%88%E6%9C%AC2010%20-%20%E7%A5%9E%E7%89%88) and the [New King James Version (NKJV)](https://www.bible.com/bible/114/ACT.24.16.NKJV). Each translation and quotation remains subject to its rights holder’s terms.
 
-本機字型 SWText 源自 Source Sans 3，SWMark 和 SWReading 源自 Noto Serif HK，沿用 SIL Open Font License。經文示例為按經意另寫的練習文字。
-並無附帶錄音、原有經文資料庫、校徽檔案或個人照片。練習預覽以產品標誌代替校徽。
+## 本機練習素材 / Practice materials
+
+練習版以服事經緯標誌代替校徽。經文示例按經意另寫，附有經文出處。音訊播放器和匯入工具隨附於原始碼，錄音由使用者按授權另行提供。
+
+The practice site uses the Service Weave mark in place of the school crest. Sample readings are original paraphrases with Scripture references. The source includes the audio player and importer. Users supply their own licensed recordings.
