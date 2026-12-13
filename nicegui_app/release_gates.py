@@ -1268,8 +1268,11 @@ def _evidence_path(value: object) -> Path:
     if ".." in path.parts:
         raise ValueError("Escaping evidence path.")
     for item in (path, *path.parents):
-        if item.is_symlink() or (item.exists() and
-                getattr(item.lstat(), "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+        try:
+            info = item.lstat()
+        except (FileNotFoundError, NotADirectoryError):
+            continue  # Some identities refer to paths which no longer exist.
+        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
             raise ValueError("Reparse evidence path.")
     return path.resolve()
 

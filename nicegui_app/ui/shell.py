@@ -507,6 +507,30 @@ def _install_auth_status_monitor(access_mode: AccessMode, expires_at) -> None:  
     ui.run_javascript(script)
 
 
+def _install_mobile_select_focus() -> None:
+    """Restore a mobile picker only when Quasar lost the original field."""
+    # A selected QSelect can end in a hidden native select. Quasar's
+    # last-child refocus lookup then misses its combobox on dialog close.
+    ui.add_head_html("""<script>
+        document.addEventListener('focusin', event => {
+          const field = event.target;
+          if (!field.matches?.('.q-select__dialog [role="combobox"][id]')) return;
+          const dialog = field.closest('[id^="q-portal--dialog--"]');
+          if (!dialog || dialog.dataset.syReturnFocus) return;
+          const id = field.id;
+          dialog.dataset.syReturnFocus = 'true';
+          const closed = new MutationObserver(() => {
+            if (dialog.isConnected) return;
+            closed.disconnect();
+            if (document.activeElement !== document.body) return;
+            const source = document.getElementById(id);
+            if (source?.matches('.q-select [role="combobox"]')) source.focus({preventScroll: true});
+          });
+          closed.observe(dialog.parentElement, {childList: true});
+        }, true);
+    </script>""", shared=False)
+
+
 def _install_dirty_form_guard() -> None:
     """Let preference reloads detect trusted edits on either page surface."""
     # Install with the document, before fields are interactive. A queued socket
@@ -1584,6 +1608,7 @@ def page_shell(active_path: str, *, compact: bool = True, workspace: bool = True
     document_language = "en" if current_locale() == "en" else "zh-Hant-HK"
     ui.run_javascript(f"document.documentElement.lang = {document_language!r};")
     _install_dirty_form_guard()
+    _install_mobile_select_focus()
     application_mode = current_application_mode()
     access_mode = page_context.principal.mode
     active_page = page_definition(active_path)
@@ -1604,13 +1629,14 @@ def page_shell(active_path: str, *, compact: bool = True, workspace: bool = True
     # Route/capability checks above and the original guarded workflow remain
     # authoritative; this branch changes presentation, never the access mode.
     from nicegui_app.ui.trial_navigation import navigation_context, render as render_role_navigation
+    # Every shell below supplies the main landmark inside NiceGUI's QPage.
+    ui.context.client.content.parent_slot.parent.props('role=presentation')
     role_navigation = navigation_context() if access_mode is AccessMode.ADMIN else None
     if role_navigation is not None and role_navigation['role'] == 'operator':
         if not workspace:
             from pathlib import Path
             ui.add_css(Path(__file__).with_name("workbench_controls.css").read_text(encoding="utf-8"))
         ui.add_head_html(f"<script>document.documentElement.lang = {document_language!r};</script>", shared=False)
-        ui.context.client.content.parent_slot.parent.props('role=presentation')
         role_navigation = {**role_navigation, 'musicContext': resolved_music_context}
         maintenance = get_workflow().maintenance_status()
         with ui.column().classes('member-surface workbench-controls trial-operator-shell w-full') as frame:

@@ -185,8 +185,17 @@ class MemberNotifications:
                     receipt = json.loads(document)
                     own = next(row for row in receipt['review']['people'] if row['personId'] == actor.person.id)
                     dated_items[event_id]['availabilityChange'] = {
-                        'dates': [day['date'] for day in own['calendar'] if day['before'] != day['after']],
+                        'dates': [day['date'] for day in own['calendar']
+                                  if day.get('activityChanged', day['before'] != day['after'])],
                         'allowed': receipt['allowed'], 'ruleProfile': receipt['scope']['ruleProfile']}
+                    change = dated_items[event_id]['availabilityChange']
+                    if any(duty['date'] in change['dates'] for duty in own['affected']):
+                        change['publishedDutyAffected'] = True
+                    if 'activity' in receipt['scope']:
+                        change['activity'] = receipt['scope']['activity']
+                    if receipt['allowed'] and any(day.get('restrictionCount') and day['date'] in change['dates']
+                                                  for day in own['calendar']):
+                        change['restrictionsRetained'] = True
             contexts = publication_notice_contexts(session, include_template_text=True)
             publication_items = [(item, contexts[item['requestId']]) for item in items
                                  if item['scope'] == 'person' and item['requestId'] in contexts]

@@ -320,6 +320,16 @@ body:has(.workbench-controls) :is(.q-dialog,.q-menu) :focus-visible {outline:2px
 .duty-change-people dt,.duty-change-totals thead {color:var(--sy-muted);font-size:.875rem}
 .duty-change-people dd {position:relative;margin:0;line-height:1.5}
 .duty-change-person {font-weight:650}
+.workbench-controls .sy-person-search>.q-field {flex:1 1 9.5rem;min-width:0}
+.workbench-controls .sy-person-search>.q-btn {flex:0 0 auto;max-width:100%}
+.workbench-controls :is([data-testid=attribution-resources],[data-testid=scheduling-editor],[data-testid=correction-impact]):empty {display:none}
+.sy-identity-names,.sy-identity-totals {display:grid;gap:.375rem 1.25rem;width:100%;margin:0 0 .75rem;overflow-wrap:anywhere}
+.sy-identity-names {grid-template-columns:repeat(2,minmax(0,1fr))}
+.sy-identity-names dt {color:var(--sy-muted);font-size:.875rem}
+.sy-identity-names dd,.sy-identity-totals dd {margin:0}
+.sy-identity-totals {grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr))}
+.sy-identity-totals>div {display:flex;align-items:baseline;justify-content:space-between;gap:.5rem}
+.sy-identity-totals dd {font-variant-numeric:tabular-nums;font-weight:600}
 .duty-change-arrow {position:absolute;inset-inline-start:-1.45rem;top:0;color:var(--sy-muted)}
 .duty-change-details {width:100%;max-width:70ch;overflow-wrap:anywhere}
 .duty-change-details>summary {min-height:44px;line-height:1.5;padding-block:11px;cursor:pointer;color:var(--sy-role-action)}
@@ -347,7 +357,7 @@ body:has(.workbench-controls) :is(.q-dialog,.q-menu) :focus-visible {outline:2px
   color:var(--sy-role-action);background:var(--sy-surface);font-weight:600;justify-self:start;
 }
 .workbench-controls .sy-export-appearance .sy-native-action:hover:not(:disabled),
-.workbench-controls .sy-report-pdf-actions .sy-native-action:hover:not(:disabled) {background:var(--sy-role-action-soft)}
+.workbench-controls .sy-report-pdf-actions .sy-native-action:enabled:hover {background:var(--sy-role-action-soft)}
 .workbench-controls :is(.sy-export-appearance,.sy-report-pdf-actions) .sy-native-action:focus-visible {
   outline:2px solid var(--sy-focus);outline-offset:2px;
 }

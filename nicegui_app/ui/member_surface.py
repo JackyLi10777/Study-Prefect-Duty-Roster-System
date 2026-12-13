@@ -97,6 +97,8 @@ def surface(title, *, home=False, on_language_toggle=None):
     ui.page_title(title)
     from nicegui_app.ui.preferences import install_browser_audio_preferences
     install_browser_audio_preferences()
+    # Use the content area below as the sole main landmark, with or without navigation.
+    ui.context.client.content.parent_slot.parent.props('role=presentation')
     main = ui.column().classes("member-surface workbench-controls w-full max-w-3xl mx-auto gap-5 p-4 sm:p-6").props(
         "id=main-content role=main tabindex=-1").style(
         "min-width:0;padding-bottom:calc(max(32px,env(safe-area-inset-bottom)) + var(--sy-visual-viewport-bottom-inset,0px))")
@@ -106,8 +108,9 @@ def surface(title, *, home=False, on_language_toggle=None):
     language = 'en' if locale == 'en' else 'zh-Hant-HK'
     ui.add_head_html(f"<script>document.documentElement.lang = {language!r};</script>", shared=False)
     install_route_focus_management()
-    from nicegui_app.ui.shell import _install_dirty_form_guard, _install_mobile_viewport_accessibility
+    from nicegui_app.ui.shell import _install_dirty_form_guard, _install_mobile_select_focus, _install_mobile_viewport_accessibility
     _install_dirty_form_guard()
+    _install_mobile_select_focus()
     _install_mobile_viewport_accessibility()
     with render_locale(locale):
         main._trial_navigation_enabled = bool(role_navigation is not None and
@@ -117,9 +120,6 @@ def surface(title, *, home=False, on_language_toggle=None):
         # The shared site controls are siblings of the business landmark, not
         # part of the content that keyboard users ask to skip to.
         main.props(remove='id role tabindex')
-        # NiceGUI's QPage already renders a main element around all content.
-        # This page owns the narrower business landmark below instead.
-        ui.context.client.content.parent_slot.parent.props('role=presentation')
         with main:
             content = ui.column().classes('member-surface trial-page-content w-full').props(
                 'id=main-content role=main tabindex=-1')

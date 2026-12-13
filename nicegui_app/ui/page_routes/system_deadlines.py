@@ -6,6 +6,7 @@ from copy import deepcopy
 from nicegui_app.ui.account_mutation import AccountMutation
 from nicegui_app.ui.reviewed_mutation_receipts import deadline_receipt_matches
 from nicegui import ui, run
+from nicegui_app.ui.workflow_navigation import ChoicePager
 from nicegui_app.runtime import get_member_portal
 from nicegui_app.ui.member_surface import surface, L
 from nicegui_app.ui.date_display import history_time_text
@@ -43,14 +44,14 @@ async def system_deadlines():
         ui.label(L(f"導學風紀 · {year}–{year + 1} 學年", f"Study Prefects · {year}–{year + 1} school year"))
         ui.label(L("只延長已取得同意、仍有效提案的最後套用期限；不是 Head 批准、重新同意或發布。已失效提案不能復活。",
             "Extend only the final application deadline of an agreed, active request. This is not Head approval, renewed consent or publication. Invalidated requests cannot be revived."))
-        state = {"page": 1, "items": data["items"], "review": None, "command": None, "busy": False, "generation": 0}
+        state = {"items": data["items"], "review": None, "command": None, "busy": False, "generation": 0}
         status = ui.label().props("role=status aria-live=polite tabindex=-1 data-testid=deadline-status").style("overflow-wrap:anywhere")
 
         def terminal():
             state["generation"] += 1
 
         def page_controls():
-            return (choice, until, reason, confirm, submit, review_button, previous, following, refresh,)
+            return (choice, until, reason, confirm, submit, review_button, *pager.buttons, refresh,)
 
         def sync():
             if not mutation.alive():
@@ -59,8 +60,7 @@ async def system_deadlines():
             for control in page_controls():
                 if not control.is_deleted:
                     control.set_enabled(not locked)
-            previous.set_enabled(not locked and state["page"] > 1)
-            following.set_enabled(not locked and len(state["items"]) == 20)
+            pager.set_enabled(not locked)
             submit.set_enabled(bool(not locked and not mutation.blocked() and state["review"] and not state["review"]["blockers"] and confirm.value))
 
         mutation = AccountMutation(protected, status, test_id="deadline",
@@ -94,11 +94,10 @@ async def system_deadlines():
                 if not mutation.alive():
                     return
                 mutation.projection_loaded()
-                state.update(items=result["items"], page=page)
+                state["items"] = result["items"]
                 choice.set_options(options(result["items"]), value=None)
                 changed()
-                previous.set_enabled(page > 1)
-                following.set_enabled(len(result["items"]) == 20)
+                pager.show(page, result["hasNext"])
             except PermissionError:
                 mutation.deny()
             except Exception:
@@ -161,14 +160,11 @@ async def system_deadlines():
         choice = ui.select(options(data["items"]), label=L("選擇已同意提案", "Choose an agreed request"), with_input=True,
             on_change=changed).classes("sy-choice-wrap w-full").props("data-testid=deadline-choice data-sy-browse-only", remove="hide-selected fill-input")
         with ui.row().classes("gap-2"):
-            previous = ui.button(L("上一頁", "Previous"), on_click=lambda: load(state["page"]-1)).props("flat")
-            previous.disable()
-            following = ui.button(L("下一頁", "Next"), on_click=lambda: load(state["page"]+1)).props("flat")
-            following.set_enabled(len(data["items"]) == 20)
-            refresh = ui.button(L("重新載入", "Reload"), on_click=lambda: load(state["page"])).props("outline")
+            pager = ChoicePager(load, data["hasNext"])
+            refresh = ui.button(L("重新載入", "Reload"), on_click=lambda: load(pager.page)).props("outline")
         until = ui.input(L("新期限", "New deadline"), placeholder="YYYY-MM-DD HH:MM",
             on_change=changed).classes("w-full").props("data-testid=deadline-until autocomplete=off")
-        reason = ui.textarea(L("原因（選填）", "Reason (optional)"), on_change=changed).classes("w-full").props("maxlength=2000")
+        reason = ui.textarea(L("原因（選填）", "Reason (optional)"), on_change=changed).classes("w-full").props("autogrow rows=2 maxlength=2000")
         impact = ui.column().classes("w-full gap-2")
         review_button = ui.button(L("核對期限影響", "Review deadline impact"), on_click=review).props("outline data-testid=deadline-review")
         confirm = ui.checkbox(L("我確認只延長這筆提案的期限，不代替同意或批准", "I confirm only this deadline extension, not consent or approval"),

@@ -31,6 +31,17 @@ class DutyRestriction:
         if self.start is not None and minute_of_day(self.start) >= minute_of_day(self.end):
             raise ValueError("End time must be later on the same day.")
 
+    @classmethod
+    def school_activity(cls, window):
+        """One Head setting per person, rule profile, date and exact interval."""
+        if type(window) is not dict or set(window) != {"start", "end"} or window["start"] is None:
+            raise ValueError("Set the start and end of the school activity.")
+        return cls(f"activity:{window['start']}-{window['end']}", **window)
+
+    @property
+    def is_school_activity(self):
+        return self.request_id.startswith("activity:")
+
     def overlaps(self, post, start_minute, end_minute):
         return (self.post is None or self.post == post) and (self.start is None or
                 (start_minute < minute_of_day(self.end) and minute_of_day(self.start) < end_minute))
@@ -150,22 +161,24 @@ def resolve_availability(*, team_id, rule_profile, baselines, dates, changes=(),
             raise ValueError("Changes require unique committed sequences and known people.")
         seen.add(item.sequence)
         by_person[item.person_id].append(item)
+    proposed = {}
     for item in preview_changes:
         if not isinstance(item, AvailabilityChange) or item.person_id not in by_person:
             raise ValueError("Preview changes require known people.")
+        proposed.setdefault(item.person_id, []).append(item)
     from .questionnaire_availability import winning_change
     decisions = []
     for identity in people:
         baseline = frozenset(baselines[identity])
         for day in dates:
             candidates = [item for item in by_person[identity] if item.applies(day)]
-            previews = [item for item in preview_changes if item.person_id == identity and item.applies(day)]
+            previews = [item for item in proposed.get(identity, ()) if item.applies(day)]
             winning = winning_change([item for item in candidates if not item.restriction],
                                      questionnaire_commands=questionnaire_commands)
             winning = max((item for item in previews if not item.restriction), key=lambda item: item.sequence,
                           default=winning)
-            # A recurring or whole-day edit changes only the baseline. Independent
-            # overlapping approvals must each be restored by the person concerned.
+            # Day edits affect the baseline only. Personal approvals and Head
+            # activity intervals each have independent removal keys.
             latest = {}
             for change in (*candidates, *previews):
                 if change.restriction:

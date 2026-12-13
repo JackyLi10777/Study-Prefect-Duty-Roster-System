@@ -3,6 +3,7 @@ from roster_core.command_backup_policy import receipt_backup_valid
 from copy import deepcopy
 from uuid import UUID, uuid4
 from nicegui import ui, run
+from nicegui_app.ui.workflow_navigation import ChoicePager
 from nicegui_app.runtime import get_member_portal
 from nicegui_app.ui.search_suggestions import attach_suggestions
 from nicegui_app.ui.member_surface import L, surface, has_study_work_access
@@ -62,7 +63,8 @@ async def membership_page(person_id: str = '', membership_id: str = ''):
         try:
             portal = get_member_portal()
             service = portal.memberships()
-            initial = await run.io_bound(service.people)
+            first_page = await run.io_bound(service.people, with_page=True)
+            initial = first_page["items"]
             roles = await run.io_bound(portal.help_context)
         except Exception:
             if protected.is_deleted:
@@ -82,7 +84,7 @@ async def membership_page(person_id: str = '', membership_id: str = ''):
         classification_root = ui.column().classes('w-full').props('data-testid=membership-classification-section')
         classification_editor, classification_generation = [None], [0]
         classification_selector = [None]
-        state = {"people": {row["id"]: row for row in initial}, "page": 1, "generation": 0,
+        state = {"people": {row["id"]: row for row in initial}, "generation": 0,
             "searchGeneration": 0, "review": None, "command": None, "busy": False,
             "selectedPerson": None, "selectedMembership": None, "classificationSwitching": False, "classificationLoading": False, "personGeneration": 0}
         status = ui.label().props("role=status aria-live=polite tabindex=-1 data-testid=membership-status").style("overflow-wrap:anywhere")
@@ -219,7 +221,8 @@ async def membership_page(person_id: str = '', membership_id: str = ''):
             state['searchGeneration'] += 1
             generation, term = state['searchGeneration'], query.value or ''
             try:
-                rows = await run.io_bound(lambda: service.people(query=term, page=page))
+                window = await run.io_bound(lambda: service.people(query=term, page=page, with_page=True))
+                rows = window["items"]
                 if not mutation.alive() or generation != state['searchGeneration'] or (query.value or '') != term:
                     return
                 selected_rows = {key: row for key, row in state['people'].items() if key == person.value}
@@ -229,9 +232,8 @@ async def membership_page(person_id: str = '', membership_id: str = ''):
                         selected_rows[row['id']] = row
                 state['people'] = selected_rows
                 person.set_options(_person_options(selected_rows))
-                state['page'] = page
-                previous.set_enabled(page > 1)
-                following.set_enabled(len(rows) == 20)
+                pager.show(page, window["hasNext"])
+                pager.set_enabled(not mutation.busy and not mutation.pending_backup())
                 if mutation.attempt and mutation.attempt['state'] == 'committed':
                     mutation.projection_loaded()
                 return True
@@ -372,7 +374,7 @@ async def membership_page(person_id: str = '', membership_id: str = ''):
                     state.update(review=None, command=None)
                     confirmation.set_value(False)
                 # A receipt never overwrites a newer person projection, especially on replay.
-                if not await search(state['page']):
+                if not await search(pager.page):
                     if mutation.alive():
                         raise OSError('Current person projection could not refresh')
                     return
@@ -387,20 +389,19 @@ async def membership_page(person_id: str = '', membership_id: str = ''):
             finally:
                 state['busy'] = False
                 mutation.controls(controls, submit=(submit,))
+                if mutation.alive():
+                    pager.set_enabled(not mutation.busy and not mutation.pending_backup())
                 if mutation.alive() and carry.value and not days.is_deleted:
                     days.disable()
                 if mutation.alive() and not submit.is_deleted:
                     submit.set_enabled(bool(not mutation.blocked() and state['review'] and confirmation.value))
 
-        query = ui.input(L("搜尋姓名", "Search names")).classes("w-full").props("data-sy-browse-only")
-        attach_suggestions(query, lambda term: [row["name"] for row in service.people(query=term)],
-            active=lambda: mutation.alive() and not state["busy"] and not mutation.navigation_locked() and not classification_busy())
-        search_button = ui.button(L("搜尋人員", "Search people"), on_click=lambda: search()).props("outline")
-        with ui.row() as pager:
-            previous = ui.button(L("上一頁", "Previous"), on_click=lambda: search(state["page"]-1)).props("flat")
-            previous.disable()
-            following = ui.button(L("下一頁", "Next"), on_click=lambda: search(state["page"]+1)).props("flat")
-            following.set_enabled(len(initial) == 20)
+        with ui.row().classes("sy-person-search w-full items-center gap-3") as lookup:
+            query = ui.input(L("搜尋姓名", "Search names")).classes("w-full").props("data-sy-browse-only")
+            search_button = ui.button(L("搜尋人員", "Search people"), on_click=lambda: search()).props("outline")
+            attach_suggestions(query, lambda term: [row["name"] for row in service.people(query=term)],
+                submit=search, active=lambda: mutation.alive() and not state["busy"] and not mutation.navigation_locked() and not classification_busy())
+        pager = ChoicePager(search, first_page["hasNext"])
         person = ReferenceSearchSelect(_person_options(state["people"]), reference=None,
             label=L("現有人員", "Existing person")).classes("w-full").props("data-testid=membership-person data-sy-browse-only")
         history = ui.column().classes("w-full gap-1")
@@ -423,7 +424,7 @@ async def membership_page(person_id: str = '', membership_id: str = ''):
         fixed = ui.select({"NONE": L("沒有固定星期", "No fixed weekday"), **day_names}, value="NONE", label=L("Assist. in charge 固定星期", "Fixed Assist. in charge weekday"), on_change=changed).classes("w-full")
         mentoring = ui.checkbox(L("需要師徒支援", "Needs mentoring support"), on_change=changed)
         directory = ui.checkbox(L("在名冊管理顯示本學年設定（不改變日期資格）", "Show this year's profile in directory management (eligibility stays date-based)"), on_change=changed)
-        reason = ui.textarea(L("原因（選填）", "Reason (optional)")).classes("w-full")
+        reason = ui.textarea(L("原因（選填）", "Reason (optional)")).classes("w-full").props("autogrow rows=2 maxlength=1000")
         preview_button = ui.button(L("核對隊籍", "Review membership"), on_click=preview).props("outline data-testid=membership-review")
         evidence = ui.column().classes("w-full gap-2")
         confirmation = ui.checkbox(L("我已確認身份、日期及新學年設定", "I confirm the person, dates and new-year profile"), on_change=lambda: submit.set_enabled(bool(not mutation.blocked() and state["review"] and not state["review"]["blockers"] and confirmation.value)) if mutation.alive() else None).props("data-testid=membership-confirm")
@@ -435,9 +436,9 @@ async def membership_page(person_id: str = '', membership_id: str = ''):
             year.set_value(scope_year)
             start.set_value(f"{scope_year}-09-01")
             end.set_value(f"{scope_year+1}-09-01")
-        controls = (query, search_button, previous, following, person, year, start, end, form, class_name, role, days, carry,
+        controls = (query, search_button, *pager.buttons, person, year, start, end, form, class_name, role, days, carry,
             fixed, mentoring, directory, reason, preview_button, confirmation, submit)
-        desk.arrange(search=(query, search_button, pager, person), history=history,
+        desk.arrange(search=(lookup, pager.row, person), history=history,
             classification=classification_root, year=year, dates=(start, end), profile=(form, class_name, role),
             availability=(carry, days), options=(fixed, mentoring, directory),
             confirmation=(reason, preview_button, evidence, confirmation, submit), status=status)

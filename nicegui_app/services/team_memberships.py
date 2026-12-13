@@ -70,7 +70,7 @@ class TeamMemberships:
                 **({"className": row.class_name} if row.class_name else {}),
                 **({"matchCode": f"{row.peer_number:02d}"} if row.peer_count > 1 else {})}
 
-    def people(self, *, query="", page=1):
+    def people(self, *, query="", page=1, with_page=False):
         if type(query) is not str or len(query) > 120 or type(page) is not int or page < 1:
             raise ValueError("Invalid person search.")
         with self.workflow._session() as session:
@@ -78,8 +78,9 @@ class TeamMemberships:
             year = self._year(session, self._actor(session))
             directory = self._directory(year).where(PersonRecord.name_zh.contains(query.strip(), autoescape=True))
             choices = self._visible_person_options(year, directory)
-            rows = session.execute(select(choices).order_by(choices.c.name, choices.c.id).offset((page-1)*20).limit(20))
-            return [self._person_option(row) for row in rows]
+            rows = session.execute(select(choices).order_by(choices.c.name, choices.c.id).offset((page-1)*20).limit(21 if with_page else 20)).all()
+            items = [self._person_option(row) for row in rows[:20]]
+            return {"items": items, "hasNext": len(rows) > 20} if with_page else items
 
     def person_option(self, person_id):
         """Bind a direct selection to the same scoped label as a search result."""

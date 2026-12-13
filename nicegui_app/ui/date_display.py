@@ -44,6 +44,16 @@ def date_range_text(start, end, *, language=None):
     return f'{first}至{last}'
 
 
+def applicable_weekdays(start, end, profile):
+    """Offer just the weekdays in the chosen range, respecting CP weekends."""
+    if not start:
+        return ()
+    first, last = _day(start), _day(end or start)
+    span = min(7, (last - first).days + 1)
+    return tuple(name.upper() for i, name in enumerate(_WEEKDAYS)
+                 if (profile == "cp" or i < 5) and (i - first.weekday()) % 7 < span)
+
+
 def weekday_selection_text(values, *, language=None):
     """Summarise recurring weekdays without implying any unselected day."""
     english = (language or current_locale()) == 'en'

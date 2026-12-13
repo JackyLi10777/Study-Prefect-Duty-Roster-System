@@ -6,6 +6,7 @@ from copy import deepcopy
 from nicegui_app.ui.account_mutation import AccountMutation
 from nicegui_app.ui.reviewed_mutation_receipts import correction_receipt_matches
 from nicegui import ui, run
+from nicegui_app.ui.workflow_navigation import ChoicePager
 from nicegui_app.runtime import get_member_portal
 from nicegui_app.ui.member_surface import L, surface
 from nicegui_app.ui.person_labels import person_options
@@ -39,6 +40,42 @@ def blocker_label(code):
     }.get(code, code)
 
 
+def _name_comparison(current, before, proposed):
+    previous = before["name_en"] or ""
+    replacement = (proposed["nameEn"] or "").strip()
+    if previous and not replacement:
+        replacement = L("將移除英文姓名", "English name will be removed")
+    with ui.element("dl").classes("sy-identity-names"):
+        for label, name, english in (
+            (L("更正前", "Before"), current, previous),
+            (L("更正後", "After"), proposed["nameZh"].strip(), replacement),
+        ):
+            with ui.element("div"):
+                with ui.element("dt"):
+                    ui.label(label)
+                with ui.element("dd"):
+                    ui.label(name).classes("font-semibold")
+                    if english:
+                        ui.label(english)
+
+
+def _related_records(before):
+    ui.label(L("相關紀錄", "Related records")).classes("font-semibold")
+    with ui.element("dl").classes("sy-identity-totals"):
+        for key, label in (
+            ("memberships", L("隊籍", "Memberships")), ("mappings", L("來源對應", "Source mappings")),
+            ("dated_draft_revisions", L("草稿版本", "Draft revisions")),
+            ("publication_revisions", L("已發布版本", "Published revisions")),
+            ("requests", L("申請", "Requests")), ("obligations", L("補當值", "Return duties")),
+            ("logins", L("登入身份", "Login identities")),
+        ):
+            with ui.element("div"):
+                with ui.element("dt"):
+                    ui.label(label)
+                with ui.element("dd"):
+                    ui.label(str(len(before[key])))
+
+
 @ui.page("/members/security/identities")
 async def identity_correction_page():
     with surface(L("身份核對與更正", "Identity review and correction")) as protected:
@@ -48,7 +85,8 @@ async def identity_correction_page():
         ui.link(L("全域管理操作說明", "Global administration guide"), "/members/help#system-admin")
         try:
             service = get_member_portal().identity_correction()
-            initial = await run.io_bound(service.people)
+            first_page = await run.io_bound(service.people, with_page=True)
+            initial = first_page["items"]
         except Exception:
             if protected.is_deleted:
                 return
@@ -59,7 +97,7 @@ async def identity_correction_page():
         ui.label(L("身份更正保留歷史更表及同意紀錄，不會自動合併帳戶或權限。",
             "Identity corrections retain historical rosters and consent records. Accounts and permissions are not combined automatically."))
         state = {"people": {person["id"]: person for person in initial}, "review": None, "command": None,
-                 "generation": 0, "busy": False, "page": 1, "choices": {}, "attribution_controls": []}
+                 "generation": 0, "searchGeneration": 0, "busy": False, "choices": {}, "attribution_controls": []}
         def people_labels(extra=()):
             names = {key: row['name'] for key, row in state['people'].items()}
             names.update({side['person']['id']: side['person']['name_zh'] for side in extra if side})
@@ -70,7 +108,7 @@ async def identity_correction_page():
             state["generation"] += 1
 
         def page_controls():
-            return (query, search_button, person, target, action, name_zh, name_en, namespace, source_key, disposition, fairness_year, fairness_weight, fairness_duties, reason, confirm, preview_button, submit, previous, following, discover, load_scheduling, *state["attribution_controls"], *(state["scheduling_editor"].controls if state.get("scheduling_editor") else ()),)
+            return (query, search_button, person, target, action, name_zh, name_en, namespace, source_key, disposition, fairness_year, fairness_weight, fairness_duties, reason, confirm, preview_button, submit, *pager.buttons, discover, load_scheduling, *state["attribution_controls"], *(state["scheduling_editor"].controls if state.get("scheduling_editor") else ()),)
 
         def sync():
             if not mutation.alive():
@@ -79,6 +117,7 @@ async def identity_correction_page():
             for control in page_controls():
                 if not control.is_deleted:
                     control.set_enabled(not locked)
+            pager.set_enabled(not locked)
             submit.set_enabled(bool(not locked and not mutation.blocked() and state["review"] and not state["review"]["blockers"] and confirm.value))
 
         mutation = AccountMutation(protected, status, test_id="correction",
@@ -112,6 +151,14 @@ async def identity_correction_page():
             namespace.set_visibility(action.value == "move_source_mapping")
             source_key.set_visibility(action.value == "move_source_mapping")
             disposition.set_visibility(action.value == "merge_unallocated")
+
+        def select_source():
+            if not mutation.alive() or mutation.busy or mutation.unresolved():
+                return
+            current = state["people"].get(person.value, {})
+            name_zh.set_value(current.get("name", ""))
+            name_en.set_value(current.get("nameEn") or "")
+            changed()
 
         async def discover_scheduling():
             if not mutation.alive() or mutation.busy or mutation.unresolved() or state["busy"] or person.value not in state["people"] or target.value not in state["people"]:
@@ -167,23 +214,35 @@ async def identity_correction_page():
         async def search(page=1):
             if not mutation.alive() or state["busy"] or mutation.busy or mutation.unresolved():
                 return
+            state["searchGeneration"] += 1
+            generation, term = state["searchGeneration"], query.value or ""
             try:
-                rows = await run.io_bound(lambda: service.people(query=query.value or "", page=page))
-                if not mutation.alive():
+                window = await run.io_bound(lambda: service.people(query=term, page=page, with_page=True))
+                if (not mutation.alive() or generation != state["searchGeneration"] or (query.value or "") != term
+                        or state["busy"] or mutation.busy or mutation.unresolved()):
                     return
+                rows = window["items"]
                 mutation.projection_loaded()
                 selected = {key: value for key, value in state["people"].items() if key in {person.value, target.value}}
                 state["people"] = {**selected, **{row["id"]: row for row in rows}}
+                previous_row = selected.get(person.value)
+                if previous_row and previous_row != state["people"][person.value]:
+                    current = state["people"][person.value]
+                    if name_zh.value == previous_row["name"]:
+                        name_zh.set_value(current["name"])
+                    if (name_en.value or "") == (previous_row["nameEn"] or ""):
+                        name_en.set_value(current["nameEn"] or "")
+                    invalidate_review()
+                    mutation.note(L("此人的資料已更新，請重新核對。", "This record changed. Review the latest details."))
                 options = people_labels()
                 person.set_options(options)
                 target.set_options(options)
-                state["page"] = page
-                previous.set_enabled(page > 1)
-                following.set_enabled(len(rows) == 20)
+                pager.show(page, window["hasNext"])
             except PermissionError:
                 mutation.deny()
             except Exception:
-                mutation.note(L("未能搜尋，輸入已保留。", "Search failed; input is retained."))
+                if mutation.alive() and generation == state["searchGeneration"]:
+                    mutation.note(L("未能搜尋，輸入已保留。", "Search failed; input is retained."))
 
         def values():
             if not mutation.alive() or mutation.busy or mutation.unresolved():
@@ -228,7 +287,11 @@ async def identity_correction_page():
                         ui.label(result["constraintDetail"]).props("role=alert").style("overflow-wrap:anywhere")
                     before = result["before"]
                     names = people_labels((before, result['target'], *result.get('relatedPeople', [])))
-                    ui.label(f"{names[chosen_id]} · v{version}").style("overflow-wrap:anywhere")
+                    current = f"{names[chosen_id]} · v{version}"
+                    if chosen_action == "correct_name":
+                        _name_comparison(current, before["person"], result["values"])
+                    else:
+                        ui.label(current).style("overflow-wrap:anywhere")
                     if result["target"]:
                         ui.label(L("目標：", "Target: ")+names[result['target']['person']['id']]).style("overflow-wrap:anywhere")
                     if result.get("manualFairness"):
@@ -241,11 +304,8 @@ async def identity_correction_page():
                     if result.get("schedulingInputs"):
                         from nicegui_app.ui.identity_scheduling import render_impact
                         render_impact(result["schedulingInputs"], names, state.get('scheduling_assignments', ()))
-                    for key, label in (("memberships", L("隊籍", "Memberships")), ("mappings", L("來源對應", "Source mappings")),
-                            ("dated_draft_revisions", L("草稿版本", "Draft revisions")), ("publication_revisions", L("發布版本", "Published revisions")),
-                            ("requests", L("申請", "Requests")), ("obligations", L("義務", "Obligations")), ("logins", L("登入身份", "Login identities"))):
-                        ui.label(f"{label}: {len(before[key])}")
-                    ui.label(L("只執行已選更正；歷史發布文件、同意及帳戶權限不轉移。", "Only the selected correction will be applied; published documents, consent and account privileges are not transferred."))
+                    _related_records(before)
+                    ui.label(L("保留歷史更表。確認紀錄及帳戶權限不會轉移。", "Past rosters are retained. Consent records and account permissions stay with their owners."))
                     for item in result.get("resources", []):
                         chosen = result["values"]["dispositions"].get(item["key"])
                         if chosen:
@@ -268,6 +328,7 @@ async def identity_correction_page():
             review = state["review"]
             if not mutation.alive() or state["busy"] or mutation.blocked() or review is None or review["blockers"] or not confirm.value:
                 return
+            state["searchGeneration"] += 1
             captured = deepcopy(review)
             command, selected_reason = state["command"], reason.value or ""
             generation = state["generation"]
@@ -278,7 +339,14 @@ async def identity_correction_page():
                     return
                 state.update(review=None, command=None)
                 confirm.set_value(False)
-                state["people"][captured["personId"]]["version"] = result["version"]
+                row = state["people"][captured["personId"]]
+                row["version"] = result["version"]
+                if captured["action"] == "correct_name":
+                    names = captured["values"]
+                    row.update(name=names["nameZh"].strip(), nameEn=(names["nameEn"] or "").strip() or None)
+                    options = people_labels()
+                    person.set_options(options)
+                    target.set_options(options)
                 await ui.run_javascript("document.querySelector('[data-testid=correction-status]')?.focus()")
             try:
                 await mutation.submit(service.apply, (captured["personId"], captured["action"]),
@@ -290,25 +358,22 @@ async def identity_correction_page():
                 sync()
 
 
-        query = ui.input(L("搜尋姓名", "Search names")).classes("w-full").props("data-sy-browse-only")
-        attach_suggestions(query, lambda term: [row["name"] for row in service.people(query=term)],
-            active=lambda: mutation.alive() and not state["busy"] and not mutation.navigation_locked())
-        search_button = ui.button(L("搜尋身份", "Search identities"), on_click=lambda: search()).props("outline data-testid=correction-search")
-        with ui.row().classes("gap-2"):
-            previous = ui.button(L("上一頁", "Previous"), on_click=lambda: search(state["page"]-1)).props("flat")
-            previous.disable()
-            following = ui.button(L("下一頁", "Next"), on_click=lambda: search(state["page"]+1)).props("flat")
-            following.set_enabled(len(initial) == 20)
+        with ui.row().classes("sy-person-search w-full items-center gap-3"):
+            query = ui.input(L("搜尋姓名", "Search names")).classes("w-full").props("data-sy-browse-only")
+            search_button = ui.button(L("搜尋身份", "Search identities"), on_click=lambda: search()).props("outline data-testid=correction-search")
+            attach_suggestions(query, lambda term: [row["name"] for row in service.people(query=term)],
+                submit=search, active=lambda: mutation.alive() and not state["busy"] and not mutation.navigation_locked())
+        pager = ChoicePager(search, first_page["hasNext"])
         options = people_labels()
-        person = ui.select(options, with_input=True, label=L("來源身份", "Source person"), on_change=changed).classes("sy-choice-wrap w-full").props("data-testid=correction-person data-sy-browse-only", remove="hide-selected fill-input")
+        person = ui.select(options, with_input=True, label=L("來源身份", "Source person"), on_change=select_source).classes("sy-choice-wrap w-full").props("data-testid=correction-person data-sy-browse-only", remove="hide-selected fill-input")
         action = ui.radio({"correct_name": L("更正姓名", "Correct name"), "move_source_mapping": L("更正來源識別碼歸屬", "Correct source-key ownership"),
             "merge_reviewed": L("核對並合併身份（含帳戶與安排）", "Review and merge identities with accounts and duties"),
             "separate_reviewed": L("更正誤合併並逐項核對歸屬", "Correct a mistaken merge with explicit attribution"),
             "attribute_manual_fairness": L("更正手動公平基準歸屬", "Correct manual fairness baseline attribution"),
             "correct_scheduling_inputs": L("更正雙方資格與可當值設定", "Correct both people's scheduling inputs")}, on_change=changed).props("data-testid=correction-action")
         target = ui.select(options, with_input=True, label=L("目標身份", "Target person"), on_change=changed).classes("sy-choice-wrap w-full").props("data-testid=correction-target", remove="hide-selected fill-input")
-        name_zh = ui.input(L("已確認中文姓名", "Confirmed Chinese name"), on_change=changed).classes("w-full").props("data-testid=correction-name")
-        name_en = ui.input(L("英文姓名（選填）", "English name (optional)"), on_change=changed).classes("w-full")
+        name_zh = ui.input(L("已確認中文姓名", "Confirmed Chinese name"), on_change=invalidate_review).classes("w-full").props("data-testid=correction-name")
+        name_en = ui.input(L("英文姓名（選填）", "English name (optional)"), on_change=invalidate_review).classes("w-full")
         namespace = ui.input(L("來源系統", "Source namespace"), on_change=changed).classes("w-full")
         source_key = ui.input(L("來源識別碼", "Source row key"), on_change=changed).classes("w-full")
         disposition = ui.checkbox(L("保留目標隊籍；停用來源隊籍；不轉移帳戶或權限", "Keep target memberships, deactivate source memberships; do not transfer accounts or privileges"), on_change=changed)
@@ -322,7 +387,7 @@ async def identity_correction_page():
         attribution_panel = ui.column().classes("w-full gap-2").props("data-testid=attribution-resources")
         load_scheduling = ui.button(L("載入目前資格與日期設定", "Load current scheduling settings"), on_click=discover_scheduling).props("outline data-testid=scheduling-load")
         scheduling_panel = ui.column().classes("w-full gap-2").props("data-testid=scheduling-editor")
-        reason = ui.textarea(L("原因（選填）", "Reason (optional)"), on_change=invalidate_review).classes("w-full")
+        reason = ui.textarea(L("原因（選填）", "Reason (optional)"), on_change=invalidate_review).classes("w-full").props("autogrow rows=2 maxlength=2000")
         evidence = ui.column().classes("w-full gap-1").props("data-testid=correction-impact")
         preview_button = ui.button(L("核對影響", "Review impact"), on_click=preview).props("outline data-testid=correction-preview")
         confirm = ui.checkbox(L("確認已核對這項身份更正", "I confirm this identity correction"), on_change=sync).props("data-testid=correction-confirm")

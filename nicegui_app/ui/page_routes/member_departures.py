@@ -145,10 +145,11 @@ async def departure_page(identity: str = ""):
                     "atomic": L("結束隊籍並一併處理所選影響", "End membership with selected adjustments")})
                 mode.set_value(None)
             sync()
-        query = ui.input(L("搜尋人員", "Search people")).classes("w-full").props("data-testid=departure-search data-sy-browse-only")
-        attach_suggestions(query, lambda term: [row["name"] for row in service.page(query=term)["items"]],
-            active=lambda: mutation.alive() and not state["busy"] and not mutation.navigation_locked())
-        ui.button(L("搜尋", "Search"), on_click=lambda: search()).props("outline data-testid=departure-search-button")
+        with ui.row().classes("sy-person-search w-full items-center gap-3"):
+            query = ui.input(L("搜尋人員", "Search people")).classes("w-full").props("data-testid=departure-search data-sy-browse-only")
+            ui.button(L("搜尋", "Search"), on_click=lambda: search()).props("outline data-testid=departure-search-button")
+            attach_suggestions(query, lambda term: [row["name"] for row in service.page(query=term)["items"]],
+                submit=search, active=lambda: mutation.alive() and not state["busy"] and not mutation.navigation_locked())
         search_feedback = ui.label().props("role=status aria-live=polite data-testid=departure-search-status")
         query.on_value_change(lambda _: query_changed())
         person = ReferenceSearchSelect(options(), label=L("選擇隊籍", "Choose a membership"),
@@ -170,7 +171,7 @@ async def departure_page(identity: str = ""):
         end = ui.input(L("隊籍結束日期（不包括當日）", "Membership end date (exclusive)"), on_change=lambda _: changed(impacts=True)).props("type=date data-testid=departure-end").classes("w-full")
         mode = ui.radio({"later":L("先結束隊籍，稍後處理影響", "End membership; handle impacts later"),
             "atomic":L("結束隊籍並一併處理所選影響", "End membership with selected adjustments")}, on_change=lambda _: changed(impacts=True)).props("data-testid=departure-mode")
-        reason = ui.textarea(L("原因（選填）", "Reason (optional)"), on_change=lambda _: changed()).props("maxlength=2000 data-testid=departure-reason").classes("w-full")
+        reason = ui.textarea(L("原因（選填）", "Reason (optional)"), on_change=lambda _: changed()).props("autogrow rows=2 maxlength=2000 data-testid=departure-reason").classes("w-full")
         details = ui.column().classes("w-full gap-2")
         status = ui.label().style("overflow-wrap:anywhere").props("role=status aria-live=polite tabindex=-1 data-testid=departure-status")
         followup = ui.row()
@@ -250,8 +251,8 @@ async def departure_page(identity: str = ""):
                     if data["pendingRequests"]:
                         ui.label(L("待處理調更須重新核對：", "Pending changes to review: ") + str(len(data["pendingRequests"])))
                     if selected_mode == "later":
-                        ui.label(L("本次只結束隊籍，所有未處理安排及義務保留。之後調整失敗不會撤銷本次離隊。",
-                            "This command ends membership only. Unresolved duties and obligations remain; later failure cannot undo termination."))
+                        ui.label(L("離隊後仍須處理餘下的當值及補當值。即使之後未能更改安排，離隊仍會生效。",
+                            "Outstanding duties and return duties still need attention. Membership ends even if a later change fails."))
                         for item in data["affected"]:
                             ui.label(f"{duty_label(item)} · v{item['version']}")
                     else:
@@ -298,7 +299,7 @@ async def departure_page(identity: str = ""):
                             with ui.column().classes("w-full gap-1 py-2"):
                                 title = L(f"補當值安排 {number}", f"Return obligation {number}")
                                 ui.label(f"{title} · {obligation_status(obligation['status'])} · v{obligation['version']}")
-                                reference_details((L("義務參考編號", "Obligation reference"), identity))
+                                reference_details((L("補當值參考編號", "Obligation reference"), identity))
                                 if args["authority"] == "team_head" or initial["studyScopeSelected"]:
                                     guarded_navigation_link(ui.link(L("核對補當值詳情及可用安排", "Review obligation details and available arrangements"),
                                         f"/members/head/reciprocal/{identity}").classes("min-h-11"))

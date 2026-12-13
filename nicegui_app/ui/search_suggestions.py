@@ -37,8 +37,9 @@ def attach_loaded_suggestions(field):
     return offer, clear
 
 
-def attach_suggestions(field, lookup, *, active=None, scope=None):
-    """Offer a few search terms. Choosing one only edits the original input."""
+def attach_suggestions(field, lookup, *, submit, active=None, scope=None):
+    """Enter accepts a highlighted suggestion or runs the same lookup as the button."""
+    field.props("enterkeyhint=search")
     panel = SearchSuggestions(field, remote=True)
     generation = 0
 
@@ -78,4 +79,5 @@ def attach_suggestions(field, lookup, *, active=None, scope=None):
             panel.run_method("offer", sequence, term, values)
 
     panel.on("suggest", suggest)
+    panel.on("lookup", lambda: submit() if available() else None)
     return clear

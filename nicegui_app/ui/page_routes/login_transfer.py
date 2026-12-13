@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from uuid import uuid4
 from copy import deepcopy
 from nicegui import ui, run
+from nicegui_app.ui.workflow_navigation import ChoicePager
 from nicegui_app.runtime import get_member_portal
 from nicegui_app.ui.member_surface import L, surface
 from nicegui_app.ui.account_mutation import AccountMutation
@@ -22,7 +23,8 @@ async def login_transfer_page():
         try:
             portal = get_member_portal()
             security, service = portal.security(), portal.login_transfer()
-            accounts = await run.io_bound(security.accounts)
+            account_page = await run.io_bound(security.accounts, with_page=True)
+            accounts = account_page["items"]
         except Exception:
             if protected.is_deleted:
                 return
@@ -30,10 +32,10 @@ async def login_transfer_page():
             return
         if protected.is_deleted:
             return
-        ui.label(L("先核對並停用舊登入，再由持有人取得新驗證並確認轉移。只移動這個登入，不移動當值、義務或合併權限。",
-            "Review and disable the old login first. Its holder must then obtain new verification and confirm the transfer. Only this login moves; duties, obligations and privileges are not combined."))
+        ui.label(L("先核對並停用原有登入方式，再由持有人重新驗證及確認轉移。當值、補當值及帳戶權限維持不變。",
+            "Review and disable the old login. Its holder must verify it again and confirm the transfer. Duties, return duties and account permissions stay with their owners."))
         state = {"review": None, "command": None, "generation": 0, "searchGeneration": 0,
-            "busy": False, "loading": True, "page": 1, "hasNext": len(accounts) == 20}
+            "busy": False, "loading": True}
         status = ui.label().props("role=status aria-live=polite data-testid=transfer-status").style("overflow-wrap:anywhere")
         choices = {row["id"]: row for row in accounts}
 
@@ -61,8 +63,7 @@ async def login_transfer_page():
             for control in controls:
                 if not control.is_deleted:
                     control.set_enabled(not locked)
-            previous.set_enabled(not locked and state["page"] > 1)
-            following.set_enabled(not locked and state["hasNext"])
+            pager.set_enabled(not locked)
             review_button.set_enabled(not locked and not mutation.blocked())
             submit.set_enabled(bool(not locked and not mutation.blocked() and state["review"] and consent.value))
 
@@ -86,7 +87,8 @@ async def login_transfer_page():
             state["searchGeneration"] += 1
             generation, term = state["searchGeneration"], query.value or ""
             try:
-                rows = await run.io_bound(lambda: security.accounts(query=term, page=page))
+                window = await run.io_bound(lambda: security.accounts(query=term, page=page, with_page=True))
+                rows = window["items"]
                 if (not mutation.alive() or generation != state["searchGeneration"]
                         or (query.value or "") != term or mutation.busy or mutation.unresolved()):
                     return
@@ -101,7 +103,7 @@ async def login_transfer_page():
                     target.set_options(labels, value=target.value)
                 finally:
                     state["loading"] = False
-                state.update(page=page, hasNext=len(rows) == 20)
+                pager.show(window["page"], window["page"] < window["pages"])
             except PermissionError:
                 mutation.deny()
             except Exception:
@@ -229,18 +231,17 @@ async def login_transfer_page():
                 state["busy"] = False
                 sync()
 
-        query = ui.input(L("搜尋姓名", "Search names")).classes("w-full").props("data-sy-browse-only")
-        attach_suggestions(query, lambda term: [row["name"] for row in security.accounts(query=term)],
-            active=lambda: mutation.alive() and not state["busy"] and not mutation.navigation_locked())
-        search_button = ui.button(L("搜尋帳戶", "Search accounts"), on_click=lambda: search()).props("outline")
-        with ui.row().classes("gap-2"):
-            previous = ui.button(L("上一頁", "Previous"), on_click=lambda: search(state["page"]-1)).props("flat")
-            following = ui.button(L("下一頁", "Next"), on_click=lambda: search(state["page"]+1)).props("flat")
+        with ui.row().classes("sy-person-search w-full items-center gap-3"):
+            query = ui.input(L("搜尋姓名", "Search names")).classes("w-full").props("data-sy-browse-only")
+            search_button = ui.button(L("搜尋帳戶", "Search accounts"), on_click=lambda: search()).props("outline")
+            attach_suggestions(query, lambda term: [row["name"] for row in security.accounts(query=term)],
+                submit=search, active=lambda: mutation.alive() and not state["busy"] and not mutation.navigation_locked())
+        pager = ChoicePager(search, account_page["page"] < account_page["pages"])
         source = ui.select(labels, label=L("原帳戶", "Source account"), with_input=True, on_change=select_source).classes("sy-choice-wrap w-full").props("data-testid=transfer-source data-sy-browse-only", remove="hide-selected fill-input")
         logins = ui.select({}, label=L("已驗證登入", "Verified login"), on_change=changed).classes("w-full").props("data-testid=transfer-login data-sy-browse-only")
         target = ui.select(labels, label=L("目的帳戶", "Destination account"), with_input=True, on_change=changed).classes("sy-choice-wrap w-full").props("data-testid=transfer-target", remove="hide-selected fill-input")
         action = ui.radio({"prepare": L("準備轉移", "Prepare transfer"), "cancel": L("取消待處理轉移", "Cancel pending transfer")}, on_change=changed)
-        reason = ui.textarea(L("原因（選填）", "Reason (optional)"), on_change=changed).classes("w-full")
+        reason = ui.textarea(L("原因（選填）", "Reason (optional)"), on_change=changed).classes("w-full").props("autogrow rows=2 maxlength=2000")
         ui_summary = ui.label().style("overflow-wrap:anywhere")
         with ui.expansion(L("核對兩人的識別碼", "Check both person IDs")).classes("w-full") as account_details:
             account_identifiers = ui.label().classes("whitespace-pre-wrap text-sm").style("overflow-wrap:anywhere")
@@ -248,6 +249,6 @@ async def login_transfer_page():
         review_button = ui.button(L("核對轉移", "Review transfer"), on_click=preview).props("outline data-testid=transfer-review")
         consent = ui.checkbox(L("確認此登入轉移及存取權影響", "I confirm this login transfer and its access impact"), on_change=lambda: sync()).props("data-testid=transfer-confirm")
         submit = ui.button(L("確認提交", "Confirm transfer action"), on_click=apply).props("data-testid=transfer-submit")
-        controls = (query, search_button, previous, following, source, target, logins, action, reason, consent, review_button, submit)
+        controls = (query, search_button, *pager.buttons, source, target, logins, action, reason, consent, review_button, submit)
         state["loading"] = False
         sync()

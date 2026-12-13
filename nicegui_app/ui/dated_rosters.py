@@ -2029,7 +2029,7 @@ def _render_publish_dialog(workflow, editor, entry, receipt, reviewed, generatio
                         "As System Administrator, accept the exceptions above and create official v1"), value=keep_admin).classes("w-full")
                     override.on_value_change(lambda _: ready())
                     override_reason = ui.textarea(L("行政例外原因（選填）", "Administrative reason (optional)"),
-                        value=admin_reason).props("maxlength=2000").classes("w-full")
+                        value=admin_reason).props("autogrow rows=2 maxlength=2000").classes("w-full")
             submit_button.set_text(L("以行政例外發布", "Publish with administrative exceptions") if override is not None
                 else L("確認發布", "Publish"))
 

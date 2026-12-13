@@ -47,8 +47,9 @@ class SystemDeadlines:
                 ("WAITING_HEAD", "AWAITING_PUBLICATION")),
                 func.coalesce(func.json_extract(MemberExchangeRecord.document, "$.kind"), "DIRECT").in_(sorted(SUPPORTED-{None})))
                 .order_by(MemberExchangeRecord.updated_at.desc(),
-                MemberExchangeRecord.id).offset((page-1)*20).limit(20)).all()
-            return {"scope": scope, "page": page, "items": [{"id": row.id, "version": row.version, "status": row.status,
+                MemberExchangeRecord.id).offset((page-1)*20).limit(21)).all()
+            has_next, rows = len(rows) > 20, rows[:20]
+            return {"scope": scope, "page": page, "hasNext": has_next, "items": [{"id": row.id, "version": row.version, "status": row.status,
                 "finalDeadline": utc(row.final_deadline), "kind": json.loads(row.document).get("kind", "DIRECT")}
                 for row in rows]}
 

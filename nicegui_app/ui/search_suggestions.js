@@ -1,6 +1,6 @@
 export default {
   props: {inputId: String, label: String, remote: Boolean},
-  emits: ["suggest"],
+  emits: ["suggest", "lookup"],
   template: `
     <div v-show="options.length" :id="listId" role="listbox" :aria-label="label"
       class="w-full flex flex-wrap gap-1" data-testid="search-suggestions">
@@ -98,9 +98,13 @@ export default {
       this.dismiss();
     },
     key(event) {
-      if (!this.options.length || event.isComposing || this.composing || event.keyCode === 229 ||
+      if (event.isComposing || this.composing || event.keyCode === 229 ||
           event.altKey || event.metaKey || event.ctrlKey) return;
-      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      if (event.key === "Enter" && this.remote && this.selected < 0) {
+        this.dismiss();
+        if (!event.repeat) this.$emit("lookup");
+      } else if (!this.options.length) return;
+      else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         this.selected = event.key === "ArrowDown" ? (this.selected + 1) % this.options.length :
           (this.selected <= 0 ? this.options.length - 1 : this.selected - 1);
         this.field.setAttribute("aria-activedescendant", this.listId + "-" + this.selected);

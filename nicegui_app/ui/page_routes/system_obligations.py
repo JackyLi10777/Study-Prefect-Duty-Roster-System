@@ -2,6 +2,7 @@
 from nicegui_app.ui.backup_presentation import backup_label
 from uuid import uuid4
 from nicegui import ui, run
+from nicegui_app.ui.workflow_navigation import ChoicePager
 from nicegui_app.runtime import get_member_portal
 from nicegui_app.ui.member_surface import surface, L
 from nicegui_app.ui.waiver_attempt import WaiverAttempt, WaiverIntent
@@ -26,7 +27,7 @@ async def system_obligations():
         ui.label(L(f"導學風紀 · {year}–{year + 1} 學年", f"Study Prefects · {year}–{year + 1} school year"))
         ui.label(L("這項行政豁免只結束一次補當值，不代表 Head 或對方同意。當值、出席及時數維持不變。",
             "This is a global administrative waiver, not Head approval or counterpart consent. It closes one repayment obligation without changing duties, attendance or minutes."))
-        state = {"items": initial["items"], "page": 1, "review": None, "command": None, "busy": False,
+        state = {"items": initial["items"], "review": None, "command": None, "busy": False,
                  "generation": 0, "attempts": {}, "impact_heading": None}
         status = ui.label().props("role=status aria-live=polite tabindex=-1 data-testid=global-waiver-status").style("overflow-wrap:anywhere")
 
@@ -56,11 +57,10 @@ async def system_obligations():
                 return
             try:
                 data = await run.io_bound(lambda: service.page(page=page))
-                state.update(items=data["items"], page=page)
+                state["items"] = data["items"]
                 choice.set_options(options(data["items"]), value=None)
                 changed()
-                previous.set_enabled(page > 1)
-                following.set_enabled(len(data["items"]) == 20)
+                pager.show(page, data["hasNext"])
             except PermissionError:
                 deny()
             except Exception:
@@ -130,7 +130,7 @@ async def system_obligations():
             if state["busy"]:
                 return
             state["busy"] = True
-            controls = (choice, reason, confirm, submit, review_button, previous, following, refresh)
+            controls = (choice, reason, confirm, submit, review_button, *pager.buttons, refresh)
             for control in controls:
                 control.disable()
             try:
@@ -174,8 +174,7 @@ async def system_obligations():
                 if not submit.is_deleted:
                     for control in controls:
                         control.enable()
-                    previous.set_enabled(state["page"] > 1)
-                    following.set_enabled(len(state["items"]) == 20)
+                    pager.set_enabled(True)
                     submit.set_enabled(can_submit())
             try:
                 await ui.run_javascript("document.querySelector('[data-testid=global-waiver-status]')?.focus()")
@@ -193,11 +192,8 @@ async def system_obligations():
 
         choice = ui.select(options(initial["items"]), label=L("選擇補當值安排", "Choose a return duty"), with_input=True, on_change=changed).classes("w-full sy-choice-wrap").props("data-testid=global-waiver-choice data-sy-browse-only", remove="hide-selected fill-input")
         with ui.row().classes("gap-2"):
-            previous = ui.button(L("上一頁", "Previous"), on_click=lambda: load(state["page"]-1)).props("flat")
-            previous.disable()
-            following = ui.button(L("下一頁", "Next"), on_click=lambda: load(state["page"]+1)).props("flat")
-            following.set_enabled(len(initial["items"]) == 20)
-            refresh = ui.button(L("重新載入", "Reload"), on_click=lambda: load(state["page"])).props("outline")
+            pager = ChoicePager(load, initial["hasNext"])
+            refresh = ui.button(L("重新載入", "Reload"), on_click=lambda: load(pager.page)).props("outline")
         reason = ui.textarea(L("原因（選填）", "Reason (optional)"), on_change=changed).props("autogrow rows=2 maxlength=2000").classes("w-full")
         review_button = ui.button(L("核對影響", "Review impact"), on_click=review).props("outline data-testid=global-waiver-review")
         impact = ui.column().classes("w-full gap-2")

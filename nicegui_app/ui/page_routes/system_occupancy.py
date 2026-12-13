@@ -8,6 +8,7 @@ from copy import deepcopy
 from nicegui_app.ui.account_mutation import AccountMutation
 from nicegui_app.ui.reviewed_mutation_receipts import occupancy_receipt_matches, retirement_receipt_matches
 from nicegui import ui, run
+from nicegui_app.ui.workflow_navigation import ChoicePager
 from nicegui_app.runtime import get_member_portal
 from nicegui_app.ui.member_surface import surface, L
 from nicegui_app.ui.business_labels import business_label
@@ -70,7 +71,7 @@ async def system_occupancy(request_id: str = "", version: int = 0, disposition: 
             state["generation"] += 1
 
         def page_controls():
-            return (publication, slots, search, search_button, person, vacancy, add_button, reason, administrative, review_button, consent, submit, previous, following, reload,)
+            return (publication, slots, search, search_button, person, vacancy, add_button, reason, administrative, review_button, consent, submit, *pager.buttons, reload,)
 
         def sync():
             if not mutation.alive():
@@ -79,8 +80,7 @@ async def system_occupancy(request_id: str = "", version: int = 0, disposition: 
             for control in page_controls():
                 if not control.is_deleted:
                     control.set_enabled(not locked)
-            previous.set_enabled(not locked and state["page"]["page"] > 1)
-            following.set_enabled(not locked and state["page"]["hasNext"])
+            pager.set_enabled(not locked)
             submit.set_enabled(bool(not locked and not mutation.blocked() and state["review"] and not state["review"]["blockers"] and consent.value))
             review_button.set_enabled(not locked and not mutation.blocked() and bool(state["batch"] or request_ref))
 
@@ -121,8 +121,7 @@ async def system_occupancy(request_id: str = "", version: int = 0, disposition: 
                 options = publications(data)
                 publication.set_options(options, value=selected_publication if page == 1 and selected_publication in options else None)
                 choose_publication()
-                previous.set_enabled(page > 1)
-                following.set_enabled(data["hasNext"])
+                pager.show(page, data["hasNext"])
                 # Staged edits retain their reviewed versions; refresh invalidates
                 # only the acceptance, never silently rebases them.
                 invalidate()
@@ -229,7 +228,7 @@ async def system_occupancy(request_id: str = "", version: int = 0, disposition: 
                         ui.label(L("結束這一宗申請並解除它的預留。已發布安排及原有同意歷史保持原狀。",
                                    "Close this request and release its reservations. Published duties and original consent history keep their existing values."))
                         for waiver in result["relatedWaivers"]:
-                            ui.label(L("相連豁免提案亦會因義務版次改變而失效。", "The linked waiver proposal will lapse when the obligation version changes.")
+                            ui.label(L("補當值紀錄更新後，相關的豁免申請亦會失效。", "Updating the return duty will also invalidate the linked waiver request.")
                                      + f" · v{waiver['version']}")
                         if result["obligationId"]:
                             ui.label(L("原有補當值責任仍然有效，可另作安排或申請豁免。",
@@ -399,16 +398,13 @@ async def system_occupancy(request_id: str = "", version: int = 0, disposition: 
         publication = ui.select(publications(initial), label=L("已發布更表", "Published roster"), with_input=True,
             on_change=choose_publication).classes("sy-choice-wrap w-full").props("data-testid=occupancy-publication", remove="hide-selected fill-input")
         with ui.row().classes("gap-2"):
-            previous = ui.button(L("上一頁", "Previous"), on_click=lambda: load(state["page"]["page"]-1)).props("flat")
-            previous.disable()
-            following = ui.button(L("下一頁", "Next"), on_click=lambda: load(state["page"]["page"]+1)).props("flat")
-            following.set_enabled(initial["hasNext"])
+            pager = ChoicePager(load, initial["hasNext"])
             reload = ui.button(L("重新載入", "Reload"), on_click=lambda: load(state["page"]["page"])).props("outline")
         slots = ui.select({}, label=L("崗位", "Duty post"), with_input=True, on_change=clear_people).classes("sy-choice-wrap w-full").props("data-testid=occupancy-seat", remove="hide-selected fill-input")
         with ui.row().classes("w-full items-center"):
             search = ui.input(L("搜尋人員", "Search people")).classes("grow").props("data-testid=occupancy-search")
             clear_suggestions = attach_suggestions(search, suggest_people, scope=seat_scope,
-                active=lambda: not request_ref and mutation.alive() and not mutation.navigation_locked() and not state["busy"])
+                submit=search_people, active=lambda: not request_ref and mutation.alive() and not mutation.navigation_locked() and not state["busy"])
             slots.on_value_change(lambda _: clear_suggestions())
             search_button = ui.button(L("搜尋", "Search"), on_click=search_people).props("outline data-testid=occupancy-search-button")
         person = ui.select({}, label=L("新安排人員", "New assigned person"), with_input=True).classes("sy-choice-wrap w-full").props("data-testid=occupancy-person", remove="hide-selected fill-input")
@@ -419,7 +415,7 @@ async def system_occupancy(request_id: str = "", version: int = 0, disposition: 
         administrative = ui.checkbox(L("直接作行政安排（可選同一人核對新發現的外隊正式重疊）",
                                           "Make a direct administrative arrangement (keep the same assignee to review a new external hard overlap)"),
                                      on_change=invalidate)
-        reason = ui.textarea(L("原因（選填）", "Reason (optional)")).classes("w-full").props("maxlength=2000")
+        reason = ui.textarea(L("原因（選填）", "Reason (optional)")).classes("w-full").props("autogrow rows=2 maxlength=2000")
         review_button = ui.button(L("核對整組影響", "Review complete impact"), on_click=review).props("outline data-testid=occupancy-review")
         review_button.disable()
         impact = ui.column().classes("w-full gap-2")
@@ -434,7 +430,7 @@ async def system_occupancy(request_id: str = "", version: int = 0, disposition: 
             publication.set_value(selected_publication)
         if request_ref:
             for control in (publication, slots, search, search_button, person, vacancy, add_button, administrative,
-                            previous, following, reload):
+                            pager.row, reload):
                 control.set_visibility(False)
             review_button.enable()
             await review()

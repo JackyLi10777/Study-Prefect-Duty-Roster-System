@@ -52,13 +52,17 @@ def render_dated_impact(preview, *, member=False):
                     count = item["restrictionCount"]
                     change += L(f"\n保留 {count} 項限制",
                         "\n1 restriction remains" if count == 1 else f"\n{count} restrictions remain")
+                if windows := item.get("schoolActivities"):
+                    change += "\n" + L("學校活動", "School activity") + " · " + ", ".join(windows)
                 ui.label(f"{date_range_text(item['date'], item['date'])} · {change}").classes("whitespace-pre-line")
         dates(calendar[:5])
         if len(calendar) > 5:
             remaining = len(calendar) - 5
             with ui.expansion(L(f"查看其餘 {remaining} 日", f"Show {remaining} more dates")).classes("w-full"):
                 dates(calendar[5:])
-        if any(item.get("restrictionCount") for item in calendar):
+        if any(item.get("schoolActivities") for item in calendar):
+            ui.label(L("活動時段如有更改，請聯絡 Head。", "Contact the Head if the activity changes."))
+        if any(item.get("restrictionCount", 0) > len(item.get("schoolActivities", ())) for item in calendar):
             retained = L("已批准的個別時段或崗位限制仍然生效。", "Existing time and duty restrictions still apply.")
             if member and preview["allowed"]:
                 retained = L("如要恢復個別時段或崗位，請到「申請及調整紀錄」按「解除這項限制」。",

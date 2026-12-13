@@ -5,6 +5,7 @@ from nicegui_app.ui.date_display import date_selection_text
 from nicegui_app.ui.member_surface import L
 from nicegui_app.ui.downloads import single_use_download_script,DownloadFailureTarget
 from nicegui_app.services.roster_export_session import RosterExportSession
+from nicegui_app.services.workflow_types import WorkflowConflictError
 from nicegui_app.services.head_roster_exports import HeadRosterExportOptions, prepare, supports_workbook
 from nicegui_app.ui.export_appearance import AppearanceInput, ExportAppearanceEditor
 import json
@@ -24,7 +25,7 @@ def _bind_export_cleanup(owner,callback):
         owner.client.on_disconnect(close_active)
 
 
-async def open_head_exports(portal,identity,version,owner):
+async def open_head_exports(portal,identity,version,owner, *, reload_publication=None):
     if not owner.alive() or owner.unresolved() or owner.busy:return
     if getattr(owner,'_head_export_request',None) is not None:return
     marker=object();owner._head_export_request=marker
@@ -41,10 +42,15 @@ async def open_head_exports(portal,identity,version,owner):
     with native_dialog(title=L('預覽及下載當值表','Preview and download roster'), description='',
             test_id='head-export-dialog') as dialog:
         dialog.classes('sy-roster-export-dialog')
-        ui.label(date_selection_text([day.duty_date for day in initial.presentation.days])).style('white-space:pre-line').props('data-testid=head-export-source').props(f'data-source={identity}')
-        ui.label(f'v{version}').classes('text-sm').props('data-testid=head-export-version')
+        draft = hasattr(initial.snapshot, 'draft')
+        with ui.row().classes('sy-export-period'):
+            ui.label(date_selection_text(day.duty_date for day in initial.presentation.days)).style(
+                'white-space:pre-line').props('data-testid=head-export-source').props(f'data-source={identity}')
+            with ui.row().classes('items-baseline gap-1'):
+                source_state = ui.label(L('已儲存草稿', 'Saved draft') if draft else L('已發布', 'Published'))
+                ui.label(f'v{version}').props('data-testid=head-export-version')
         weekly = initial.presentation.mode == 'weekly'
-        plan = initial.snapshot.draft if hasattr(initial.snapshot, 'draft') else initial.snapshot.plan
+        plan = initial.snapshot.draft if draft else initial.snapshot.plan
         dates = [day.duty_date.isoformat() for day in initial.presentation.days]
         theme = current_roster_theme()
         profiles = {item.profile.profile_id: item for item in catalog.profiles}
@@ -62,7 +68,7 @@ async def open_head_exports(portal,identity,version,owner):
             markup=f'<label for="{identifier}">{escape(label)}</label><select id="{identifier}" data-testid="{identifier}" class="sy-native-select w-full">'
             markup+=''.join(f'<option value="{escape(k)}"{" selected" if k == choices[name] else ""}>{escape(v)}</option>'
                             for k,v in options.items())+'</select>'
-            control=ui.html(markup).classes('w-full')
+            control=ui.html(markup).classes('w-full sy-export-field')
             def receive(event):
                 value=event.args.get('value') if type(event.args) is dict else None
                 if isinstance(value, str) and value in option_values[name]:
@@ -102,7 +108,7 @@ async def open_head_exports(portal,identity,version,owner):
                                   'Excel contains only the duty roster. Unassigned cells are blank.')).classes('text-sm')
         fixed_note = ui.label(L('固定校方版式保留本更表的崗位及地點，沿用校方配色。',
                                'The fixed school layout keeps this roster’s posts and locations and uses the school colors.')).classes('text-sm')
-        pdf_note = ui.label(L(f'PDF 涵蓋全部 {len(dates)} 個日期。', f'PDF contains all {len(dates)} dates.')).classes('text-sm')
+        pdf_note = ui.label().classes('text-sm')
         variant = page_control = limit_control = None
         if weekly:
             variant = select('variant',L('圖片版式','Image layout'),
@@ -135,7 +141,7 @@ async def open_head_exports(portal,identity,version,owner):
             'data-head-export-appearance')
         palette.set_visibility(choices['style'] == 'custom')
         status=ui.element('div').props('role=status aria-live=polite tabindex=-1 data-testid=head-export-status')
-        actions = ui.row().classes('w-full gap-2 flex-wrap')
+        actions = ui.row().classes('w-full gap-2 flex-wrap sy-export-actions')
         preview_area = ui.column().classes('w-full').style('min-width:0;overflow:auto').props(
             'data-testid=head-export-preview-image')
         preview_area.set_visibility(False)
@@ -149,11 +155,66 @@ async def open_head_exports(portal,identity,version,owner):
         zoom_button.move(actions)
         zoom_button.set_visibility(False)
         def alive():return not state['disposed'] and session.opened and owner.alive() and not status.is_deleted
-        def message(text):
-            if alive():status.run_method('replaceChildren',text)
-        def changed():
+        def message(text, *, error=False):
             if not alive():return
-            had_delivery = state['busy'] or session.phase == 'ready'
+            status.run_method('setAttribute', 'role', 'alert' if error else 'status')
+            status.run_method('setAttribute', 'aria-live', 'assertive' if error else 'polite')
+            status.run_method('replaceChildren', text)
+
+        async def check_source(generation, *, preview=False):
+            # The file can become obsolete between preparation and the browser GET.
+            # Re-read only on failure and never switch or download another version here.
+            if not alive() or generation != str(session.generation):return
+            try:
+                current = await run.io_bound(lambda: portal.head_roster_draft(identity) if draft
+                                             else portal.head_roster_publication(identity))
+            except PermissionError:
+                if alive():
+                    dialog.run_method('close')
+                    owner.deny()
+                return
+            except Exception:
+                return  # Keep the original failure and support reference.
+            if not alive() or generation != str(session.generation):return
+            if not draft and current.status != 'published':
+                reason = L('這份更表已撤回。', 'This roster has been withdrawn.')
+            elif current.version > version:
+                reason = L(f'草稿已更新至 v{current.version}。請關閉並重新開啟草稿。',
+                           f'The draft is now at v{current.version}. Close and reopen the draft.') if draft else L(
+                           f'更表已更新至 v{current.version}。', f'The roster is now at v{current.version}.')
+                if not draft and reload_publication is not None and not owner.navigation_locked():
+                    latest.set_visibility(True)
+                elif not draft:
+                    reason += L('請關閉並重新載入更表。', ' Close and reload the roster.')
+            else:
+                return
+            source_state.set_text(L('原選版本', 'Selected version'))
+            session.invalidate_source()
+            dialog.classes(add='sy-export-stale')
+            preview_area.clear()
+            preview_area.set_visibility(False)
+            for control in (button, preview_button, zoom_button):
+                control.set_visibility(False)
+            prefix = (L('未能預覽此版本。', 'Could not preview this version. ') if preview
+                      else L('未能下載此版本。', 'Could not download this version. '))
+            message(prefix + reason, error=True)
+
+        async def view_latest():
+            if alive() and reload_publication is not None and not owner.navigation_locked():
+                # Reloading removes the original launch slot. Release its session
+                # now, even if the browser's close event arrives after the redraw.
+                with owner.client:
+                    dialog.run_method('close')
+                    dispose()
+                    await reload_publication()
+                    if owner.alive():
+                        ui.run_javascript("if (document.activeElement === document.body) "
+                                          "document.querySelector('[data-testid=head-registration-export]')?.focus()")
+
+        status.on('download-unavailable', lambda event: check_source(event.args['detail']), ['detail'])
+
+        def changed():
+            if not alive() or session.phase == 'stale':return
             session.invalidate_options()
             workbook = choices['format'] == 'xlsx'
             if workbook and choices['style'] not in profiles:
@@ -179,12 +240,13 @@ async def open_head_exports(portal,identity,version,owner):
             preview_area.set_visibility(False)
             button.set_visibility(True)
             zoom_button.set_visibility(False)
-            language_control.set_visibility(choices['style'] not in profiles)
+            language_control.set_visibility(False)
             workbook_note.set_visibility(workbook)
             fixed_note.set_visibility(not workbook and choices['style'] == 'fixed')
             palette.set_visibility(not workbook and choices['style'] == 'custom')
-            pdf_note.set_visibility(choices['format'] == 'pdf')
-            pdf_note.set_text(L(f'PDF 包含 {len(visible_dates)} 個日期。', f'PDF includes {len(visible_dates)} dates.'))
+            pdf_note.set_visibility(choices['format'] == 'pdf' and len(visible_dates) < len(dates))
+            pdf_note.set_text(L(f'此版式只匯出 {len(dates)} 日中的 {len(visible_dates)} 日。',
+                                f'This layout includes only {len(visible_dates)} of {len(dates)} days.'))
             for control in (variant, page_control, limit_control):
                 if control is not None:
                     control.set_visibility(choices['format'] in ('png','jpg'))
@@ -192,9 +254,9 @@ async def open_head_exports(portal,identity,version,owner):
             if limit_control is not None:
                 limit_control.set_visibility(choices['format'] in ('png','jpg') and selected is None)
             status.run_method('setAttribute','data-export-generation',str(session.generation))
-            if had_delivery:message(L('選項已更改；請重新下載。','Options changed. Download again.'))
+            message('')
         async def download(event, *, preview=False):
-            if not alive() or state['busy']:return
+            if not alive() or state['busy'] or session.phase == 'stale':return
             packet = event.args if isinstance(event.args, dict) else {}
             selected = packet.get('options')
             revision = packet.get('revision')
@@ -265,8 +327,9 @@ async def open_head_exports(portal,identity,version,owner):
                         if not alive() or not session.complete(request, document):return
                         preview_area.clear()
                         with preview_area:
-                            ReportPdfPreview('/api/generated-download/' + ticket.token, prepared.file[0],
+                            pdf = ReportPdfPreview('/api/generated-download/' + ticket.token, prepared.file[0],
                                 page_label=L('當值表 PDF 頁面', 'Duty roster PDF page')).classes('w-full')
+                            pdf.on('unavailable', lambda: check_source(str(request.generation), preview=True))
                         preview_area.set_visibility(True)
                         zoom_button.set_visibility(True)
                         button.set_visibility(False)
@@ -305,15 +368,24 @@ async def open_head_exports(portal,identity,version,owner):
                 if not alive() or not session.complete(request,document):return
                 target=DownloadFailureTarget(status.html_id, str(session.generation), revision)
                 ui.run_javascript(single_use_download_script('/api/generated-download/'+ticket.token,file[0],
-                    L('未能下載。請核對登入及最新版本後重試。','Download unavailable. Check access and reload the current version.'),
+                    L('下載未完成。請再按「下載此版本」取得新連結。',
+                      'Download did not finish. Select “Download this version” for a new link.'),
                     expected_media_type=file[1],failure_target=target))
                 message(summary + ' · ' + L('檔案已準備，請查看下載。','File prepared. Check browser downloads.'))
             except PermissionError:
                 dialog.run_method('close');owner.deny()
+            except (ValueError, WorkflowConflictError):
+                if alive() and session.accepts(request):
+                    session.fail(request)
+                    message(L('未能預覽。請核對更表和輸出版式。', 'Could not preview. Check the roster and output style.')
+                            if preview else L('未能下載此版本。請核對更表和輸出版式。',
+                                              'Could not download this version. Check the roster and output style.'), error=True)
+                    await check_source(str(request.generation), preview=preview)
             except Exception:
-                session.fail(request)
-                message(L('未能下載此版本。請關閉並重新載入週表後重試。',
-                    'Could not download this version. Close and reload the roster before retrying.'))
+                if alive() and session.accepts(request):
+                    session.fail(request)
+                    message(L('未能預覽。請再試一次。', 'Could not preview. Try again.') if preview else
+                            L('未能下載此版本。請再試一次。', 'Could not download this version. Try again.'), error=True)
             finally:
                 state['busy']=False
                 if alive():button.enable();preview_button.enable()
@@ -336,6 +408,10 @@ async def open_head_exports(portal,identity,version,owner):
         button=ui.button(L('下載此版本','Download this version')).props('data-testid=head-export-download')
         button.move(actions,1)
         button.on('click', download, js_handler=read_options)
+        latest=ui.button(L('查看最新更表', 'View latest roster'), on_click=view_latest).props(
+            'no-caps data-testid=head-export-latest')
+        latest.move(actions, 0)
+        latest.set_visibility(False)
         ui.button(L('關閉','Close'),on_click=lambda:dialog.run_method('close')).props('flat data-testid=head-export-close').move(actions)
     def dispose():
         state['disposed']=True;session.close()

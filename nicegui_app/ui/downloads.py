@@ -59,7 +59,7 @@ def single_use_download_script(
     }
     return (
         "(async() => {"
-        "let objectUrl='';"
+        "let objectUrl='',unavailable=false;"
         f"const feedbackTarget={json.dumps(target)};"
         "const activeTarget=()=>{const node=feedbackTarget?document.getElementById(feedbackTarget.id):null;"
         "return node?.closest('dialog')?.open&&node.dataset.exportGeneration===feedbackTarget.generation"
@@ -69,7 +69,7 @@ def single_use_download_script(
         f"const expectedType=String({json.dumps(expected_media_type)}).split(';',1)[0].trim().toLowerCase();"
         f"const response=await fetch({json.dumps(url)},{{credentials:'same-origin',cache:'no-store',headers:{{'Accept':expectedType}}}});"
         "const responseReference=response.headers.get('X-Request-ID')||'';"
-        "if(!response.ok){let detail={};try{detail=await response.json();}catch{};"
+        "if(!response.ok){unavailable=response.status===410;let detail={};try{detail=await response.json();}catch{};"
         "const reference=detail.reference||responseReference;"
         "throw new Error(reference?`REFERENCE:${reference}`:`HTTP:${response.status}`);}"
         "const actualType=String(response.headers.get('Content-Type')||'').split(';',1)[0].trim().toLowerCase();"
@@ -90,12 +90,22 @@ def single_use_download_script(
         "document.body.dataset.syDownload='failed';"
         "const reference=String(error?.message||'').startsWith('REFERENCE:')?String(error.message).slice(10):'';"
         f"const base={json.dumps(failure_message)};"
-        "const message=reference?`${base}\n${reference}`:base;"
+        "const label=document.documentElement.lang.startsWith('en')?'Support reference':'支援編號';"
         "if(feedbackTarget){"
         "feedbackNode.setAttribute('role','alert');feedbackNode.setAttribute('aria-live','assertive');"
-        "feedbackNode.setAttribute('aria-busy','false');feedbackNode.textContent=message;"
-        "feedbackNode.scrollIntoView({block:'nearest'});}"
-        "else if(window.Quasar?.Notify?.create){window.Quasar.Notify.create({type:'negative',message,timeout:7000,actions:[{icon:'close',color:'white'}]});}else{window.alert(message);}"
+        "feedbackNode.setAttribute('aria-busy','false');feedbackNode.textContent=base;"
+        "if(reference){"
+        "const more=document.createElement('details'),summary=document.createElement('summary');"
+        "more.className='sy-download-reference';summary.textContent=label;"
+        "more.append(summary,reference);feedbackNode.append(more);}"
+        "feedbackNode.scrollIntoView({block:'nearest'});"
+        "if(unavailable)feedbackNode.dispatchEvent(new CustomEvent('download-unavailable',{detail:feedbackTarget.generation}));}"
+        "else if(window.Quasar?.Notify?.create){"
+        "const actions=[{icon:'close',color:'white'}];"
+        "if(reference)actions.unshift({label,color:'white',handler:()=>window.Quasar.Notify.create({"
+        "message:label+' · '+reference,timeout:0,actions:[{icon:'close'}]})});"
+        "window.Quasar.Notify.create({type:'negative',message:base,timeout:7000,actions});}"
+        "else{window.alert(reference?base+'\\n'+label+' · '+reference:base);}"
         "}finally{if(objectUrl)window.setTimeout(()=>URL.revokeObjectURL(objectUrl),1000);}"
         "})();"
     )
@@ -144,7 +154,7 @@ def deliver_generated_download(
                 generated.access_mode.value,
                 generated.media_type,
             )
-            (feedback or ui.notify)(f'{t("download_delivery_failed")}\n{reference}', type="warning")
+            (feedback or ui.notify)(t("download_delivery_failed") + "\n" + t("support_reference_only", reference=reference), type="warning")
             return False
         ui.run_javascript(
             single_use_download_script(

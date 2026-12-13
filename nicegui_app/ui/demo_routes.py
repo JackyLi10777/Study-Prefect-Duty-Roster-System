@@ -870,6 +870,7 @@ def install_demo_routes(app, registry: DemoRegistry):
             return
         workbench_theme()
         ui.add_css(Path(__file__).with_name("workbench_controls.css").read_text(encoding="utf8"))
+        client.content.parent_slot.parent.props("role=presentation")
         with ui.column().classes("member-surface workbench-controls sy-demo w-full max-w-5xl mx-auto p-4").props("role=main"):
             with ui.row().classes("w-full items-baseline gap-3"):
                 ui.label(L("演示模式", "Demo mode")).props("role=heading aria-level=1").classes("text-2xl font-semibold")

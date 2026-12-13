@@ -754,11 +754,12 @@ async def account_controls(security, *, protected, section=None):
             state["busy"] = False
             sync()
 
-    search = ui.input(L("搜尋姓名", "Search names"), placeholder=L("留空可列出帳戶", "Leave blank to list accounts")).classes("w-full").props("maxlength=120 input-style=font-size:16px")
-    attach_suggestions(search, lambda term: [row["name"] for row in security.accounts(query=term)],
-        active=lambda: mutation.alive() and not state["busy"] and not mutation.navigation_locked())
-    search.on_value_change(lambda _: query_changed())
-    search_button = ui.button(L("搜尋帳戶", "Search accounts"), on_click=lambda: search_accounts()).props("outline data-testid=security-search")
+    with ui.row().classes("sy-person-search w-full items-center gap-3"):
+        search = ui.input(L("搜尋姓名", "Search names"), placeholder=L("留空可列出帳戶", "Leave blank to list accounts")).classes("w-full").props("maxlength=120 input-style=font-size:16px")
+        search_button = ui.button(L("搜尋帳戶", "Search accounts"), on_click=lambda: search_accounts()).props("outline data-testid=security-search")
+        attach_suggestions(search, lambda term: [row["name"] for row in security.accounts(query=term)],
+            submit=search_accounts, active=lambda: mutation.alive() and not state["busy"] and not mutation.navigation_locked())
+        search.on_value_change(lambda _: query_changed())
     results = ui.column().classes("w-full gap-1").props("aria-live=polite")
     targets = ui.select({}, label=L("選擇帳戶", "Select account"), with_input=True,
                         on_change=lambda _: None if state["loading"] else select_target()).classes("sy-choice-wrap w-full").props("data-testid=security-account", remove="hide-selected fill-input")

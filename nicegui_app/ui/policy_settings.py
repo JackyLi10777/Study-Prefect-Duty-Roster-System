@@ -12,6 +12,7 @@ from roster_policy.configurable import FRIDAY_FAIR_ORDER
 from nicegui_app.services.policy_form import policy_form_values, policy_from_form
 from nicegui_app.access_context import AccessMode
 from nicegui_app.ui.components import dialog
+from nicegui_app.ui.html_safety import attr
 from nicegui_app.ui.i18n import current_locale
 from nicegui_app.ui.roster_context import navigate_to
 from nicegui_app.ui.page_shared import _OPERATION_FAILED, _run_with_progress
@@ -221,7 +222,7 @@ def _render_editor(workflow, year, *, on_return=None, on_saved=None, parent_dirt
                 year_label = ui.label(L(f"{year}–{year+1} 學年", f"{year}–{year+1}")).classes('grow font-medium').props('data-testid=policy-version')
                 reload_text = L("重新讀取規則", "Reload rules")
                 load_button = ui.button(icon='refresh', on_click=lambda: load()).props(
-                    f'flat round aria-label="{reload_text}" data-testid=policy-load').tooltip(reload_text)
+                    f'flat round aria-label="{attr(reload_text)}" data-testid=policy-load').tooltip(reload_text)
             else:
                 load_button = ui.button(L("讀取學年", "Load year"), on_click=lambda: load()).props("outline no-caps data-testid=policy-load")
             year_input.disable()

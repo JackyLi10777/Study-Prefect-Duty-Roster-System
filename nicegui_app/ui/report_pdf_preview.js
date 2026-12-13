@@ -41,6 +41,7 @@ export default {
         headers: {Accept: 'application/pdf'},
         signal: controller.signal,
       });
+      if (response.status === 410 && !controller.signal.aborted) this.$emit('unavailable');
       const type = (response.headers.get('Content-Type') || '').split(';')[0].trim().toLowerCase();
       if (!response.ok || type !== 'application/pdf') throw new Error('PDF unavailable');
       pdf = await response.blob();
@@ -78,7 +79,8 @@ export default {
   template: `
     <div class="w-full sy-report-pdf-view">
       <p v-if="failed" role="alert" data-testid="report-pdf-error">
-        {{ L('未能載入 PDF。請關閉預覽，核對登入或重新生成報表。', 'Could not load the PDF. Close the preview and check your session or regenerate the report.') }}
+        {{ pageLabel ? L('未能載入更表。請再按「預覽款式」。', 'Could not load the roster. Select “Preview style” again.')
+                     : L('未能載入 PDF。請關閉預覽，核對登入或重新生成報表。', 'Could not load the PDF. Close the preview and check your session or regenerate the report.') }}
       </p>
       <p v-else-if="!objectUrl" role="status">
         {{ L('正在載入 PDF…', 'Loading PDF…') }}

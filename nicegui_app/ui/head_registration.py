@@ -328,7 +328,8 @@ async def panel(portal,parent, *, workbench=False, initial_identity=''):
                                 ui.label(L('已發布', 'Published')+f' · v{value.version}').props('data-testid=head-registration-current')
                             with ui.row().classes('head-published-files'):
                                 ui.button(L('匯出／下載','Export / download'), icon='download', on_click=lambda:open_head_exports(
-                                    portal,value.identity.value,value.version,mutation)).props('outline data-testid=head-registration-export')
+                                    portal,value.identity.value,value.version,mutation,
+                                    reload_publication=load_week)).props('outline data-testid=head-registration-export')
                                 published_sharing(portal, mutation, value)
                             with ui.row().classes('head-published-review'):
                                 ui.button(L('比較版本','Compare versions'), icon='history', on_click=lambda event:open_head_comparison(

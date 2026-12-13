@@ -48,6 +48,32 @@ def render_task_navigation(
     return controls
 
 
+class ChoicePager:
+    """Keep the user's place and hide the page controls when all choices fit."""
+
+    def __init__(self, navigate, has_next):
+        from nicegui_app.ui.member_surface import L
+        with ui.row().classes("items-center gap-2").props("data-testid=choice-pages") as self.row:
+            self.previous = ui.button(L("上一頁", "Previous"), on_click=lambda: navigate(self.page - 1)).props(
+                "flat no-caps data-testid=choice-previous")
+            self.position = ui.label().props("role=status")
+            self.following = ui.button(L("下一頁", "Next"), on_click=lambda: navigate(self.page + 1)).props(
+                "flat no-caps data-testid=choice-next")
+        self.buttons = (self.previous, self.following)
+        self.show(1, has_next)
+
+    def show(self, page, has_next):
+        from nicegui_app.ui.member_surface import L
+        self.page, self.has_next = page, has_next
+        self.position.set_text(L(f"第 {page} 頁", f"Page {page}"))
+        self.row.set_visibility(page > 1 or has_next)
+        self.set_enabled(True)
+
+    def set_enabled(self, enabled):
+        self.previous.set_enabled(enabled and self.page > 1)
+        self.following.set_enabled(enabled and self.has_next)
+
+
 def page_shortcuts(label: str):
     return ui.element("nav").classes("sy-page-shortcuts").props(f'aria-label="{attr(label)}"')
 

@@ -17,6 +17,7 @@ from nicegui_app.ui.member_surface import L, surface
 from nicegui_app.ui.member_mutation import MemberMutation
 from nicegui_app.ui.availability_tasks import render_head_availability_tasks
 from nicegui_app.ui.inbox_navigation import InboxOrigin, render_inbox_receipt_return
+from nicegui_app.ui.person_labels import person_label
 from nicegui_app.ui.head_review_workbench import review_chrome, review_heading, effective_comparison, request_context
 from nicegui_app.ui.workflow_navigation import render_page_shortcuts
 from nicegui_app.ui.member_availability_outcomes import (
@@ -743,7 +744,7 @@ async def head_availability_directory():
             'flat no-caps data-testid=head-date-batch-open')
         results = ui.element('div').classes('head-review-people')
         attach_suggestions(search, lambda term: [row["name"] for row in portal.head_availability_people(query=term)["items"]],
-            active=lambda: lifetime.alive() and not lifetime.navigation_locked())
+            submit=lambda: load(), active=lambda: lifetime.alive() and not lifetime.navigation_locked())
         sequence = 0
         async def load(page=1, snapshot=None):
             nonlocal sequence
@@ -766,11 +767,11 @@ async def head_availability_directory():
             results.clear()
             with results:
                 for person in data["items"]:
-                    ui.link(f"{person['name']} · {person['className']}", f"/members/head/availability/manage/{person['id']}").classes("min-h-11 flex items-center head-review-person-link")
+                    label = person_label(person["name"], person["className"], match_code=person.get("matchCode"))
+                    ui.link(label, f"/members/head/availability/manage/{person['id']}").classes("min-h-11 flex items-center head-review-person-link")
                 if not data["items"]:
                     ui.label(L("沒有符合的人員。", "No matching people."))
                 _pager(data, load, prefix="head-availability-people", alive=lifetime.alive)
-        search.on("keydown.enter", lambda: load())
         search.on("clear", lambda: load())
         await load(snapshot=initial)
 
@@ -787,7 +788,8 @@ async def head_availability_person(person_id: str):
             return
         if main.is_deleted:
             return
-        ui.label(person["name"] + L(" · 更改可當值日", " · change availability")).classes("text-2xl font-semibold").props("role=heading aria-level=1")
+        name = person_label(person["name"], person.get("className", ""), match_code=person.get("matchCode"))
+        ui.label(name + L(" · 更改可當值日", " · change availability")).classes("text-2xl font-semibold").props("role=heading aria-level=1")
         render_page_shortcuts((
             (L("返回人員可當值日", "Back to people's availability"), "/members/head/availability/manage"),
             (L("審核與紀錄", "Reviews and history"), "/members/head/availability"),

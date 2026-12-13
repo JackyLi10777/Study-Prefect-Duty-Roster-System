@@ -9,7 +9,7 @@ from sqlalchemy import select
 
 from roster_core.effective_availability import AvailabilityChange, DutyRestriction
 from roster_policy import SchoolDay
-from nicegui_app.persistence.models import AvailabilityChangeRecord, AvailabilityReductionRecord
+from nicegui_app.persistence.models import AvailabilityChangeRecord, AvailabilityReductionRecord, PrefectAvailabilityRecord
 from nicegui_app.persistence.member_exchanges import mark_recheck_people
 from nicegui_app.persistence.person_notices import record_team_notice
 from nicegui_app.services.member_authorization import member_business_time
@@ -129,26 +129,52 @@ class DatedAvailabilityMixin:
                     for item in result.decisions]}
 
     def _dated_preview(self, session, person, scope, dates, *, allowed):
-        from nicegui_app.services.member_availability import effective_days
-        baseline = effective_days(session, person.id)
-        baselines = {person.id: {int(SchoolDay[day]) for day in baseline}}
+        return self._dated_previews(session, (person,), scope, dates, allowed=allowed)[person.id]
+
+    def _dated_previews(self, session, people, scope, dates, *, allowed):
+        # One before/after snapshot covers everyone in this single review.
+        days = {person.membership_id: [] for person in people}
+        for key, day in session.execute(select(PrefectAvailabilityRecord.membership_id,
+                PrefectAvailabilityRecord.day).where(PrefectAvailabilityRecord.membership_id.in_(tuple(days)))):
+            days[key].append(day)
+        recurring = {p.id: list(ordered_weekdays(days[p.membership_id])) for p in people}
+        baselines = {key: {int(SchoolDay[d]) for d in values} for key, values in recurring.items()}
         before = resolve(session, team_id=scope["teamId"], rule_profile=scope["ruleProfile"], baselines=baselines, dates=dates)
-        restriction = DutyRestriction("preview", **scope["restriction"]) if "restriction" in scope else None
-        proposals = tuple(AvailabilityChange(person.id, DAY_CODES.index(day), allowed, before.revision + index + 1,
+        if "activity" in scope:
+            restriction = DutyRestriction.school_activity(scope["activity"])
+        elif "restriction" in scope:
+            restriction = DutyRestriction("preview", **scope["restriction"])
+        else:
+            restriction = None
+        start, end = date.fromisoformat(scope["start"]), date.fromisoformat(scope["end"])
+        proposals = tuple(AvailabilityChange(identity, DAY_CODES.index(day), allowed, before.revision + index + 1,
             "preview-only", request_id=restriction.request_id if restriction else None,
-            start=date.fromisoformat(scope["start"]), end=date.fromisoformat(scope["end"]), restriction=restriction)
-            for index, day in enumerate(scope["weekdays"]))
+            start=start, end=end, restriction=restriction)
+            for identity in baselines for index, day in enumerate(scope["weekdays"]))
         after = resolve(session, team_id=scope["teamId"], rule_profile=scope["ruleProfile"], baselines=baselines,
             dates=dates, preview_changes=proposals)
-        affected = self._affected(session, person.id, () if allowed else scope["weekdays"], scope=scope)
-        evidence = {"personVersion": person.version, "scope": scope, "allowed": allowed,
-            "current": list(baseline), "after": list(baseline), "baselineUnchanged": True,
-            "availabilityFingerprint": before.fingerprint, "affected": affected,
-            "calendar": [{"date": old.duty_date.isoformat(), "before": old.allowed, "after": new.allowed,
-                "previousSequence": old.sequence,
-                **({"restrictionCount": len(new.restrictions)} if new.restrictions else {})}
-                for old, new in zip(before.decisions, after.decisions, strict=True)]}
-        return evidence
+
+        def calendar_day(old, new):
+            day = {"date": old.duty_date.isoformat(), "before": old.allowed, "after": new.allowed,
+                   "previousSequence": old.sequence}
+            if "activity" in scope:
+                day["activityChanged"] = old.restrictions != new.restrictions
+            if new.restrictions:
+                day["restrictionCount"] = len(new.restrictions)
+                windows = [f"{item.start}–{item.end}" for item in new.restrictions if item.is_school_activity]
+                if windows:
+                    day["schoolActivities"] = windows
+            return day
+
+        calendars = {key: [] for key in baselines}
+        for old, new in zip(before.decisions, after.decisions, strict=True):
+            calendars[old.person_id].append(calendar_day(old, new))
+        impacts = self._affected_by_person(session, tuple(baselines), () if allowed else scope["weekdays"], scope=scope)
+        return {p.id: {"personVersion": p.version, "scope": scope, "allowed": allowed,
+            "current": recurring[p.id], "after": recurring[p.id].copy(), "baselineUnchanged": True,
+            "availabilityFingerprint": before.fingerprint, "calendar": calendars[p.id],
+            "affected": impacts[p.id]}
+            for p in people}
 
     def preview_dated(self, start, end, weekdays, *, allowed, expected_version, rule_profile="weekly", restriction=None):
         if type(allowed) is not bool:

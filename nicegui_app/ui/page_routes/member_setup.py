@@ -321,13 +321,12 @@ async def member_setup():
             collection_next = ui.button(L('下一頁問卷', 'Next collections'), on_click=lambda: turn_collections(1)).props('flat')
         with ui.row().classes("w-full items-end gap-2"):
             search = ui.input(L("搜尋姓名或班別", "Search name or class")).classes("grow min-w-0").props("maxlength=120 data-testid=setup-search").style("font-size:16px")
-            search.on("keydown.enter", search_now)
             search_button = ui.button(L("搜尋", "Search"), on_click=search_now).props("outline data-testid=setup-search-submit")
         filters = ui.toggle({"unmapped": L("待設定", "Unmapped"), "mapped": L("已設定", "Mapped"), "all": L("全部", "All")},
             value="unmapped", on_change=search_now).props("no-caps unelevated data-testid=setup-filter")
         clear_suggestions = attach_suggestions(search,
             lambda term, scope: [row["name"] for row in directory_page(term, 1, *scope)["items"]],
-            active=lambda: not search.is_deleted and not busy and not switching,
+            submit=search_now, active=lambda: not search.is_deleted and not busy and not switching,
             scope=lambda: (collection_mode, filters.value))
         summary = ui.label().props("role=status data-testid=setup-list-summary")
         results = ui.column().classes("w-full gap-0")

@@ -8,6 +8,7 @@ from nicegui import run, ui
 from nicegui_app.services.member_dated_availability import DAY_CODES
 from nicegui_app.services.command_outcome import failure_outcome
 from nicegui_app.ui.member_surface import L
+from nicegui_app.ui.date_display import applicable_weekdays
 from nicegui_app.ui.member_availability_editor import days_label, render_dated_impact
 from nicegui_app.ui.member_availability_outcomes import availability_receipt_details
 
@@ -96,9 +97,10 @@ class DatedAvailabilityEditor:
         self.limits.set_visibility(self.kind.value == "remove")
         self.post.set_visibility(self.extent.value in ("post", "both"))
         self.times.set_visibility(self.extent.value in ("time", "both"))
-        self.weekdays.set_visibility(bool(self.end.value and self.end.value != self.start.value))
-        for day in DAY_CODES[5:]:
-            self.checks[day].set_visibility(self.profile.value == "cp")
+        offered = applicable_weekdays(self.start.value, self.end.value, self.profile.value)
+        self.weekdays.set_visibility(bool(offered and self.end.value and self.end.value != self.start.value))
+        for day, check in self.checks.items():
+            check.set_visibility(day in offered)
         if self.busy:
             return
         self.pending = None
@@ -113,8 +115,8 @@ class DatedAvailabilityEditor:
             raise ValueError("Choose an action.")
         start = date.fromisoformat(self.start.value)
         end = date.fromisoformat(self.end.value) if self.end.value else start
-        days = DAY_CODES if self.profile.value == "cp" else DAY_CODES[:5]
-        weekdays = (DAY_CODES[start.weekday()],) if start == end else tuple(day for day in days if self.checks[day].value)
+        days = applicable_weekdays(start, end, self.profile.value)
+        weekdays = days if start == end else tuple(day for day in days if self.checks[day].value)
         result = {"start": start, "end": end, "weekdays": weekdays, "allowed": self.kind.value == "add",
                   "rule_profile": self.profile.value, "reason": ""}
         if not result["allowed"]:
@@ -133,9 +135,8 @@ class DatedAvailabilityEditor:
             return L("請選擇請假或新增可當值日。", "Choose time off or add available dates.")
         if not self.start.value or self.end.value and self.end.value < self.start.value:
             return L("請核對開始及結束日期。", "Check the start and end dates.")
-        if self.profile.value == "weekly" and (not self.end.value or self.end.value == self.start.value):
-            if date.fromisoformat(self.start.value).weekday() >= 5:
-                return L("常規週表只適用於星期一至五。", "Regular rosters run Monday to Friday.")
+        if not applicable_weekdays(self.start.value, self.end.value, self.profile.value):
+            return L("常規週表只適用於星期一至五。", "Regular rosters run Monday to Friday.")
         if self.kind.value == "remove":
             if self.extent.value in ("post", "both") and not self.post.value:
                 return L("請選擇請假的崗位。", "Choose a duty.")

@@ -768,9 +768,8 @@ async def head_collection_page(identifier: str):
             clear_suggestions = attach_suggestions(search,
                 lambda term, followup_only: [item['displayName'] for item in service.expected(
                     identifier, query=term, followup_only=followup_only)['items']],
-                active=lambda: not main.is_deleted and not state['denied'] and not state['busy'],
+                submit=lambda: refresh(page=1), active=lambda: not main.is_deleted and not state['denied'] and not state['busy'],
                 scope=lambda: followup.value)
             ui.button(L('搜尋／核對', 'Search / refresh'), on_click=lambda: refresh(page=1)).props('outline data-testid=head-collection-search-submit')
-        search.on('keydown.enter', lambda: refresh(page=1))
         pager = ui.column().classes('w-full')
         render(initial)

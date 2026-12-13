@@ -231,7 +231,22 @@ def confirmed_recurring(session, membership):
 def scheduling_status(session, membership):
     if isinstance(membership, str):
         membership = session.get(TeamMembershipRecord, membership)
-    collection = managed_collection(session, membership)
+    return _scheduling_status(session, membership, managed_collection(session, membership))
+
+
+def scheduling_statuses(session, memberships):
+    """Resolve a collection once per team and school year in this read."""
+    collections = {}
+    statuses = {}
+    for member in memberships:
+        key = (member.team_id, member.year_start)
+        if key not in collections:
+            collections[key] = managed_collection(session, member)
+        statuses[member.membership_id] = _scheduling_status(session, member, collections[key])
+    return statuses
+
+
+def _scheduling_status(session, membership, collection):
     pointer = session.get(ResponseCurrent, (collection.collection_id, membership.person_id)) if collection else None
     response = session.get(Response, (collection.collection_id, membership.person_id, pointer.revision)) if pointer else None
     application = _application(session, response) if response else None

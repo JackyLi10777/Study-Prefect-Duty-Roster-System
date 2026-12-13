@@ -156,8 +156,73 @@
 }
 
 .sy-roster-export-dialog .sy-dialog-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px 16px;
   min-width: 0;
   max-width: 100%;
+}
+
+.sy-roster-export-dialog .sy-dialog-content > * {
+  min-width: 0;
+  grid-column: 1 / -1;
+}
+
+.sy-roster-export-dialog .sy-export-period {
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sy-roster-export-dialog .sy-export-field label {
+  display: block;
+  margin-bottom: 4px;
+  font-weight: 500;
+}
+
+.sy-roster-export-dialog .sy-export-field select {
+  max-width: 100%;
+}
+
+@media (min-width: 760px) {
+  .sy-roster-export-dialog .sy-dialog-content {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .sy-roster-export-dialog .sy-dialog-content > .sy-export-field {
+    grid-column: auto;
+  }
+}
+
+.sy-roster-export-dialog [data-testid="head-export-status"]:empty,
+.sy-export-stale .sy-dialog-content > :not(.sy-export-period, .sy-export-actions, [data-testid="head-export-status"]) {
+  display: none !important;
+}
+
+.workbench-controls dialog.sy-roster-export-dialog.sy-export-stale {
+  width: min(calc(100vw - 32px), 34rem);
+}
+
+.sy-export-stale [data-testid="head-export-status"] {
+  text-wrap: balance;
+}
+
+.sy-download-reference {
+  width: fit-content;
+  max-width: 100%;
+  font-size: .92em;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.sy-download-reference summary {
+  cursor: pointer;
+  color: var(--sy-accent);
+  padding-block: 10px;
+  min-height: 44px;
+  text-decoration: underline;
+  text-underline-offset: .18em;
 }
 
 .sy-roster-export-dialog [data-testid="head-export-preview-image"] {

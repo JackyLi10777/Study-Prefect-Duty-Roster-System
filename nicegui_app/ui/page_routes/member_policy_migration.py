@@ -307,7 +307,7 @@ async def policy_migration():
                                     ui.label(title+"："+review_label(change["before"])+" → "+review_label(change["after"]))
                                 ui.label(L("審核路由：", "Review route: ")+review_label(item["oldReview"])+" → "+review_label(item["newReview"]))
                                 application = {"IMMEDIATE": L("立即套用", "Immediate"), "AWAITING_PUBLICATION": L("等待明確套用", "Awaiting explicit application"),
-                                    "OBLIGATION_ONLY": L("只處理義務，不更改週表", "Obligation only; roster unchanged")}[item["applicationMode"]]
+                                    "OBLIGATION_ONLY": L("只處理補當值，保留原更表", "Update the return duty only. Keep the roster unchanged.")}[item["applicationMode"]]
                                 ui.label(L("原套用方式保留：", "Original application mode retained: ")+application)
                 receipt.set_text(L("核對完成，尚未改動申請或當值。", "Review complete; requests and duties are unchanged."))
             except PermissionError:

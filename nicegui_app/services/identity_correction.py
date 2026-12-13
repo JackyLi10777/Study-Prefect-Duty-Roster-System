@@ -96,15 +96,16 @@ class IdentityCorrection:
     def __init__(self, portal):
         self.portal, self.workflow = portal, portal._workflow
 
-    def people(self, *, query="", page=1):
+    def people(self, *, query="", page=1, with_page=False):
         principal = self.portal._guard()
         if type(query) is not str or len(query) > 120 or type(page) is not int or page < 1:
             raise ValueError("Invalid identity search.")
         with self.workflow._session() as session:
             resolve_actor(session, principal, system_admin=True, require_team=False)
             rows = session.scalars(select(PersonRecord).where(PersonRecord.name_zh.contains(query.strip(), autoescape=True))
-                .order_by(PersonRecord.name_zh, PersonRecord.id).offset((page-1)*20).limit(20))
-            return [{"id": row.id, "name": row.name_zh, "version": row.version} for row in rows]
+                .order_by(PersonRecord.name_zh, PersonRecord.id).offset((page-1)*20).limit(21 if with_page else 20)).all()
+            items = [{"id": row.id, "name": row.name_zh, "nameEn": row.name_en, "version": row.version} for row in rows[:20]]
+            return {"items": items, "hasNext": len(rows) > 20} if with_page else items
 
     def attribution_inventory(self, person_id, action, *, expected_version, target_id=None):
         """First review stage: discover facts, never infer their disposition."""

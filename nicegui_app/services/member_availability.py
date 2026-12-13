@@ -221,6 +221,25 @@ class MemberAvailability(DatedAvailabilityMixin, HeadDatedAvailabilityMixin):
             PersonRecord, PersonRecord.id == AvailabilityReductionRecord.prefect_id).where(
             self._head_request_scope(year), AvailabilityReductionRecord.status == "pending"))
 
+    @staticmethod
+    def _directory(session, year):
+        person = DatedPersonRecord
+        today = member_business_time(session).membership_date
+        # Keep the same marker for indistinguishable classmates across searches,
+        # pages, the individual editor and the final batch review.
+        peers = (person.name_zh, person.class_name)
+        return select(person.id, person.name_zh, person.class_name,
+            func.count().over(partition_by=peers).label("peer_count"),
+            func.row_number().over(partition_by=peers, order_by=person.id).label("peer_number")).where(
+                person.active.is_(True), person.team_id == "study_prefects", person.year_start == year,
+                person.starts_on <= today, person.ends_before > today).subquery()
+
+    def _name_markers(self, session, year, identities):
+        people = self._directory(session, year)
+        pairs = session.execute(select(people.c.id, people.c.peer_number).where(
+            people.c.peer_count > 1, people.c.id.in_(identities)))
+        return {identity: f"{number:02d}" for identity, number in pairs}
+
     def head_people(self, *, query="", page=1):
         self.portal._guard()
         if type(query) is not str or len(query) > 100:
@@ -228,24 +247,35 @@ class MemberAvailability(DatedAvailabilityMixin, HeadDatedAvailabilityMixin):
         with self.workflow._session() as session:
             self.workflow._begin_consistent_read(session)
             _, year = self.portal._study_head(session)
-            today = member_business_time(session).membership_date
-            statement = select(DatedPersonRecord.id, DatedPersonRecord.name_zh, DatedPersonRecord.class_name).where(DatedPersonRecord.active.is_(True),
-                DatedPersonRecord.team_id == "study_prefects", DatedPersonRecord.year_start == year, DatedPersonRecord.starts_on <= today, DatedPersonRecord.ends_before > today)
+            directory = self._directory(session, year)
+            statement = select(directory)
             if query.strip():
-                statement = statement.where(or_(DatedPersonRecord.name_zh.contains(query.strip(), autoescape=True),
-                    DatedPersonRecord.class_name.contains(query.strip(), autoescape=True)))
-            result = self._page(session, statement.order_by(DatedPersonRecord.name_zh, DatedPersonRecord.id), page)
-            result["items"] = tuple({"id": identity, "name": name, "className": class_name}
-                for identity, name, class_name in result["items"])
+                statement = statement.where(or_(directory.c.name_zh.contains(query.strip(), autoescape=True),
+                    directory.c.class_name.contains(query.strip(), autoescape=True)))
+            result = self._page(session, statement.order_by(directory.c.name_zh, directory.c.id), page)
+            result["items"] = tuple({"id": identity, "name": name, "className": class_name,
+                **({"matchCode": f"{number:02d}"} if count > 1 else {})}
+                for identity, name, class_name, count, number in result["items"])
             return result
 
-    def _head_target(self, session, person_id):
+    def _head_targets(self, session, identities):
         actor, year = self.portal._study_head(session)
-        from nicegui_app.services.directory_identity import membership_on
-        person = membership_on(session, person_id, on=member_business_time(session).membership_date) if type(person_id) is str else None
-        if person is None or not person.active or person.year_start != year:
+        today = member_business_time(session).membership_date
+        rows = session.scalars(select(DatedPersonRecord).where(DatedPersonRecord.id.in_(identities),
+            DatedPersonRecord.team_id == "study_prefects",
+            DatedPersonRecord.starts_on <= today, DatedPersonRecord.ends_before > today)).all()
+        people = {p.id: p for p in rows}
+        if len(people) != len(rows):
+            raise WorkflowConflictError("Overlapping memberships require identity correction.")
+        if len(people) != len(identities) or any(not p.active or p.year_start != year for p in rows):
             raise WorkflowConflictError("Select a current active directory entry in the selected school year.")
-        return actor.account, person
+        return actor.account, {key: people[key] for key in identities}
+
+    def _head_target(self, session, person_id):
+        if type(person_id) is not str:
+            raise WorkflowConflictError("Select a current active directory entry in the selected school year.")
+        account, people = self._head_targets(session, (person_id,))
+        return account, people[person_id]
 
     def head_person(self, person_id):
         self.portal._guard()
@@ -254,7 +284,9 @@ class MemberAvailability(DatedAvailabilityMixin, HeadDatedAvailabilityMixin):
             _, person = self._head_target(session, person_id)
             from nicegui_app.services.questionnaire_availability import scheduling_status
             questionnaire = scheduling_status(session, person.membership_id)
+            markers = self._name_markers(session, person.year_start, [person.id])
             return {"id": person.id, "name": person.name_zh, "days": effective_days(session, person.id), "version": person.version,
+                **({"matchCode": markers[person.id], "className": person.class_name} if markers else {}),
                 **({'questionnaire': questionnaire} if questionnaire['managed'] else {})}
 
     @staticmethod
@@ -405,43 +437,63 @@ class MemberAvailability(DatedAvailabilityMixin, HeadDatedAvailabilityMixin):
 
     @staticmethod
     def _affected(session, person_id, removals, *, scope=None):
-        # Include all retained effective publications; do not infer a school
-        # timezone or silently hide past dates while timezone is unconfigured.
+        return MemberAvailability._affected_by_person(session, (person_id,), removals, scope=scope)[person_id]
+
+    @staticmethod
+    def _affected_by_person(session, identities, removals, *, scope):
+        # Include all retained effective publications in the applicable period.
         from nicegui_app.services.member_dated_availability import DAY_CODES
+        from nicegui_app.services.directory_identity import membership_on
+        result = {identity: [] for identity in identities}
         days = {DAY_CODES.index(day) for day in removals}
         if not days:
-            return []
-        from nicegui_app.services.directory_identity import membership_on
-        membership = membership_on(session, person_id, on=member_business_time(session).membership_date) if scope is None else None
-        rows = session.scalars(select(PublicationOccupancyRecord).join(PublicationCurrentRecord,
+            return result
+        if scope is None:
+            today = member_business_time(session).membership_date
+            members = {key: membership_on(session, key, on=today) for key in identities}
+        query = select(PublicationOccupancyRecord).join(PublicationCurrentRecord,
             (PublicationCurrentRecord.schedule_id == PublicationOccupancyRecord.schedule_id)
             & (PublicationCurrentRecord.version == PublicationOccupancyRecord.version)).where(
-                PublicationOccupancyRecord.person_id == person_id,
+                PublicationOccupancyRecord.person_id.in_(tuple(result)),
                 PublicationOccupancyRecord.mode == (scope["ruleProfile"] if scope else "weekly"))
-            .order_by(PublicationOccupancyRecord.duty_date, PublicationOccupancyRecord.schedule_id)).all()
+        if scope is not None:
+            query = query.where(PublicationOccupancyRecord.duty_date.between(
+                date.fromisoformat(scope["start"]), date.fromisoformat(scope["end"])))
+        rows = session.scalars(query.order_by(PublicationOccupancyRecord.duty_date,
+                                               PublicationOccupancyRecord.schedule_id)).all()
         from roster_core.effective_availability import DutyRestriction
-        restriction = DutyRestriction("impact", **scope["restriction"]) if scope and scope.get("restriction") else None
-        result = [{"scheduleId": row.schedule_id, "version": row.version, "date": row.duty_date.isoformat(),
-            "post": row.business, "seatIndex": row.seat_index,
-            **({"serviceTime": f"{row.start_minute//60:02d}:{row.start_minute%60:02d}–"
-                               f"{row.end_minute//60:02d}:{row.end_minute%60:02d}"} if restriction else {})}
-            for row in rows if row.duty_date.weekday() in days
-            and (scope is not None or membership is not None and membership.starts_on <= row.duty_date < membership.ends_before)
-            and (scope is None or scope["start"] <= row.duty_date.isoformat() <= scope["end"])
-            and (restriction is None or restriction.overlaps(row.business, row.start_minute, row.end_minute))]
+        restriction = None
+        if scope and scope.get("activity"):
+            restriction = DutyRestriction.school_activity(scope["activity"])
+        elif scope and scope.get("restriction"):
+            restriction = DutyRestriction("impact", **scope["restriction"])
         from nicegui_app.persistence.models import PublicationRevisionRecord
         from nicegui_app.services.dated_document import service_display_fields
         from roster_core.publication import decode_publication
         from roster_policy.configurable import CustomBusinessId
         sources = {}
-        for item in result:
+        for row in rows:
+            if row.duty_date.weekday() not in days:
+                continue
+            if scope is None:
+                member = members[row.person_id]
+                if not member or not member.starts_on <= row.duty_date < member.ends_before:
+                    continue
+            if restriction and not restriction.overlaps(row.business, row.start_minute, row.end_minute):
+                continue
+            item = {"scheduleId": row.schedule_id, "version": row.version, "date": row.duty_date.isoformat(),
+                    "post": row.business, "seatIndex": row.seat_index}
+            if restriction:
+                item["serviceTime"] = (f"{row.start_minute//60:02d}:{row.start_minute%60:02d}–"
+                                       f"{row.end_minute//60:02d}:{row.end_minute%60:02d}")
             business = parse_business_id(item['post'])
             if isinstance(business, CustomBusinessId):
                 source = (item['scheduleId'], item['version'])
                 if source not in sources:
                     sources[source] = decode_publication(session.get(PublicationRevisionRecord, source).document)
                 item.update(service_display_fields(sources[source].plan,
-                    SeatKey(date.fromisoformat(item['date']), business, item['seatIndex'])))
+                    SeatKey(row.duty_date, business, row.seat_index)))
+            result[row.person_id].append(item)
         return result
 
     def _decision_preview(self, session, person, record):

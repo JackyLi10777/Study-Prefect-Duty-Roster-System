@@ -60,12 +60,13 @@ class SystemObligations:
                 .join(MemberExchangeRecord, MemberExchangeRecord.id == ReciprocalObligationRecord.id)
                 .where(request_in_year(year))
                 .order_by(ReciprocalObligationRecord.updated_at.desc(), ReciprocalObligationRecord.id)
-                .offset((page-1)*20).limit(20)).all()
+                .offset((page-1)*20).limit(21)).all()
+            has_next, rows = len(rows) > 20, rows[:20]
             accounts = {party for _, request in rows for party in (request.applicant_id, request.recipient_id)}
             labels = {account.id: {"accountId": account.id, "personId": person.id, "name": person.name_zh}
                 for account, person in session.execute(select(MemberAccountRecord, PersonRecord).join(PersonRecord,
                     PersonRecord.id == MemberAccountRecord.prefect_id).where(MemberAccountRecord.id.in_(accounts)))}
-            return {"scope": scope, "page": page, "items": [{"id": row.id, "version": row.version, "status": row.status,
+            return {"scope": scope, "page": page, "hasNext": has_next, "items": [{"id": row.id, "version": row.version, "status": row.status,
                 "coverDate": json.loads(request.document)["after"][0]["date"],
                 "applicant": labels[request.applicant_id], "recipient": labels[request.recipient_id]} for row, request in rows]}
 

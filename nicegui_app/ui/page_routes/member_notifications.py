@@ -158,6 +158,12 @@ def _notification_empty_next(view):
 def notification_presentation(item):
     """Keep role labels and the private inbox aligned in practice and normal use."""
     if item['scope'] == 'person':
+        if change := item.get('availabilityChange'):
+            if change.get('publishedDutyAffected'):
+                return L('請核對已發布的當值', 'Check your published duty'), '/members'
+            if change.get('activity'):
+                return L('學校活動時段已更新', 'School activity updated'), '/members/availability'
+            return L('可當值日已更新', 'Availability updated'), '/members/availability'
         return presentation(item['kind'])
     if item['scope'] == 'reciprocal':
         return obligation_status(item['kind']), None
@@ -419,10 +425,22 @@ async def notifications():
                         card.props(f'role=group aria-labelledby={title.html_id} data-unread={str(item["readAt"] is None).lower()}')
                         if availability_change := item.get('availabilityChange'):
                             rule_name = L('常規更表', 'Regular roster') if availability_change['ruleProfile'] == 'weekly' else 'CP Test Revision'
-                            availability = L('可當值', 'Available') if availability_change['allowed'] else L('未能當值', 'Unavailable')
-                            ui.label(L(f'Head 此次設定：{rule_name} · {availability}',
-                                       f'Head setting in this notice: {rule_name} · {availability}')).props('data-testid=notification-availability-setting')
-                            ui.label(date_selection_text(availability_change['dates'])).classes('whitespace-pre-line').props('data-testid=notification-availability-dates')
+                            if window := availability_change.get('activity'):
+                                interval = f"{window['start']}–{window['end']}"
+                                verb = (L('已取消活動限制', 'Activity restriction removed') if availability_change['allowed']
+                                        else L('學校活動，未能當值', 'Unavailable for a school activity'))
+                                change_text = f'{rule_name} · {interval} · {verb}'
+                            else:
+                                availability = L('可當值', 'Available') if availability_change['allowed'] else L('未能當值', 'Unavailable')
+                                change_text = L(f'Head 此次設定：{rule_name} · {availability}',
+                                            f'Head setting in this notice: {rule_name} · {availability}')
+                            with ui.column().classes('gap-1').props('data-testid=notification-availability-setting'):
+                                ui.label(change_text)
+                                ui.label(date_selection_text(availability_change['dates'])).classes('whitespace-pre-line').props('data-testid=notification-availability-dates')
+                                if availability_change.get('restrictionsRetained'):
+                                    ui.label(L('更改時仍有時段或崗位限制。', 'Other time or duty restrictions still applied at the time.'))
+                                if availability_change.get('publishedDutyAffected'):
+                                    ui.label(L('這次更改沒有自動換人。請核對最新安排。', 'The change did not reassign your duty. Check the latest roster.'))
                         publication = item.get('publication')
                         if publication:
                             if trial and data['publicationDuties'] is not None:

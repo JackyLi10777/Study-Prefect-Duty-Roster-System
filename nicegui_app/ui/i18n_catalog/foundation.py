@@ -105,7 +105,7 @@ MESSAGES.update({
         'en': 'The value is ready for manual selection.',
     },
     'download_delivery_failed': {
-        'zh-HK': '下載未完成。請重試；如問題持續，請保留以下支援編號。',
-        'en': 'The download did not complete. Retry, and keep the support reference if the problem continues.'
+        'zh-HK': '下載未完成。請核對連線，再試一次。',
+        'en': 'The download did not finish. Check your connection and try again.'
     },
 })
