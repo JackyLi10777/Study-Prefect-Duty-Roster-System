@@ -3,6 +3,12 @@ import {
   SERVICE_WEAVE_FAVICON_BYTE_LENGTH,
   SERVICE_WEAVE_FAVICON_SHA256,
 } from './service_weave_brand.generated.js';
+import {createAudioPreferences} from '../../nicegui_app/assets/browser_audio_preferences.js';
+import {createRosterReader} from './roster_reader.js';
+import {MEMBER_COOKIE, MemberAccessError, memberConfiguration, normalizeSchoolMemberEmail,
+  createMemberSession, validateMemberSession, memberCookie, clearMemberCookie, memberPathAllowed} from './member_session.js';
+import {memberEntryHtml, MEMBER_SIGN_OUT_JS, safeMemberReturn} from './member_entry.js';
+import {createTurnstileClient} from './turnstile_client.js';
 
 const SHARE_SCHEMA = 'sing-yin-public-roster-v1';
 const SHARE_KEY_PREFIX = 'share:';
@@ -39,15 +45,10 @@ const ORIGIN_PRINCIPAL_AUDIENCE = 'sing-yin-roster-origin';
 const ORIGIN_PRINCIPAL_HEADER = 'X-Sing-Yin-Origin-Principal';
 const accessJwksCache = new Map();
 
-// Small, non-sensitive landing-page selection copied from the canonical
-// devotional seed. Tests compare every field with the RCUV 2010 / NKJV source
-// so the public entrance cannot silently drift from the main application.
+// Practice readings share the two references and texts in the local practice seed.
 const LANDING_DEVOTIONALS = Object.freeze([
-  Object.freeze({ id: 'dv-0015', referenceZh: '哥林多前書 16:14', referenceEn: '1 Corinthians 16:14', scriptureZh: '你們所做的一切都要憑愛心而做。', scriptureEn: 'Let all that you do be done with love.', reflectionZh: '凡事憑愛心而行', reflectionEn: 'Let All Be Done in Love', prayerZh: '主啊，願愛約束我的語氣、決定和每一項服事。', prayerEn: 'Lord, let love govern my tone, decisions, and every act of service.' }),
-  Object.freeze({ id: 'dv-0024', referenceZh: '哥林多前書 4:2', referenceEn: '1 Corinthians 4:2', scriptureZh: '所求於管家的，是要他忠心。', scriptureEn: 'Moreover it is required in stewards that one be found faithful.', reflectionZh: '管家所求的是忠心', reflectionEn: 'Faithful Stewards', prayerZh: '主啊，使我記得自己是管家，並在隱密處也忠心。', prayerEn: 'Lord, remind me that I am a steward, and make me faithful even in hidden work.' }),
-  Object.freeze({ id: 'dv-0028', referenceZh: '阿摩司書 5:24', referenceEn: 'Amos 5:24', scriptureZh: '惟願公平如大水滾滾， 公義如江河滔滔。', scriptureEn: 'But let justice run down like water, And righteousness like a mighty stream.', reflectionZh: '公平如水滾滾', reflectionEn: 'Justice Like Waters', prayerZh: '主啊，使公平在我們團隊中成為穩定流動的常態。', prayerEn: 'Lord, make fairness a steady stream in our team, not an occasional act.' }),
-  Object.freeze({ id: 'dv-0041', referenceZh: '雅各書 4:10', referenceEn: 'James 4:10', scriptureZh: '要在主面前謙卑，他就使你們高升。', scriptureEn: 'Humble yourselves in the sight of the Lord, and He will lift you up.', reflectionZh: '在主面前自卑', reflectionEn: 'Humble Before the Lord', prayerZh: '主啊，使我在祢面前自卑，讓祢塑造我的判斷和態度。', prayerEn: 'Lord, humble me before You and shape my judgment and attitude by grace.' }),
-  Object.freeze({ id: 'dv-0109', referenceZh: '詩篇 31:24', referenceEn: 'Psalm 31:24', scriptureZh: '凡仰望耶和華的人， 你們都要壯膽，堅固你們的心！', scriptureEn: 'Be of good courage, And He shall strengthen your heart, All you who hope in the LORD.', reflectionZh: '仰望耶和華的人當剛強', reflectionEn: 'Take Courage as You Hope in the Lord', prayerZh: '主啊，堅固我的心，使我在等候中仍有勇氣。', prayerEn: 'Lord, strengthen my heart and give me courage as I wait for You.' }),
+  Object.freeze({"id": "dv-0122", "referenceZh": "使徒行傳 24:16", "referenceEn": "Acts 24:16", "scriptureZh": "面對上主和身邊的人，我願常存無愧的良心。", "scriptureEn": "I try to keep a clear conscience before God and the people around me.", "reflectionZh": "坦誠交代", "reflectionEn": "An honest update", "prayerZh": "求主賜我勇氣，坦誠說明困難。", "prayerEn": "Lord, give me the courage to speak honestly about any difficulty."}),
+  Object.freeze({"id": "dv-0001", "referenceZh": "加拉太書 6:2", "referenceEn": "Galatians 6:2", "scriptureZh": "彼此分擔重擔，讓基督的教導在生活中實現。", "scriptureEn": "We live out the teaching of Christ when we share one another’s burdens.", "reflectionZh": "彼此分擔", "reflectionEn": "Sharing duties", "prayerZh": "求主幫助我留意別人的需要。", "prayerEn": "Lord, help me notice when a classmate needs support."}),
 ]);
 
 const WELCOME_TRACKS = Object.freeze({
@@ -102,11 +103,7 @@ function resolveWelcomeVolumePreference(
   // A saved numeric value is an operator preference, even when it happens to
   // equal an earlier default. Only a genuinely absent key receives the new
   // default; a revision marker must never rewrite an explicit 25% choice.
-  if (stored === null) {
-    try { storage.setItem(volumeKey, String(value)); } catch {
-      // The in-memory value remains usable when private browsing blocks writes.
-    }
-  }
+  // Do not persist an unchosen default: another surface may have a legacy choice.
   if (!Number.isInteger(storedRevision) || storedRevision < currentRevision) {
     try { storage.setItem(revisionKey, String(currentRevision)); } catch {
       // Preference reads remain authoritative even when metadata cannot persist.
@@ -344,8 +341,8 @@ const VIEWER_HTML = `<!doctype html>
   <header class="site-header">
     <div class="brand-lockup">
       <span class="brand-mark" aria-hidden="true">
-        <img class="brand-mark-image brand-mark-image--light" src="/assets/service-weave-mark-light-v1.png" alt="" width="1024" height="1024" decoding="async">
-        <img class="brand-mark-image brand-mark-image--dark" src="/assets/service-weave-mark-dark-v1.png" alt="" width="1024" height="1024" decoding="async">
+        <img class="brand-mark-image brand-mark-image--light" data-theme-image="light" data-src="/assets/service-weave-navigation-light-256-v1.png" alt="" width="256" height="256" decoding="async">
+        <img class="brand-mark-image brand-mark-image--dark" data-theme-image="dark" data-src="/assets/service-weave-navigation-dark-256-v1.png" alt="" width="256" height="256" decoding="async">
       </span>
       <div>
       <p class="eyebrow">SING YIN SECONDARY SCHOOL</p>
@@ -371,19 +368,13 @@ const VIEWER_HTML = `<!doctype html>
     <section id="guestState" class="access-portal" aria-labelledby="guestTitle" aria-describedby="guestDescription guestDescriptionEn">
       <div class="portal-story">
         <div id="portalStoryMedia" class="portal-story-media" aria-hidden="true">
-          <img class="portal-story-image portal-story-image--light" src="/assets/entrance-operations-light-v1.webp" alt="" width="1760" height="941" fetchpriority="high" decoding="async">
-          <img class="portal-story-image portal-story-image--dark" src="/assets/entrance-operations-dark-v1.webp" alt="" width="1760" height="941" fetchpriority="high" decoding="async">
+          <img class="portal-story-image portal-story-image--light" data-theme-image="light" data-src="/assets/entrance-operations-light-v1.webp" alt="" width="1760" height="941" fetchpriority="high" decoding="async">
+          <img class="portal-story-image portal-story-image--dark" data-theme-image="dark" data-src="/assets/entrance-operations-dark-v1.webp" alt="" width="1760" height="941" fetchpriority="high" decoding="async">
           <span class="portal-story-veil"></span>
         </div>
-        <h1 id="guestTitle">管理本週值班，或查看已發布週表</h1>
+        <h1 id="guestTitle">本週值班，清楚安排</h1>
         <p id="guestDescription" class="portal-lead">登入後可生成、核對、發布與處理請假；分享連結則可直接查看已發布週表。</p>
         <p id="guestDescriptionEn" class="portal-lead portal-lead--en" lang="en">Sign in to prepare, review, publish and adjust the weekly roster. A share link opens a published roster directly.</p>
-
-        <ol class="portal-workflow" aria-label="每週工作流程 · Weekly workflow">
-          <li><span>01</span><strong>生成與核對</strong><small lang="en">Generate &amp; review</small></li>
-          <li><span>02</span><strong>發布與匯出</strong><small lang="en">Publish &amp; export</small></li>
-          <li><span>03</span><strong>已發布後請假</strong><small lang="en">Published-duty absence</small></li>
-        </ol>
 
         <nav class="mobile-entry-actions" aria-label="立即進入 · Continue to the workbench">
           <span class="mobile-entry-label">立即進入 · CONTINUE</span>
@@ -398,6 +389,11 @@ const VIEWER_HTML = `<!doctype html>
           <p id="mobileEntryStatus" class="mobile-entry-status" aria-live="polite"></p>
         </nav>
 
+        <p id="loginAssurance" class="login-assurance" aria-live="polite"><span>管理員驗證登入；訪客使用不保存的虛構資料。<br><span lang="en">Verified admin access. Fictional, unsaved Guest workspace.</span></span></p>
+      </div>
+      <details id="publicExtras" class="public-extras">
+        <summary><span id="publicExtrasLabel">音樂、靈修與幫助 <span lang="en">· Music, reflection &amp; help</span></span></summary>
+        <template id="publicExtrasTemplate">
         <section class="devotional-prompt" aria-labelledby="landingDevotionalTitle">
           <div class="devotional-prompt-heading">
             <div>
@@ -414,7 +410,7 @@ const VIEWER_HTML = `<!doctype html>
             <p id="landingVerseEn" class="service-note-en" lang="en">“Let all that you do be done with love.”</p>
             <footer>
               <cite><span id="landingReferenceZh">哥林多前書 16:14</span> · <span id="landingReferenceEn" lang="en">1 Corinthians 16:14</span></cite>
-              <span class="translation-label">和合本修訂版 2010（神版） · NKJV</span>
+              <span class="translation-label">練習示例 · Illustrative paraphrase</span>
             </footer>
           </blockquote>
           <div class="devotional-reflection">
@@ -423,42 +419,9 @@ const VIEWER_HTML = `<!doctype html>
             <p lang="en"><strong id="landingReflectionEn">Let All Be Done in Love</strong><span id="landingPrayerEn">Lord, let love govern my tone, decisions, and every act of service.</span></p>
           </div>
         </section>
-      </div>
-
-      <aside class="access-panel" aria-labelledby="adminPanelTitle">
-        <div class="access-panel-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="22" height="22">
-            <path d="M12 3.5 19 6v5.4c0 4.2-2.5 7.7-7 9.1-4.5-1.4-7-4.9-7-9.1V6l7-2.5Z"></path>
-            <path d="m9 12 2 2 4-4"></path>
-          </svg>
-        </div>
-        <h2 id="adminPanelTitle" class="access-panel-title">管理員登入</h2>
-        <p class="access-copy">使用已獲授權的電郵接收 Cloudflare 單次驗證碼。系統不保存密碼。</p>
-        <p class="access-copy access-copy--en" lang="en">Use an approved email address to receive a Cloudflare one-time code. This system stores no password.</p>
-
-        <a id="adminLogin" class="admin-login" data-entry-role="admin" data-entry-state="idle" href="/auth/login">
-          <span class="admin-login-copy">
-            <strong>安全登入</strong>
-            <span lang="en">Administrator sign in</span>
-          </span>
-          <span class="entry-indicator admin-login-indicator" aria-hidden="true">
-            <span class="entry-arrow admin-login-arrow">→</span>
-            <span class="entry-spinner admin-login-spinner"></span>
-          </span>
-        </a>
-        <a id="guestEnter" class="guest-enter" data-entry-role="guest" data-entry-state="idle" href="/guest">
-          <span class="guest-enter-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="19" height="19"><path d="M2.8 12s3.4-6 9.2-6 9.2 6 9.2 6-3.4 6-9.2 6-9.2-6-9.2-6Z"></path><circle cx="12" cy="12" r="2.6"></circle></svg>
-          </span>
-          <span class="guest-enter-copy"><strong>進入訪客示範</strong><span lang="en">Try the fictional demo</span></span>
-          <span class="entry-indicator" aria-hidden="true"><span class="entry-arrow">→</span><span class="entry-spinner"></span></span>
-        </a>
-        <p id="loginAssurance" class="login-assurance" aria-live="polite">
-          <svg aria-hidden="true" viewBox="0 0 24 24" width="15" height="15"><path d="M8 11V8a4 4 0 0 1 8 0v3"></path><rect x="5" y="11" width="14" height="10" rx="2"></rect></svg>
-          <span>受控身份驗證 · Verified sign-in</span>
-        </p>
-        <section id="welcomeAudioPlayer" class="welcome-audio-player" data-autoplay-state="starting" data-entry-intent="unset" aria-labelledby="welcomeAudioHeading">
-          <audio id="welcomeAudio" preload="metadata" playsinline></audio>
+      <aside class="access-panel" aria-label="音樂與幫助 · Music and help">
+        <section id="welcomeAudioPlayer" class="welcome-audio-player" data-autoplay-state="off" data-entry-intent="unset" aria-labelledby="welcomeAudioHeading">
+          <audio id="welcomeAudio" preload="none" playsinline></audio>
           <div class="welcome-audio-main">
             <span class="welcome-audio-mark" aria-hidden="true">
               <svg viewBox="0 0 24 24" width="19" height="19"><path d="M9 18V5l10-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="16" cy="16" r="3"></circle></svg>
@@ -480,16 +443,16 @@ const VIEWER_HTML = `<!doctype html>
           </div>
           <div class="welcome-audio-volume">
             <label for="welcomeAudioVolume">音量 · Volume</label>
-            <input id="welcomeAudioVolume" type="range" min="0" max="100" step="1" value="50">
-            <output id="welcomeAudioVolumeValue" for="welcomeAudioVolume">50%</output>
+            <input id="welcomeAudioVolume" type="range" min="0" max="100" step="1" value="20">
+            <output id="welcomeAudioVolumeValue" for="welcomeAudioVolume">20%</output>
           </div>
-          <p id="welcomeAudioStatus" class="welcome-audio-status" aria-live="polite">頁面會以 50% 音量嘗試播放；音樂不會阻礙登入或訪客示範。 · Playback is attempted at 50%; music never blocks sign-in or the guest demo.</p>
+          <p id="welcomeAudioStatus" class="welcome-audio-status" aria-live="polite">預設安靜；按播放即可開啟音樂，並保留你的選擇。 · Quiet by default; choose play to enable music and remember your choice.</p>
           <div id="welcomeAudioRecovery" class="welcome-audio-recovery" role="group" aria-labelledby="welcomeAudioRecoveryTitle" hidden>
             <strong id="welcomeAudioRecoveryTitle">進入音樂 · Entry sound</strong>
-            <p>直接選擇管理員或訪客時，會預設嘗試開啟音樂；你也可安靜繼續。</p>
-            <p lang="en">Choosing Administrator or Guest will try to start music by default. You can also continue quietly.</p>
+            <p>瀏覽器需要你按播放才能開啟聲音；登入與訪客入口不會等待音樂。</p>
+            <p lang="en">Press play to allow sound. Sign-in and Guest entry never wait for music.</p>
             <div class="welcome-audio-recovery-actions">
-              <button id="welcomeAudioEnter" class="welcome-audio-recovery-primary" type="button">預設：開啟音樂 <span lang="en">· Default: Enter with music</span></button>
+              <button id="welcomeAudioEnter" class="welcome-audio-recovery-primary" type="button">開啟音樂 <span lang="en">· Play music</span></button>
               <button id="welcomeAudioQuiet" class="welcome-audio-recovery-quiet" type="button">安靜繼續 <span lang="en">· Continue quietly</span></button>
             </div>
           </div>
@@ -529,7 +492,9 @@ const VIEWER_HTML = `<!doctype html>
         </div>
         <a class="support-link" href="/support#public">報告網站問題 <span lang="en">· Report a site problem</span></a>
       </aside>
-
+        </template>
+        <div id="publicExtrasContent" class="public-extras-content"></div>
+      </details>
     </section>
 
     <noscript>
@@ -580,6 +545,18 @@ const VIEWER_HTML = `<!doctype html>
         </div>
       </div>
 
+      <div id="rosterControls" class="roster-controls" hidden>
+        <div class="roster-view-switch" role="group" aria-label="閱讀方式 · Reading view">
+          <button id="rosterDailyButton" type="button" aria-controls="rosterDayView" aria-pressed="false">按日 <span lang="en">Daily</span></button>
+          <button id="rosterWeeklyButton" type="button" aria-controls="rosterWeekView" aria-pressed="false">整週概覽 <span lang="en">Full week</span></button>
+        </div>
+        <div id="rosterDays" class="roster-days" role="group" aria-label="選擇日期 · Choose a date"></div>
+      </div>
+      <section id="rosterDayView" aria-labelledby="rosterSelectedDay" hidden>
+        <h2 id="rosterSelectedDay" class="roster-selected-day" aria-live="polite" aria-atomic="true"></h2>
+        <dl id="rosterDayRows" class="roster-day-rows"></dl>
+      </section>
+      <div id="rosterWeekView" hidden>
       <p id="rosterScrollHint" class="table-scroll-hint">
         <span aria-hidden="true">↔</span>
         左右滑動查看完整星期 <small lang="en">Swipe horizontally to view every weekday</small>
@@ -590,6 +567,7 @@ const VIEWER_HTML = `<!doctype html>
         </table>
       </div>
 
+      </div>
       <aside class="viewer-note">
         <p>這是唯讀版本。如有更改，請以首席導學風紀最新發布的連結為準。</p>
         <p lang="en">Read-only copy. If duties change, use the latest link issued by the Head Study Prefect.</p>
@@ -599,12 +577,7 @@ const VIEWER_HTML = `<!doctype html>
   </main>
 
   <footer class="site-footer">
-    <div class="site-footer-principle">
-      <span>服事方向 · 非以役人，乃役於人（可 10:45）</span>
-      <span lang="en">Why we serve · Not to be served, but to serve (Mark 10:45)</span>
-      <span>服事良心 · 對神對人，常存無虧的良心（徒 24:16）</span>
-      <span lang="en">How we serve · A conscience without offense toward God and men (Acts 24:16)</span>
-    </div>
+    <a href="/?reading=1" class="optional-reading" data-testid="optional-reading">經文閱讀（選讀） <span lang="en">· Optional scripture reading</span></a>
     <span class="site-footer-copyright">Copyright © 2026 LI Chuangjie</span>
   </footer>
   <script type="module" src="/viewer.js"></script>
@@ -693,12 +666,12 @@ const PUBLIC_SUPPORT_HTML = `<!doctype html>
       <div class="support-actions">
         <button id="supportDownload" class="admin-login" type="button">下載 JSON <span lang="en">· Download JSON</span></button>
         <button id="supportCopy" class="guest-enter" type="button">複製摘要 <span lang="en">· Copy summary</span></button>
-        <a id="supportEmail" class="guest-enter" href="mailto:s10777@syss.edu.hk">開啟電郵 <span lang="en">· Open email</span></a>
+        <a id="supportEmail" class="guest-enter" href="#" data-email="">開啟電郵 <span lang="en">· Open email</span></a>
       </div>
     </section>
   </main>
   <footer class="site-footer">
-    <div class="site-footer-principle"><span>服事方向 · 非以役人，乃役於人（可 10:45）</span><span lang="en">Why we serve · Not to be served, but to serve (Mark 10:45)</span><span>服事良心 · 對神對人，常存無虧的良心（徒 24:16）</span><span lang="en">How we serve · A conscience without offense toward God and men (Acts 24:16)</span></div>
+    <a href="/?reading=1" class="optional-reading" data-testid="optional-reading">經文閱讀（選讀） <span lang="en">· Optional scripture reading</span></a>
     <span class="site-footer-copyright">Copyright © 2026 LI Chuangjie</span>
   </footer>
   <script type="module" src="/support-feedback.js"></script>
@@ -796,7 +769,7 @@ const reportSummary = report => [
 
 form.addEventListener('submit', async event => {
   event.preventDefault();
-  if (!form.reportValidity()) return;
+  if (submitButton.disabled || !form.reportValidity()) return;
   const source = location.hash === '#viewer' ? 'public_viewer' : 'public_entrance';
   const reportPayload = Object.freeze({
     source,
@@ -811,7 +784,7 @@ form.addEventListener('submit', async event => {
   statusNode.textContent = '正在安全提交… · Submitting securely…';
   let persisted = false;
   let incidentId = '';
-  let failureTitle = '未能提交 · Browser fallback ready';
+  let failureTitle = '提交狀態未確認 · Browser fallback ready';
   let failureReason = '連線中斷；輸入仍然保留。 · The connection was interrupted; your input is preserved.';
   try {
     const response = await fetch('/api/support/incidents', {
@@ -832,12 +805,12 @@ form.addEventListener('submit', async event => {
         failureTitle = '本機收件匣暫時不可用 · Browser fallback ready';
         failureReason = '伺服器或本機支援收件匣暫時不可用；請保留備援並稍後重試。 · The server or local support inbox is unavailable; keep the fallback and retry later.';
       } else {
-        failureReason = '伺服器未接受這份報告；請核對內容後重試。 · The server did not accept this report; review the content and retry.';
+        failureReason = '伺服器回應未確認保存狀態；請保留本機備援。 · The server response did not confirm storage; keep the browser fallback.';
       }
       throw new Error(responsePayload.reference || 'submission_failed');
     }
-    if (!/^INC-\\d{8}-[A-F0-9]{8}$/.test(responsePayload.incidentId || '')) {
-      failureReason = '伺服器回應缺少有效追溯碼；請保留本機備援。 · The server response did not contain a valid trace ID; keep the browser fallback.';
+    if (response.status !== 201 || responsePayload.status !== 'saved' || !/^INC-\\d{8}-[A-F0-9]{8}$/.test(responsePayload.incidentId || '')) {
+      failureReason = '伺服器未確認有效的保存回應；請保留本機備援。 · The server did not confirm a valid saved report; keep the browser fallback.';
       throw new Error(responsePayload.reference || 'submission_failed');
     }
     persisted = true;
@@ -854,20 +827,25 @@ form.addEventListener('submit', async event => {
     created_at_utc: new Date().toISOString(),
     ...reportPayload,
     actor_mode: 'public',
-    collection: Object.freeze({ server_persistence: persisted, attachments: false, automatic_transmission: false }),
+    collection: Object.freeze({ server_persistence: persisted ? true : 'unconfirmed', attachments: false, automatic_transmission: false }),
   });
   incidentIdNode.textContent = preparedReport.incident_id;
-  emailLink.href = 'mailto:s10777@syss.edu.hk?subject=' + encodeURIComponent('Service Weave support ' + preparedReport.incident_id);
+  const email = emailLink.dataset.email;
+  if (email) {
+    emailLink.href = 'mailto:' + email + '?subject=' + encodeURIComponent('Service Weave support ' + preparedReport.incident_id);
+  } else {
+    emailLink.removeAttribute('href');
+  }
   resultTitle.textContent = persisted ? '報告已保存 · Report saved' : failureTitle;
   resultGuidance.textContent = persisted
     ? '請記下追溯碼；管理員或維護 AI 可在本機支援收件匣按此代碼查詢。'
-    : '輸入仍然保留；請下載本機備援，稍後重試或以電郵傳送追溯碼。';
+    : '輸入仍然保留；請下載本機備援並聯絡支援。再次提交可能建立重複報告。';
   resultGuidanceEn.textContent = persisted
     ? 'Keep this incident ID. An administrator or maintenance AI can locate the local report by this reference.'
-    : 'Your input is preserved. Download the browser fallback, retry later, or email its reference.';
+    : 'Your input is preserved. Download the browser fallback and contact support. Submitting again may create a duplicate report.';
   statusNode.textContent = persisted
     ? '已安全保存；沒有上傳附件。 · Saved securely; no attachments were uploaded.'
-    : failureReason + ' 未寫入伺服器；已建立 FB 本機備援。 · Not stored on the server; an FB browser fallback was created.';
+    : failureReason + ' 伺服器保存狀態未確認；已建立 FB 本機備援。 · Server storage is unconfirmed; an FB browser fallback was created.';
   result.hidden = false;
   result.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'nearest' });
 });
@@ -939,12 +917,14 @@ const VIEWER_CSS = `:root {
   --entry-progress-track: color-mix(in srgb, var(--line-strong) 54%, transparent);
   --entry-progress-fill: var(--action);
   --entry-slow-surface: color-mix(in srgb, var(--gold) 11%, var(--surface));
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+  font-family: "PingFang TC", "Microsoft JhengHei", -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", sans-serif;
 }
 
+/* Two real text weights retain body/heading hierarchy without creating dozens
+   of CJK font-cache instances on cold mobile layout. Sizes and content remain. */
 * { box-sizing: border-box; }
 
-html { min-width: 320px; background: var(--canvas); }
+html { min-width: 0; background: var(--canvas); }
 
 body {
   min-height: 100vh;
@@ -959,10 +939,6 @@ body {
   flex-direction: column;
   overflow-x: hidden;
   transition: none;
-}
-
-:root[data-theme-ready="true"] body {
-  transition: color 220ms var(--ease-standard), background-color 220ms var(--ease-standard);
 }
 
 button, input, select, textarea { font: inherit; }
@@ -988,6 +964,7 @@ button, input, select, textarea { font: inherit; }
   gap: 14px;
   min-width: 0;
 }
+.brand-lockup > div { min-width: 0; overflow-wrap: anywhere; }
 
 .brand-mark {
   position: relative;
@@ -1023,7 +1000,7 @@ button, input, select, textarea { font: inherit; }
   background: color-mix(in srgb, var(--surface) 92%, transparent);
   color: var(--ink-muted);
   font-size: 0.75rem;
-  font-weight: 680;
+  font-weight: 700;
   touch-action: manipulation;
   transition: color 140ms ease, border-color 140ms ease, background-color 180ms ease, transform 100ms ease;
 }
@@ -1071,24 +1048,25 @@ button, input, select, textarea { font: inherit; }
   margin: 0 0 3px;
   color: var(--ink-muted);
   font-size: 0.68rem;
-  font-weight: 760;
+  font-weight: 700;
   letter-spacing: 0.13em;
 }
 
-.brand-title { margin: 0; font-size: 1rem; font-weight: 720; }
+.brand-title { margin: 0; font-size: 1rem; font-weight: 700; }
 .brand-subtitle { margin: 2px 0 0; color: var(--ink-muted); font-size: 0.76rem; }
 
 .page-shell {
   flex: 1;
-  min-height: 100vh;
-  min-height: 100dvh;
+  min-height: 0;
   padding-block: 18px 42px;
 }
 
 .access-portal {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1.08fr) minmax(390px, 0.92fr);
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 960px;
+  margin-inline: auto;
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 18px;
@@ -1102,7 +1080,9 @@ button, input, select, textarea { font: inherit; }
 .portal-story {
   position: relative;
   z-index: 0;
-  min-height: 620px;
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(280px, 1fr);
+  column-gap: 40px;
   padding: 54px 48px 46px;
   overflow: hidden;
   overflow: clip;
@@ -1111,6 +1091,17 @@ button, input, select, textarea { font: inherit; }
 }
 
 .portal-story > :not(.portal-story-media) { position: relative; z-index: 1; }
+.portal-story > h1, .portal-story > .portal-lead { grid-column: 1; }
+.portal-story > .mobile-entry-actions { grid-column: 2; grid-row: 1 / span 3; align-self: center; }
+.portal-story > .login-assurance { grid-column: 1 / -1; margin-bottom: 0; color: var(--portal-story-muted); }
+.public-extras { padding: 0 28px; border-top: 1px solid var(--line); }
+.public-extras > summary { min-height: 56px; padding: 16px 0; cursor: pointer; color: var(--ink); font-size: .85rem; font-weight: 700; }
+.public-extras > summary:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
+.public-extras[data-playing="true"] > summary::after { content: ' · 播放中 / Playing'; color: var(--brand); }
+.public-extras-content { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; }
+.public-extras:not([open]) .public-extras-content { display: none; }
+.public-extras-content > .devotional-prompt { align-self: start; margin-top: 0; }
+.public-extras-content > .access-panel { margin: 0; padding: 0 0 24px; border: 0; box-shadow: none; background: none; }
 
 .portal-story-media {
   --story-shift-x: 0px;
@@ -1164,8 +1155,8 @@ button, input, select, textarea { font: inherit; }
 .portal-story > h1 {
   max-width: 670px;
   margin: 25px 0 16px;
-  font-size: clamp(2.25rem, 4.6vw, 3.9rem);
-  font-weight: 760;
+  font-size: clamp(2rem, 3.4vw, 3rem);
+  font-weight: 700;
   letter-spacing: -0.045em;
   line-height: 1.08;
   text-wrap: balance;
@@ -1208,7 +1199,7 @@ button, input, select, textarea { font: inherit; }
   color: var(--brand);
   font-family: ui-monospace, "SFMono-Regular", "Cascadia Code", monospace;
   font-size: .62rem;
-  font-weight: 820;
+  font-weight: 700;
 }
 
 .portal-workflow strong {
@@ -1223,12 +1214,12 @@ button, input, select, textarea { font: inherit; }
   line-height: 1.35;
 }
 
-.mobile-entry-actions { display: none; }
+.mobile-entry-actions { display: grid; gap: 8px; margin-top: 20px; }
 
 .mobile-entry-label {
   color: var(--portal-story-muted);
   font-size: 0.62rem;
-  font-weight: 800;
+  font-weight: 700;
   letter-spacing: 0.12em;
 }
 
@@ -1252,7 +1243,7 @@ button, input, select, textarea { font: inherit; }
 
 .mobile-entry-action > span:first-child { display: grid; gap: 1px; }
 .mobile-entry-action strong { font-size: 0.8rem; }
-.mobile-entry-action small { color: inherit; font-size: 0.64rem; font-weight: 560; opacity: 0.76; }
+.mobile-entry-action small { color: inherit; font-size: 0.64rem; font-weight: 700; opacity: 0.76; }
 .mobile-entry-action--admin { border-color: var(--action); background: var(--action); color: var(--action-ink); }
 .mobile-entry-action--guest { background: color-mix(in srgb, var(--surface) 78%, transparent); }
 .mobile-entry-action:active { transform: scale(0.985); }
@@ -1275,7 +1266,7 @@ button, input, select, textarea { font: inherit; }
   gap: 16px;
 }
 
-.devotional-prompt-kicker { display: block; color: var(--devotional-muted); font-size: 0.61rem; font-weight: 800; letter-spacing: 0.12em; }
+.devotional-prompt-kicker { display: block; color: var(--devotional-muted); font-size: 0.61rem; font-weight: 700; letter-spacing: 0.12em; }
 .devotional-prompt h2 { margin: 4px 0 0; font-family: Georgia, "Noto Serif TC", "Songti TC", serif; font-size: 1rem; letter-spacing: 0.01em; }
 
 .verse-refresh {
@@ -1293,7 +1284,7 @@ button, input, select, textarea { font: inherit; }
   color: var(--devotional-ink);
   cursor: pointer;
   font-size: 0.7rem;
-  font-weight: 720;
+  font-weight: 700;
   touch-action: manipulation;
   transition: border-color 140ms ease, background-color 140ms ease, transform 100ms ease;
 }
@@ -1305,10 +1296,10 @@ button, input, select, textarea { font: inherit; }
 .verse-refresh:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 3px; }
 
 .service-note { margin: 15px 0 0; }
-.service-note p { margin: 0; font-family: Georgia, "Noto Serif TC", "Songti TC", serif; font-size: 1rem; font-weight: 600; line-height: 1.58; }
-.service-note .service-note-en { margin-top: 6px; color: color-mix(in srgb, var(--portal-story-ink) 72%, transparent); font-size: 0.78rem; font-weight: 500; }
+.service-note p { margin: 0; font-family: Georgia, "Noto Serif TC", "Songti TC", serif; font-size: 1rem; font-weight: 700; line-height: 1.58; }
+.service-note .service-note-en { margin-top: 6px; color: color-mix(in srgb, var(--portal-story-ink) 72%, transparent); font-size: 0.78rem; font-weight: 400; }
 .service-note footer { display: flex; align-items: flex-end; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; margin-top: 10px; }
-.service-note cite { color: var(--devotional-ink); font-size: 0.68rem; font-style: normal; font-weight: 720; }
+.service-note cite { color: var(--devotional-ink); font-size: 0.68rem; font-style: normal; font-weight: 700; }
 .translation-label { color: var(--portal-story-muted); font-size: 0.72rem; line-height: 1.4; }
 
 .devotional-reflection {
@@ -1393,7 +1384,7 @@ button, input, select, textarea { font: inherit; }
 
 .admin-login-copy { display: grid; gap: 1px; text-align: left; }
 .admin-login-copy strong { font-size: 0.87rem; }
-.admin-login-copy span { font-size: 0.66rem; font-weight: 560; opacity: 0.78; }
+.admin-login-copy span { font-size: 0.66rem; font-weight: 700; opacity: 0.78; }
 .entry-indicator { display: grid; place-items: center; width: 20px; height: 20px; margin-left: auto; }
 .entry-arrow,
 .entry-spinner { grid-area: 1 / 1; }
@@ -1439,7 +1430,7 @@ button, input, select, textarea { font: inherit; }
 .guest-enter-icon svg { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.7; transition: transform 220ms var(--ease-standard); }
 .guest-enter-copy { display: grid; gap: 1px; min-width: 0; text-align: left; }
 .guest-enter-copy strong { font-size: 0.8rem; }
-.guest-enter-copy span { color: var(--ink-muted); font-size: 0.65rem; font-weight: 560; }
+.guest-enter-copy span { color: var(--ink-muted); font-size: 0.65rem; font-weight: 700; }
 
 [data-entry-role]::after {
   position: absolute;
@@ -1498,7 +1489,7 @@ button, input, select, textarea { font: inherit; }
 .welcome-audio-mark svg,
 .welcome-audio-button svg { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.8; }
 .welcome-audio-copy { display: grid; min-width: 0; gap: 1px; }
-.welcome-audio-copy > span { color: var(--ink-muted); font-size: 0.61rem; font-weight: 720; letter-spacing: 0.04em; text-transform: uppercase; }
+.welcome-audio-copy > span { color: var(--ink-muted); font-size: 0.61rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; }
 .welcome-audio-copy strong { overflow: hidden; font-size: 0.75rem; text-overflow: ellipsis; white-space: nowrap; }
 .welcome-audio-copy small { overflow: hidden; color: var(--ink-muted); font-size: 0.62rem; text-overflow: ellipsis; white-space: nowrap; }
 .welcome-audio-actions { display: flex; gap: 6px; }
@@ -1525,7 +1516,7 @@ button, input, select, textarea { font: inherit; }
 .welcome-audio-player[data-playing="true"] .welcome-audio-pause { display: block; }
 .welcome-audio-volume { display: grid; grid-template-columns: auto minmax(70px, 1fr) 34px; align-items: center; gap: 9px; margin-top: 12px; }
 .welcome-audio-volume label,
-.welcome-audio-volume output { color: var(--ink-muted); font-size: 0.61rem; font-weight: 650; }
+.welcome-audio-volume output { color: var(--ink-muted); font-size: 0.61rem; font-weight: 700; }
 .welcome-audio-volume output { text-align: right; font-variant-numeric: tabular-nums; }
 .welcome-audio-volume input { width: 100%; min-height: 44px; height: 44px; margin: 0; accent-color: var(--action); cursor: pointer; touch-action: manipulation; }
 .welcome-audio-status { margin: 7px 0 0; color: var(--ink-muted); font-size: 0.59rem; line-height: 1.45; }
@@ -1534,7 +1525,7 @@ button, input, select, textarea { font: inherit; }
 .welcome-audio-recovery strong { display: block; font-size: 0.72rem; }
 .welcome-audio-recovery p { margin: 5px 0 0; color: var(--ink-muted); font-size: 0.62rem; line-height: 1.45; }
 .welcome-audio-recovery-actions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .72fr); gap: 7px; margin-top: 9px; }
-.welcome-audio-recovery-actions button { min-height: 44px; padding: 9px 12px; border: 1px solid var(--line-strong); border-radius: 12px; font: inherit; font-size: 0.68rem; font-weight: 720; cursor: pointer; touch-action: manipulation; }
+.welcome-audio-recovery-actions button { min-height: 44px; padding: 9px 12px; border: 1px solid var(--line-strong); border-radius: 12px; font: inherit; font-size: 0.68rem; font-weight: 700; cursor: pointer; touch-action: manipulation; }
 .welcome-audio-recovery-primary { background: var(--action); color: var(--action-ink); }
 .welcome-audio-recovery-quiet { background: var(--surface); color: var(--ink); }
 .welcome-audio-recovery-actions button:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 3px; }
@@ -1645,7 +1636,7 @@ button, input, select, textarea { font: inherit; }
   background: var(--danger-soft);
   color: var(--danger);
   font-size: 1.25rem;
-  font-weight: 800;
+  font-weight: 700;
 }
 
 .state-icon--welcome {
@@ -1666,7 +1657,7 @@ button, input, select, textarea { font: inherit; }
   background: var(--surface);
   color: var(--action);
   font-size: 0.84rem;
-  font-weight: 720;
+  font-weight: 700;
   text-decoration: none;
   transition: border-color 140ms ease, background-color 140ms ease, box-shadow 160ms ease, transform 120ms ease;
 }
@@ -1690,7 +1681,107 @@ button, input, select, textarea { font: inherit; }
 }
 .guest-actions [hidden] { display: none; }
 
+/* The member gateway is shared by pupils and staff. No role selector. */
+.member-entry { background: var(--surface); }
+.member-gate {
+  width: min(29rem, calc(100% - 2.5rem));
+  margin: auto;
+  padding-block: clamp(1.75rem, 7vh, 4rem);
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.member-gate header { display: flex; align-items: center; gap: .8rem; }
+.member-gate header strong { line-height: 1.3; letter-spacing: .04em; }
+.member-gate header span { display: block; font-size: .85rem; color: var(--brand); letter-spacing: 0; }
+.member-gate h1 { margin: 1.65rem 0 .7rem; line-height: 1.28; font-size: clamp(1.65rem, 4vw, 2rem); }
+.member-gate h1 span { display: block; margin-top: .22em; font-size: 1.05rem; color: var(--ink-muted); }
+.member-gate p { margin: 0; }
+.member-gate p[lang] { font-size: .94rem; color: var(--ink-muted); }
+.member-gate p[lang] + p { margin-top: 1.1rem; }
+.member-status { border-left: 3px solid var(--brand); padding-left: .85rem; margin-block: 1.25rem; }
+.member-gate dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+  align-items: center;
+  gap: .86rem .6rem;
+  padding-block: 1rem;
+  margin-block: 1.3rem 0;
+  border-block: 1px solid var(--line);
+}
+.member-gate dt, .member-gate dd { font-weight: 700; }
+.member-gate dt span, .member-gate nav span { font-weight: 400; font-size: .88rem; display: block; }
+.member-gate dt span { color: var(--ink-muted); }
+.member-gate dd { margin: 0; text-align: right; color: var(--action); }
+.member-gate a { text-decoration: none; }
+.member-gate .member-primary {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  min-height: 3rem;
+  margin-top: 1.4rem;
+  padding: .76rem 1rem;
+  gap: .1rem .7rem;
+  border: 0;
+  border-radius: 10px;
+  color: var(--action-ink);
+  background: var(--action);
+  font-weight: 700;
+  cursor: pointer;
+}
+.member-primary span { font-size: .92rem; }
+.member-primary:enabled:hover, a.member-primary:hover { background: var(--action-hover); }
+.member-gate nav { display: flex; justify-content: space-between; gap: .75rem; margin-top: .8rem; }
+.member-gate nav a { padding-block: .45rem; color: var(--action); font-weight: 700; }
+.member-gate nav a + a { text-align: right; }
+.member-gate nav a:hover { text-decoration: underline; text-underline-offset: .24em; }
+.member-gate :focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 3px; }
+.member-entry > [data-testid="public-operator-contact"] {
+  padding: .8rem 1.2rem 1.2rem;
+  text-align: center;
+  color: var(--ink-muted);
+  font-size: .85rem;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+.member-entry > [data-testid="public-operator-contact"] p { margin: 0; }
+.member-entry > [data-testid="public-operator-contact"] a { color: var(--action); }
+@media (max-width: 20em) {
+  .member-gate dl { grid-template-columns: 1fr; gap: .1rem; }
+  .member-gate dd { text-align: left; }
+  .member-gate dd + dt { margin-top: .75rem; }
+  .member-gate dt span { display: inline; padding-left: .35rem; }
+}
+
+
 .roster-card { overflow: hidden; }
+
+.roster-controls { padding: 16px 20px; border-bottom: 1px solid var(--line); }
+.roster-controls[hidden], .roster-days[hidden], #rosterDayView[hidden], #rosterWeekView[hidden] { display: none; }
+.roster-view-switch { display: flex; flex-wrap: wrap; gap: 8px; }
+.roster-view-switch button, .roster-day-button {
+  min-width: 44px; min-height: 44px; padding: 9px 12px; border: 1px solid var(--line-strong);
+  border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit;
+  font-size: .88rem; cursor: pointer; touch-action: manipulation;
+}
+.roster-view-switch button span { font-size: .75rem; }
+.roster-controls button:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
+.roster-view-switch button { max-width: 100%; overflow-wrap: anywhere; }
+.roster-view-switch button[aria-pressed="true"], .roster-day-button[aria-pressed="true"] {
+  border-color: var(--brand); background: var(--brand-soft); color: var(--brand); box-shadow: inset 0 -3px var(--brand);
+}
+.roster-days { display: flex; gap: 8px; overflow-x: auto; padding: 12px 3px 4px; margin-inline: -3px; }
+.roster-day-button { flex: 0 0 auto; min-width: 54px; padding: 6px 10px; }
+.roster-day-date { display: block; font-size: .72rem; margin-top: 3px; font-variant-numeric: tabular-nums; }
+.roster-selected-day { margin: 0; padding: 16px 20px; font-size: 1rem; border-bottom: 1px solid var(--line); }
+.roster-day-rows { margin: 0; }
+.roster-day-row { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); border-bottom: 1px solid var(--line); }
+.roster-day-row:last-child { border-bottom: 0; }
+.roster-day-position, .roster-day-assignment { margin: 0; padding: 16px 20px; overflow-wrap: anywhere; }
+.roster-day-position { font-weight: 700; font-size: .9rem; }
+.roster-day-position .duty-en, .roster-day-position .duty-time { color: var(--ink-muted); font-size: .78rem; opacity: 1; }
+.roster-day-assignment { display: flex; align-items: center; justify-content: flex-start; }
 
 .roster-heading {
   display: flex;
@@ -1706,6 +1797,7 @@ button, input, select, textarea { font: inherit; }
   font-size: clamp(1.65rem, 4vw, 2.4rem);
   line-height: 1.18;
   letter-spacing: -0.025em;
+  overflow-wrap: anywhere;
 }
 
 .roster-title-en { margin: 7px 0 0; color: var(--ink-muted); font-size: 1rem; }
@@ -1715,6 +1807,7 @@ button, input, select, textarea { font: inherit; }
   align-items: center;
   gap: 8px;
   flex: none;
+  max-width: 100%;
   min-height: 34px;
   padding: 7px 12px;
   border: 1px solid color-mix(in srgb, var(--brand) 28%, var(--line));
@@ -1722,7 +1815,7 @@ button, input, select, textarea { font: inherit; }
   background: var(--brand-soft);
   color: var(--brand);
   font-size: 0.78rem;
-  font-weight: 720;
+  font-weight: 700;
 }
 
 .status-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
@@ -1737,10 +1830,10 @@ button, input, select, textarea { font: inherit; }
 
 .roster-meta > div { padding: 18px 36px; background: var(--surface-muted); }
 .meta-label { display: block; margin-bottom: 5px; color: var(--ink-muted); font-size: 0.72rem; }
-.roster-meta strong { font-size: 0.96rem; font-variant-numeric: tabular-nums; }
+.roster-meta strong { font-size: 0.96rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 
 .table-scroll-hint { display: none; margin: 0; padding: 10px 18px; border-bottom: 1px solid var(--line); color: var(--ink-muted); background: var(--surface-muted); font-size: 0.72rem; line-height: 1.45; }
-.table-scroll-hint span { margin-right: 6px; color: var(--brand); font-weight: 800; }
+.table-scroll-hint span { margin-right: 6px; color: var(--brand); font-weight: 700; }
 .table-scroll-hint small { margin-left: 4px; font-size: inherit; }
 .table-scroll { overflow-x: auto; outline: none; scrollbar-color: var(--line-strong) transparent; }
 .table-scroll:focus-visible { box-shadow: inset 0 0 0 3px var(--focus-ring); }
@@ -1763,7 +1856,7 @@ thead th {
   color: #fff;
   text-align: center;
   font-size: 0.78rem;
-  font-weight: 720;
+  font-weight: 700;
   line-height: 1.38;
 }
 
@@ -1777,7 +1870,7 @@ thead th:first-child { width: 236px; text-align: left; padding-left: 22px; }
   margin-top: 3px;
   color: inherit;
   font-size: 0.68rem;
-  font-weight: 520;
+  font-weight: 700;
   opacity: 0.75;
 }
 
@@ -1786,7 +1879,7 @@ tbody th {
   background: color-mix(in srgb, var(--brand-soft) 68%, var(--surface));
   text-align: left;
   font-size: 0.84rem;
-  font-weight: 720;
+  font-weight: 700;
   line-height: 1.35;
 }
 
@@ -1798,13 +1891,13 @@ tbody td {
   vertical-align: middle;
 }
 
-.prefect-name { display: block; font-size: 1rem; font-weight: 740; letter-spacing: 0.025em; }
+.prefect-name { display: block; font-size: 1rem; font-weight: 700; letter-spacing: 0.025em; }
 .cell-status { display: block; color: var(--ink-muted); font-size: 0.76rem; line-height: 1.45; }
 .cell--closed { background: color-mix(in srgb, var(--surface-muted) 88%, var(--line)); }
 .cell--day-closed { background: color-mix(in srgb, var(--surface-muted) 76%, var(--line)); }
-.cell--day-closed .cell-status { color: var(--ink); font-weight: 680; }
+.cell--day-closed .cell-status { color: var(--ink); font-weight: 700; }
 .cell--vacant { background: color-mix(in srgb, var(--vacant-bg) 70%, var(--surface)); }
-.cell--vacant .cell-status { color: var(--vacant-ink); font-weight: 680; }
+.cell--vacant .cell-status { color: var(--vacant-ink); font-weight: 700; }
 
 .viewer-note {
   margin: 0;
@@ -1827,7 +1920,7 @@ tbody td {
   margin-top: 12px;
   color: var(--action);
   font-size: 0.72rem;
-  font-weight: 720;
+  font-weight: 700;
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;
 }
@@ -1842,7 +1935,7 @@ tbody td {
 .support-heading-actions .theme-toggle { width: auto; min-width: 132px; min-height: 44px; justify-content: center; }
 .support-heading h1 { margin: 4px 0 0; font-size: clamp(2rem, 6vw, 3.5rem); line-height: 1.06; letter-spacing: -0.035em; }
 .support-heading p { max-width: 720px; margin: 0; color: var(--ink-muted); line-height: 1.65; }
-.support-back { width: fit-content; color: var(--action); font-size: 0.76rem; font-weight: 720; }
+.support-back { width: fit-content; color: var(--action); font-size: 0.76rem; font-weight: 700; }
 .support-safety,
 .support-form,
 .support-result {
@@ -1860,7 +1953,7 @@ tbody td {
 .support-form label { display: grid; gap: 7px; color: var(--ink); font-size: 0.76rem; font-weight: 700; }
 .support-form > label { grid-column: 1 / -1; }
 .support-details { grid-column: 1 / -1; border-top: 1px solid var(--line); padding-top: 4px; }
-.support-details summary { min-height: 44px; padding: 12px 2px; color: var(--action); font-size: 0.76rem; font-weight: 720; cursor: pointer; }
+.support-details summary { min-height: 44px; padding: 12px 2px; color: var(--action); font-size: 0.76rem; font-weight: 700; cursor: pointer; }
 .support-details summary:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; border-radius: 6px; }
 .support-details-content { display: grid; gap: 16px; padding-top: 8px; }
 .support-details-content label { display: grid; gap: 7px; }
@@ -1872,7 +1965,7 @@ tbody td {
   background: var(--surface-raised);
   color: var(--ink);
   font: inherit;
-  font-weight: 520;
+  font-weight: 700;
 }
 .support-form select { min-height: 46px; padding: 9px 12px; }
 .support-form textarea { min-height: 108px; padding: 12px; line-height: 1.55; resize: vertical; }
@@ -1902,8 +1995,9 @@ tbody td {
   font-size: 0.72rem;
 }
 .site-footer-principle { display: grid; gap: 3px; min-width: 0; }
+.optional-reading { min-height: 44px; display: inline-flex; align-items: center; }
 .site-footer-principle span { overflow-wrap: anywhere; }
-.site-footer-copyright { align-self: end; white-space: nowrap; font-weight: 650; }
+.site-footer-copyright { align-self: end; white-space: normal; overflow-wrap: anywhere; min-width: 0; font-weight: 700; }
 
 .sr-only {
   position: absolute;
@@ -2013,19 +2107,18 @@ tbody td {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .access-panel { transition: border-color 180ms ease, box-shadow 220ms ease, transform 180ms var(--ease-standard); }
-  .access-panel:hover { border-color: var(--line-strong); box-shadow: 0 18px 42px rgba(31, 41, 39, 0.12); transform: translateY(-2px); }
-  .access-panel:hover .access-panel-icon svg { transform: scale(1.06); }
   .guest-enter:hover .guest-enter-icon svg { transform: scale(1.08); }
 }
 
 @media (max-width: 940px) {
   .access-portal { grid-template-columns: 1fr; }
-  .portal-story { min-height: auto; padding: 46px 42px 40px; }
+  .portal-story { display: block; padding: 32px; }
   .access-panel { margin: 24px; }
 }
 
 @media (max-width: 700px) {
+  .public-extras { padding-inline: 18px; }
+  .public-extras-content { grid-template-columns: minmax(0, 1fr); gap: 18px; }
   .site-header,
   .page-shell,
   .site-footer { width: min(100% - 24px, 1180px); }
@@ -2036,7 +2129,7 @@ tbody td {
   .portal-story > h1 { margin-top: 21px; font-size: clamp(2rem, 11vw, 3rem); }
   .access-panel { margin: 14px; padding: 30px 24px 27px; }
   .trust-item { padding-inline: 18px; }
-  .roster-heading { display: grid; padding: 26px 22px 22px; }
+  .roster-heading { display: grid; grid-template-columns: minmax(0, 1fr); padding: 26px 22px 22px; }
   .status-chip { justify-self: start; }
   .roster-meta { grid-template-columns: 1fr; }
   .roster-meta > div { padding: 15px 22px; }
@@ -2049,18 +2142,7 @@ tbody td {
   .brand-mark { width: 44px; height: 44px; }
   .theme-toggle { margin-left: auto; padding-inline: 11px; }
   .theme-toggle-label { min-width: 0; }
-  .mobile-entry-actions {
-    position: relative;
-    z-index: 1;
-    display: grid;
-    gap: 8px;
-    margin-top: 21px;
-    padding: 10px;
-    border: 1px solid color-mix(in srgb, var(--portal-story-ink) 16%, transparent);
-    border-radius: 15px;
-    background: color-mix(in srgb, var(--portal-story) 92%, var(--surface));
-    box-shadow: 0 12px 28px color-mix(in srgb, var(--portal-story-ink) 7%, transparent);
-  }
+  .mobile-entry-actions { margin-top: 18px; }
   .portal-workflow { display: none; }
   .access-panel > [data-entry-role="admin"],
   .access-panel > [data-entry-role="guest"] { display: none; }
@@ -2105,6 +2187,8 @@ tbody td {
 }
 
 @media (max-width: 390px) {
+  .roster-controls { padding: 12px; }
+  .roster-selected-day, .roster-day-position, .roster-day-assignment { padding: 14px 12px; }
   .brand-subtitle { display: none; }
   .portal-story { padding: 29px 18px 25px; }
   .portal-story > h1 { margin-top: 18px; font-size: 2rem; }
@@ -2121,6 +2205,7 @@ tbody td {
 }
 
 @media (forced-colors: active) {
+  .roster-view-switch button[aria-pressed="true"], .roster-day-button[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -3px; }
   .access-portal,
   .access-panel,
   .devotional-prompt,
@@ -2156,7 +2241,7 @@ tbody td {
 }
 
 @media print {
-  :root {
+  :root[data-theme], :root:not([data-theme]) {
     color-scheme: light;
     --canvas: #fff;
     --surface: #fff;
@@ -2167,25 +2252,46 @@ tbody td {
     --line-strong: #767f7b;
     --brand: #145e5a;
     --brand-soft: #e9f0ee;
+    --table-head: #254e4b;
+    --vacant-bg: #fff4db;
+    --vacant-ink: #754b10;
     --shadow: none;
   }
 
   @page { size: A4 landscape; margin: 10mm; }
   body { min-height: auto; background: #fff; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
-  .site-header, .site-footer { display: none; }
+  .site-header, .site-footer, .skip-link { display: none; }
   .page-shell { width: 100%; min-height: auto; padding: 0; }
   .roster-card { border-radius: 0; box-shadow: none; }
-  .roster-heading { padding: 10mm 8mm 6mm; }
-  .roster-meta > div { padding: 4mm 8mm; }
+  .roster-heading { padding: 4mm 6mm 3mm; }
+  .roster-heading h1 { font-size: 18pt; }
+  .roster-meta > div { padding: 2mm 6mm; }
   .table-scroll { overflow: visible; }
+  .roster-controls, #rosterDayView, .table-scroll-hint { display: none !important; }
+  #rosterState:not([hidden]) #rosterWeekView { display: block !important; }
   table { min-width: 0; font-size: 9pt; }
   thead th:first-child { width: 42mm; }
+  thead th, tbody th, tbody td { padding: 2mm; }
+  thead th, tbody th { font-size: 8pt; }
+  .day-en, .day-date, .duty-en, .duty-time { font-size: 7pt; }
+  .prefect-name { font-size: 10pt; }
+  tr { break-inside: avoid; page-break-inside: avoid; }
   tbody td { height: 14mm; }
   .viewer-note { display: none; }
 }
+
+/* One readable small-text size reduces cold font-size instances without
+   changing the CJK family, weights, content, or roster/print geometry. */
+@media screen and (max-width:900px) {
+  .eyebrow, .theme-toggle, .portal-lead--en, .mobile-entry-label,
+  .mobile-entry-action small, .login-assurance, .public-extras > summary,
+  .optional-reading, .site-footer-copyright {font-size:.875rem;}
+}
 `;
 
-const VIEWER_JS = `const SHARE_SCHEMA = 'sing-yin-public-roster-v1';
+const VIEWER_JS = `// Bundled embedded factories can reference this before other initialization.
+const __name = (target) => target;
+const SHARE_SCHEMA = 'sing-yin-public-roster-v1';
 const SHARE_AAD_PREFIX = 'sing-yin-roster-share-v1:';
 const SESSION_TOKEN_KEY = 'sing-yin-roster-viewer-token-v1';
 const THEME_KEY = 'sing-yin-roster-viewer-theme-v1';
@@ -2194,12 +2300,15 @@ const THEME_HANDOFF_MAX_AGE_SECONDS = ${THEME_HANDOFF_MAX_AGE_SECONDS};
 const EXPLICIT_THEME_STATES = ['system', 'light', 'dark'];
 const LANDING_DEVOTIONALS = ${JSON.stringify(LANDING_DEVOTIONALS)};
 const WELCOME_TRACKS = ${JSON.stringify(WELCOME_PUBLIC_TRACKS)};
-const DEFAULT_WELCOME_VOLUME = 0.50;
+const DEFAULT_WELCOME_VOLUME = 0.20;
+const createAudioPreferences = ${createAudioPreferences.toString()};
+const createRosterReader = ${createRosterReader.toString()};
+const sharedAudioPreferences = createAudioPreferences(document, {getItem: k => localStorage.getItem(k), setItem: (k,v) => localStorage.setItem(k,v)}, location.protocol);
+const WELCOME_ENABLED_KEY = 'sing-yin:welcome-audio-enabled:v1';
 const WELCOME_VOLUME_KEY = 'sing-yin:welcome-audio-volume:v1';
 const WELCOME_VOLUME_DEFAULT_REVISION_KEY = 'sing-yin:welcome-audio-volume-default-revision:v1';
 const WELCOME_VOLUME_DEFAULT_REVISION = 2;
 const resolveWelcomeVolumePreference = ${resolveWelcomeVolumePreference.toString()};
-const __name = (target) => target;
 const createWelcomeEntryController = ${createWelcomeEntryController.toString()};
 const classifyWelcomeAudioFailureState = ${classifyWelcomeAudioFailureState.toString()};
 const encoder = new TextEncoder();
@@ -2209,7 +2318,7 @@ const loadingState = document.getElementById('loadingState');
 const guestState = document.getElementById('guestState');
 const errorState = document.getElementById('errorState');
 const rosterState = document.getElementById('rosterState');
-const rosterTable = document.getElementById('rosterTable');
+let rosterReader = null;
 const themeToggle = document.getElementById('themeToggle');
 const themeToggleLabel = document.getElementById('themeToggleLabel');
 const entryButtons = Array.from(document.querySelectorAll('[data-entry-role]'));
@@ -2218,22 +2327,25 @@ const loginAssuranceCopy = loginAssurance?.querySelector('span');
 const mobileEntryStatus = document.getElementById('mobileEntryStatus');
 const portalStory = document.querySelector('.portal-story');
 const portalStoryMedia = document.getElementById('portalStoryMedia');
-const devotionalPrompt = document.querySelector('.devotional-prompt');
-const refreshLandingVerse = document.getElementById('refreshLandingVerse');
-const welcomeAudioPlayer = document.getElementById('welcomeAudioPlayer');
-const welcomeAudio = document.getElementById('welcomeAudio');
-const welcomeAudioToggle = document.getElementById('welcomeAudioToggle');
-const welcomeAudioNext = document.getElementById('welcomeAudioNext');
-const welcomeAudioVolume = document.getElementById('welcomeAudioVolume');
-const welcomeAudioVolumeValue = document.getElementById('welcomeAudioVolumeValue');
-const welcomeAudioStatus = document.getElementById('welcomeAudioStatus');
-const welcomeAudioRecovery = document.getElementById('welcomeAudioRecovery');
-const welcomeAudioEnter = document.getElementById('welcomeAudioEnter');
-const welcomeAudioQuiet = document.getElementById('welcomeAudioQuiet');
-const welcomeTrackTitle = document.getElementById('welcomeTrackTitle');
-const welcomeTrackMeta = document.getElementById('welcomeTrackMeta');
-const shareSite = document.getElementById('shareSite');
-const shareSiteStatus = document.getElementById('shareSiteStatus');
+const publicExtras = document.getElementById('publicExtras');
+const publicExtrasTemplate = document.getElementById('publicExtrasTemplate');
+const extraElement = id => publicExtrasTemplate.content.getElementById(id);
+const devotionalPrompt = publicExtrasTemplate.content.querySelector('.devotional-prompt');
+const refreshLandingVerse = extraElement('refreshLandingVerse');
+const welcomeAudioPlayer = extraElement('welcomeAudioPlayer');
+const welcomeAudio = extraElement('welcomeAudio');
+const welcomeAudioToggle = extraElement('welcomeAudioToggle');
+const welcomeAudioNext = extraElement('welcomeAudioNext');
+const welcomeAudioVolume = extraElement('welcomeAudioVolume');
+const welcomeAudioVolumeValue = extraElement('welcomeAudioVolumeValue');
+const welcomeAudioStatus = extraElement('welcomeAudioStatus');
+const welcomeAudioRecovery = extraElement('welcomeAudioRecovery');
+const welcomeAudioEnter = extraElement('welcomeAudioEnter');
+const welcomeAudioQuiet = extraElement('welcomeAudioQuiet');
+const welcomeTrackTitle = extraElement('welcomeTrackTitle');
+const welcomeTrackMeta = extraElement('welcomeTrackMeta');
+const shareSite = extraElement('shareSite');
+const shareSiteStatus = extraElement('shareSiteStatus');
 const errorTitle = document.getElementById('errorTitle');
 const errorMessage = document.getElementById('errorMessage');
 const errorMessageEn = document.getElementById('errorMessageEn');
@@ -2297,6 +2409,22 @@ function resolvedTheme(theme = savedTheme()) {
   return systemDarkScheme.matches ? 'dark' : 'light';
 }
 
+// The landing section starts visible in HTML, before share/bootstrap routing.
+// Only showOnly can authorize loading its decorative imagery.
+let portalImagesActive = false;
+const compactPortalMedia = window.matchMedia?.('(max-width: 720px)');
+function loadVisibleThemeImages() {
+  const theme = resolvedTheme();
+  for (const image of document.querySelectorAll('img[data-theme-image]')) {
+    if (image.dataset.themeImage !== theme || image.hasAttribute('src')) continue;
+    if (image.closest('#guestState') && !portalImagesActive) continue;
+    // Phones prioritize the entry actions, not a decorative hero download.
+    if (image.closest('#portalStoryMedia') && compactPortalMedia?.matches) continue;
+    image.src = image.dataset.src;
+  }
+}
+compactPortalMedia?.addEventListener?.('change', loadVisibleThemeImages);
+
 function syncThemeControl({ animate = false } = {}) {
   if (!themeToggle) return;
   const preference = savedTheme();
@@ -2328,6 +2456,7 @@ function applyTheme(value, { persist = false, animate = false } = {}) {
     }
   }
   syncThemeControl({ animate });
+  loadVisibleThemeImages();
 }
 
 applyTheme(savedTheme(), { persist: false, animate: false });
@@ -2380,7 +2509,8 @@ window.addEventListener('storage', event => {
 
 let welcomeProfile = '';
 let welcomeTrackIndex = 0;
-let welcomeDesiredEnabled = true;
+let welcomeDesiredEnabled = false;
+let welcomePlaybackGeneration = 0;
 let welcomePendingDestination = '';
 let welcomeEntryController = null;
 
@@ -2398,6 +2528,8 @@ function resolvedWelcomeProfile() {
 }
 
 function storedWelcomeVolume() {
+  const shared = sharedAudioPreferences.read();
+  if (typeof shared.music_volume === 'number') return shared.music_volume;
   return resolveWelcomeVolumePreference(
     localStorage,
     DEFAULT_WELCOME_VOLUME,
@@ -2408,6 +2540,7 @@ function storedWelcomeVolume() {
 }
 
 function storeWelcomeVolume(value) {
+  sharedAudioPreferences.set('music_volume', value);
   storeWelcomePreference(WELCOME_VOLUME_DEFAULT_REVISION_KEY, WELCOME_VOLUME_DEFAULT_REVISION);
   storeWelcomePreference(WELCOME_VOLUME_KEY, value);
 }
@@ -2427,12 +2560,14 @@ function renderWelcomeTrack() {
   if (!welcomeAudio) return;
   const track = currentWelcomeTrack();
   if (!track) return;
-  welcomeAudio.src = '/welcome-audio/' + encodeURIComponent(track.id);
+  const source = '/welcome-audio/' + encodeURIComponent(track.id);
+  if (welcomeDesiredEnabled && welcomeAudio.getAttribute('src') !== source) welcomeAudio.src = source;
   if (welcomeTrackTitle) welcomeTrackTitle.textContent = track.title;
   if (welcomeTrackMeta) welcomeTrackMeta.textContent = track.artist + ' · 純音樂 · Instrumental';
 }
 
 function setWelcomePlayingState(playing) {
+  publicExtras.dataset.playing = String(playing);
   if (welcomeAudioPlayer) welcomeAudioPlayer.dataset.playing = playing ? 'true' : 'false';
   if (welcomeAudioToggle) {
     welcomeAudioToggle.setAttribute('aria-pressed', playing ? 'true' : 'false');
@@ -2461,6 +2596,7 @@ function setWelcomeRecoveryVisible(visible, destination = '', { focus = false } 
   welcomePendingDestination = visible ? destination : '';
   if (!welcomeAudioRecovery) return;
   welcomeAudioRecovery.hidden = !visible;
+  if (visible) publicExtras.open = true;
   if (visible && focus) welcomeAudioEnter?.focus({ preventScroll: true });
 }
 
@@ -2471,11 +2607,16 @@ function navigateAfterWelcomeChoice(destination = welcomePendingDestination) {
 
 function startWelcomeAudioPlayback() {
   if (!welcomeAudio || !welcomeLandingActive()) return Promise.resolve();
-  if (!welcomeAudio.src) renderWelcomeTrack();
+  welcomePlaybackGeneration += 1;
+  welcomeDesiredEnabled = true;
+  storeWelcomePreference(WELCOME_ENABLED_KEY, true);
+  sharedAudioPreferences.set('music_autoplay', true);
+  renderWelcomeTrack();
   const targetVolume = storedWelcomeVolume();
   welcomeAudio.volume = targetVolume;
-  welcomeDesiredEnabled = true;
   setWelcomeAutoplayState('starting');
+  welcomeAudioToggle?.setAttribute('aria-label', '取消載入音樂 · Cancel music loading');
+  if (welcomeAudioStatus) welcomeAudioStatus.textContent = '正在載入音樂；可取消，不影響其他操作。 · Loading music; cancel at any time. Other actions remain available.';
   return welcomeAudio.play();
 }
 
@@ -2517,10 +2658,14 @@ function playWelcomeAudio({ revealRecovery = true } = {}) {
     markWelcomeAudioFailure(error, { revealRecovery });
     return Promise.resolve(false);
   }
+  const generation = welcomePlaybackGeneration;
+  const current = () => generation === welcomePlaybackGeneration && welcomeDesiredEnabled;
   return Promise.resolve(attempt).then(() => {
+    if (!current()) return false;
     markWelcomeAudioPlaying();
     return true;
   }).catch((error) => {
+    if (!current()) return false;
     markWelcomeAudioFailure(error, { revealRecovery });
     return false;
   });
@@ -2528,8 +2673,11 @@ function playWelcomeAudio({ revealRecovery = true } = {}) {
 
 function pauseWelcomeAudio() {
   if (!welcomeAudio) return;
-  welcomeAudio.pause();
+  welcomePlaybackGeneration += 1;
   welcomeDesiredEnabled = false;
+  welcomeAudio.pause();
+  storeWelcomePreference(WELCOME_ENABLED_KEY, false);
+  sharedAudioPreferences.set('music_autoplay', false);
   welcomeEntryController?.setIntent('quiet');
   setWelcomeRecoveryVisible(false);
   setWelcomeAutoplayState('paused');
@@ -2541,6 +2689,7 @@ function advanceWelcomeTrack({ play = false } = {}) {
   const tracks = WELCOME_TRACKS[welcomeProfile] || [];
   if (!tracks.length) return;
   welcomeTrackIndex = (welcomeTrackIndex + 1) % tracks.length;
+  welcomePlaybackGeneration += 1;
   renderWelcomeTrack();
   if (play) void playWelcomeAudio({ revealRecovery: false });
 }
@@ -2550,6 +2699,7 @@ function syncWelcomePlaylist() {
   const nextProfile = resolvedWelcomeProfile();
   if (nextProfile === welcomeProfile) return;
   const shouldResume = !welcomeAudio.paused;
+  welcomePlaybackGeneration += 1;
   welcomeAudio.pause();
   welcomeProfile = nextProfile;
   welcomeTrackIndex = 0;
@@ -2557,16 +2707,30 @@ function syncWelcomePlaylist() {
   if (shouldResume) void playWelcomeAudio({ revealRecovery: false });
 }
 
+function loadWelcomePreferences() {
+  const legacy = {};
+  try {
+    const enabled = localStorage.getItem(WELCOME_ENABLED_KEY);
+    if (enabled === 'true' || enabled === 'false') legacy.music_autoplay = enabled === 'true';
+    const volume = localStorage.getItem(WELCOME_VOLUME_KEY);
+    if (volume !== null && volume.trim() !== '' && Number.isFinite(Number(volume)) && Number(volume) >= 0 && Number(volume) <= 1) legacy.music_volume = Number(volume);
+  } catch { /* Private browsing may forbid persistent preferences. */ }
+  return sharedAudioPreferences.seed(legacy);
+}
+
 function initialiseWelcomeAudio() {
   if (!welcomeAudio || !welcomeAudioPlayer || !welcomeLandingActive()) return;
+  const shared = loadWelcomePreferences();
   const volume = storedWelcomeVolume();
-  welcomeDesiredEnabled = true;
+  welcomeDesiredEnabled = shared.music_autoplay === true;
   if (welcomeAudioVolume) welcomeAudioVolume.value = String(Math.round(volume * 100));
   if (welcomeAudioVolumeValue) welcomeAudioVolumeValue.textContent = Math.round(volume * 100) + '%';
   syncWelcomePlaylist();
 
   welcomeAudioToggle?.addEventListener('click', () => {
-    if (welcomeAudio.paused) {
+    if (welcomeDesiredEnabled && welcomeAudioPlayer.dataset.autoplayState === 'starting') {
+      pauseWelcomeAudio();
+    } else if (welcomeAudio.paused) {
       welcomeEntryController?.setIntent('music');
       void playWelcomeAudio();
     }
@@ -2595,8 +2759,11 @@ function initialiseWelcomeAudio() {
     if (welcomeAudioVolumeValue) welcomeAudioVolumeValue.textContent = Math.round(volumeValue) + '%';
     if (welcomeAudioStatus && !welcomeAudio.paused) welcomeAudioStatus.textContent = '正在以 ' + Math.round(volumeValue) + '% 音量播放。 · Playing at ' + Math.round(volumeValue) + '% volume.';
   });
-  welcomeAudio.addEventListener('ended', () => advanceWelcomeTrack({ play: true }));
+  welcomeAudio.addEventListener('ended', () => {
+    if (welcomeDesiredEnabled) advanceWelcomeTrack({ play: true });
+  });
   welcomeAudio.addEventListener('error', () => {
+    if (!welcomeDesiredEnabled) return;
     const failure = classifyWelcomeAudioFailure(welcomeAudio.error);
     setWelcomeAutoplayState(failure);
     setWelcomePlayingState(false);
@@ -2604,7 +2771,8 @@ function initialiseWelcomeAudio() {
       ? '網絡中斷或音樂暫時未能傳送；請檢查連線後重試。 · The connection or audio delivery was interrupted; check the network and retry.'
       : '瀏覽器未能解碼這首音樂；請選擇下一首。 · This track could not be decoded; choose the next track.';
   });
-  void playWelcomeAudio({ revealRecovery: true });
+  if (welcomeDesiredEnabled) void playWelcomeAudio({ revealRecovery: true });
+  else setWelcomeAutoplayState('off');
 }
 
 systemDarkScheme.addEventListener('change', () => {
@@ -2614,14 +2782,14 @@ systemDarkScheme.addEventListener('change', () => {
 });
 
 const landingVerseElements = {
-  scriptureZh: document.getElementById('landingVerseZh'),
-  scriptureEn: document.getElementById('landingVerseEn'),
-  referenceZh: document.getElementById('landingReferenceZh'),
-  referenceEn: document.getElementById('landingReferenceEn'),
-  reflectionZh: document.getElementById('landingReflectionZh'),
-  reflectionEn: document.getElementById('landingReflectionEn'),
-  prayerZh: document.getElementById('landingPrayerZh'),
-  prayerEn: document.getElementById('landingPrayerEn'),
+  scriptureZh: extraElement('landingVerseZh'),
+  scriptureEn: extraElement('landingVerseEn'),
+  referenceZh: extraElement('landingReferenceZh'),
+  referenceEn: extraElement('landingReferenceEn'),
+  reflectionZh: extraElement('landingReflectionZh'),
+  reflectionEn: extraElement('landingReflectionEn'),
+  prayerZh: extraElement('landingPrayerZh'),
+  prayerEn: extraElement('landingPrayerEn'),
 };
 
 function hongKongDayNumber(now = new Date()) {
@@ -2639,7 +2807,7 @@ function hongKongDayNumber(now = new Date()) {
   }
 }
 
-let landingVerseIndex = hongKongDayNumber() % LANDING_DEVOTIONALS.length;
+let landingVerseIndex = null;
 
 function renderLandingVerse(index, { announce = false } = {}) {
   const entry = LANDING_DEVOTIONALS[index % LANDING_DEVOTIONALS.length];
@@ -2659,12 +2827,10 @@ function renderLandingVerse(index, { announce = false } = {}) {
   }
 }
 
-renderLandingVerse(landingVerseIndex);
-
-refreshLandingVerse?.addEventListener('click', () => {
+function refreshVerse() {
   landingVerseIndex = (landingVerseIndex + 1) % LANDING_DEVOTIONALS.length;
   renderLandingVerse(landingVerseIndex, { announce: true });
-});
+}
 
 async function copySiteEntrance(url) {
   if (navigator.clipboard?.writeText) {
@@ -2687,7 +2853,7 @@ async function copySiteEntrance(url) {
   if (!copied) throw new Error('copy_failed');
 }
 
-shareSite?.addEventListener('click', async () => {
+async function shareEntrance() {
   const url = new URL('/', window.location.origin).toString();
   const initialStatus = '只會分享首頁，不包含任何值班表或查看密鑰。 Shares the entrance only—never a roster or viewing key.';
   shareSite.disabled = true;
@@ -2710,7 +2876,7 @@ shareSite?.addEventListener('click', async () => {
   } finally {
     shareSite.disabled = false;
   }
-});
+}
 
 const ENTRY_COPY = Object.freeze({
   admin: Object.freeze({
@@ -2752,7 +2918,7 @@ const setEntryStatus = (role, state) => {
       : '未能建立示範工作區。請重試。 · The demo workspace could not start. Please retry.';
   }
   if (loginAssuranceCopy) {
-    loginAssuranceCopy.textContent = message || '受控身份驗證 · Verified sign-in';
+    loginAssuranceCopy.textContent = message || '管理員驗證登入 · 訪客使用虛構資料 / Verified admin · Fictional Guest workspace';
   }
   if (mobileEntryStatus) mobileEntryStatus.textContent = message;
 };
@@ -2829,6 +2995,9 @@ entryButtons.forEach((button) => button.addEventListener('click', (event) => {
   if (!destination) return;
   event.preventDefault();
   stageThemeHandoff();
+  // Navigation is not an audio gesture. Keep the saved music preference intact,
+  // but bypass the controller's optional playback wait for both role entries.
+  welcomeEntryController.setIntent('quiet');
   welcomeEntryController.enter(destination, button.dataset.entryRole || '');
 }));
 
@@ -2841,10 +3010,13 @@ window.addEventListener('pagehide', () => {
 });
 
 function showOnly(element) {
+  if (element !== rosterState) rosterReader?.clear();
   guestState.hidden = element !== guestState;
   loadingState.hidden = element !== loadingState;
   errorState.hidden = element !== errorState;
   rosterState.hidden = element !== rosterState;
+  portalImagesActive = element === guestState;
+  loadVisibleThemeImages();
   loadingState.setAttribute('aria-busy', element === loadingState ? 'true' : 'false');
 }
 
@@ -2945,13 +3117,6 @@ function validateSnapshot(snapshot) {
   }
 }
 
-function textElement(tag, className, text) {
-  const element = document.createElement(tag);
-  if (className) element.className = className;
-  element.textContent = String(text ?? '');
-  return element;
-}
-
 function localDate(value) {
   const match = /^(\\d{4})-(\\d{2})-(\\d{2})$/.exec(String(value ?? ''));
   return match ? match.slice(1).join('-') : String(value ?? '');
@@ -2973,61 +3138,8 @@ function renderRoster(snapshot, expiresAt) {
   document.getElementById('weekLabel').textContent = firstDay === lastDay ? localDate(firstDay) : localDate(firstDay) + ' — ' + localDate(lastDay);
   document.getElementById('expiryLabel').textContent = formatExpiry(expiresAt);
 
-  const head = document.createElement('thead');
-  const headingRow = document.createElement('tr');
-  const dutyHeading = textElement('th', '', '值班位置');
-  dutyHeading.setAttribute('scope', 'col');
-  dutyHeading.append(textElement('span', 'day-en', 'Duty position'));
-  headingRow.append(dutyHeading);
-
-  for (const day of snapshot.days) {
-    const heading = textElement('th', '', day.labelZh || day.code || '');
-    heading.setAttribute('scope', 'col');
-    if (day.state === 'day_closed') heading.classList.add('cell--day-closed');
-    heading.append(textElement('span', 'day-en', day.labelEn || ''));
-    heading.append(textElement('span', 'day-date', localDate(day.date)));
-    if (day.state === 'day_closed') {
-      heading.append(textElement('span', 'cell-status', '全天不開放 · Closed all day'));
-    }
-    headingRow.append(heading);
-  }
-  head.append(headingRow);
-
-  const body = document.createElement('tbody');
-  for (const row of snapshot.rows) {
-    const tableRow = document.createElement('tr');
-    const rowHeading = textElement('th', '', row.labelZh || row.postCode || '');
-    rowHeading.setAttribute('scope', 'row');
-    rowHeading.append(textElement('span', 'duty-en', row.labelEn || ''));
-    const dutyStart = row.dutyTime?.start || '';
-    const dutyEnd = row.dutyTime?.end || '';
-    if (dutyStart && dutyEnd) rowHeading.append(textElement('span', 'duty-time', dutyStart + '–' + dutyEnd));
-    tableRow.append(rowHeading);
-
-    for (const cell of row.cells) {
-      const tableCell = document.createElement('td');
-      const status = cell?.status || 'vacant';
-      if (status === 'assigned' && cell.nameZh) {
-        tableCell.append(textElement('span', 'prefect-name', cell.nameZh));
-      } else if (cell?.state === 'day_closed') {
-        tableCell.className = 'cell--day-closed';
-        tableCell.append(textElement('span', 'cell-status', '全天不開放 · Closed all day'));
-      } else if (cell?.state === 'unavailable') {
-        tableCell.className = 'cell--closed cell--unavailable';
-        tableCell.append(textElement('span', 'cell-status', '本週不開放 · Unavailable'));
-      } else if (status === 'closed') {
-        tableCell.className = 'cell--closed';
-        tableCell.append(textElement('span', 'cell-status', '不開放 · Closed'));
-      } else {
-        tableCell.className = 'cell--vacant';
-        tableCell.append(textElement('span', 'cell-status', '待補 · Vacancy'));
-      }
-      tableRow.append(tableCell);
-    }
-    body.append(tableRow);
-  }
-
-  rosterTable.replaceChildren(head, body);
+  rosterReader ??= createRosterReader(rosterState);
+  rosterReader.render(snapshot);
   showOnly(rosterState);
 }
 
@@ -3105,11 +3217,140 @@ async function openSharedRoster() {
 }
 
 retryShare?.addEventListener('click', () => { void openSharedRoster(); });
-initialiseWelcomeAudio();
+function mountPublicExtras() {
+  if (publicExtras.dataset.mounted === 'true') return;
+  document.getElementById('publicExtrasContent').append(publicExtrasTemplate.content);
+  publicExtras.dataset.mounted = 'true';
+  landingVerseIndex = hongKongDayNumber() % LANDING_DEVOTIONALS.length;
+  renderLandingVerse(landingVerseIndex);
+  refreshLandingVerse.addEventListener('click', refreshVerse);
+  shareSite.addEventListener('click', shareEntrance);
+  initialiseWelcomeAudio();
+}
+publicExtras.addEventListener('toggle', () => {
+  if (publicExtras.open) mountPublicExtras();
+});
+if (welcomeLandingActive() && new URL(location.href).searchParams.get('reading') === '1') {
+  publicExtras.open = true;
+  mountPublicExtras();
+  publicExtras.scrollIntoView();
+}
+// Explicit prior consent can resume music. New visitors never mount the player
+// or attach its handlers until opening the secondary panel.
+if (welcomeLandingActive() && loadWelcomePreferences().music_autoplay === true) {
+  mountPublicExtras();
+}
 void bootstrapGuestSession().then(started => {
   if (!started) void openSharedRoster();
 });
 `;
+
+
+// Keep the established assets byte-for-byte unchanged while the opt-in is OFF.
+function turnstileAssetReplace(source, before, after) {
+  if (source.split(before).length !== 2) throw new Error('turnstile_asset_anchor');
+  return source.replace(before, after);
+}
+let SUPPORT_TURNSTILE_JS = 'const __name = (target) => target;\nconst humanCheck = ('
+  + createTurnstileClient.toString() + ')();\n' + PUBLIC_SUPPORT_JS;
+SUPPORT_TURNSTILE_JS = turnstileAssetReplace(SUPPORT_TURNSTILE_JS,
+  'let preparedReport = null;',
+  'let preparedReport = null;\nlet supportAttempt = 0;\nlet supportController;\nlet supportRequestSent = false;\n'
+  + 'function cancelSupportAttempt() { supportAttempt += 1; supportController?.abort(); supportController = undefined; preparedReport = null; submitButton.disabled = false; submitButton.removeAttribute("aria-busy"); }\n'
+  + 'window.addEventListener("pagehide", () => { cancelSupportAttempt(); result.hidden = true; statusNode.textContent = ""; });');
+SUPPORT_TURNSTILE_JS = turnstileAssetReplace(SUPPORT_TURNSTILE_JS,
+  "  if (submitButton.disabled || !form.reportValidity()) return;", "  if (submitButton.disabled || !form.reportValidity()) return;\n  const attempt = ++supportAttempt;\n  supportController = new AbortController();\n  supportRequestSent = false;");
+SUPPORT_TURNSTILE_JS = turnstileAssetReplace(SUPPORT_TURNSTILE_JS,
+  "    const response = await fetch('/api/support/incidents', {",
+  "    const verificationToken = await humanCheck.takeToken();\n    if (attempt !== supportAttempt) return;\n    supportRequestSent = true;\n    const response = await fetch('/api/support/incidents', {\n      signal: supportController.signal,");
+SUPPORT_TURNSTILE_JS = turnstileAssetReplace(SUPPORT_TURNSTILE_JS,
+  "headers: { 'Content-Type': 'application/json' },",
+  "headers: { 'Content-Type': 'application/json', 'CF-Turnstile-Response': verificationToken },");
+SUPPORT_TURNSTILE_JS = turnstileAssetReplace(SUPPORT_TURNSTILE_JS,
+  "      if (response.status === 429) {",
+  "      if (responsePayload.error === 'human_check_required' || responsePayload.error === 'human_check_unavailable') {\n"
+  + "        failureReason = '安全驗證未完成；輸入已保留，請重試驗證。 · Security check incomplete; your input is preserved. Retry the check.';\n"
+  + "      } else if (response.status === 429) {");
+SUPPORT_TURNSTILE_JS = turnstileAssetReplace(SUPPORT_TURNSTILE_JS,
+  "  } finally {\n    submitButton.disabled = false;", "  } finally {\n    if (attempt !== supportAttempt) return;\n    supportController = undefined;\n    humanCheck.reset();\n    submitButton.disabled = false;");
+SUPPORT_TURNSTILE_JS = turnstileAssetReplace(SUPPORT_TURNSTILE_JS,
+  "form.addEventListener('reset', () => {", "form.addEventListener('reset', () => {\n  const wasSent = supportRequestSent;\n  cancelSupportAttempt();\n  humanCheck.reset();");
+SUPPORT_TURNSTILE_JS = turnstileAssetReplace(SUPPORT_TURNSTILE_JS,
+  "  statusNode.textContent = '';\n});",
+  "  statusNode.textContent = wasSent ? '如已送出，清除不會撤回報告。 · If already sent, clearing does not withdraw the report.' : '';\n});");
+// Both Support assets inherit conservative persistence reporting from PUBLIC_SUPPORT_JS.
+
+let VIEWER_TURNSTILE_JS = turnstileAssetReplace(VIEWER_JS,
+  'const __name = (target) => target;',
+  'const __name = (target) => target;\nconst humanCheck = (' + createTurnstileClient.toString() + ')();\nlet guestStartInFlight = false;');
+VIEWER_TURNSTILE_JS = turnstileAssetReplace(VIEWER_TURNSTILE_JS,
+  "  if (document.body?.dataset.guestBootstrap !== 'true') return false;",
+  "  if (document.body?.dataset.guestBootstrap !== 'true') return false;\n  if (guestStartInFlight) return true;\n  guestStartInFlight = true;");
+VIEWER_TURNSTILE_JS = turnstileAssetReplace(VIEWER_TURNSTILE_JS,
+  "headers: { Accept: 'application/json' },",
+  "headers: { Accept: 'application/json', 'CF-Turnstile-Response': await humanCheck.takeToken() },");
+VIEWER_TURNSTILE_JS = turnstileAssetReplace(VIEWER_TURNSTILE_JS,
+  "    showShareError('service');\n  }\n  return true;",
+  "    showShareError('service');\n    humanCheck.reset();\n  } finally {\n    guestStartInFlight = false;\n  }\n  return true;");
+VIEWER_TURNSTILE_JS += "\ndocument.addEventListener('sing-yin-human-check-retry', () => { setTimeout(() => { void bootstrapGuestSession(); }, 0); });\n";
+
+const PUBLIC_TEXT_ASSETS = Object.freeze({
+  '/member-sign-out.js': { body: MEMBER_SIGN_OUT_JS, type: 'text/javascript; charset=utf-8' },
+  '/theme-bootstrap.js': { body: PUBLIC_THEME_BOOTSTRAP_JS, type: 'text/javascript; charset=utf-8' },
+  '/support-feedback.js': { body: PUBLIC_SUPPORT_JS, type: 'text/javascript; charset=utf-8' },
+  '/support-feedback-turnstile.js': { body: SUPPORT_TURNSTILE_JS, type: 'text/javascript; charset=utf-8' },
+  '/viewer-turnstile.js': { body: VIEWER_TURNSTILE_JS, type: 'text/javascript; charset=utf-8' },
+  '/viewer.css': { body: VIEWER_CSS, type: 'text/css; charset=utf-8' },
+  '/viewer.js': { body: VIEWER_JS, type: 'text/javascript; charset=utf-8' },
+});
+// Bounded by the asset source constants, never stores request data or promises.
+// Hash the actual served bytes, including factories transformed by the bundler.
+const publicAssetDigests = new Map();
+async function publicAssetDigest(path) {
+  if (publicAssetDigests.has(path)) return publicAssetDigests.get(path);
+  const digest = Array.from(await sha256(PUBLIC_TEXT_ASSETS[path].body), byte => byte.toString(16).padStart(2, '0')).join('');
+  publicAssetDigests.set(path, digest);
+  return digest;
+}
+
+async function contentAddressedHtml(html) {
+  for (const path of Object.keys(PUBLIC_TEXT_ASSETS)) {
+    if (html.includes('"' + path + '"')) {
+      html = html.replaceAll('"' + path + '"', '"' + path + '?v=' + await publicAssetDigest(path) + '"');
+    }
+  }
+  return html;
+}
+
+function publicOperatorHtml(html, env) {
+  // These are the complete public fields. No private phone or Head settings.
+  const name = typeof env.OPERATOR_NAME === 'string' ? env.OPERATOR_NAME.trim() : '';
+  const email = typeof env.OPERATOR_EMAIL === 'string' ? env.OPERATOR_EMAIL.trim() : '';
+  const valid = name.length > 0 && name.length <= 120 && !/[\u0000-\u001f\u007f-\u009f]/.test(name)
+    && email.length <= 254 && /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+$/.test(email);
+  const escape = value => value.replace(/[&<>"']/g, character => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[character]));
+  const section = valid
+    ? '<section data-testid="public-operator-contact"><p>網站營運／Website operator: ' + escape(name)
+      + '</p><a href="' + escape('mailto:' + email) + '">' + escape(email) + '</a></section>'
+    : '<section data-testid="public-operator-contact">網站聯絡資料待設定／Website contact is not configured.</section>';
+  if (valid) html = html.replace('href="#" data-email=""', 'href="' + escape('mailto:' + email) + '" data-email="' + escape(email) + '"');
+  return html.replace('</body>', section + '</body>');
+}
+
+async function publicTextAssetResponse(request, url) {
+  if (!['GET', 'HEAD'].includes(request.method)) return methodNotAllowed('GET, HEAD');
+  const asset = PUBLIC_TEXT_ASSETS[url.pathname];
+  if (!url.search) return staticResponse(request, asset.body, 200, { 'Content-Type': asset.type, 'Cache-Control': 'no-store' });
+  const digest = await publicAssetDigest(url.pathname);
+  if (url.search !== '?v=' + digest) {
+    return response('Asset version unavailable; reload the page.', 404, { 'Content-Type': 'text/plain; charset=utf-8' });
+  }
+  return staticResponse(request, asset.body, 200, {
+    'Content-Type': asset.type,
+    'Cache-Control': 'public, max-age=31536000, immutable',
+    ETag: '"sha256-' + digest + '"',
+  });
+}
 
 let serviceWeaveFaviconBytesCache = null;
 
@@ -3212,12 +3453,13 @@ function publicEntryReference(request) {
   return /^[A-Za-z0-9-]{1,32}$/.test(ray) ? `CF-${ray.toUpperCase()}` : gatewayReference();
 }
 
-function publicLandingResponse(request, html = VIEWER_HTML) {
+async function publicLandingResponse(request, html = VIEWER_HTML, pageHeaders = {}) {
   const reference = publicEntryReference(request);
-  const rendered = html.replaceAll('__ENTRY_REFERENCE__', reference);
+  const rendered = (await contentAddressedHtml(html)).replaceAll('__ENTRY_REFERENCE__', reference);
   return staticResponse(request, rendered, 200, {
     'Content-Type': 'text/html; charset=utf-8',
     'X-Sing-Yin-Support-Reference': reference,
+    ...pageHeaders,
   });
 }
 
@@ -3286,23 +3528,10 @@ function originUrlFromEnvironment(env) {
   return new URL(`http://127.0.0.1:${originPortFromEnvironment(env)}`);
 }
 
-function normalizeAccessConfiguration(env) {
+function normalizeAccessProvider(env, rawAudience = env.ACCESS_AUD) {
   const rawTeamDomain = typeof env.ACCESS_TEAM_DOMAIN === 'string' ? env.ACCESS_TEAM_DOMAIN.trim() : '';
-  const rawAudience = typeof env.ACCESS_AUD === 'string' ? env.ACCESS_AUD : '';
+  if (typeof rawAudience !== 'string') throw new AccessValidationError('access_provider_configuration');
   const audience = rawAudience.trim();
-  const encodedAdminConfiguration = typeof env.ADMIN_IDENTITY_ALLOWLIST === 'string'
-    ? env.ADMIN_IDENTITY_ALLOWLIST.trim()
-    : '';
-  if (!encodedAdminConfiguration || encodedAdminConfiguration.length > 8_192) {
-    throw new AccessValidationError('admin_allowlist_configuration');
-  }
-  let rawAdminConfiguration;
-  try {
-    rawAdminConfiguration = JSON.parse(encodedAdminConfiguration);
-  } catch {
-    throw new AccessValidationError('admin_allowlist_configuration');
-  }
-  const rawAdminEmails = rawAdminConfiguration?.emails;
   let teamDomain;
   try {
     const parsed = new URL(rawTeamDomain);
@@ -3326,6 +3555,20 @@ function normalizeAccessConfiguration(env) {
   if (!audience || audience.length > 512 || rawAudience !== audience || /\s/.test(audience)) {
     throw new AccessValidationError();
   }
+  return {teamDomain, audience};
+}
+
+function normalizeAccessConfiguration(env) {
+  const {teamDomain, audience} = normalizeAccessProvider(env);
+  const encodedAdminConfiguration = typeof env.ADMIN_IDENTITY_ALLOWLIST === 'string'
+    ? env.ADMIN_IDENTITY_ALLOWLIST.trim() : '';
+  if (!encodedAdminConfiguration || encodedAdminConfiguration.length > 8_192) {
+    throw new AccessValidationError('admin_allowlist_configuration');
+  }
+  let rawAdminConfiguration;
+  try { rawAdminConfiguration = JSON.parse(encodedAdminConfiguration); }
+  catch { throw new AccessValidationError('admin_allowlist_configuration'); }
+  const rawAdminEmails = rawAdminConfiguration?.emails;
   if (
     !rawAdminConfiguration
     || typeof rawAdminConfiguration !== 'object'
@@ -3728,7 +3971,9 @@ async function createOriginPrincipalToken(request, principal, env, options = {})
   const sessionExpiresAt = Number(principal?.exp);
   if (
     !principal
-    || !['admin', 'guest', 'public'].includes(principal.mode)
+    || !['admin', 'guest', 'public', 'member'].includes(principal.mode)
+    || (principal.mode === 'member' && (env.MEMBER_ACCESS_ENABLED !== '1'
+      || !/^member:[a-f0-9]{64}$/.test(principal.subject)))
     || typeof principal.subject !== 'string'
     || !principal.subject
     || principal.subject.length > 320
@@ -3753,6 +3998,11 @@ async function createOriginPrincipalToken(request, principal, env, options = {})
     request_binding: await originRequestBinding(request),
   };
   const themeHandoff = normalizedThemeHandoff(principal.themeHandoff);
+  if (principal.mode === 'member') {
+    if (!principal.login) throw new AccessValidationError();
+    payload.v = 3;
+    payload.login = principal.login;
+  }
   if (themeHandoff) payload.theme = themeHandoff;
   const payloadSegment = encodeBase64Url(new TextEncoder().encode(JSON.stringify(payload)));
   const key = await originPrincipalHmacKey(env, ['sign']);
@@ -3845,6 +4095,27 @@ async function accessJwkForKid(teamDomain, kid, fetcher, nowMillis) {
 
 async function validateAccessJwt(token, env, options = {}) {
   const configuration = normalizeAccessConfiguration(env);
+  const access = await validateAccessIdentity(token, configuration, options);
+  if (!configuration.adminEmails.includes(access.payload.email.toLowerCase())) {
+    throw new AccessValidationError('jwt_email_allowlist');
+  }
+  return access;
+}
+
+async function validateMemberAccessJwt(token, env, options = {}) {
+  const {audience} = memberConfiguration(env);
+  const access = await validateAccessIdentity(token, normalizeAccessProvider(env, audience), options);
+  const payload = access.payload;
+  // Access application tokens, not service tokens or a user-provided email header.
+  if (payload.type !== 'app' || typeof payload.sub !== 'string' || !payload.sub.trim()
+      || payload.sub.length > 320 || payload.email_verified === false || !Number.isSafeInteger(payload.exp)) {
+    throw new AccessValidationError('member_identity_invalid');
+  }
+  normalizeSchoolMemberEmail(payload.email);
+  return access;
+}
+
+async function validateAccessIdentity(token, configuration, options = {}) {
   if (typeof token !== 'string' || token.length < 16 || token.length > MAX_ACCESS_JWT_BYTES) {
     throw new AccessValidationError('jwt_size');
   }
@@ -3891,9 +4162,6 @@ async function validateAccessJwt(token, env, options = {}) {
     || payload.email.length > 320
     || !/^[^@\s]+@[^@\s]+$/.test(payload.email)
   ) throw new AccessValidationError('jwt_email');
-  if (!configuration.adminEmails.includes(payload.email.toLowerCase())) {
-    throw new AccessValidationError('jwt_email_allowlist');
-  }
   const fetcher = options.fetcher ?? fetch;
   const jwk = await accessJwkForKid(configuration.teamDomain, header.kid, fetcher, nowMillis);
   const modulus = decodeBase64Url(jwk.n);
@@ -3927,6 +4195,7 @@ function stripAccessCredentials(inputHeaders) {
     const normalized = name.toLowerCase();
     if (
       normalized.startsWith('cf-access-')
+      || normalized === 'cf-turnstile-response'
       || normalized.startsWith('x-sing-yin-')
       || normalized.startsWith('x-forwarded-')
     ) {
@@ -3944,6 +4213,7 @@ function stripAccessCredentials(inputHeaders) {
       return name !== ACCESS_COOKIE_NAME.toLowerCase()
         && name !== ADMIN_SESSION_COOKIE_NAME.toLowerCase()
         && name !== GUEST_SESSION_COOKIE_NAME.toLowerCase()
+        && name !== MEMBER_COOKIE.toLowerCase()
         && name !== THEME_HANDOFF_COOKIE_NAME.toLowerCase();
     });
   if (retainedCookies.length) headers.set('Cookie', retainedCookies.join('; '));
@@ -3972,8 +4242,13 @@ function authenticatedProxyRequestAllowed(request) {
 }
 
 async function proxyToRosterOrigin(request, env, principal) {
-  if (!env.ROSTER_ORIGIN || typeof env.ROSTER_ORIGIN.fetch !== 'function') throw new AccessValidationError();
   const publicUrl = new URL(request.url);
+  const retiringGuest = principal.mode === 'guest' && request.method === 'POST'
+    && publicUrl.pathname === '/api/auth/session/revoke' && publicUrl.search === '';
+  if (normalizeReleaseProfile(env) === 'internal' && !['member', 'admin'].includes(principal.mode) && !retiringGuest) {
+    throw new AccessValidationError('release_audience_forbidden');
+  }
+  if (!env.ROSTER_ORIGIN || typeof env.ROSTER_ORIGIN.fetch !== 'function') throw new AccessValidationError();
   const originUrl = originUrlFromEnvironment(env);
   originUrl.pathname = publicUrl.pathname;
   originUrl.search = publicUrl.search;
@@ -4000,6 +4275,47 @@ async function notifyOriginSessionRevocation(request, env, principal) {
   });
   const result = await proxyToRosterOrigin(revokeRequest, env, principal);
   if (!result || result.status !== 204) throw new AccessValidationError('origin_logout_rejected');
+}
+
+async function revokePreviousGatewaySession(request, env) {
+  let principal;
+  try { principal = await gatewayPrincipalFromRequest(request, env); }
+  catch (error) {
+    if (isConfigurationError(error)) throw error;
+    return; // Expired/invalid credentials never authorize a callback.
+  }
+  if (principal) await notifyOriginSessionRevocation(request, env, principal);
+}
+
+async function memberEntryResponse(request, env, {help = false, failed = false, logout = false, status = 200} = {}) {
+  const html = memberEntryHtml({enabled: env.MEMBER_ACCESS_ENABLED === '1', help, failed, logout,
+    returnTo: safeMemberReturn(new URL(request.url).searchParams.get('returnTo')) || '/members'});
+  return staticResponse(request, await contentAddressedHtml(publicOperatorHtml(html, env)), status, {
+    'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
+  });
+}
+
+async function memberLoginResponse(request, env) {
+  if (env.MEMBER_ACCESS_ENABLED !== '1') return memberEntryResponse(request, env, {status: 503});
+  const limited = await enforcePublicRateLimit(request, env, 'MEMBER_AUTH_RATE_LIMITER', 'member-auth');
+  if (limited) return limited;
+  try {
+    const access = await validateMemberAccessJwt(accessTokenFromRequest(request), env);
+    const session = await createMemberSession(access.payload, env, {themeHandoff: themeHandoffFromRequest(request)});
+    // Downgrading must also invalidate already-open origin callbacks before
+    // cookies change. A failed revocation cannot be reported as a new login.
+    await revokePreviousGatewaySession(request, env);
+    const result = redirectResponse(safeMemberReturn(new URL(request.url).searchParams.get('returnTo')) || '/members', request.url, 303);
+    result.headers.append('Set-Cookie', memberCookie(session.token, session.payload.exp));
+    result.headers.append('Set-Cookie', adminSessionClearCookie());
+    result.headers.append('Set-Cookie', guestSessionClearCookie());
+    result.headers.append('Set-Cookie', themeHandoffClearCookie());
+    return result;
+  } catch (error) {
+    console.warn(JSON.stringify({event: 'member_login_bridge_failure', reference: gatewayReference(),
+      reason: error instanceof AccessValidationError || error instanceof MemberAccessError ? error.reason : 'unexpected_error'}));
+    return memberEntryResponse(request, env, {failed: true, status: isConfigurationError(error) ? 503 : 403});
+  }
 }
 
 function accessFailureResponse(status = 403, reference = '') {
@@ -4036,25 +4352,39 @@ function logoutResponse(requestUrl) {
   });
   headers.append('Set-Cookie', adminSessionClearCookie());
   headers.append('Set-Cookie', guestSessionClearCookie());
+  headers.append('Set-Cookie', clearMemberCookie());
   headers.append('Set-Cookie', themeHandoffClearCookie());
   return response(null, 302, headers);
 }
 
-function authLogoutResponse(requestUrl) {
+function authLogoutResponse(requestUrl, acceptsJson = false) {
   const headers = new Headers({
     Location: new URL('/', requestUrl).toString(),
   });
   headers.append('Set-Cookie', adminSessionClearCookie());
   headers.append('Set-Cookie', guestSessionClearCookie());
+  headers.append('Set-Cookie', clearMemberCookie());
   headers.append('Set-Cookie', themeHandoffClearCookie());
+  if (acceptsJson) {
+    headers.delete('Location');
+    headers.set('Content-Type', 'application/json; charset=utf-8');
+    return response(JSON.stringify({authenticated: false, mode: 'public', redirect: '/'}), 200, headers);
+  }
   return response(null, 303, headers);
 }
 
 function isConfigurationError(error) {
-  return error instanceof AccessValidationError && error.reason.endsWith('_configuration');
+  return (error instanceof AccessValidationError || error instanceof MemberAccessError)
+    && error.reason.endsWith('_configuration');
 }
 
 async function gatewayPrincipalFromRequest(request, env) {
+  const memberToken = cookieValueFromRequest(request, MEMBER_COOKIE);
+  // Never fall back from a stale member cookie to a retained admin cookie.
+  if (memberToken) {
+    const session = await validateMemberSession(memberToken, env);
+    return {mode: 'member', subject: session.subject, sid: session.sid, exp: session.exp, themeHandoff: session.theme, login: session.login};
+  }
   const adminToken = cookieValueFromRequest(request, ADMIN_SESSION_COOKIE_NAME);
   let invalidCredential = false;
   if (adminToken) {
@@ -4093,6 +4423,87 @@ async function gatewayPrincipalFromRequest(request, env) {
   return null;
 }
 
+
+// Opt-in applies only to Guest start and the public Support submission surface.
+// Keep dormant settings inert so the current renderer remains compatible by default.
+function turnstileConfiguration(env) {
+  if (env.TURNSTILE_ENABLED === undefined || env.TURNSTILE_ENABLED === '0') return null;
+  const {TURNSTILE_SITE_KEY: sitekey, TURNSTILE_HOSTNAME: hostname, TURNSTILE_SECRET_KEY: verificationValue} = env;
+  if (env.TURNSTILE_ENABLED !== '1'
+    || typeof sitekey !== 'string' || !/^[A-Za-z0-9_-]{10,100}$/.test(sitekey)
+    || typeof hostname !== 'string' || hostname.length > 253
+    || !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(hostname)
+    || typeof verificationValue !== 'string' || !/^[A-Za-z0-9_-]{20,512}$/.test(verificationValue)
+    || isObviousSecretPlaceholder(verificationValue)) throw new Error('turnstile_configuration');
+  return {sitekey, hostname, secret: verificationValue};
+}
+
+function turnstileRefusal(status = 403) {
+  return jsonResponse({error: status === 403 ? 'human_check_required' : 'human_check_unavailable'}, status);
+}
+
+async function requireTurnstile(request, env, action) {
+  let config;
+  try { config = turnstileConfiguration(env); } catch { return turnstileRefusal(503); }
+  if (!config) return null;
+  if (new URL(request.url).hostname !== config.hostname) return turnstileRefusal();
+  const token = request.headers.get('CF-Turnstile-Response') || '';
+  // A single opaque token; Headers joins duplicates with commas, which we reject.
+  if (!token || token.length > 2048 || /[\s,\u0000-\u001f\u007f]/.test(token)) return turnstileRefusal();
+  if (action === 'guest_start') {
+    try { await readBoundedUtf8(request, 0); } catch { return jsonResponse({error: 'invalid_request'}, 400); }
+  }
+  const controller = new AbortController();
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => { controller.abort(); reject(new Error('turnstile_timeout')); }, 10_000);
+  });
+  try {
+    const verified = await Promise.race([timeout, (async () => {
+      const result = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+        method: 'POST',
+        redirect: 'error',
+        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+        body: new URLSearchParams({secret: config.secret, response: token}).toString(),
+        signal: controller.signal,
+      });
+      if (!result.ok) throw new Error('turnstile_provider_unavailable');
+      const payload = JSON.parse(await readBoundedUtf8(result, 16_384));
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)
+        || typeof payload.success !== 'boolean') throw new Error('turnstile_invalid_response');
+      return payload.success === true && payload.hostname === config.hostname && payload.action === action;
+    })()]);
+    return verified ? null : turnstileRefusal();
+  } catch {
+    return turnstileRefusal(503);
+  } finally {
+    clearTimeout(timer);
+    controller.abort();
+  }
+}
+
+const TURNSTILE_PAGE_HEADERS = Object.freeze({
+  'Content-Security-Policy': SECURITY_HEADERS['Content-Security-Policy']
+    .replace("script-src 'self'", "script-src 'self' https://challenges.cloudflare.com")
+    + '; frame-src https://challenges.cloudflare.com',
+});
+
+function turnstilePage(html, env, action, request) {
+  const config = turnstileConfiguration(env);
+  if (!config) return {html, headers: {}};
+  if (new URL(request.url).hostname !== config.hostname) throw new Error('turnstile_hostname');
+  // Config fields are constrained above; neither the secret nor a response token is rendered.
+  const widget = `<section aria-label="Security check"><div id="humanCheck" data-sitekey="${config.sitekey}" data-hostname="${config.hostname}" data-action="${action}"></div><p id="humanCheckStatus" role="status" aria-live="polite"></p><button id="humanCheckRetry" type="button">重試驗證 · Retry check</button></section>`;
+  if (action === 'guest_start') {
+    html = html.replace('<section id="guestState"', widget + '<section id="guestState"')
+      .replace('src="/viewer.js"', 'src="/viewer-turnstile.js"');
+  } else {
+    html = html.replace('<div class="support-actions">', widget + '<div class="support-actions">')
+      .replace('src="/support-feedback.js"', 'src="/support-feedback-turnstile.js"');
+  }
+  return {html, headers: TURNSTILE_PAGE_HEADERS};
+}
+
 async function guestStartResponse(request, env) {
   if (!authenticatedProxyRequestAllowed(request)) return accessFailureResponse();
   const limited = await enforcePublicRateLimit(
@@ -4102,14 +4513,18 @@ async function guestStartResponse(request, env) {
     'guest-start',
   );
   if (limited) return limited;
+  const humanCheck = await requireTurnstile(request, env, 'guest_start');
+  if (humanCheck) return humanCheck;
   const session = await createGuestSessionToken(env, {
     themeHandoff: themeHandoffFromRequest(request),
   });
+  await revokePreviousGatewaySession(request, env);
   const acceptsJson = (request.headers.get('Accept') || '').toLowerCase().includes('application/json');
   const headers = new Headers({
     'Set-Cookie': guestSessionSetCookie(session.token, session.payload.exp),
   });
   headers.append('Set-Cookie', adminSessionClearCookie());
+  headers.append('Set-Cookie', clearMemberCookie());
   headers.append('Set-Cookie', themeHandoffClearCookie());
   if (acceptsJson) {
     headers.set('Content-Type', 'application/json; charset=utf-8');
@@ -4613,9 +5028,30 @@ async function viewShare(request, env, context) {
   });
 }
 
+function normalizeReleaseProfile(env) {
+  const profile = Object.hasOwn(env, 'SING_YIN_RELEASE_PROFILE') ? env.SING_YIN_RELEASE_PROFILE : 'legacy';
+  if (!['legacy', 'internal'].includes(profile)) {
+    throw new AccessValidationError('release_profile_configuration');
+  }
+  if (profile === 'internal' && (env.MEMBER_ACCESS_ENABLED !== '1'
+      || env.SING_YIN_UNIFIED_GUEST !== '0'
+      || env.SING_YIN_PUBLIC_ROSTER_VIEWER_ENABLED !== '0')) {
+    throw new AccessValidationError('release_profile_configuration');
+  }
+  return profile;
+}
+
 async function route(request, env, context) {
   const url = new URL(request.url);
   const path = url.pathname;
+  const internalRelease = normalizeReleaseProfile(env) === 'internal';
+  if (internalRelease && (path === '/guest' || path.startsWith('/guest/')
+      || path === '/try' || path.startsWith('/try/') || path === '/auth/guest/start'
+      || path === '/view' || path === '/api/view' || path === '/api/support/incidents'
+      || path.startsWith('/welcome-audio/')
+      || (path === '/api/admin/shares' && request.method === 'POST'))) {
+    return jsonResponse({error: 'release_audience_forbidden'}, 403);
+  }
 
   if (path === '/guest') {
     if (!['GET', 'HEAD'].includes(request.method)) return methodNotAllowed('GET, HEAD');
@@ -4631,31 +5067,10 @@ async function route(request, env, context) {
   if (path.startsWith('/try/')) {
     return response('Not found', 404, { 'Content-Type': 'text/plain; charset=utf-8' });
   }
-  if (path === '/theme-bootstrap.js') {
-    if (!['GET', 'HEAD'].includes(request.method)) return methodNotAllowed('GET, HEAD');
-    return staticResponse(request, PUBLIC_THEME_BOOTSTRAP_JS, 200, {
-      'Content-Type': 'text/javascript; charset=utf-8',
-      'Cache-Control': 'no-store',
-    });
-  }
-  if (path === '/support-feedback.js') {
-    if (!['GET', 'HEAD'].includes(request.method)) return methodNotAllowed('GET, HEAD');
-    return staticResponse(request, PUBLIC_SUPPORT_JS, 200, {
-      'Content-Type': 'text/javascript; charset=utf-8',
-      'Cache-Control': 'no-store',
-    });
-  }
+  if (Object.hasOwn(PUBLIC_TEXT_ASSETS, path)) return publicTextAssetResponse(request, url);
   if (path === '/view') {
     if (!['GET', 'HEAD'].includes(request.method)) return methodNotAllowed('GET, HEAD');
     return publicLandingResponse(request);
-  }
-  if (path === '/viewer.css') {
-    if (!['GET', 'HEAD'].includes(request.method)) return methodNotAllowed('GET, HEAD');
-    return staticResponse(request, VIEWER_CSS, 200, { 'Content-Type': 'text/css; charset=utf-8' });
-  }
-  if (path === '/viewer.js') {
-    if (!['GET', 'HEAD'].includes(request.method)) return methodNotAllowed('GET, HEAD');
-    return staticResponse(request, VIEWER_JS, 200, { 'Content-Type': 'text/javascript; charset=utf-8' });
   }
   if (path.startsWith('/welcome-audio/')) {
     const trackId = path.slice('/welcome-audio/'.length);
@@ -4688,7 +5103,10 @@ async function route(request, env, context) {
     const payload = {
       status: 'ok',
       application: 'sing-yin-roster-gateway',
-      capabilities: ['encrypted-public-viewer', 'unified-guest-gateway', 'access-admin-gateway', 'signed-origin-principal', 'private-origin-proxy', 'edge-rate-limiting'],
+      capabilities: internalRelease
+        ? ['internal-member-gateway', 'access-admin-gateway', 'signed-origin-principal', 'private-origin-proxy', 'edge-rate-limiting']
+        : ['encrypted-public-viewer', 'unified-guest-gateway', 'access-admin-gateway', 'signed-origin-principal', 'private-origin-proxy', 'edge-rate-limiting'],
+      ...(internalRelease ? {releaseProfile: 'internal'} : {}),
     };
     return staticResponse(request, JSON.stringify(payload), 200, { 'Content-Type': 'application/json; charset=utf-8' });
   }
@@ -4726,6 +5144,8 @@ async function route(request, env, context) {
         error instanceof RangeError ? 413 : 400,
       );
     }
+    const humanCheck = await requireTurnstile(request, env, 'public_support');
+    if (humanCheck) return humanCheck;
     const boundedRequest = new Request(request.url, {
       method: 'POST',
       headers: request.headers,
@@ -4756,6 +5176,12 @@ async function route(request, env, context) {
 
   if (path === '/logout') {
     if (request.method !== 'GET') return methodNotAllowed('GET');
+    // GET only asks for confirmation. The same-origin POST must settle
+    // revocation of captured origin authority before clearing session cookies.
+    if ([MEMBER_COOKIE, ADMIN_SESSION_COOKIE_NAME, GUEST_SESSION_COOKIE_NAME]
+      .some(name => cookieValueFromRequest(request, name))) {
+      return memberEntryResponse(request, env, {logout: true});
+    }
     return logoutResponse(request.url);
   }
 
@@ -4770,9 +5196,22 @@ async function route(request, env, context) {
     return await guestStartResponse(request, env);
   }
 
+  if (path === '/auth/member' || path === '/auth/member/help' || path === '/auth/member/verify') {
+    if (request.method !== 'GET' && !(request.method === 'HEAD' && path !== '/auth/member/verify')) {
+      return methodNotAllowed(path === '/auth/member/verify' ? 'GET' : 'GET, HEAD');
+    }
+    if ([...url.searchParams.keys()].some(key => key !== 'returnTo') || url.searchParams.getAll('returnTo').length > 1
+        || (url.searchParams.has('returnTo') && !safeMemberReturn(url.searchParams.get('returnTo')))) {
+      return jsonResponse({error: 'invalid_request'}, 400);
+    }
+    if (path === '/auth/member/verify') return memberLoginResponse(request, env);
+    return memberEntryResponse(request, env, {help: path.endsWith('/help')});
+  }
+
   if (path === '/auth/logout') {
     if (request.method !== 'POST') return methodNotAllowed('POST');
     if (url.search || !authenticatedProxyRequestAllowed(request)) return accessFailureResponse();
+    const acceptsJson = (request.headers.get('Accept') || '').toLowerCase().includes('application/json');
     let logoutPrincipal = null;
     try {
       logoutPrincipal = await gatewayPrincipalFromRequest(request, env);
@@ -4780,7 +5219,7 @@ async function route(request, env, context) {
       if (isConfigurationError(error)) return jsonResponse({ error: 'service_unavailable' }, 503);
       // An invalid or expired gateway cookie has no usable origin session.
       // Clear it locally without claiming that a valid session was revoked.
-      return authLogoutResponse(request.url);
+      return authLogoutResponse(request.url, acceptsJson);
     }
     if (logoutPrincipal) {
       try {
@@ -4791,7 +5230,7 @@ async function route(request, env, context) {
         return jsonResponse({ error: 'logout_temporarily_unavailable' }, 503);
       }
     }
-    return authLogoutResponse(request.url);
+    return authLogoutResponse(request.url, acceptsJson);
   }
 
   if (path === '/auth/login') {
@@ -4809,12 +5248,14 @@ async function route(request, env, context) {
       session = await createAdminSessionToken(access.payload.email, access.payload.exp, env, {
         themeHandoff: themeHandoffFromRequest(request),
       });
+      await revokePreviousGatewaySession(request, env);
     } catch (error) {
       return loggedAccessFailure(request, 'admin_session', error);
     }
     const redirect = redirectResponse('/', request.url);
     redirect.headers.append('Set-Cookie', adminSessionSetCookie(session.token, session.payload.exp));
     redirect.headers.append('Set-Cookie', guestSessionClearCookie());
+    redirect.headers.append('Set-Cookie', clearMemberCookie());
     redirect.headers.append('Set-Cookie', themeHandoffClearCookie());
     return redirect;
   }
@@ -4824,6 +5265,7 @@ async function route(request, env, context) {
     principal = await gatewayPrincipalFromRequest(request, env);
   } catch (error) {
     if (isConfigurationError(error)) return jsonResponse({ error: 'service_unavailable' }, 503);
+    if (cookieValueFromRequest(request, MEMBER_COOKIE)) return memberEntryResponse(request, env, {failed: true, status: 403});
     return accessFailureResponse();
   }
   if (!principal) {
@@ -4837,19 +5279,36 @@ async function route(request, env, context) {
       });
     }
     if (path === '/' && ['GET', 'HEAD'].includes(request.method)) {
-      const landingHtml = url.search === '?guest=1'
+      if (internalRelease) return memberEntryResponse(request, env);
+      let landingHtml = url.search === '?guest=1'
         ? VIEWER_HTML.replace('data-guest-bootstrap="false"', 'data-guest-bootstrap="true"')
         : VIEWER_HTML;
-      return publicLandingResponse(request, landingHtml);
+      if (env.MEMBER_ACCESS_ENABLED === '1') {
+        landingHtml = landingHtml.replace('<a id="mobileAdminLogin"', '<a class="mobile-entry-action" href="/auth/member"><span><strong>成員登入</strong><small lang="en">Member sign-in</small></span><span aria-hidden="true">→</span></a><a id="mobileAdminLogin"');
+      }
+      const page = url.search === '?guest=1'
+        ? turnstilePage(landingHtml, env, 'guest_start', request) : {html: landingHtml, headers: {}};
+      return publicLandingResponse(request, publicOperatorHtml(page.html, env), page.headers);
     }
     if (path === '/support') {
       if (!['GET', 'HEAD'].includes(request.method)) return methodNotAllowed('GET, HEAD');
-      return staticResponse(request, PUBLIC_SUPPORT_HTML, 200, {
+      if (internalRelease) return memberEntryResponse(request, env, {help: true});
+      const page = turnstilePage(PUBLIC_SUPPORT_HTML, env, 'public_support', request);
+      return staticResponse(request, await contentAddressedHtml(publicOperatorHtml(page.html, env)), 200, {
         'Content-Type': 'text/html; charset=utf-8',
         'Cache-Control': 'no-store',
+        ...page.headers,
       });
     }
+    if (path === '/members' || path.startsWith('/members/')) {
+      if (!['GET', 'HEAD'].includes(request.method)) return accessFailureResponse();
+      const destination = safeMemberReturn(path + url.search) || '/members';
+      return redirectResponse('/auth/member?returnTo=' + encodeURIComponent(destination), request.url);
+    }
     return path.startsWith('/auth/') ? accessFailureResponse() : redirectResponse('/', request.url);
+  }
+  if (internalRelease && !['member', 'admin'].includes(principal.mode)) {
+    return jsonResponse({error: 'release_audience_forbidden'}, 403);
   }
   if (path === '/auth/status') {
     if (request.method !== 'GET') return methodNotAllowed('GET');
@@ -4888,6 +5347,10 @@ async function route(request, env, context) {
     }
   }
   if (!authenticatedProxyRequestAllowed(request)) return accessFailureResponse();
+  if (principal.mode === 'member') {
+    if (path === '/' && ['GET', 'HEAD'].includes(request.method)) return redirectResponse('/members', request.url);
+    if (!memberPathAllowed(path, request.method)) return jsonResponse({error: 'member_route_forbidden'}, 403);
+  }
   try {
     return originProxyResult(await proxyToRosterOrigin(request, env, principal));
   } catch {
@@ -4922,7 +5385,7 @@ export function welcomeTracksForTest() {
 export function welcomeVolumePreferenceForTest(storage) {
   return resolveWelcomeVolumePreference(
     storage,
-    0.50,
+    0.20,
     'sing-yin:welcome-audio-volume:v1',
     'sing-yin:welcome-audio-volume-default-revision:v1',
     2,
@@ -4952,6 +5415,7 @@ export {
   stripAccessCredentials,
   validateAdminSessionToken,
   validateAccessJwt,
+  validateMemberAccessJwt,
   validateCreatePayload,
   validateGuestSessionToken,
 };

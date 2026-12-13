@@ -38,18 +38,12 @@ def render_service_weave_mark(*, context: str = "navigation", test_id: str | Non
     accessible_name = PRODUCT_IDENTITY.accessible_name(
         "productMark", current_locale()
     )
-    with ui.element("span").classes(f"sy-product-mark sy-product-mark--{context}").props(
+    marks = dict(_SERVICE_WEAVE_MARKS)
+    if not marks.get("light") or not marks.get("dark"):
+        raise RuntimeError("Missing public URL for product mark")
+    ui.element("span").classes(f"sy-product-mark sy-product-mark--{context} sy-product-mark-current").props(
         f'role=img aria-label="{attr(accessible_name)}"{test_attribute}'
-    ):
-        for appearance, source in _SERVICE_WEAVE_MARKS:
-            if source is None:  # protected by the identity contract
-                raise RuntimeError(f"Missing public URL for {appearance} product mark")
-            ui.element("img").classes(
-                f"sy-product-mark-image sy-product-mark-image--{appearance}"
-            ).props(
-                f'src="{attr(source)}" alt="" aria-hidden=true width=256 height=256 '
-                'loading=eager decoding=async draggable=false'
-            )
+    ).style(f'--sy-mark-light:url("{marks["light"]}");--sy-mark-dark:url("{marks["dark"]}")')
 
 
 __all__ = ("PRODUCT_IDENTITY", "render_service_weave_mark")

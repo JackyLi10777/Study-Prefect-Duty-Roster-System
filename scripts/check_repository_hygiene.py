@@ -60,8 +60,10 @@ _RELEASE_SOURCE_SUFFIXES = {
     ".json",
     ".jsonc",
     ".md",
+    ".mjs",
     ".png",
     ".ps1",
+    ".psm1",
     ".py",
     ".svg",
     ".toml",
@@ -73,9 +75,13 @@ _RELEASE_SOURCE_SUFFIXES = {
     ".yml",
 }
 _REQUIRED_IGNORE_PROBES = {
-    "environment": (".env", ".env.local"),
+    "environment": (".env", ".env.local", "worker/.env.local", "worker/.dev.vars.test"),
+    "private_key": ("cloudflare/client.key", "tls/origin.pem", "keys/identity.pfx"),
+    "local_access": (".npmrc", ".cloudflared/settings.yml", (PurePosixPath("deployment/cloudflare") / "REMOTE_ACCESS_VALUES").as_posix()),
+    "browser_session": ("playwright/.auth/owner.json", "storageState.json", "diagnostic.har", "cookies.json", "data/local_secrets/meta.json"),
+    "local_evidence": ("output/screen.png", "test-results/trace.json", "runtime/admin-operations/plan.json"),
     "credential_file": ("demo_code2/service_account.json", "demo_code2/JSON 金钥.json"),
-    "runtime_database": ("data/runtime/privacy-probe.sqlite3",),
+    "runtime_database": ("data/runtime/privacy-probe.sqlite3", "copy.db-wal", "roster.sqlite-shm"),
     "backup": ("data/backups/privacy-probe.sqlite3",),
     "support_log": ("logs/app.log",),
     "support_incident": ("data/support/inbox/INC-20990101-1234ABCD/manifest.json", "support/inbox/INC-20990101-1234ABCD/manifest.json"),
@@ -117,15 +123,40 @@ def sensitive_category(raw_path: str) -> str | None:
         # This path is produced only by build_public_archive.py after a
         # quick_check and zero-row guard across every operational roster table.
         return None
-    if normalized == ".env" or (normalized.startswith(".env.") and normalized != ".env.example"):
+    if normalized in {".env.example", "deployment/cloudflare/remote_access_values.example"}:
+        return None
+    if path.name in {".env", ".dev.vars"} or path.name.startswith((".env.", ".dev.vars.")):
         return "environment"
-    if path.name in {"service_account.json", "json 金钥.json", "json 金鑰.json"}:
+    if path.suffix in {".pem", ".key", ".pfx", ".p12"}:
+        return "private_key"
+    if path.name in {"service_account.json", "json 金钥.json", "json 金鑰.json", "credentials.json"} or path.match(
+        "client_secret*.json"
+    ):
         return "credential_file"
-    if normalized.startswith("data/runtime/"):
+    if (
+        path.name in {".npmrc", ".netrc", ".pypirc"}
+        or {".cloudflared", ".ssh", ".gh", ".wrangler"}.intersection(path.parts)
+        or path.name.startswith("wrangler.local.")
+        or normalized.startswith("deployment/cloudflare/remote_access_values")
+    ):
+        return "local_access"
+    if (
+        path.name in {"storagestate.json", "storage-state.json", "auth-state.json", "cookies.json", "cookies.txt"}
+        or path.match("cookies-*.json")
+        or any(part.endswith("_secrets") for part in path.parts[:-1])
+        or path.suffix == ".har"
+        or "playwright/.auth/" in normalized
+    ):
+        return "browser_session"
+    if normalized.startswith(("data/runtime/", "data/practice/")):
         return "runtime_database"
-    if normalized.startswith("data/backups/"):
+    if normalized.startswith(("data/backups/", "backups/")) or path.suffix in {".bak", ".dump", ".bundle"}:
         return "backup"
-    if normalized.startswith("logs/"):
+    if normalized.startswith(("output/", "test-results/", "playwright-report/", "runtime/", "exports/")) or (
+        "admin-operations" in path.parts
+    ):
+        return "local_evidence"
+    if normalized.startswith("logs/") or path.suffix in {".log", ".dmp"}:
         return "support_log"
     if normalized.startswith("data/support/") or normalized.startswith("support/"):
         return "support_incident"
@@ -146,7 +177,7 @@ def sensitive_category(raw_path: str) -> str | None:
         return None
     if path.suffix in {".pdf", ".zip"}:
         return "generated_document"
-    if ".sqlite3" in path.name:
+    if ".sqlite3" in path.name or path.suffix in {".db", ".sqlite"} or ".db-" in path.name or ".sqlite-" in path.name:
         return "runtime_database"
     return None
 
@@ -167,10 +198,11 @@ def is_release_source(raw_path: str) -> bool:
     )
 
 
-def _git(root: Path, arguments: Iterable[str]) -> subprocess.CompletedProcess[str]:
+def _git(root: Path, arguments: Iterable[str], *, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
     try:
         return subprocess.run(
             ["git", "-C", str(root), *arguments],
+            input=stdin,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -181,8 +213,14 @@ def _git(root: Path, arguments: Iterable[str]) -> subprocess.CompletedProcess[st
         raise RuntimeError("Git is unavailable for the repository privacy audit.") from error
 
 
-def _probe_is_ignored(root: Path, path: str) -> bool:
-    return _git(root, ("check-ignore", "--quiet", "--no-index", path)).returncode == 0
+def _ignored_probes(root: Path) -> set[str]:
+    # Ask Git once for all paths. NUL separators preserve spaces and Chinese names.
+    paths = [path for group in _REQUIRED_IGNORE_PROBES.values() for path in group]
+    paths.extend((".env.example", "deployment/cloudflare/REMOTE_ACCESS_VALUES.example"))
+    result = _git(root, ("check-ignore", "--no-index", "-z", "--stdin"), stdin="\0".join(paths) + "\0")
+    if result.returncode not in (0, 1):
+        raise RuntimeError("Git could not check repository ignore rules.")
+    return set(result.stdout.split("\0"))
 
 
 def audit_repository(root: Path = PROJECT_ROOT) -> RepositoryHygieneReport:
@@ -214,14 +252,15 @@ def audit_repository(root: Path = PROJECT_ROOT) -> RepositoryHygieneReport:
         1 for raw_path in untracked_result.stdout.split("\0") if raw_path and is_release_source(raw_path)
     )
 
+    ignored = _ignored_probes(root)
     missing_ignore_categories = tuple(
         sorted(
             category
             for category, probes in _REQUIRED_IGNORE_PROBES.items()
-            if any(not _probe_is_ignored(root, probe) for probe in probes)
+            if any(probe not in ignored for probe in probes)
         )
     )
-    env_example_trackable = not _probe_is_ignored(root, ".env.example")
+    env_example_trackable = ".env.example" not in ignored and "deployment/cloudflare/REMOTE_ACCESS_VALUES.example" not in ignored
     history = "present" if _git(root, ("rev-parse", "--verify", "HEAD")).returncode == 0 else "missing"
     status = (
         "pass"

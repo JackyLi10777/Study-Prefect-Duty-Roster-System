@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
-from nicegui import ui
+from nicegui_app.ui.date_display import date_range_text
+from nicegui import run, ui
+from nicegui.elements.mixins.text_element import TextElement
 
 from nicegui_app.config import CANONICAL_PUBLIC_URL
+from nicegui_app.observability import record_operator_failure
 from nicegui_app.ui.components import action
 from nicegui_app.ui.dashboard_flow import resolve_dashboard_next_action
 
@@ -25,17 +28,21 @@ from nicegui_app.ui.page_shared import (
 )
 from nicegui_app.ui.preferences import preference_get
 from nicegui_app.ui.lazy_sections import lazy_expansion
+from nicegui_app.ui.maintenance_guidance import maintenance_guidance
+from nicegui_app.ui.page_access import is_guest_mode as _is_guest_mode
 from nicegui_app.ui.reference_navigation import render_reference_pager
 from nicegui_app.ui.reading_navigation import ReadingNavigation, reading_toc
+from nicegui_app.ui.search_suggestions import attach_loaded_suggestions
 from nicegui_app.ui.shell import page_shell
 
 @ui.page("/")
 def dashboard_page() -> None:
     workflow = get_workflow()
     week_start = _next_monday()
-    has_prefects = bool(workflow.prefects())
-    selected_week = workflow.roster_week_for_start(week_start)
-    recent_weeks = workflow.roster_week_history(page=1, page_size=1)
+    summary = workflow.dashboard_summary(week_start)
+    has_prefects = summary["hasPrefects"]
+    selected_week = summary["selectedWeek"]
+    recent_weeks = summary["recentWeeks"]
     latest = recent_weeks[0] if recent_weeks else None
     next_action = resolve_dashboard_next_action(
         has_prefects=has_prefects,
@@ -52,9 +59,9 @@ def dashboard_page() -> None:
                     ui.html(t("workbench_title"), tag="h2").classes("sy-workbench-title").props(
                         "id=dashboard-workbench-title"
                     )
-                    ui.label(f"{t('week_start')}: {week_start.isoformat()}").classes(
+                    TextElement(tag="time", text=f"{t('week_start')}: {date_range_text(week_start, week_start)}").classes(
                         "text-sm text-[var(--sy-muted)]"
-                    ).props("data-testid=dashboard-week-start")
+                    ).props(f"data-testid=dashboard-week-start datetime={week_start.isoformat()}")
                     _tone_badge(t(next_action.status_key), next_action.tone)
                 action(
                     t(next_action.action_key),
@@ -78,11 +85,11 @@ def dashboard_page() -> None:
                             ui.label(t("no_rosters")).classes("sy-dashboard-history-empty-title")
                 else:
                     with ui.element("ul").classes("sy-dashboard-history-list"):
-                        for week in recent_weeks:
+                        for week in recent_weeks[:1]:
                             with ui.element("li").classes("sy-dashboard-history-item"):
                                 with ui.row().classes("w-full items-start justify-between gap-3 no-wrap"):
                                     with ui.column().classes("gap-1 min-w-0"):
-                                        ui.label(str(week["weekStart"])).classes("sy-dashboard-history-week")
+                                        ui.label(date_range_text(week["weekStart"], week["weekStart"])).classes("sy-dashboard-history-week")
                                     status = str(week["status"])
                                     _tone_badge(
                                         t("published") if status == "published" else t("withdrawn") if status == "withdrawn" else t("draft"),
@@ -96,6 +103,9 @@ def dashboard_page() -> None:
                                     test_id="dashboard-history-action",
                                     classes="sy-dashboard-history-action",
                                 )
+                    action(t("roster_workflow_history"), icon="history",
+                        on_click=lambda: navigate_to("/rosters/history"), variant="quiet",
+                        test_id="dashboard-all-history", classes="mt-2")
 
 
 @ui.page("/dashboard")
@@ -107,9 +117,10 @@ def dashboard_alias() -> None:
 def getting_started_page() -> None:
     workflow = get_workflow()
     week_start = _next_monday()
-    has_prefects = bool(workflow.prefects())
-    selected_week = workflow.roster_week_for_start(week_start)
-    recent = workflow.roster_week_history(page=1, page_size=1)
+    summary = workflow.dashboard_summary(week_start)
+    has_prefects = summary["hasPrefects"]
+    selected_week = summary["selectedWeek"]
+    recent = summary["recentWeeks"]
     next_action = resolve_dashboard_next_action(
         has_prefects=has_prefects, week_start=week_start,
         selected_week=selected_week, latest_week=recent[0] if recent else None,
@@ -174,7 +185,19 @@ def getting_started_page() -> None:
 
 
 @ui.page("/guide")
-def operator_guide_page() -> None:
+async def operator_guide_page() -> None:
+    overview, guest, guidance_reference = None, None, None
+    try:
+        guest = _is_guest_mode()
+        overview = await run.io_bound(get_workflow().backup_overview)
+    except Exception as error:
+        # Guidance remains available when current recovery capability is unknown.
+        guidance_reference = record_operator_failure(error, action='guide_backup_guidance_read')
+    guidance = maintenance_guidance(overview, guest=guest)
+
+    def guide_text(key):
+        return guidance[key] if key in guidance else t(key)
+
     groups = (
         (
             "guide-week-start",
@@ -222,21 +245,24 @@ def operator_guide_page() -> None:
         ):
             with ui.column().classes("gap-2 max-w-3xl"):
                 ui.label(t("guide_intro")).classes("text-[var(--sy-muted)] leading-7")
+                if guidance_reference is not None:
+                    ui.label(guidance_reference).props('role=status data-testid=guide-capability-reference')
         # Search includes unmounted answers; only this small translated index is
         # eager, not hidden answer controls or a second full table.
         entries = [
-            (anchor, anchor, t(title_key), (t(body_key),))
+            (anchor, anchor, t(title_key), (guide_text(body_key),))
             for anchor, _group_key, sections in groups for title_key, body_key in sections
         ]
         entries.extend(
             (f"guide-issue-{seen.removeprefix('guide_issue_').removesuffix('_seen')}",
-             "guide-troubleshooting", t(seen), (t(meaning), t(next_step)))
+             "guide-troubleshooting", t(seen), (t(meaning), guide_text(next_step)))
             for seen, meaning, next_step in issues
         )
         with ui.column().classes("w-full max-w-4xl gap-2"):
             search = ui.input(label=t("guide_search"), placeholder=t("guide_search_hint")).props(
                 "clearable maxlength=400 debounce=150 data-testid=guide-search"
             ).classes("w-full")
+            suggest_titles, clear_titles = attach_loaded_suggestions(search)
             category = ui.select(
                 {"all": t("guide_all_categories"), **{anchor: t(key) for anchor, key, _ in groups},
                  "guide-troubleshooting": t("guide_troubleshooting_title")},
@@ -253,9 +279,12 @@ def operator_guide_page() -> None:
                 if anchor == "guide-issue-vacancy":
                     ui.element("div").props("id=guide-troubleshooting data-testid=guide-troubleshooting")
 
-                def render_answer(values=paragraphs) -> None:
+                def render_answer(values=paragraphs, answer_anchor=anchor) -> None:
                     for paragraph in values:
                         ui.label(paragraph).classes("text-sm leading-6 whitespace-pre-line text-[var(--sy-muted)]")
+                    if answer_anchor in {'guide-annual-handover', 'guide-issue-backup', 'guide-issue-restore'}:
+                        ui.link(t('open_backup_settings'), '/settings?task=maintenance').classes('min-h-11 inline-flex items-center').props(
+                            f'data-testid=guide-maintenance-{answer_anchor}')
 
                 with ui.element("section").classes("w-full").props(f"id={anchor}"):
                     panels[anchor] = lazy_expansion(title, icon="help_outline",
@@ -264,13 +293,20 @@ def operator_guide_page() -> None:
             def filter_answers() -> None:
                 query = str(search.value or "").strip().casefold()[:400]
                 visible_count = 0
+                titles = []
                 for anchor, group, title, paragraphs in entries:
                     visible = (category.value == "all" or category.value == group) and (
                         not query or query in " ".join((title, *paragraphs)).casefold()
                     )
                     panels[anchor].set_visibility(visible)
                     visible_count += int(visible)
+                    if visible and query:
+                        titles.append(title)
                 no_results.set_visibility(visible_count == 0)
+                if query:
+                    suggest_titles(search.value, titles)
+                else:
+                    clear_titles()
 
             search.on_value_change(lambda _: filter_answers())
             category.on_value_change(lambda _: filter_answers())
@@ -294,54 +330,6 @@ def operator_guide_page() -> None:
 
 @ui.page("/devotional")
 def devotional_page() -> None:
-    verse = _dashboard_verse()
-    locale_is_zh = current_locale() == ZH_HK
-    reference = verse.reference_zh if locale_is_zh else verse.reference_en
-    scripture = verse.scripture_zh if locale_is_zh else verse.scripture_en
-    reflection = verse.reflection_zh if locale_is_zh else verse.reflection_en
+    from nicegui_app.ui.devotional import render_devotional_reading
     with page_shell("/devotional"):
-        navigation = ReadingNavigation()
-        with ui.element("section").classes("sy-chapel sy-devotional-page w-full").props(
-            f'aria-label="{attr(t("daily_verse"))}"'
-        ):
-            with ui.row().classes("sy-devotional-page-head w-full items-start justify-between gap-5 flex-wrap"):
-                ui.label(t("daily_verse")).classes("text-lg font-semibold")
-                with ui.row().classes("sy-devotional-page-controls items-end gap-3 flex-wrap"):
-                    ui.button(
-                        t("refresh_verse"),
-                        icon="refresh",
-                        on_click=_refresh_dashboard_verse,
-                    ).props("outline").classes("sy-devotional-page-refresh")
-                    ui.button(t("devotional_return_work"), icon="calendar_month",
-                              on_click=lambda: _navigate_with_feedback("/")).props(
-                        "color=primary data-testid=devotional-return-work"
-                    )
-            with ui.element("article").classes("sy-devotional-reading mt-8"):
-                ui.label(scripture).classes("sy-verse")
-                ui.label(reference).classes("sy-devotional-reference")
-                ui.label(t("verse_translation_label")).classes("sy-verse-translation sy-verse-translation--chapel")
-
-        def render_details() -> None:
-            tone_preference = str(preference_get("devotional_tone", "auto"))
-            if tone_preference not in {"auto", "guidance", "comfort"}:
-                tone_preference = "auto"
-            ui.label(t("devotional_tone_label")).classes("font-semibold")
-            # Initialize before attaching the deliberate user-change callback.
-            tone_select = ui.radio({
-                "auto": t("devotional_tone_auto"), "guidance": t("devotional_tone_guidance"),
-                "comfort": t("devotional_tone_comfort"),
-            }, value=tone_preference).props("inline data-testid=devotional-tone")
-            tone_select.on_value_change(lambda event: _set_devotional_tone(str(event.value)))
-            with ui.element("article").classes("w-full py-4 border-t border-[var(--sy-line)]"):
-                ui.label(t("devotional_reflection_title")).classes("font-semibold")
-                ui.label(reflection.get("title", "")).classes("text-lg font-semibold")
-                ui.label(reflection.get("body", "")).classes("text-sm leading-7 whitespace-pre-line")
-            with ui.element("article").classes("w-full py-4 border-t border-[var(--sy-line)]"):
-                ui.label(t("devotional_prayer_title")).classes("font-semibold")
-                ui.label(reflection.get("prayer", t("why_we_serve"))).classes("text-sm leading-7 whitespace-pre-line")
-                ui.label(t("devotional_prepare_body")).classes("text-sm leading-7 text-[var(--sy-muted)]")
-        with ui.element("section").classes("w-full max-w-4xl").props("id=devotional-reflection"):
-            details_panel = lazy_expansion(t("devotional_more"), icon="menu_book", test_id="devotional-details",
-                                          render=render_details)
-        navigation.register("devotional-reflection", lambda: details_panel.set_value(True))
-        navigation.install()
+        render_devotional_reading()

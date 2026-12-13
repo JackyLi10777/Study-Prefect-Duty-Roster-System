@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "captureDate": "2026-11-24",
+  "files": [
+    {
+      "file": "guide-member-receipt-zh.png",
+      "locale": "zh",
+      "theme": "light",
+      "width": 708,
+      "height": 368,
+      "sha256": "192ca958b7fad62a7e17e47461444281db2ad6ddd857c3172f47638eb1b86f78"
+    }
+  ]
+}

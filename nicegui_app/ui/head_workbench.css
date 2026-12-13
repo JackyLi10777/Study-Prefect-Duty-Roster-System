@@ -1,0 +1,162 @@
+.head-workbench.member-surface {max-width:1280px;margin:auto;padding:24px 40px;gap:20px;}
+.head-desk-header {display:flex;align-items:center;justify-content:space-between;gap:24px;width:100%;padding-bottom:16px;border-bottom:1px solid var(--sy-line)}
+.head-desk-brand {align-items:center;gap:12px;flex-wrap:nowrap}
+.head-desk-brand .sy-product-mark {display:block;flex:0 0 44px;width:44px;height:48px;background:var(--sy-mark-light) center/contain no-repeat}
+.body--dark .head-desk-brand .sy-product-mark {background-image:var(--sy-mark-dark)}
+.head-desk-brand-name {font-size:18px;font-weight:700;line-height:1.3}
+.head-desk-brand-en {font-size:13px;line-height:1.4}
+.head-desk-nav {display:flex;gap:20px;flex-wrap:wrap;align-items:center}
+.head-desk-nav a {text-decoration:none;border-bottom:2px solid transparent}
+.head-desk-nav a[aria-current=page] {font-weight:700;border-color:currentColor}
+.head-desk-title {font-size:30px;font-weight:700;line-height:1.3;margin-top:12px}
+.head-desk-year {font-size:16px;color:var(--sy-muted);margin-top:-12px}
+.head-desk-year:empty,.head-desk-status:empty {display:none}
+.head-desk-status {width:100%;gap:8px;font-size:14px;overflow-wrap:anywhere}
+.head-desk-grid {display:grid;grid-template-columns:minmax(0,1fr) 280px;gap:32px;width:100%;align-items:start}
+.head-desk-main,.head-desk-rail {width:100%;min-width:0;gap:20px}
+.head-desk-rail {border-left:1px solid var(--sy-line);padding-left:24px}
+.head-desk-section-title {font-size:20px;font-weight:700}
+.head-desk-task {width:100%;min-height:88px;padding:16px;text-align:left}
+.head-desk-task .q-btn__content>.q-icon {font-size:28px}
+.head-desk-task .q-btn__content>.column {min-width:0;align-items:flex-start}
+.head-desk-task-note {font-size:14px;line-height:1.5;font-weight:400}
+.head-desk-task-secondary {color:var(--sy-role-action);padding:12px 0}
+.head-desk-task-secondary .head-desk-task-note {color:var(--sy-muted)}
+.head-desk-settings {width:100%;border-top:1px solid var(--sy-line);padding-top:16px}
+.head-desk-settings .q-expansion-item__content {padding-top:16px}
+.head-desk-settings .q-expansion-item .q-item {padding-inline:0}
+.head-workbench [data-testid=head-registration],.head-workbench [data-testid=head-roster-panel] {width:100%;min-width:0}
+.head-workbench [data-testid=head-registration]>.q-item {padding:0}
+.head-desk-publication {width:100%;min-width:0}
+.head-desk-publication-heading {position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%)}
+.head-desk-week-pages:empty,[data-testid=head-registration-index-status]:empty {display:none}
+.head-desk-week-picker {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:end;width:100%}
+.head-desk-publication-meta {display:flex;align-items:center;flex-wrap:wrap;gap:8px;width:100%}
+.head-desk-publication-meta .head-desk-period {flex:1 1 270px;gap:4px 12px;align-items:baseline;justify-content:space-between;min-width:0;font-variant-numeric:tabular-nums}
+.head-desk-period > :first-child {font-weight:600}
+.head-desk-period [data-testid=head-registration-current] {color:var(--sy-muted);font-size:var(--sy-text-small);white-space:nowrap}
+.head-published-files,.head-published-review {display:flex;gap:6px;flex-wrap:wrap;min-width:0}
+.head-published-review {margin-inline-start:auto}
+@media(max-width:600px) {
+    /* The roster grid has its own edges. Give the date and actions the full column. */
+    .workbench-controls.member-surface .head-desk-publication {border:0;padding:0;box-shadow:none;background:transparent}
+    .head-desk-publication-meta {gap:4px}
+    .head-desk-publication-meta .head-desk-period {flex-basis:100%;padding-bottom:6px}
+    .head-published-files,.head-published-review {width:100%}
+    .head-published-files {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,5.35rem),1fr));align-items:stretch}
+    .head-published-files .q-btn__content span {text-wrap:balance}
+    .workbench-controls.member-surface .head-desk-publication-meta .q-btn {padding-inline:4px;font-size:var(--sy-text-small)}
+    .head-published-files .q-btn__content {flex-direction:column;gap:4px}
+    .head-published-files .q-btn__content .q-icon {margin:0}
+    .head-published-review .q-btn {flex:auto}
+}
+@media(max-width:375px) {
+    .workbench-controls.member-surface .head-desk-week-picker {gap:6px}
+    .workbench-controls.member-surface .head-desk-week-picker .q-btn {padding-inline:8px;font-size:14px}
+    .head-desk-week-picker .q-field__native span {white-space:normal;overflow-wrap:anywhere;text-wrap:balance}
+}
+.head-desk-publication:empty {display:none}
+.head-desk-publication .weave-post strong {font-size:14px}
+.head-desk-publication .weave-cell {min-height:52px!important;padding:8px}
+.head-desk-publication .weave-service-time {font-size:14px;color:var(--sy-muted);margin:0 0 12px}
+.head-workbench [data-testid=head-registration-editor] {border-top:1px solid var(--sy-line);padding-top:8px;width:100%}
+@media (max-width:1000px) {
+  .head-workbench.member-surface {padding:20px 24px}
+  .head-desk-grid {grid-template-columns:minmax(0,1fr);gap:24px}
+  .head-desk-rail {border-left:0;border-top:1px solid var(--sy-line);padding:20px 0 0}
+  .head-desk-header {align-items:flex-start;flex-wrap:wrap;gap:12px}
+  .head-desk-nav {gap:8px 16px}
+
+}
+@media (max-width:480px) {
+  .head-workbench.member-surface {padding:16px;gap:16px}
+  .head-desk-brand .sy-product-mark {width:36px;height:40px;flex-basis:36px}
+  .head-desk-brand-name {font-size:16px}
+  .head-desk-nav {font-size:14px}
+
+}
+@media (prefers-reduced-motion:reduce) {
+  .head-workbench *, .head-workbench *::before,.head-workbench *::after {scroll-behavior:auto!important;transition:none!important;animation:none!important}
+}
+
+.head-desk-management > .q-expansion-item__container > .q-expansion-item__content {padding:0 4px 4px}
+.head-desk-task-links {display:flex;flex-direction:column;width:100%}
+.head-desk-task-links > a {
+  display:flex;align-items:center;width:100%;min-height:44px;box-sizing:border-box;padding:8px 12px;
+  color:var(--sy-role-action);text-decoration:none;overflow-wrap:anywhere;
+}
+.head-desk-task-links > a + a {border-top:1px solid var(--sy-line)}
+.head-desk-task-links > a::after {
+    content:'';margin-inline-start:auto;flex:none;width:8px;height:8px;
+    border-right:1.5px solid;border-top:1.5px solid;transform:rotate(45deg);color:var(--sy-muted)
+}
+.head-desk-task-links > a:has(.head-queue-count)::after {margin-inline-start:6px}
+.head-queue-count {margin-inline-start:auto;color:var(--sy-muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.head-queue-count.has-work {color:var(--sy-role-action);font-weight:700}
+.head-desk-task-links > [role=status] {font-size:var(--sy-text-small);color:var(--sy-muted);padding-block:4px}
+@media (hover:hover) {
+  .head-desk-task-links > a:hover {background:var(--sy-role-action-soft);text-decoration:none}
+}
+.head-desk-task-links > a:focus-visible {outline-offset:-3px;background:var(--sy-role-action-soft)}
+/* Contacts belong to the work canvas; policy is a separate, infrequent disclosure. */
+.head-workbench .head-desk-settings {border-top:1px solid var(--sy-line);padding-top:20px;min-width:0}
+.head-workbench .head-desk-settings > .q-expansion-item__container > .q-item {padding-inline:0;font-size:20px;font-weight:700}
+.head-desk-contact-section {width:100%;min-width:0;gap:12px;padding-bottom:24px}
+.head-desk-contact-section > [data-testid=profile-setting-editor] {max-width:680px}
+.head-desk-policy {width:100%;border-top:1px solid var(--sy-line);padding-top:8px}
+.head-desk-policy > .q-expansion-item__container > .q-item {font-size:18px;font-weight:600}
+.head-desk-policy-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;width:100%;align-items:start}
+.head-desk-settings-note {max-width:70ch;color:var(--sy-muted);font-size:14px}
+.head-desk-policy [data-testid=member-policy-preview]:empty {display:none}
+@media(max-width:640px) {.head-desk-policy-fields {grid-template-columns:minmax(0,1fr);gap:16px}}
+@media(forced-colors:active) {.head-desk-task-links > a + a,.head-desk-policy {border-color:CanvasText}}
+
+/* Explicit trial task views preserve panel state without stacking whole workflows. */
+.head-desk-trial .head-desk-grid {grid-template-columns:minmax(0,1fr);gap:16px}
+.head-desk-trial .head-task-overview {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px}
+.head-task-intro {color:var(--sy-muted);max-width:65ch}
+.head-roster-start,.head-review-start {min-width:0}
+.head-review-start {border-left:1px solid var(--sy-line);padding-left:28px}
+.head-review-start .head-desk-task-links {margin-top:8px}
+.head-overview-actions {display:flex;flex-direction:column;align-items:stretch;gap:8px;margin-top:16px;width:100%;max-width:25rem}
+.head-overview-actions .q-btn__content {justify-content:flex-start}
+.head-desk-rail .head-desk-management {border-block:1px solid var(--sy-line)}
+@media(max-width:1000px) {
+  .head-desk-trial .head-task-overview {grid-template-columns:minmax(0,1fr);gap:20px}
+  .head-review-start {border:0;border-top:1px solid var(--sy-line);padding:16px 0 0}
+  .head-overview-actions {max-width:none}
+}
+.head-desk-trial .head-desk-rail {border:0;padding:0;gap:8px}
+.head-desk-trial .head-desk-main {gap:16px}
+.head-desk-trial [data-testid=head-roster-panel]>.q-expansion-item__container>.q-item {display:none}
+.head-flow-stage {font-size:14px;font-weight:600;color:var(--sy-role-action);padding:0}
+.head-flow-week {font-size:22px;font-weight:700;line-height:1.4}
+.head-flow-technical {font-size:13px;color:var(--sy-muted);width:100%;overflow-wrap:anywhere}
+.head-desk-trial [data-testid=head-roster-publish] {min-width:180px;font-weight:700}
+.head-desk-trial .head-desk-header {display:none}
+.head-desk-trial .head-desk-status:empty {display:none}
+.head-desk-trial .head-desk-status:not(:has([role=status]:not(:empty),[role=alert]:not(:empty))) {display:none}
+.head-desk-trial .head-flow-help > .q-expansion-item__container > .q-item {padding:0;min-height:44px;font-size:14px;color:var(--sy-muted)}
+.head-desk-trial .head-flow-help .q-expansion-item__content {padding-block:8px}
+.head-desk-trial .head-flow-week {font-variant-numeric:tabular-nums}
+.head-desk-trial .head-flow-technical > .q-expansion-item__container > .q-item {min-height:44px;padding-inline:0;font-size:14px}
+.head-desk-trial [data-testid=head-roster-guide] {font-size:14px}
+.head-desk-trial [data-testid=head-registration-review]:not(:empty) {padding:16px;border-left:3px solid var(--sy-role-action);border-radius:var(--sy-radius-control);background:var(--sy-role-action-soft);gap:12px}
+.head-desk-trial [data-testid=head-registration-review] > :first-child {font-weight:650}
+.head-desk-trial [data-testid=head-roster-vacancies] {font-size:14px;color:var(--sy-muted)}
+.head-closed-dates {padding:16px;border:1px solid var(--sy-line);border-radius:var(--sy-radius-control);gap:12px;background:var(--sy-surface)}
+.head-closed-grid {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+.workbench-controls .head-closed-day {display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:0;min-height:96px;margin:0;padding:8px 2px;border:1px solid var(--sy-control-boundary);border-radius:var(--sy-radius-control);background:var(--sy-surface);transition:background-color var(--sy-motion-state) var(--sy-ease)}
+.head-closed-day .q-checkbox__label {padding:0;white-space:pre-line;text-align:center;font-size:14px;line-height:1.5;font-variant-numeric:tabular-nums}
+.head-closed-day[aria-checked=true] {border-color:var(--sy-role-action);background:var(--sy-role-action-soft)}
+.head-closed-day:focus-visible {outline:2px solid var(--sy-focus);outline-offset:3px}
+@media(max-width:480px) {.head-closed-dates {padding:12px}.head-closed-grid {gap:6px}.head-closed-day .q-checkbox__label {font-size:13px}}
+@media(forced-colors:active) {.head-closed-day {border-color:ButtonText}.head-closed-day[aria-checked=true] {outline:2px solid Highlight;outline-offset:-3px}}
+@media(max-width:650px) {
+  .workbench-controls.member-surface .head-task-navigation .q-btn {flex:1 1 auto}
+  .head-desk-task-links > a {padding-inline:0 6px}
+  .head-overview-actions {margin-top:12px}
+}
+@media(max-width:380px) {
+  .workbench-controls.member-surface .head-task-navigation .q-btn {flex:1 1 45%}
+}

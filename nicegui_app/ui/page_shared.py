@@ -7,15 +7,16 @@ import base64
 import math
 import weakref
 from collections.abc import Callable, MutableMapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from functools import partial
 from time import perf_counter
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from nicegui import app, context, events, run, ui
+from roster_core.assist_seats import AssistOwnershipError
 
-from nicegui_app.contact import FEEDBACK_EMAIL, FEEDBACK_MAILTO_URL, GITHUB_REPOSITORY_URL, INSTAGRAM_PROFILE_URL
+from nicegui_app.contact import FEEDBACK_EMAIL, FEEDBACK_MAILTO_URL, GITHUB_REPOSITORY_URL
 from nicegui_app.runtime import get_workflow
 from nicegui_app.observability import (
     new_operation_reference,
@@ -23,8 +24,11 @@ from nicegui_app.observability import (
     record_operator_failure,
     record_operator_partial_failure,
 )
-from nicegui_app.services.roster_export import RosterPdfExport, build_fairness_audit_pdf, build_roster_pdf, render_roster_pdf
-from nicegui_app.services.roster_document import RosterDocument, capture_roster_document
+from nicegui_app.services.roster_export import RosterPdfExport, build_roster_pdf, render_roster_pdf
+from nicegui_app.services.dated_document import DatedRosterDocument, capture_current_dated_document, current_dated_snapshot
+from roster_core.publication import PublicationId
+from nicegui_app.services.export_appearance import ExportAppearance
+from nicegui_app.services.weekly_output import official_weekly
 from nicegui_app.services.roster_export_session import (
     ExportOptions, ExportRequest, NativeShareLease, NATIVE_SHARE_LEASE_SECONDS, RosterExportSession,
 )
@@ -238,8 +242,10 @@ async def _run_with_progress(
     icon: str,
     wait_kind: str = "operation",
     on_conflict: Callable[[WorkflowConflictError], None] | None = None,
+    on_failure: Callable[[Exception], None] | None = None,
     success_feedback: bool = True,
     feedback: _ExportFeedback | None = None,
+    on_settled: Callable[[_OperationResult | object], None] | None = None,
 ) -> _OperationResult | object:
     """Run a durable local operation without leaving the operator guessing.
 
@@ -248,8 +254,26 @@ async def _run_with_progress(
     workflow owns the real transaction and backup timing, while the interface
     explains that the request has been received and is being processed safely.
     """
+    settled = False
+
+    def settle(result):
+        nonlocal settled
+        if settled:
+            return
+        settled = True
+        if on_settled is not None:
+            on_settled(result)
+
+    def settle_task(task):
+        try:
+            result = task.result()
+        except (Exception, asyncio.CancelledError):
+            result = _OPERATION_FAILED
+        settle(result)
+
     operation_state = app.storage.client
     if not claim_durable_operation(operation_state, working_key):
+        settle(_OPERATION_FAILED)
         if feedback is None:
             emit_interface_feedback("attention")
         _notify_export(feedback, t("operation_already_running"), type="warning", timeout=6_000)
@@ -272,6 +296,9 @@ async def _run_with_progress(
                 operation_state=operation_state,
             )
         )
+        # Registered on the page event loop: finish the page-owned editor in
+        # its original context even if the caller stops waiting for this task.
+        operation_task.add_done_callback(settle_task)
         task_owns_operation_claim = True
         await asyncio.wait(
             {operation_task},
@@ -318,7 +345,7 @@ async def _run_with_progress(
 
                 _delete_dialog_after_close(dialog, lifetime_owner=progress_owner)
                 dialog.open()
-                play_interface_sound("working")
+                emit_interface_feedback("working")
         result = await asyncio.shield(operation_task)
     except CommittedWriteBackupError as error:
         if dialog is not None:
@@ -326,6 +353,7 @@ async def _run_with_progress(
         record_operator_partial_failure(error, action=working_key, reference=reference, started_at=started_at)
         if feedback is None:
             emit_interface_feedback("attention")
+        play_interface_sound("warning", event_id=reference)
         _show_committed_without_backup(
             reference,
             recovery_required=get_workflow().maintenance_status().recovery_required,
@@ -337,6 +365,7 @@ async def _run_with_progress(
         record_operator_event(action=working_key, outcome="conflict", reference=reference, started_at=started_at)
         if feedback is None:
             emit_interface_feedback("attention")
+        play_interface_sound("warning", event_id=reference)
         if on_conflict is None:
             _notify_export(feedback, t("roster_write_conflict"), type="warning", timeout=8_000)
         else:
@@ -346,7 +375,22 @@ async def _run_with_progress(
         record_operator_failure(error, action=working_key, reference=reference, started_at=started_at)
         if feedback is None:
             emit_interface_feedback("error")
-        _notify_export(feedback, _operation_error_message(reference), type="negative", timeout=8_000)
+        ownership = error if isinstance(error, AssistOwnershipError) else error.__cause__
+        if isinstance(ownership, AssistOwnershipError):
+            fields = ", ".join(f"{day + 1}/{seat}" for day, seat in ownership.seats[:10])
+            if len(ownership.seats) > 10:
+                fields += f" (+{len(ownership.seats) - 10})"
+            message = ("請核對 Assist. in charge 的當值日及人數設定：" if current_locale() != EN else
+                       "Review Assist. in charge ownership (weekday / seat): ") + fields
+            message += ("。每格須明確選擇當日可值班的助理首席；原草稿未覆寫。" if current_locale() != EN else
+                        ". Choose an active assistant head available on that weekday for each seat. The saved draft was not overwritten.")
+        elif on_failure is not None:
+            # The retained attempt owns its receipt, including an uncertain commit.
+            on_failure(error)
+            return _OPERATION_FAILED
+        else:
+            message = _operation_error_message(reference)
+        _notify_export(feedback, message, type="negative", timeout=8_000)
         return _OPERATION_FAILED
     else:
         if status is not None and progress_shell is not None and progress is not None:
@@ -357,17 +401,21 @@ async def _run_with_progress(
             progress.update()
         record_operator_event(action=working_key, outcome="completed", reference=reference, started_at=started_at)
         if success_feedback:
-            play_interface_sound("success")
+            if feedback is None:
+                emit_interface_feedback("success")
+            if result is not _OPERATION_FAILED and not (type(result) is dict and result.get('replayed') is True):
+                play_interface_sound("complete", event_id=reference)
         return result
     finally:
         if dialog is not None:
             dialog.close()
         if not task_owns_operation_claim:
             release_durable_operation(operation_state)
+            settle(_OPERATION_FAILED)
 
 
 def _navigate_with_feedback(path: str) -> None:
-    play_interface_sound("navigation")
+    emit_interface_feedback("navigation")
     navigate_to(path)
 
 
@@ -381,9 +429,10 @@ def _render_feedback_channel(*, compact: bool = False) -> None:
             ui.label(t("feedback_channel_title")).classes("sy-feedback-channel-title")
             ui.label(t("feedback_channel_body")).classes("sy-feedback-channel-copy")
             with ui.row().classes("sy-feedback-channel-actions gap-4 flex-wrap"):
-                ui.link(t("feedback_email_action"), FEEDBACK_MAILTO_URL).classes("sy-feedback-channel-action").props(
-                    f'aria-label="{attr(t("feedback_email_action"))}: {attr(FEEDBACK_EMAIL)}"'
-                )
+                if FEEDBACK_EMAIL:
+                    ui.link(t("feedback_email_action"), FEEDBACK_MAILTO_URL).classes("sy-feedback-channel-action").props(
+                        f'aria-label="{attr(t("feedback_email_action"))}: {attr(FEEDBACK_EMAIL)}"'
+                    )
                 ui.link(t("github_repository_action"), GITHUB_REPOSITORY_URL).classes(
                     "sy-feedback-channel-action"
                 ).props(
@@ -543,14 +592,14 @@ def _render_roster_table(presentation: RosterSchedulePresentation) -> None:
 
 
 async def _prepare_export_document(
-    roster_week_id: int, request: ExportRequest, *, feedback: _ExportFeedback | None = None,
-) -> RosterDocument | None:
+    roster_week_id: str | PublicationId, request: ExportRequest, *, feedback: _ExportFeedback | None = None,
+) -> DatedRosterDocument | None:
     """Reuse the workspace document; only a new or invalidated workspace reads."""
     if request.document is not None:
         return request.document
     workflow = get_workflow()
     result = await _run_with_progress(
-        lambda: capture_roster_document(workflow, roster_week_id),
+        lambda: _capture_export_document(workflow, roster_week_id),
         title_key="progress_export_title", working_key="progress_export_working", icon="description",
         success_feedback=False, feedback=feedback,
     )
@@ -558,13 +607,13 @@ async def _prepare_export_document(
 
 
 async def _prepare_roster_pdf(
-    roster_week_id: int,
+    roster_week_id: str | PublicationId,
     language: str,
     *,
-    include_audit: bool = False,
     show_crest: bool = True,
     show_footer_note: bool = False,
-    document: RosterDocument | None = None,
+    appearance: ExportAppearance | None = None,
+    document: DatedRosterDocument | None = None,
     feedback: _ExportFeedback | None = None,
 ) -> RosterPdfExport | None:
     """Create an in-memory local export rather than writing student data to a public URL."""
@@ -575,16 +624,13 @@ async def _prepare_roster_pdf(
     practice = is_demo_export()
     export = await _run_with_progress(
         lambda: (
-            build_fairness_audit_pdf(
-                workflow, roster_week_id, language=language, practice=practice
-            )  # type: ignore[arg-type]
-            if include_audit
-            else render_roster_pdf(
+            render_roster_pdf(
                 document,
                 language=language,
                 practice=practice,
                 show_crest=show_crest,
                 show_footer_note=show_footer_note,
+                appearance=appearance,
             ) if document is not None
             else build_roster_pdf(
                 workflow,
@@ -593,6 +639,7 @@ async def _prepare_roster_pdf(
                 practice=practice,
                 show_crest=show_crest,
                 show_footer_note=show_footer_note,
+                appearance=appearance,
             )  # type: ignore[arg-type]
         ),
         title_key="progress_export_title",
@@ -652,10 +699,13 @@ def _pdf_delivery_permissions(
 
 
 async def _prepare_roster_png_bundle(
-    roster_week_id: int,
+    roster_week_id: str | PublicationId,
     language: str,
     *,
-    document: RosterDocument | None = None,
+    appearance: ExportAppearance | None = None,
+    show_crest: bool = True,
+    show_footer_note: bool = False,
+    document: DatedRosterDocument | None = None,
     feedback: _ExportFeedback | None = None,
 ) -> RosterPngBundle | None:
     """Build both roster images from one atomic, page-authorized snapshot."""
@@ -668,12 +718,15 @@ async def _prepare_roster_png_bundle(
     workflow = get_workflow()
     practice = is_demo_export()
     bundle = await _run_with_progress(
-        lambda: render_roster_png_bundle(document, language=language, practice=practice)
+        lambda: render_roster_png_bundle(document, language=language, practice=practice, appearance=appearance,
+                                        show_crest=show_crest, show_footer_note=show_footer_note)
         if document is not None else build_roster_png_bundle(
             workflow,
             roster_week_id,
             language=language,
             practice=practice,
+            appearance=appearance,
+            show_crest=show_crest, show_footer_note=show_footer_note,
         ),
         title_key="progress_roster_image_title",
         working_key="progress_roster_image_working",
@@ -948,7 +1001,7 @@ def _render_png_delivery_ready(
                     with ui.element("figure").classes("m-0 min-w-0"):
                         ui.label(t("whatsapp_detail_preview_title")).classes("text-sm font-semibold mb-2")
                         detail_image = ui.element("img").classes(
-                            "w-full max-h-[26rem] object-contain bg-[var(--sy-surface-soft)]"
+                            "w-full max-h-[26rem] object-contain bg-[var(--sy-surface-subtle)]"
                         ).props(
                             f'alt="{attr(t("whatsapp_detail_preview_alt"))}" '
                             "data-testid=roster-whatsapp-preview"
@@ -1132,7 +1185,22 @@ def _clear_png_delivery_view(view: dict[str, Any] | None) -> None:
     view["root"].set_visibility(False)
 
 
-def _open_roster_export_dialog(roster_week_id: int) -> None:
+def _capture_export_document(workflow, identity):
+    return capture_current_dated_document(workflow, identity)
+
+
+def _export_current(workflow, identity):
+    return current_dated_snapshot(workflow, identity)
+
+
+def _export_status(snapshot):
+    from nicegui_app.services.dated_draft_types import DatedDraftSnapshot
+    if isinstance(snapshot, DatedDraftSnapshot):
+        return "draft"
+    return snapshot["status"] if isinstance(snapshot, dict) else snapshot.status
+
+
+def _open_roster_export_dialog(roster_week_id) -> None:
     # Receipt buttons execute in their owning dialog's slot. A native dialog
     # mounted there is hidden together with the Quasar receipt as it closes.
     # Keep the cached export sheet page-owned, regardless of its launch point.
@@ -1140,7 +1208,13 @@ def _open_roster_export_dialog(roster_week_id: int) -> None:
         _open_page_owned_roster_export_dialog(roster_week_id)
 
 
-def _open_page_owned_roster_export_dialog(roster_week_id: int) -> None:
+def _weekly_export_presentation(document, appearance):
+    if appearance is None or not official_weekly(document.presentation):
+        return document
+    return replace(document, presentation=replace(document.presentation, output_style=None))
+
+
+def _open_page_owned_roster_export_dialog(roster_week_id: str | PublicationId) -> None:
     """Lazily mount and then reuse one compact native export sheet per page.
 
     The first click is the only point where the core is mounted. Advanced PDF,
@@ -1164,22 +1238,28 @@ def _open_page_owned_roster_export_dialog(roster_week_id: int) -> None:
             return
 
     week = _safe_read_action(
-        lambda: get_workflow().roster_week(roster_week_id), action_name="roster_export_open"
+        lambda: _export_current(get_workflow(), roster_week_id), action_name="roster_export_open"
     )
     if week is None:
         return
-    roster_status = str(week["status"])
+    roster_status = _export_status(week)
     if roster_status == "withdrawn":
         ui.notify(t("roster_image_unavailable_withdrawn"), type="warning")
         return
 
     opened_as_published = roster_status == "published"
+    school_output = getattr(getattr(week, 'draft', None) or getattr(week, 'plan', None),
+        'output_style', None) == 'sing_yin_regular_weekly_v1'
     practice = is_demo_export()
-    default_language = "en" if current_locale() == EN else "zh"
-    language_state = [default_language]
+    default_language = "en"
     show_crest_state = [True]
     show_footer_note_state = [False]
-    prepared_signature: list[tuple[str, bool, bool] | None] = [None]
+    from nicegui_app.ui.export_appearance import AppearanceInput, ExportAppearanceEditor
+    from nicegui_app.ui.roster_themes import DEFAULT_THEME, current_roster_theme, roster_theme_appearance, roster_theme_label
+
+    preferred_theme = [DEFAULT_THEME]
+    appearance_input = AppearanceInput()
+    prepared_signature: list[tuple[str, bool, bool, ExportAppearance | None] | None] = [None]
     prepared_bundle: list[RosterPngBundle | None] = [None]
     png_delivery_view: list[dict[str, Any] | None] = [None]
     pdf_delivery_area: list[Any | None] = [None]
@@ -1235,17 +1315,35 @@ def _open_page_owned_roster_export_dialog(roster_week_id: int) -> None:
         extra_props: str = "",
     ):
         classes = "sy-native-action sy-native-action--primary" if primary else "sy-native-action"
-        button = ui.element("button").classes(classes).props(
+        button = ui.html(html_text(label), tag="button").classes(classes).props(
             f'type=button data-testid="{attr(test_id)}" {extra_props}'.strip()
         )
-        with button:
-            ui.label(label)
         if on_click is not None:
             button.on("click", on_click)
         return button
 
-    def selected_signature() -> tuple[str, bool, bool]:
-        return language_state[0], show_crest_state[0], show_footer_note_state[0]
+    def uses_custom_appearance() -> bool:
+        return bool(custom_appearance.value or (not school_output and preferred_theme[0] == DEFAULT_THEME))
+
+    def selected_signature() -> tuple[str, bool, bool, ExportAppearance | None]:
+        appearance = appearance_input.value if uses_custom_appearance() else roster_theme_appearance(preferred_theme[0])
+        return default_language, show_crest_state[0], show_footer_note_state[0], appearance
+
+    def refresh_appearance_controls() -> None:
+        has_preset = school_output or preferred_theme[0] != DEFAULT_THEME
+        custom_appearance.set_visibility(has_preset)
+        appearance_editor.set_visibility(uses_custom_appearance())
+        if preferred_theme[0] != DEFAULT_THEME:
+            caption = '更表主題' if current_locale() != EN else 'Roster theme'
+            theme_caption.set_text(f'{caption} · {roster_theme_label(preferred_theme[0])}')
+        elif school_output:
+            theme_caption.set_text('校方原有版式' if current_locale() != EN else 'Original school layout')
+        theme_caption.set_visibility(has_preset and not uses_custom_appearance())
+
+    def change_appearance_mode() -> None:
+        refresh_appearance_controls()
+        if export_session.opened:
+            invalidate_prepared_export()
 
     def reset_delivery_views() -> None:
         if pdf_share_cleanup[0] is not None:
@@ -1265,7 +1363,40 @@ def _open_page_owned_roster_export_dialog(roster_week_id: int) -> None:
         if notify and had_prepared:
             show_feedback(t("roster_export_options_changed"), type="info")
 
-    async def document_for_request(request: ExportRequest) -> RosterDocument | None:
+    def receive_appearance(packet: object) -> bool:
+        if not export_session.opened or not uses_custom_appearance():
+            return False
+        try:
+            changed = appearance_input.accept(packet)
+        except ValueError:
+            return False
+        if changed:
+            export_session.invalidate_options()
+            invalidate_prepared_export(notify=False)
+            appearance_editor.acknowledge(appearance_input)
+        return isinstance(packet, dict) and packet.get("sequence") == appearance_input.sequence
+
+    async def synchronize_appearance() -> bool:
+        if not uses_custom_appearance():
+            return True
+        generation = export_session.generation
+        try:
+            packet = await appearance_editor.run_method("snapshot", timeout=5)
+        except TimeoutError:
+            show_feedback("未能確認最新款式，請檢查連線後重試。" if current_locale() != EN else
+                          "Could not confirm the latest style. Check the connection and retry.", type="warning")
+            return False
+        if not export_session.opened or generation != export_session.generation:
+            return False
+        if not receive_appearance(packet):
+            return False
+        if appearance_input.error:
+            show_feedback("請先修正款式中的色碼或文字對比度，再生成 PDF／圖片。" if current_locale() != EN else
+                          "Fix palette colors or text contrast before generating PDF / images.", type="warning")
+            return False
+        return True
+
+    async def document_for_request(request: ExportRequest) -> DatedRosterDocument | None:
         result = await _prepare_export_document(roster_week_id, request,
                                                 feedback=feedback_for_generation(request.generation))
         if result is None:
@@ -1280,7 +1411,7 @@ def _open_page_owned_roster_export_dialog(roster_week_id: int) -> None:
         # Authorization is rechecked by the page-bound workflow and again by
         # the download ticket issuer. Never issue a ticket for an old revision.
         current_week = _safe_read_action(
-            lambda: get_workflow().roster_week(roster_week_id), action_name="roster_export_revision_check",
+            lambda: _export_current(get_workflow(), roster_week_id), action_name="roster_export_revision_check",
             feedback=feedback_for_generation(),
         )
         if current_week is None or not export_session.validate_revision(current_week):
@@ -1294,13 +1425,11 @@ def _open_page_owned_roster_export_dialog(roster_week_id: int) -> None:
             return False
         return True
 
-    async def deliver_pdf(
-        *,
-        include_audit: bool = False,
-        audit_language: str | None = None,
-    ) -> None:
+    async def deliver_pdf() -> None:
         if export_session.phase == "preparing":
             show_feedback(t("operation_already_running"), type="warning")
+            return
+        if not await synchronize_appearance():
             return
         request = export_session.begin()
         sync_feedback_generation()
@@ -1308,25 +1437,23 @@ def _open_page_owned_roster_export_dialog(roster_week_id: int) -> None:
         show_feedback(t("progress_export_working"), type="ongoing")
         reset_delivery_views()
         selected_options = selected_signature()
-        selected_language = audit_language or selected_options[0]
-        document = None if include_audit else await document_for_request(request)
-        if not include_audit and document is None:
+        selected_language = selected_options[0]
+        document = await document_for_request(request)
+        if document is None:
             return
         export = await _prepare_roster_pdf(
             roster_week_id,
             selected_language,
-            include_audit=include_audit,
             show_crest=selected_options[1],
             show_footer_note=selected_options[2],
-            document=document, feedback=request_feedback,
+            appearance=request.options.appearance,
+            document=_weekly_export_presentation(document, request.options.appearance), feedback=request_feedback,
         )
         if export is None:
             export_session.fail(request)
             return
-        if not export_session.accepts(request):
-            return
-        if include_audit:
-            _finish_direct_pdf_delivery(export_session, request, export, feedback=request_feedback)
+        if not await synchronize_appearance() or not export_session.accepts(request):
+            export_session.fail(request)
             return
         assert document is not None
         if not export_session.complete(request, document) or not validate_delivery_revision():
@@ -1344,6 +1471,8 @@ def _open_page_owned_roster_export_dialog(roster_week_id: int) -> None:
         prepared_bundle[0] = None
         _clear_png_delivery_view(png_delivery_view[0])
         assert pdf_delivery_area[0] is not None
+        if uses_custom_appearance():
+            appearance_editor.run_method("markDelivered", appearance_input.sequence)
         pdf_share_cleanup[0] = _render_pdf_delivery_ready(
             pdf_delivery_area[0],
             export,
@@ -1360,6 +1489,8 @@ def _open_page_owned_roster_export_dialog(roster_week_id: int) -> None:
         if export_session.phase == "preparing":
             show_feedback(t("operation_already_running"), type="warning")
             return
+        if not await synchronize_appearance():
+            return
         request = export_session.begin()
         sync_feedback_generation()
         request_feedback = feedback_for_generation(request.generation)
@@ -1370,11 +1501,16 @@ def _open_page_owned_roster_export_dialog(roster_week_id: int) -> None:
         if document is None:
             return
         bundle = await _prepare_roster_png_bundle(roster_week_id, selected_options[0],
-                                                 document=document, feedback=request_feedback)
+                                                 appearance=request.options.appearance,
+                                                 show_crest=request.options.show_crest,
+                                                 show_footer_note=request.options.show_footer_note,
+                                                 document=_weekly_export_presentation(document, request.options.appearance),
+                                                 feedback=request_feedback)
         if bundle is None:
             export_session.fail(request)
             return
-        if not export_session.complete(request, document) or not validate_delivery_revision():
+        if not await synchronize_appearance() or not export_session.complete(request, document) or not validate_delivery_revision():
+            export_session.fail(request)
             return
 
         bundle_is_formal_published = bundle.roster_status == "published" and not practice
@@ -1386,6 +1522,8 @@ def _open_page_owned_roster_export_dialog(roster_week_id: int) -> None:
             _download_roster_png(bundle.avatar, feedback=request_feedback)
         if pdf_delivery_area[0] is not None:
             pdf_delivery_area[0].clear()
+        if uses_custom_appearance():
+            appearance_editor.run_method("markDelivered", appearance_input.sequence)
         png_delivery_view[0] = _render_png_delivery_ready(
             png_delivery_area,
             bundle,
@@ -1401,14 +1539,6 @@ def _open_page_owned_roster_export_dialog(roster_week_id: int) -> None:
         prepared_signature[0] = selected_options
         if not allow_download:
             show_feedback(t("roster_images_draft_notice"), type="info")
-
-    def handle_language_change(event: events.GenericEventArguments) -> None:
-        args = event.args if isinstance(event.args, dict) else {}
-        value = str(args.get("value", ""))
-        if value not in {"zh", "en"} or value == language_state[0]:
-            return
-        language_state[0] = value
-        invalidate_prepared_export()
 
     def handle_checkbox_change(
         event: events.GenericEventArguments,
@@ -1427,23 +1557,15 @@ def _open_page_owned_roster_export_dialog(roster_week_id: int) -> None:
         advanced_built[0] = True
         with advanced_area:
             ui.label(t("roster_export_language")).classes("text-sm font-medium")
-            selected_zh = " selected" if language_state[0] == "zh" else ""
-            selected_en = " selected" if language_state[0] == "en" else ""
-            language = ui.html(
-                f'<option value="zh"{selected_zh}>{html_text(t("roster_export_language_zh"))}</option>'
-                f'<option value="en"{selected_en}>{html_text(t("roster_export_language_en"))}</option>',
+            ui.html(
+                '<option value="en">English</option>',
                 tag="select",
             ).classes("sy-native-select").props(
                 f'data-testid=roster-export-language aria-label="{attr(t("roster_export_language"))}"'
             )
-            language.on(
-                "change",
-                handle_language_change,
-                js_handler="event => emit({value: event.target.value})",
-            )
-
             ui.label(t("group_schedule_export")).classes("text-base font-semibold mt-3")
-            ui.label(t("group_schedule_export_notice")).classes(
+            ui.label("PDF 和兩種圖片均使用英文表身，並共用外觀選項。" if current_locale() != EN else
+                     "The PDF and both images use English and share the appearance options.").classes(
                 "text-sm text-[var(--sy-muted)]"
             )
 
@@ -1454,6 +1576,8 @@ def _open_page_owned_roster_export_dialog(roster_week_id: int) -> None:
                 test_id: str,
                 on_change,  # type: ignore[no-untyped-def]
             ) -> None:
+                if school_output:
+                    return  # Saved school layout has no decorative crest/footer switches.
                 checked_attribute = " checked" if checked else ""
                 control = ui.html(
                     f'<input type="checkbox" data-testid="{attr(test_id)}"{checked_attribute}>'
@@ -1472,34 +1596,20 @@ def _open_page_owned_roster_export_dialog(roster_week_id: int) -> None:
                 test_id="pdf-show-crest",
                 on_change=lambda event: handle_checkbox_change(event, show_crest_state),
             )
-            native_checkbox(
-                t("pdf_show_footer_note"),
-                checked=show_footer_note_state[0],
-                test_id="pdf-show-footer-note",
-                on_change=lambda event: handle_checkbox_change(event, show_footer_note_state),
-            )
+            if not opened_as_published:
+                native_checkbox(
+                    t("pdf_show_footer_note"),
+                    checked=show_footer_note_state[0],
+                    test_id="pdf-show-footer-note",
+                    on_change=lambda event: handle_checkbox_change(event, show_footer_note_state),
+                )
             ui.label(t("pdf_clean_export_hint")).classes("text-xs text-[var(--sy-muted)]")
             native_action(
-                t("prepare_selected_schedule_pdf"),
+                "準備 PDF" if current_locale() != EN else "Prepare PDF",
                 test_id="prepare-roster-pdf",
                 on_click=deliver_pdf,
             )
 
-            ui.label(t("internal_audit_export")).classes("text-base font-semibold mt-4")
-            ui.label(t("internal_audit_export_notice")).classes(
-                "text-sm text-[var(--sy-muted)]"
-            )
-            with ui.element("div").classes("sy-native-actions"):
-                native_action(
-                    t("export_audit_zh"),
-                    test_id="export-audit-zh",
-                    on_click=lambda: deliver_pdf(include_audit=True, audit_language="zh"),
-                )
-                native_action(
-                    t("export_audit_en"),
-                    test_id="export-audit-en",
-                    on_click=lambda: deliver_pdf(include_audit=True, audit_language="en"),
-                )
             pdf_delivery_area[0] = ui.element("div").classes("w-full")
 
     def toggle_advanced_options() -> None:
@@ -1520,6 +1630,15 @@ def _open_page_owned_roster_export_dialog(roster_week_id: int) -> None:
             feedback_label = ui.element("div").classes(
                 "text-sm text-[var(--sy-muted)] whitespace-pre-line"
             ).props("role=status aria-live=polite aria-atomic=true aria-busy=false data-testid=roster-export-feedback")
+            theme_caption = ui.label().classes("text-sm").props("data-testid=weekly-export-theme")
+            custom_appearance = ui.checkbox('自訂匯出配色' if current_locale() != EN else 'Custom export colors').props(
+                "data-testid=weekly-export-custom-colors")
+            appearance_editor = ExportAppearanceEditor(
+                english=current_locale() == EN,
+                on_change=lambda event: receive_appearance(event.args),
+            )
+            custom_appearance.on_value_change(lambda _: change_appearance_mode())
+            refresh_appearance_controls()
             with ui.element("div").classes("sy-native-actions mt-3"):
                 prepare_images_button = native_action(
                     t("generate_download_avatar")
@@ -1548,6 +1667,7 @@ def _open_page_owned_roster_export_dialog(roster_week_id: int) -> None:
             )
 
     def release_export_dialog_resources() -> None:
+        appearance_editor.release_image()
         prepared_signature[0] = None
         prepared_bundle[0] = None
         reset_feedback()
@@ -1575,6 +1695,7 @@ def _open_page_owned_roster_export_dialog(roster_week_id: int) -> None:
             "window.setTimeout(() => { const dialog = document.querySelector("
             f"'#c{dialog.id}'); if (dialog?.open) return; "
             "const target = dialog?.__syReturnFocus; "
+            "if (dialog) delete dialog.__syReturnFocus; "
             "if (target instanceof HTMLElement && target.isConnected) "
             "target.focus({preventScroll: true}); }, 0)"
         )
@@ -1594,17 +1715,21 @@ def _open_page_owned_roster_export_dialog(roster_week_id: int) -> None:
         if dialog.is_deleted or export_session.opened:
             return
         current_week = _safe_read_action(
-            lambda: get_workflow().roster_week(roster_week_id), action_name="roster_export_reopen"
+            lambda: _export_current(get_workflow(), roster_week_id), action_name="roster_export_reopen"
         )
         if current_week is None:
             return
-        if current_week["status"] == "withdrawn":
+        if _export_status(current_week) == "withdrawn":
             ui.notify(t("roster_image_unavailable_withdrawn"), type="warning")
             return
-        prepare_images_button.default_slot.children[0].set_text(
-            t("generate_download_avatar") if current_week["status"] == "published" or practice
+        prepare_images_button.set_content(html_text(
+            t("generate_download_avatar") if _export_status(current_week) == "published" or practice
             else t("generate_draft_image_preview")
-        )
+        ))
+        preferred_theme[0] = current_roster_theme()
+        custom_appearance.set_value(False)
+        refresh_appearance_controls()
+        export_session.change_options(ExportOptions(*selected_signature()))
         export_session.open()
         reset_feedback()
         ui.run_javascript(
@@ -1632,8 +1757,8 @@ def _tone_badge(text: str, tone: str, *, props: str = ""):
 def _render_responsive_table(
     *,
     rows: list[dict[str, object]],
-    columns: list[dict[str, object]],
-    row_key: str,
+    columns: list[dict[str, str]],
+    label: str,
     classes: str = "",
     test_id: str | None = None,
 ) -> None:
@@ -1641,7 +1766,7 @@ def _render_responsive_table(
     render_responsive_table_component(
         rows=rows,
         columns=columns,
-        row_key=row_key,
+        label=label,
         classes=classes,
         test_id=test_id,
     )
@@ -1794,26 +1919,6 @@ def _render_co_creation() -> None:
     with ui.element("section").classes("sy-co-creation w-full").props(
         "aria-labelledby=co-creation-title data-testid=co-creation-profile"
     ):
-        ui.image("/assets/brand/li-chuangjie-banner.png").classes("sy-co-creation-banner").props(
-            f'alt="{t("co_creation_banner_alt")}" width=1536 height=1024 loading=lazy decoding=async'
-        )
-        with ui.element("div").classes("sy-co-creation-profile"):
-            ui.image("/assets/brand/li-chuangjie-avatar.jpg").classes("sy-co-creation-avatar").props(
-                f'alt="{t("co_creation_avatar_alt")}" width=1024 height=1024 loading=lazy decoding=async'
-            )
-            with ui.column().classes("sy-co-creation-identity gap-1 min-w-0"):
-                ui.label(t("co_creation_creator_name")).classes("sy-co-creation-name")
-                ui.label(t("co_creation_creator_role")).classes("sy-co-creation-role")
-                with ui.link(target=INSTAGRAM_PROFILE_URL).classes("sy-co-creation-social").props(
-                    f'target=_blank rel="noopener noreferrer" '
-                    f'aria-label="{attr(t("co_creation_instagram_accessible"))}"'
-                ):
-                    ui.icon("photo_camera").props("aria-hidden=true")
-                    ui.label(t("co_creation_instagram_action"))
-                    ui.icon("open_in_new").classes("text-sm").props("aria-hidden=true")
-            ui.image("/assets/brand/sing-yin-crest-display-web.png").classes("sy-co-creation-crest").props(
-                f'alt="{t("school_crest_alt")}" width=640 height=615 loading=lazy decoding=async'
-            )
         ui.label(t("co_creation_title")).classes("sy-co-creation-title").props(
             "id=co-creation-title role=heading aria-level=2"
         )

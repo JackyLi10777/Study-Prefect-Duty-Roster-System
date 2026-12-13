@@ -19,7 +19,7 @@ MESSAGES = {'engineering_coverage_title': {'zh-HK': '品質覆蓋範圍', 'en': 
                         'en': 'Not to display more features, but to give every responsibility a clear home.'},
  'platform_snapshot_kicker': {'zh-HK': 'LIVE TRUST SNAPSHOT／即時可信摘要', 'en': 'LIVE TRUST SNAPSHOT'},
  'platform_snapshot_title': {'zh-HK': '只展示足以判斷系統準備程度的匿名證據', 'en': 'Only the anonymous evidence needed to judge readiness'},
- 'platform_snapshot_copy': {'zh-HK': '數字直接來自本機只讀狀態，不展示姓名、班別、請假、值班內容、備份路徑或審計資料。',
+ 'platform_snapshot_copy': {'zh-HK': '數字直接來自本機只讀狀態，不展示姓名、班別、請假、當值內容、備份路徑或審計資料。',
                             'en': 'Values come directly from local read-only state. Names, classes, leave, roster content, backup paths, '
                                   'and audit records are never shown here.'},
  'platform_snapshot_unavailable_title': {'zh-HK': '即時摘要暫時未能載入', 'en': 'The live summary is temporarily unavailable'},
@@ -28,8 +28,8 @@ MESSAGES = {'engineering_coverage_title': {'zh-HK': '品質覆蓋範圍', 'en': 
                                               'continues, provide only the support reference below.'},
  'platform_metric_prefects': {'zh-HK': '現役導學風紀', 'en': 'Active prefects'},
  'platform_metric_prefects_note': {'zh-HK': '只顯示人數，不顯示姓名', 'en': 'Count only; no names'},
- 'platform_metric_rosters': {'zh-HK': '值班週紀錄', 'en': 'Roster weeks'},
- 'platform_metric_rosters_note': {'zh-HK': '草稿及已發布週表的持續脈絡', 'en': 'Continuity across draft and published weeks'},
+ 'platform_metric_rosters': {'zh-HK': '當值表紀錄', 'en': 'Roster series'},
+ 'platform_metric_rosters_note': {'zh-HK': '包含常規、CP Test Revision 與自訂；每份表只計一次，不重複計版本', 'en': 'Regular, CP Test Revision and Custom; each roster counts once, not once per revision'},
  'platform_metric_backup': {'zh-HK': '最近備份', 'en': 'Latest backup'},
  'platform_metric_backup_note': {'zh-HK': '以校驗碼及 SQLite 完整性判斷', 'en': 'Judged by checksum and SQLite integrity'},
  'platform_metric_release': {'zh-HK': '發布證據', 'en': 'Release evidence'},
@@ -56,8 +56,8 @@ MESSAGES = {'engineering_coverage_title': {'zh-HK': '品質覆蓋範圍', 'en': 
  'platform_conviction_how_title': {'zh-HK': '服事的良心', 'en': 'The conscience of service'},
  'platform_conviction_how_body': {'zh-HK': '使徒行傳 24:16 把復活的盼望連到每天的操練：不是靠行為換取救恩或宣稱毫無罪過，而是蒙恩的人在神面前受真理約束，在人面前可解釋、可追溯並願意負責。',
                                   'en': 'Acts 24:16 joins resurrection hope to daily discipline: not salvation earned by works or a claim of sinless perfection, but a grace-shaped life bound by truth before God and explainable, traceable, and accountable before people.'},
- 'platform_conviction_zh_translation': {'zh-HK': '和合本修訂版 2010（神版）', 'en': 'RCUV 2010, Shen Edition'},
- 'platform_conviction_en_translation': {'zh-HK': '新英王欽定本（NKJV）', 'en': 'New King James Version (NKJV)'},
+ 'platform_conviction_zh_translation': {'zh-HK': '按經意撰寫的練習示例', 'en': 'Illustrative paraphrase for practice'},
+ 'platform_conviction_en_translation': {'zh-HK': '按經意撰寫的練習示例', 'en': 'Illustrative paraphrase for practice'},
  'platform_conviction_zh_source': {'zh-HK': '在 Bible.com 核對使徒行傳 24:16（和合本修訂版 2010 神版）',
                                    'en': 'Verify Acts 24:16 on Bible.com (RCUV 2010, Shen Edition)'},
  'platform_conviction_en_source': {'zh-HK': '在 Bible.com 核對 Acts 24:16（NKJV）',
@@ -197,7 +197,7 @@ MESSAGES = {'engineering_coverage_title': {'zh-HK': '品質覆蓋範圍', 'en': 
  'engineering_pillar_recovery_body': {'zh-HK': '備份必須同時通過 manifest、校驗碼、SQLite 完整性及資料表核對才可還原。',
                                       'en': 'A backup must pass manifest, checksum, SQLite integrity, and schema checks before restore.'},
  'engineering_pillar_observability': {'zh-HK': '無內容可觀測性', 'en': 'Payload-free observability'},
- 'engineering_pillar_observability_body': {'zh-HK': 'OP／REQ 編號協助定位問題，但日誌不記錄姓名、請假原因或值班內容。',
+ 'engineering_pillar_observability_body': {'zh-HK': 'OP／REQ 編號協助定位問題，但日誌不記錄姓名、請假原因或當值內容。',
                                            'en': 'OP/REQ references locate failures while logs omit names, leave reasons, and roster '
                                                  'content.'},
  'engineering_pillar_practice': {'zh-HK': '完整隔離練習', 'en': 'Fully isolated rehearsal'},
@@ -248,7 +248,7 @@ MESSAGES = {'engineering_coverage_title': {'zh-HK': '品質覆蓋範圍', 'en': 
                           'en': 'NiceGUI provides navigation, Traditional Chinese/English, light/dark modes, clear guidance, and '
                                 'accessible workflows. Chinese names remain unchanged in every language mode.'},
  'architecture_policy_title': {'zh-HK': '校規與排班核心', 'en': 'Policy & roster core'},
- 'architecture_policy_body': {'zh-HK': 'roster_policy 與 roster_core 集中職務限制、可值班日、同日不重複、不連續當值和公平排序；頁面不自行決定校規。',
+ 'architecture_policy_body': {'zh-HK': 'roster_policy 與 roster_core 集中職務限制、可當值日、同日不重複、不連續當值和公平排序；頁面不自行決定校規。',
                               'en': 'roster_policy and roster_core centralize role limits, availability, same-day uniqueness, no '
                                     'consecutive duties, and fairness ordering; pages never decide policy by themselves.'},
  'architecture_workflow_title': {'zh-HK': '交易、公平與審計', 'en': 'Transactions, fairness & audit'},
@@ -317,28 +317,26 @@ MESSAGES = {'engineering_coverage_title': {'zh-HK': '品質覆蓋範圍', 'en': 
  'team_operating_model_copy': {'zh-HK': '本頁只使用學校現有角色，直接說明每個角色在決策、協調、前線服務與完成後核對中的責任。',
                                'en': 'This page uses only the school’s existing roles and states their responsibilities for decisions, '
                                      'coordination, frontline service, and post-completion review.'},
- 'team_role_head': {'zh-HK': '首席導學風紀', 'en': 'Head Study Prefect'},
+ 'team_role_head': {'zh-HK': '首席導學風紀員', 'en': 'Head Study Prefect'},
  'team_role_head_function': {'zh-HK': '每週決策、發布與交接', 'en': 'Weekly decisions, publishing, and handover'},
  'team_role_head_body': {'zh-HK': '擁有每週流程、最終發布決定、公平解釋、例外處理與交接責任。',
                          'en': 'Owns the weekly process, final publication decision, fairness explanation, exceptions, and handover.'},
- 'team_role_assistant': {'zh-HK': '助理首席導學風紀', 'en': 'Assistant Head Study Prefect'},
- 'team_role_assistant_function': {'zh-HK': '當值協調及 Assist. in charge', 'en': 'Duty coordination and Assist. in charge'},
- 'team_role_assistant_body': {'zh-HK': '協助現場協調及溝通；排班規則上只可擔任助理首席導學風紀當值。',
-                              'en': 'Supports on-site coordination and communication; roster policy limits this role to Assist. in '
-                                    'charge.'},
- 'team_role_prefect': {'zh-HK': '導學風紀', 'en': 'Study Prefect'},
- 'team_role_prefect_function': {'zh-HK': '302、303 及 202 室服務', 'en': 'Service in Rooms 302, 303, and 202'},
- 'team_role_prefect_body': {'zh-HK': '在 302、303 及開放日的 202 室提供前線服務，按已發布週表承擔清楚崗位。',
-                            'en': 'Provides frontline service in Rooms 302, 303, and Room 202 on open days, following the published '
-                                  'roster.'},
+ 'team_role_assistant': {'zh-HK': '助理首席導學風紀員', 'en': 'Assistant Head Study Prefect'},
+ 'team_role_assistant_function': {'zh-HK': '當值協調', 'en': 'Duty coordination'},
+ 'team_role_assistant_body': {'zh-HK': '協助現場協調及溝通，按已發布更表履行當值安排。',
+                              'en': 'Supports on-site coordination and communication and follows the published duty arrangements.'},
+ 'team_role_prefect': {'zh-HK': '導學風紀員', 'en': 'Study Prefect'},
+ 'team_role_prefect_function': {'zh-HK': '按已發布更表當值', 'en': 'Duties shown in the published roster'},
+ 'team_role_prefect_body': {'zh-HK': '按已發布更表的地點及當值時間提供服務；未開放的地點不安排當值。',
+                            'en': 'Follow the locations and duty times in the published roster. No duties are assigned to closed '
+                                  'locations.'},
  'team_role_advisor': {'zh-HK': '顧問老師', 'en': 'Teacher Advisor'},
  'team_role_advisor_function': {'zh-HK': '完成後核對與建議', 'en': 'Post-completion review and advice'},
  'team_role_advisor_body': {'zh-HK': '主要在完成後檢視已發布週表、公平證據與交接準備，不參與日常排班操作。',
                             'en': 'Reviews published rosters, fairness evidence, and handover readiness after completion rather than '
                                   'operating the daily workflow.'},
- 'team_operating_model_note': {'zh-HK': '正式名稱只有首席導學風紀、助理首席導學風紀、導學風紀及顧問老師；下方文字只描述實際工作，不會取代任何校內職銜。',
-                               'en': 'The official roles are Head Study Prefect, Assistant Head Study Prefect, Study Prefect, and Teacher '
-                                     'Advisor; the descriptions below state actual work only and do not replace any school role.'},
+ 'team_operating_model_note': {'zh-HK': '校內職務、當值安排及帳戶權限分開設定；職銜不代表已獲系統操作權。',
+                               'en': 'School roles, duty arrangements and account permissions are separate. A title alone does not grant system access.'},
  'capability_map_kicker': {'zh-HK': 'WORK AREAS／工作範疇', 'en': 'WORK AREAS'},
  'capability_map_title': {'zh-HK': '四段真實工作，連成一套完整流程', 'en': 'Four real work areas, one complete process'},
  'capability_map_copy': {'zh-HK': '這四項是系統支援的工作內容，不是部門、辦公室、職級或額外人員。',
@@ -346,7 +344,7 @@ MESSAGES = {'engineering_coverage_title': {'zh-HK': '品質覆蓋範圍', 'en': 
  'capability_operations_title': {'zh-HK': '每週排班與發布', 'en': 'Weekly rostering and publishing'},
  'capability_operations_body': {'zh-HK': '管理名單、請假、草稿、核對、發布及中英文週表輸出。',
                                 'en': 'Manages the directory, leave, drafts, review, publication, and bilingual roster output.'},
- 'capability_operations_output': {'zh-HK': '核心交付：準確而可執行的每週值班表', 'en': 'Core delivery: an accurate, actionable weekly roster'},
+ 'capability_operations_output': {'zh-HK': '核心交付：準確而可執行的每週當值表', 'en': 'Core delivery: an accurate, actionable weekly roster'},
  'capability_fairness_title': {'zh-HK': '公平核對與解釋', 'en': 'Fairness review and explanation'},
  'capability_fairness_body': {'zh-HK': '集中校規、長期負荷、公平帳本、發布一次性及請假調整驗證。',
                               'en': 'Centralizes policy, long-term load, the fairness ledger, publish-once control, and adjustment '
@@ -367,7 +365,7 @@ MESSAGES = {'engineering_coverage_title': {'zh-HK': '品質覆蓋範圍', 'en': 
  'solutions_portfolio_copy': {'zh-HK': '平台按真實使用情境整理成四個可直接進入的校務方案，讓操作者由眼前工作出發，而不是先理解功能清單。',
                               'en': 'The platform groups features into four school-operation solutions, so operators can begin with the '
                                     'work in front of them instead of learning a feature list.'},
- 'solution_weekly_title': {'zh-HK': '每週值班發布控制', 'en': 'Weekly roster control'},
+ 'solution_weekly_title': {'zh-HK': '每週更表發布', 'en': 'Weekly roster control'},
  'solution_weekly_body': {'zh-HK': '由請假與空缺預覽開始，生成可修改草稿，核對後只發布一次，再匯出群組週表。',
                           'en': 'Start with leave and vacancy preview, generate an editable draft, publish once after review, then export '
                                 'the group roster.'},
@@ -390,12 +388,12 @@ MESSAGES = {'engineering_coverage_title': {'zh-HK': '品質覆蓋範圍', 'en': 
  'solution_handover_outcome': {'zh-HK': '成果：系統不依賴某一位技術人員才能延續', 'en': 'Outcome: the platform can continue without one technical individual'},
  'solution_open_workspace': {'zh-HK': '進入工作區', 'en': 'Open workspace'},
  'architecture_flow_kicker': {'zh-HK': 'SERVICE LIFELINE／服務生命線', 'en': 'SERVICE LIFELINE'},
- 'architecture_flow_title': {'zh-HK': '一個值班週，六個可核對的交付點', 'en': 'One roster week, six verifiable hand-offs'},
+ 'architecture_flow_title': {'zh-HK': '一個當值週，六個可核對的交付點', 'en': 'One roster week, six verifiable hand-offs'},
  'architecture_flow_copy': {'zh-HK': '每一步都有清楚輸入、單一責任和可見結果。草稿、發布與調整不會混成一個不可追溯的動作。',
                             'en': 'Each step has a clear input, single owner, and visible result. Drafting, publication, and adjustment '
                                   'never collapse into one untraceable action.'},
  'architecture_flow_prepare_title': {'zh-HK': '準備名單與請假', 'en': 'Prepare people & leave'},
- 'architecture_flow_prepare_body': {'zh-HK': '核對中文姓名、職務、可值班日及生成前請假。',
+ 'architecture_flow_prepare_body': {'zh-HK': '核對中文姓名、職務、可當值日及生成前請假。',
                                     'en': 'Check Chinese names, roles, availability, and pre-generation leave.'},
  'architecture_flow_prepare_result': {'zh-HK': '輸出：可排班輸入', 'en': 'Result: eligible inputs'},
  'architecture_flow_draft_title': {'zh-HK': '生成可修改草稿', 'en': 'Generate an editable draft'},
@@ -470,7 +468,7 @@ MESSAGES = {'engineering_coverage_title': {'zh-HK': '品質覆蓋範圍', 'en': 
  'faq_names_a': {'zh-HK': '不會。繁中／英文只改變介面與 PDF 標籤；所有導學風紀姓名在畫面及兩種 PDF 中一律保持中文。',
                  'en': 'No. The locale changes interface and PDF labels only; every prefect name remains Chinese on screen and in both PDF '
                        'versions.'},
- 'faq_storage_q': {'zh-HK': '值班表和公平紀錄儲存在哪裏？', 'en': 'Where are rosters and fairness records stored?'},
+ 'faq_storage_q': {'zh-HK': '當值表和公平紀錄儲存在哪裏？', 'en': 'Where are rosters and fairness records stored?'},
  'faq_storage_a': {'zh-HK': '正式資料保存在受控電腦的本機 SQLite；生成、發布、調整、名單修改及還原均由工作流交易處理並建立快照。',
                    'en': 'Official data lives in local SQLite on the controlled computer; workflow transactions handle generation, '
                          'publication, adjustment, directory writes, and restore while creating snapshots.'},
@@ -486,7 +484,7 @@ MESSAGES = {'engineering_coverage_title': {'zh-HK': '品質覆蓋範圍', 'en': 
  'faq_support_a': {'zh-HK': '先按提示核對資料並安全重試一次。問題持續時，只把 OP 編號交給顧問老師或 IT；維護者可用本機查詢工具定位事件，毋須傳送整份日誌。',
                    'en': 'Follow the guidance, check the data, and retry safely once. If it continues, give only the OP reference to the '
                          'advisor or IT; the local lookup tool can find the event without sharing the whole log.'},
- 'faq_music_q': {'zh-HK': '音樂或 YouTube 會接觸值班資料嗎？', 'en': 'Can music or YouTube access roster data?'},
+ 'faq_music_q': {'zh-HK': '音樂或 YouTube 會接觸當值資料嗎？', 'en': 'Can music or YouTube access roster data?'},
  'faq_music_a': {'zh-HK': '不會。音樂只接收非敏感的頁面分類和本機歌單設定；名單、請假、週表、公平帳本、PDF、備份及審計不會傳入音樂層。',
                  'en': 'No. Music receives only a non-sensitive page category and local playlist settings; directory, leave, rosters, '
                        'fairness, PDFs, backups, and audits never enter the media layer.'},
@@ -506,9 +504,6 @@ MESSAGES = {'engineering_coverage_title': {'zh-HK': '品質覆蓋範圍', 'en': 
  'co_creation_title': {'zh-HK': '共創結語', 'en': 'A co-creation note'},
  'co_creation_creator_name': {'zh-HK': '李創杰 · LI Chuangjie, Jacky', 'en': '李創杰 · LI Chuangjie, Jacky'},
  'co_creation_creator_role': {'zh-HK': '2026–2027 年度首席導學風紀', 'en': 'Head Study Prefect, 2026–2027'},
- 'co_creation_instagram_action': {'zh-HK': 'Instagram：@5662jacky', 'en': 'Instagram: @5662jacky'},
- 'co_creation_instagram_accessible': {'zh-HK': 'Instagram：@5662jacky（在新分頁開啟）',
-                                      'en': 'Instagram: @5662jacky (opens in a new tab)'},
  'co_creation_avatar_alt': {'zh-HK': '李創杰的魚形基督標記社交媒體頭像', 'en': "LI Chuangjie Jacky's Ichthys social profile image"},
  'co_creation_banner_alt': {'zh-HK': '魚形基督標記橫幅；希臘文意為「耶穌基督、神的兒子、救主」',
                             'en': 'Ichthys banner reading “Jesus Christ, Son of God, Saviour” in Greek'},

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -15,7 +16,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from nicegui_app.config import DEFAULT_BACKUP_DIR, DEFAULT_DATABASE_PATH, POLICY_VERSION, PROJECT_ROOT
 from nicegui_app.application_mode import current_application_mode
-from nicegui_app.persistence.database import database_readiness
+from nicegui_app.persistence.database import database_availability, database_readiness
 
 
 LOCAL_HOSTS = {"127.0.0.1", "localhost"}
@@ -267,6 +268,28 @@ def health_snapshot(database_path: Path = DEFAULT_DATABASE_PATH) -> dict[str, st
         "policyVersion": POLICY_VERSION,
         "database": database,
     }
+
+
+def liveness_snapshot() -> dict[str, str]:
+    """Process identity only; never initialize a workflow or inspect SQLite."""
+    mode = current_application_mode().mode
+    result = {
+        "status": "ok", "application": "sing-yin-roster",
+        "applicationMode": mode,
+        "policyVersion": POLICY_VERSION, "database": "not_checked",
+    }
+    if mode == "practice":
+        # Distinguish isolated copies without publishing local filesystem paths.
+        result["practiceWorkspace"] = hashlib.sha256(
+            os.path.normcase(str(PROJECT_ROOT.resolve())).encode("utf-8")
+        ).hexdigest()
+        result["processId"] = str(os.getpid())
+    return result
+
+
+def service_snapshot(database_path: Path) -> dict[str, str]:
+    database = database_availability(database_path)
+    return {**liveness_snapshot(), "status": "ok" if database == "ok" else "degraded", "database": database}
 
 
 def verified_backup_evidence(

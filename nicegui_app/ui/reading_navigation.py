@@ -93,6 +93,6 @@ class ReadingNavigation:
         ui.run_javascript(f"({READING_RUNTIME})({json.dumps('c' + str(self.host.id))}, {json.dumps(list(self._targets))})")
 
 
-def reading_toc(items: Sequence[tuple[str, str]]) -> None:
+def reading_toc(items: Sequence[tuple[str, str]], *, translated_labels: bool = False) -> None:
     lazy_expansion(t("reading_contents"), icon="list", test_id="reading-contents",
-                   render=lambda: render_page_toc(items)).classes("max-w-4xl")
+                   render=lambda: render_page_toc(items, translated_labels=translated_labels)).classes("max-w-4xl")

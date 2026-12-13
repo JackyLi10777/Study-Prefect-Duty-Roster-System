@@ -1,6 +1,6 @@
 """Bilingual foundation messages."""
 
-MESSAGES = {'app_name': {'zh-HK': '聖言中學導學風紀值班表生成系統', 'en': 'Sing Yin Study Prefect Duty Roster System'},
+MESSAGES = {'app_name': {'zh-HK': '聖言中學導學風紀當值管理系統', 'en': 'Sing Yin Study Prefect Duty Roster System'},
  'service_weave_name': {'zh-HK': '服事經緯 · SERVICE WEAVE', 'en': 'SERVICE WEAVE'},
  'service_weave_mark_alt': {'zh-HK': '服事經緯軟件標誌', 'en': 'Service Weave software mark'},
  'school_crest_alt': {'zh-HK': '聖言中學校徽', 'en': 'Sing Yin Secondary School crest'},
@@ -21,6 +21,8 @@ MESSAGES = {'app_name': {'zh-HK': '聖言中學導學風紀值班表生成系統
  'nav_administration': {'zh-HK': '管理', 'en': 'Administration'},
  'nav_contextual_help': {'zh-HK': '情境式說明', 'en': 'Contextual help'},
  'nav_trust_resources': {'zh-HK': '信任與文件入口', 'en': 'Trust & documentation'},
+ 'nav_about_maintenance': {'zh-HK': '關於與維護', 'en': 'About & maintenance'},
+ 'nav_technical_resources': {'zh-HK': '技術資料', 'en': 'Technical resources'},
  'skip_to_content': {'zh-HK': '跳至主要內容', 'en': 'Skip to main content'},
  'main_navigation': {'zh-HK': '主要導覽', 'en': 'Main navigation'},
  'system_status': {'zh-HK': '系統狀態', 'en': 'System status'},
@@ -55,8 +57,8 @@ MESSAGES = {'app_name': {'zh-HK': '聖言中學導學風紀值班表生成系統
  'platform': {'zh-HK': '平台與團隊', 'en': 'Platform & team'},
  'engineering': {'zh-HK': '工程與品質證據', 'en': 'Engineering & quality'},
  'system_architecture': {'zh-HK': '系統架構與可信設計', 'en': 'System architecture & trust'},
- 'rosters': {'zh-HK': '值班表', 'en': 'Rosters'},
- 'generate_roster': {'zh-HK': '生成值班表', 'en': 'Generate roster'},
+ 'rosters': {'zh-HK': '更表', 'en': 'Rosters'},
+ 'generate_roster': {'zh-HK': '生成更表', 'en': 'Generate roster'},
  'prefects': {'zh-HK': '導學風紀名單', 'en': 'Prefects'},
  'adjustments': {'zh-HK': '請假調整', 'en': 'Leave adjustments'},
  'audit': {'zh-HK': '公平審核', 'en': 'Fairness audit'},
@@ -66,12 +68,12 @@ MESSAGES = {'app_name': {'zh-HK': '聖言中學導學風紀值班表生成系統
  'theme_switch_to_light': {'zh-HK': '切換至淺色模式', 'en': 'Switch to Light mode'},
  'theme_switch_to_dark': {'zh-HK': '切換至深色模式', 'en': 'Switch to Dark mode'},
  'daily_verse': {'zh-HK': '今日經文', 'en': 'Daily verse'},
- 'verse_translation_label': {'zh-HK': '繁中：和合本修訂版 2010（神版） · 英文：New King James Version（NKJV）',
-                             'en': 'Chinese: Revised Chinese Union Version 2010 (Shen Edition) · English: New King James Version (NKJV)'},
- 'devotional_tone_label': {'zh-HK': '經文方向', 'en': 'Devotional direction'},
- 'devotional_tone_auto': {'zh-HK': '預設設定', 'en': 'Default setting'},
- 'devotional_tone_guidance': {'zh-HK': '清晰指引', 'en': 'Clear guidance'},
- 'devotional_tone_comfort': {'zh-HK': '安靜安慰', 'en': 'Quiet comfort'},
+ 'verse_translation_label': {'zh-HK': '按經意撰寫的練習示例',
+                             'en': 'Illustrative paraphrase for practice'},
+ 'devotional_tone_label': {'zh-HK': '選讀主題', 'en': 'Reading theme'},
+ 'devotional_tone_auto': {'zh-HK': '配合深淺模式', 'en': 'Follow appearance'},
+ 'devotional_tone_guidance': {'zh-HK': '智慧與引導', 'en': 'Wisdom and guidance'},
+ 'devotional_tone_comfort': {'zh-HK': '平安與安慰', 'en': 'Peace and comfort'},
  'reflection': {'zh-HK': '靈修反思', 'en': 'Devotional reflection'},
  'prayer': {'zh-HK': '今日禱告', 'en': 'Prayer for today'},
  'devotional_page_intro': {'zh-HK': '先安靜讀完經文，再帶着清晰、耐心與關顧開始今天的服事。',
@@ -79,8 +81,8 @@ MESSAGES = {'app_name': {'zh-HK': '聖言中學導學風紀值班表生成系統
  'devotional_reflection_title': {'zh-HK': '默想與回應', 'en': 'Reflect and respond'},
  'devotional_prayer_title': {'zh-HK': '安靜禱告', 'en': 'A quiet prayer'},
  'devotional_prepare_title': {'zh-HK': '帶着經文開始工作', 'en': 'Carry the verse into the work'},
- 'devotional_prepare_body': {'zh-HK': '今天作出每個排班決定時，先問：這是否公平、清楚，並真正關顧被安排的人？',
-                             'en': 'For each roster decision today, ask whether it is fair, clear, and genuinely considerate of the people assigned.'},
+ 'devotional_prepare_body': {'zh-HK': '今天，我可以怎樣在生活中實踐這段經文？',
+                             'en': 'How might I live out this passage today?'},
  'devotional_return_work': {'zh-HK': '返回本週工作台', 'en': 'Return to the weekly desk'},
  'mark_1045': {'zh-HK': '馬可福音 10:45', 'en': 'Mark 10:45'},
  'why_we_serve': {'zh-HK': '在秩序與責任之中，記得我們服事的原因。', 'en': 'In every duty and decision, remember why we serve.'}}
@@ -103,7 +105,7 @@ MESSAGES.update({
         'en': 'The value is ready for manual selection.',
     },
     'download_delivery_failed': {
-        'zh-HK': '下載未完成。請重試；如問題持續，請保留以下支援編號。',
-        'en': 'The download did not complete. Retry, and keep the support reference if the problem continues.'
+        'zh-HK': '下載未完成。請核對連線，再試一次。',
+        'en': 'The download did not finish. Check your connection and try again.'
     },
 })

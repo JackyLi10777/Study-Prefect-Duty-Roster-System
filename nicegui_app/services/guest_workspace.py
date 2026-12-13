@@ -16,6 +16,7 @@ import hashlib
 import hmac
 import json
 import secrets
+import zlib
 from threading import RLock
 from typing import Any, Callable, Mapping
 
@@ -335,7 +336,9 @@ class GuestWorkspaceView:
     replayed: bool = False
     applied_revision: int | None = None
     policy_result_reference: tuple[int, int] | None = None
+    calendar_result_reference: tuple[int, int] | None = None
     draft_result_reference: tuple[str, int] | None = None
+    publication_result_reference: tuple[str, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -353,7 +356,9 @@ class _CommandReceipt:
     result_digest: str
     request_digest: str | None = None
     policy_result_reference: tuple[int, int] | None = None
+    calendar_result_reference: tuple[int, int] | None = None
     draft_result_reference: tuple[str, int] | None = None
+    publication_result_reference: tuple[str, int] | None = None
 
 
 @dataclass
@@ -525,7 +530,9 @@ class GuestWorkspaceRegistry:
         state: Mapping[str, Any],
         request_digest: str | None = None,
         policy_result_reference: tuple[int, int] | None = None,
+        calendar_result_reference: tuple[int, int] | None = None,
         draft_result_reference: tuple[str, int] | None = None,
+        publication_result_reference: tuple[str, int] | None = None,
         reset_policy_history: bool = False,
         now: int | None = None,
     ) -> GuestWorkspaceView:
@@ -540,14 +547,20 @@ class GuestWorkspaceRegistry:
         current = self._now(now)
         copied_state = _json_copy(dict(state))
         self._validate_state(copied_state)
-        if policy_result_reference is not None and draft_result_reference is not None:
+        if sum(value is not None for value in (policy_result_reference, calendar_result_reference, draft_result_reference, publication_result_reference)) > 1:
             raise GuestWorkspaceError("A command can reference only one result kind.")
         if policy_result_reference is not None:
             from nicegui_app.services.guest_policy import policy_reference_revision
             policy_reference_revision(copied_state, policy_result_reference)
+        if calendar_result_reference is not None:
+            from nicegui_app.services.guest_policy_calendars import calendar_reference_snapshot
+            calendar_reference_snapshot(copied_state, calendar_result_reference)
         if draft_result_reference is not None:
             from nicegui_app.services.guest_dated_drafts import draft_reference_snapshot
             draft_reference_snapshot(copied_state, draft_result_reference)
+        if publication_result_reference is not None:
+            from nicegui_app.services.guest_publication import publication_reference_snapshot
+            publication_reference_snapshot(copied_state, publication_result_reference)
         digest = hashlib.sha256(_canonical_bytes(copied_state)).hexdigest()
         with self._lock:
             record = self._record(session_id, workspace_id, tab_id, current)
@@ -566,7 +579,9 @@ class GuestWorkspaceRegistry:
                             "replayed": True,
                             "applied_revision": receipt.applied_revision,
                             "policy_result_reference": receipt.policy_result_reference,
+                            "calendar_result_reference": receipt.calendar_result_reference,
                             "draft_result_reference": receipt.draft_result_reference,
+                            "publication_result_reference": receipt.publication_result_reference,
                         }
                     )
                 )
@@ -577,23 +592,32 @@ class GuestWorkspaceRegistry:
                     f"expected revision {expected_revision}, current revision is {record.revision}"
                 )
             if not reset_policy_history:
+                from nicegui_app.services.guest_custom_templates import validate_template_transition
+                validate_template_transition(record.state, copied_state, command_id=command_id)
                 from nicegui_app.services.guest_policy import validate_policy_transition
                 validate_policy_transition(record.state, copied_state)
+                from nicegui_app.services.guest_policy_calendars import validate_calendar_transition
+                validate_calendar_transition(record.state, copied_state)
                 from nicegui_app.services.guest_dated_drafts import validate_draft_transition
                 validate_draft_transition(record.state, copied_state)
+                from nicegui_app.services.guest_publication import validate_publication_transition
+                validate_publication_transition(record.state, copied_state, command_id=command_id,
+                                                draft_result_reference=draft_result_reference)
             else:
                 # Only explicit demo reset/restore opts into a new practice
                 # history; ordinary writes cannot erase original receipts.
                 record.commands = {
                     key: value for key, value in record.commands.items()
-                    if value.policy_result_reference is None and value.draft_result_reference is None
+                    if value.policy_result_reference is None and value.calendar_result_reference is None and value.draft_result_reference is None and value.publication_result_reference is None
                 }
             record.state = copied_state
             record.revision += 1
             view = GuestWorkspaceView(**{
                 **self._view(session_id, record).__dict__,
                 "policy_result_reference": policy_result_reference,
+                "calendar_result_reference": calendar_result_reference,
                 "draft_result_reference": draft_result_reference,
+                "publication_result_reference": publication_result_reference,
             })
             record.commands[command_id] = _CommandReceipt(
                 payload_digest=digest,
@@ -601,7 +625,9 @@ class GuestWorkspaceRegistry:
                 result_digest=hashlib.sha256(_canonical_bytes(view.state)).hexdigest(),
                 request_digest=request_digest,
                 policy_result_reference=policy_result_reference,
+                calendar_result_reference=calendar_result_reference,
                 draft_result_reference=draft_result_reference,
+                publication_result_reference=publication_result_reference,
             )
             if len(record.commands) > self.max_receipts_per_workspace:
                 oldest = next(iter(record.commands))
@@ -640,7 +666,9 @@ class GuestWorkspaceRegistry:
                         "replayed": True,
                         "applied_revision": receipt.applied_revision,
                         "policy_result_reference": receipt.policy_result_reference,
+                        "calendar_result_reference": receipt.calendar_result_reference,
                         "draft_result_reference": receipt.draft_result_reference,
+                        "publication_result_reference": receipt.publication_result_reference,
                     }
                 )
             )
@@ -660,7 +688,9 @@ class GuestWorkspaceRegistry:
                 **self._view(session_id, record).__dict__,
                 "replayed": True, "applied_revision": receipt.applied_revision,
                 "policy_result_reference": receipt.policy_result_reference,
+                "calendar_result_reference": receipt.calendar_result_reference,
                 "draft_result_reference": receipt.draft_result_reference,
+                "publication_result_reference": receipt.publication_result_reference,
             })
 
     def seal_snapshot(
@@ -741,8 +771,14 @@ class GuestWorkspaceRegistry:
                 return self._copy_view(self._view(session_id, record)), False
             from nicegui_app.services.guest_policy import validate_policy_transition
             validate_policy_transition(record.state, snapshot.state)
+            from nicegui_app.services.guest_policy_calendars import validate_calendar_transition
+            validate_calendar_transition(record.state, snapshot.state)
             from nicegui_app.services.guest_dated_drafts import validate_draft_transition
             validate_draft_transition(record.state, snapshot.state)
+            from nicegui_app.services.guest_publication import validate_publication_transition
+            validate_publication_transition(record.state, snapshot.state)
+            from nicegui_app.services.guest_custom_templates import validate_template_transition
+            validate_template_transition(record.state, snapshot.state)
             record.state = _json_copy(snapshot.state)
             record.revision = snapshot.revision
             # Retain bounded command metadata: a browser reconnect must not make
@@ -843,6 +879,45 @@ class GuestWorkspaceRegistry:
             raise GuestWorkspaceError("guest workspace is unavailable")
         return record
 
+    def encode_memory_checkpoint(self, state: Mapping[str, Any]) -> dict[str, str]:
+        """Keep one exact memory checkpoint without duplicating its revision history.
+
+        Both decoded state and the signed workspace remain subject to the same
+        limits. This is compression, not encryption or a durable backup.
+        """
+        snapshot = {key: value for key, value in state.items() if key != "demoBackupState"}
+        self._validate_state(snapshot)
+        payload = _canonical_bytes(snapshot)
+        return {"encoding": "guest-checkpoint-zlib-v1", "sha256": hashlib.sha256(payload).hexdigest(),
+                "content": base64.b64encode(zlib.compress(payload)).decode("ascii")}
+
+    def decode_memory_checkpoint(self, checkpoint: Mapping[str, Any]) -> dict[str, Any]:
+        """Reject over-expansion, trailing streams and malformed state before restore."""
+        if "encoding" not in checkpoint:
+            snapshot = _json_copy(dict(checkpoint))  # Existing signed in-memory checkpoint.
+        else:
+            if (set(checkpoint) != {"encoding", "sha256", "content"}
+                    or checkpoint["encoding"] != "guest-checkpoint-zlib-v1"
+                    or not isinstance(checkpoint["content"], str)
+                    or len(checkpoint["content"]) > self.max_state_bytes):
+                raise GuestWorkspaceError("Invalid demo checkpoint envelope")
+            try:
+                compressed = base64.b64decode(checkpoint["content"], validate=True)
+                decoder = zlib.decompressobj()
+                payload = decoder.decompress(compressed, self.max_state_bytes + 1)
+                if (len(payload) > self.max_state_bytes or decoder.unconsumed_tail
+                        or decoder.unused_data or not decoder.eof):
+                    raise GuestCapacityError("Demo checkpoint exceeds its decoded limit or has trailing content")
+                if hashlib.sha256(payload).hexdigest() != checkpoint["sha256"]:
+                    raise GuestWorkspaceError("Demo checkpoint digest mismatch")
+                snapshot = json.loads(payload)
+            except (ValueError, TypeError, zlib.error) as error:
+                raise GuestWorkspaceError("Invalid demo checkpoint content") from error
+        if not isinstance(snapshot, dict) or "demoBackupState" in snapshot:
+            raise GuestWorkspaceError("Demo checkpoint cannot contain another checkpoint")
+        self._validate_state(snapshot)
+        return snapshot
+
     def _validate_state(self, state: Mapping[str, Any]) -> None:
         if not isinstance(state, dict):
             raise GuestWorkspaceError("guest state must be an object")
@@ -856,8 +931,14 @@ class GuestWorkspaceRegistry:
             raise GuestCapacityError("guest state exceeds the snapshot size limit")
         from nicegui_app.services.guest_policy import validate_policy_state
         validate_policy_state(state)
+        from nicegui_app.services.guest_policy_calendars import validate_calendar_state
+        validate_calendar_state(state)
+        from nicegui_app.services.guest_custom_templates import validate_template_state
+        validate_template_state(state)
         from nicegui_app.services.guest_dated_drafts import validate_draft_state
         drafts = validate_draft_state(state)
+        from nicegui_app.services.guest_publication import validate_publication_state
+        validate_publication_state(state)
         if len(weeks) + len(drafts) > self.max_weeks:
             raise GuestCapacityError("guest week limit exceeded")
 
@@ -899,7 +980,9 @@ class GuestWorkspaceRegistry:
             replayed=view.replayed,
             applied_revision=view.applied_revision,
             policy_result_reference=view.policy_result_reference,
+            calendar_result_reference=view.calendar_result_reference,
             draft_result_reference=view.draft_result_reference,
+            publication_result_reference=view.publication_result_reference,
         )
 
     def _now(self, now: int | None) -> int:

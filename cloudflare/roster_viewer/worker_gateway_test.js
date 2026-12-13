@@ -20,6 +20,8 @@ import worker, {
   validateAccessJwt,
 } from './worker.js';
 import devotionalSeed from '../../data/devotional/daily-verses.seed.json' with { type: 'json' };
+import './public_assets_test.js';
+import './turnstile_test.js';
 
 const ADMIN_SESSION_COOKIE_NAME = adminSessionCookieNameForTest();
 const GUEST_SESSION_COOKIE_NAME = guestSessionCookieNameForTest();
@@ -102,9 +104,9 @@ function accessEnvironment(teamName) {
     ACCESS_AUD: 'expected-access-audience',
     ADMIN_IDENTITY_ALLOWLIST: JSON.stringify({
       emails: [
-        'admin@syss.edu.hk',
-        'operator.backup@gmail.com',
-        'operator.backup@outlook.com',
+        'fixture-admin@syss.edu.hk',
+        'practice.backup@example.test',
+        'practice.second@example.invalid',
       ],
     }),
     ADMIN_SESSION_SECRET: 'test-only-admin-session-secret-with-more-than-32-characters', // pragma: allowlist secret -- deterministic test fixture
@@ -117,6 +119,135 @@ function accessEnvironment(teamName) {
 function configuredAdminEmails(env) {
   return JSON.parse(env.ADMIN_IDENTITY_ALLOWLIST).emails;
 }
+
+function internalEnvironment() {
+  return {...accessEnvironment('internal-release'), SING_YIN_RELEASE_PROFILE: 'internal',
+    MEMBER_ACCESS_ENABLED: '1', SING_YIN_UNIFIED_GUEST: '0', SING_YIN_PUBLIC_ROSTER_VIEWER_ENABLED: '0'};
+}
+
+Deno.test('internal release refuses public Guest Viewer and share creation before any dependency', async () => {
+  const env = internalEnvironment();
+  let observed = 0;
+  for (const name of ['ROSTER_ORIGIN', 'ROSTER_SHARES', 'GUEST_START_RATE_LIMITER', 'PUBLIC_VIEW_RATE_LIMITER', 'PUBLIC_SUPPORT_RATE_LIMITER']) {
+    Object.defineProperty(env, name, {get() { observed++; throw new Error('Forbidden downstream access'); }});
+  }
+  for (const [method, path] of [['GET', '/guest'], ['GET', '/guest/history'], ['GET', '/try'], ['GET', '/try/history'],
+      ['POST', '/auth/guest/start'], ['GET', '/view'], ['POST', '/api/view'], ['POST', '/api/support/incidents'],
+      ['GET', '/welcome-audio/quiet-entry'], ['POST', '/api/admin/shares']]) {
+    const response = await worker.fetch(new Request('https://gateway.example' + path, {method}), env, {});
+    assertEquals(response.status, 403, `${method} ${path}`);
+    assertEquals((await response.json()).error, 'release_audience_forbidden');
+  }
+  assertEquals(observed, 0);
+});
+
+Deno.test('internal configuration is strict and legacy omission retains public entry', async () => {
+  for (const value of [null, true, '', 'Internal', 'unknown']) {
+    const response = await worker.fetch(new Request('https://gateway.example/robots.txt'),
+      {...internalEnvironment(), SING_YIN_RELEASE_PROFILE: value}, {});
+    assertEquals(response.status, 503);
+  }
+  for (const key of ['MEMBER_ACCESS_ENABLED', 'SING_YIN_UNIFIED_GUEST', 'SING_YIN_PUBLIC_ROSTER_VIEWER_ENABLED']) {
+    for (const value of [undefined, null, true, '', key === 'MEMBER_ACCESS_ENABLED' ? '0' : '1']) {
+      const response = await worker.fetch(new Request('https://gateway.example/robots.txt'),
+        {...internalEnvironment(), [key]: value}, {});
+      assertEquals(response.status, 503);
+    }
+  }
+  for (const path of ['/', '/view']) {
+    const response = await worker.fetch(new Request('https://gateway.example' + path), accessEnvironment('legacy-release'), {});
+    assertEquals(response.status, 200);
+    assert((await response.text()).includes('mobileAdminLogin'));
+  }
+});
+
+Deno.test('internal anonymous entry keeps Member login help and no Guest start', async () => {
+  for (const path of ['/', '/?guest=1', '/support', '/auth/member', '/auth/member/help']) {
+    const response = await worker.fetch(new Request('https://gateway.example' + path), internalEnvironment(), {});
+    assertEquals(response.status, 200);
+    const html = await response.text();
+    assert(html.includes('/auth/member'), 'Member entry or help missing');
+    assert(!html.includes('/auth/guest/start'), 'Guest activation remains exposed');
+  }
+});
+
+Deno.test('internal retired Guest cookie cannot read or write but logout still requires origin revocation', async () => {
+  const env = internalEnvironment();
+  const cookie = await guestSessionCookiePair(env);
+  let calls = 0;
+  env.ROSTER_ORIGIN = {fetch(request) {
+    calls++;
+    assertEquals(new URL(request.url).pathname, '/api/auth/session/revoke');
+    assertEquals(request.method, 'POST');
+    assertEquals(signedPayload(request.headers.get('X-Sing-Yin-Origin-Principal')).mode, 'guest');
+    return new Response(null, {status: 204});
+  }};
+  for (const path of ['/', '/rosters', '/auth/status']) {
+    const response = await worker.fetch(new Request('https://gateway.example' + path, {headers: {Cookie: cookie}}), env, {});
+    assertEquals(response.status, 403);
+  }
+  assertEquals(calls, 0);
+  const request = new Request('https://gateway.example/auth/logout', {method: 'POST',
+    headers: {Cookie: cookie, Origin: 'https://gateway.example', Accept: 'application/json'}});
+  const settled = await worker.fetch(request, env, {});
+  assertEquals(settled.status, 200);
+  assertEquals(calls, 1);
+  assert((settled.headers.get('Set-Cookie') || '').includes(`${GUEST_SESSION_COOKIE_NAME}=`));
+  env.ROSTER_ORIGIN = {fetch() { return new Response(null, {status: 503}); }};
+  const failed = await worker.fetch(request.clone(), env, {});
+  assertEquals(failed.status, 503);
+  assertEquals(failed.headers.get('Set-Cookie'), null);
+});
+
+Deno.test('internal origin proxy restricts Guest revocation exception to its exact method and path', async () => {
+  const env = internalEnvironment();
+  let calls = 0;
+  env.ROSTER_ORIGIN = {fetch() { calls++; throw new Error('Must not dispatch'); }};
+  const principal = {mode: 'guest'};
+  for (const [method, path] of [['GET', '/api/auth/session/revoke'], ['POST', '/api/auth/session/revoke?retry=1'], ['POST', '/rosters']]) {
+    await expectRejected(() => proxyToRosterOrigin(new Request('https://gateway.example' + path, {method}), env, principal));
+  }
+  assertEquals(calls, 0);
+});
+
+Deno.test('internal release preserves signed Admin proxy without enabling public modes', async () => {
+  const env = internalEnvironment();
+  const now = Math.floor(Date.now() / 1000);
+  const cookie = await adminSessionCookiePair(env, configuredAdminEmails(env)[0], now + 600);
+  let calls = 0;
+  env.ROSTER_ORIGIN = {fetch(request) {
+    calls++;
+    assertEquals(new URL(request.url).pathname, '/rosters');
+    assertEquals(signedPayload(request.headers.get('X-Sing-Yin-Origin-Principal')).mode, 'admin');
+    return new Response('synthetic authorized roster', {status: 200});
+  }};
+  const response = await worker.fetch(new Request('https://gateway.example/rosters', {headers: {Cookie: cookie}}), env, {});
+  assertEquals(response.status, 200);
+  assertEquals(await response.text(), 'synthetic authorized roster');
+  assertEquals(calls, 1);
+});
+
+Deno.test('public contact projection escapes operator fields and excludes every private contact', async () => {
+  const env = {...accessEnvironment('public-contact'), OPERATOR_NAME: 'Synthetic <operator>',
+    OPERATOR_EMAIL: 'website@example.test', OPERATOR_PHONE: '70000002', HEAD_EMAIL: 'head-data@example.test', HEAD_PHONE: '70000001'};
+  for (const path of ['/', '/support', '/auth/member/help']) {
+    const response = await worker.fetch(new Request('https://viewer.example.test' + path), env, {waitUntil() {}});
+    assert(response.status === 200, 'Public contact route unavailable');
+    const html = await response.text();
+    assert(html.includes('website@example.test') && html.includes('&lt;operator&gt;'), 'Public values are not escaped and visible');
+    assert(!html.includes('Synthetic <operator>'), 'Operator name became markup');
+    for (const value of ['70000001', '70000002', 'head-data@example.test', 'tel:']) {
+      assert(!html.includes(value), 'Private contact reached a public response');
+    }
+  }
+});
+
+Deno.test('missing operator configuration has honest public guidance without a default mailbox', async () => {
+  const response = await worker.fetch(new Request('https://viewer.example.test/support'), accessEnvironment('missing-contact'), {waitUntil() {}});
+  const html = await response.text();
+  assert(html.includes('Website contact is not configured.'), 'Missing configuration is hidden');
+  assert(!html.includes('mailto:synthetic-legacy@syss.edu.hk'), 'An unconfigured operator inherited a historical mailbox');
+});
 
 async function adminSessionCookiePair(env, email, accessExpiresAt, options = {}) {
   const session = await createAdminSessionToken(email, accessExpiresAt, env, options);
@@ -192,20 +323,21 @@ function jwksFetcher(jwk, captured = {}) {
   };
 }
 
-Deno.test('landing devotionals stay exact to the canonical RCUV 2010 and NKJV seed', () => {
+Deno.test('landing practice readings match the bilingual practice seed', () => {
   const canonicalById = new Map(devotionalSeed.entries.map(entry => [entry.id, entry]));
-  assertEquals(LANDING_DEVOTIONALS.length, 5);
+  assertEquals(LANDING_DEVOTIONALS.length, 2);
+  for (const [index, item] of LANDING_DEVOTIONALS.entries()) {
+    assertEquals(item.id, devotionalSeed.entries[index].id);
+  }
   for (const landing of LANDING_DEVOTIONALS) {
     const canonical = canonicalById.get(landing.id);
     assert(canonical, `missing canonical devotional ${landing.id}`);
-    assertEquals(canonical.source.translation.zh, 'RCUV 2010');
-    assertEquals(canonical.source.translation.en, 'NKJV');
-    assertEquals(canonical.translationVerification.zh.status, 'verified-exact');
-    assertEquals(canonical.translationVerification.en.status, 'verified-exact');
+    assertEquals(canonical.source.translation.zh, '按經意撰寫的練習示例');
+    assertEquals(canonical.source.translation.en, 'Illustrative paraphrase for practice');
     assertEquals(landing.referenceZh, canonical.source.reference.zh);
     assertEquals(landing.referenceEn, canonical.source.reference.en);
     assertEquals(landing.scriptureZh, canonical.scripture.zh);
-    assertEquals(landing.scriptureEn, canonical.scripture.en.replace(/ \(NKJV\)$/, ''));
+    assertEquals(landing.scriptureEn, canonical.scripture.en);
     assertEquals(landing.reflectionZh, canonical.reflection.zh.title);
     assertEquals(landing.reflectionEn, canonical.reflection.en.title);
     assertEquals(landing.prayerZh, canonical.reflection.zh.prayer);
@@ -283,11 +415,11 @@ Deno.test('normalizes a bounded exact-email allowlist and rejects malformed conf
 
   for (const invalidAdminEmails of [
     [],
-    ['admin@syss.edu.hk', 'admin@syss.edu.hk'],
-    [' Admin@syss.edu.hk'],
-    ['Admin@syss.edu.hk'],
+    ['fixture-admin@syss.edu.hk', 'fixture-admin@syss.edu.hk'],
+    [' fixture-Admin@syss.edu.hk'],
+    ['fixture-Admin@syss.edu.hk'],
     ['not-an-email'],
-    'admin@syss.edu.hk',
+    'fixture-admin@syss.edu.hk',
   ]) {
     await expectRejected(() => Promise.resolve(normalizeAccessConfiguration({
       ...env,
@@ -319,7 +451,7 @@ Deno.test('fails closed for wrong algorithm, issuer, audience, time window, emai
     { ...baseline, aud: ['wrong-audience'] },
     { ...baseline, exp: nowSeconds },
     { ...baseline, nbf: nowSeconds + 1 },
-    { ...baseline, email: 'other@syss.edu.hk' },
+    { ...baseline, email: 'fixture-other@syss.edu.hk' },
   ];
   for (const claims of invalidClaims) {
     const token = await signedJwt(claims);
@@ -451,7 +583,7 @@ Deno.test('strips alternate-case spellings of every security cookie', () => {
   assertEquals(sanitized.get('Cookie'), 'session=nicegui-session; preference=zh-HK');
 });
 
-Deno.test('landing welcome playlists use paired instrumental tracks and a 50 percent default volume', async () => {
+Deno.test('landing welcome playlists are quiet by default with a 20 percent opt-in volume', async () => {
   assertEquals(Object.keys(WELCOME_TRACKS).sort().join(','), 'bright,quiet');
   for (const profile of ['bright', 'quiet']) {
     assertEquals(WELCOME_TRACKS[profile].length, 5);
@@ -466,8 +598,9 @@ Deno.test('landing welcome playlists use paired instrumental tracks and a 50 per
   assert(/^GW-[A-F0-9]{12}$/.test(home.headers.get('X-Sing-Yin-Support-Reference') || ''));
   assert(!html.includes('__ENTRY_REFERENCE__'));
   assert(html.includes('id="welcomeAudioPlayer"'));
-  assert(html.includes('id="welcomeAudioVolume" type="range" min="0" max="100" step="1" value="50"'));
-  assert(html.includes('Playback is attempted at 50%; music never blocks sign-in or the guest demo.'));
+  assert(html.includes('id="welcomeAudioVolume" type="range" min="0" max="100" step="1" value="20"'));
+  assert(html.includes('Quiet by default; choose play to enable music and remember your choice.'));
+  assert(html.includes('<audio id="welcomeAudio" preload="none" playsinline>'));
   assert(html.includes('id="welcomeAudioRecovery"'));
   assert(html.includes('id="welcomeAudioEnter"'));
   assert(html.includes('id="welcomeAudioQuiet"'));
@@ -486,16 +619,17 @@ Deno.test('landing welcome playlists use paired instrumental tracks and a 50 per
   assertEquals(stylesheet.status, 200);
   assert((await stylesheet.text()).includes('.theme-toggle-icon { overflow: visible;'));
   assert(html.includes('Copyright © 2026 LI Chuangjie'));
-  assert(html.includes('服事方向 · 非以役人，乃役於人（可 10:45）'));
-  assert(html.includes('Why we serve · Not to be served, but to serve (Mark 10:45)'));
-  assert(html.includes('服事良心 · 對神對人，常存無虧的良心（徒 24:16）'));
-  assert(html.includes('How we serve · A conscience without offense toward God and men (Acts 24:16)'));
+  const footer = html.match(/<footer class="site-footer">([\s\S]*?)<\/footer>/)?.[1] || '';
+  assert(footer.includes('href="/?reading=1"'));
+  assert(footer.includes('經文閱讀（選讀）') && footer.includes('Optional scripture reading'));
+  assert(!footer.includes('site-footer-principle') && !footer.includes('style='));
+  assert(!footer.includes('服事方向') && !footer.includes('服事良心'));
   assert((home.headers.get('Content-Security-Policy') || '').includes("media-src 'self'"));
   assert((home.headers.get('Permissions-Policy') || '').includes('autoplay=(self)'));
 
   const scriptResponse = await worker.fetch(new Request('https://gateway.example/viewer.js'), env, context);
   const script = await scriptResponse.text();
-  assert(script.includes('const DEFAULT_WELCOME_VOLUME = 0.50'));
+  assert(script.includes('const DEFAULT_WELCOME_VOLUME = 0.20'));
   assert(script.includes("sing-yin:welcome-audio-volume:v1"));
   assert(script.includes("sing-yin:welcome-audio-volume-default-revision:v1"));
   assert(script.includes('const WELCOME_VOLUME_DEFAULT_REVISION = 2'));
@@ -515,8 +649,9 @@ Deno.test('landing welcome playlists use paired instrumental tracks and a 50 per
   assert(!script.includes("setWelcomeRecoveryVisible(false);\n    if (welcomeAudioStatus)"));
   assert(!script.includes("document.addEventListener('pointerdown'"));
   assert(script.includes("void playWelcomeAudio({ revealRecovery: true });"));
-  assert(!script.includes('WELCOME_ENABLED_KEY'));
-  assert(!script.includes('sing-yin:welcome-audio-enabled:v1'));
+  assert(script.includes('WELCOME_ENABLED_KEY'));
+  assert(script.includes('sing-yin:welcome-audio-enabled:v1'));
+  assert(script.includes("welcomeEntryController.setIntent('quiet');"));
   assert(script.includes("addEventListener('ended'"));
   assert(!script.includes('cancelWelcomeFade'));
   assert(script.includes("themeToggle?.addEventListener('click'"));
@@ -556,7 +691,7 @@ Deno.test('public semantic controls preserve truthful state, fixed hosts, and re
   const scriptResponse = await worker.fetch(new Request('https://gateway.example/viewer.js'), env, context);
   const script = await scriptResponse.text();
   assert(script.includes("themeToggle.setAttribute('aria-pressed', String(isDark))"));
-  assert(script.includes("refreshLandingVerse?.addEventListener('click'"));
+  assert(script.includes("refreshLandingVerse.addEventListener('click'"));
 });
 
 Deno.test('rejects an obvious administrator session placeholder even when it is long enough', async () => {
@@ -760,8 +895,8 @@ Deno.test('welcome volume defaults only when absent and preserves explicit zero 
   const revisionKey = 'sing-yin:welcome-audio-volume-default-revision:v1';
 
   const missing = createStorage();
-  assertEquals(welcomeVolumePreferenceForTest(missing), 0.50);
-  assertEquals(missing.value(volumeKey), '0.5');
+  assertEquals(welcomeVolumePreferenceForTest(missing), 0.20);
+  assertEquals(missing.value(volumeKey), undefined);
   assertEquals(missing.value(revisionKey), '2');
 
   const explicit = createStorage({ [volumeKey]: '0.25' });
@@ -879,7 +1014,7 @@ Deno.test('proxies the exact path, query, body, and session while injecting only
 
   const result = await proxyToRosterOrigin(incoming, env, {
     mode: 'admin',
-    subject: 'admin@syss.edu.hk',
+    subject: 'fixture-admin@syss.edu.hk',
     sid: base64Url(new Uint8Array(16).fill(9)),
     exp: Math.floor(Date.now() / 1_000) + 300,
   });
@@ -891,7 +1026,7 @@ Deno.test('proxies the exact path, query, body, and session while injecting only
   assertEquals(capturedRequest.headers.get('X-Sing-Yin-Access-Email'), null);
   const principal = signedPayload(capturedRequest.headers.get('X-Sing-Yin-Origin-Principal') || '');
   assertEquals(principal.mode, 'admin');
-  assertEquals(principal.subject, 'admin@syss.edu.hk');
+  assertEquals(principal.subject, 'fixture-admin@syss.edu.hk');
   assertEquals(principal.auth_epoch, env.AUTH_EPOCH);
   assertEquals(principal.kid, env.ORIGIN_PRINCIPAL_KID);
   assertEquals(principal.request_binding, await originRequestBinding(incoming));
@@ -903,7 +1038,7 @@ Deno.test('rejects invalid configured origin ports before contacting the private
   const invalidPorts = [null, '', '8080x', '8080.5', 1_023, 65_536, Number.NaN];
   const principal = {
     mode: 'admin',
-    subject: 'admin@syss.edu.hk',
+    subject: 'fixture-admin@syss.edu.hk',
     sid: base64Url(new Uint8Array(16).fill(6)),
     exp: Math.floor(Date.now() / 1_000) + 300,
   };
@@ -1045,7 +1180,7 @@ Deno.test('admin sessions are bounded and reject tampering, expiry, and removed 
 
   const changedAllowlist = {
     ...env,
-    ADMIN_IDENTITY_ALLOWLIST: JSON.stringify({ emails: ['replacement-admin@syss.edu.hk'] }),
+    ADMIN_IDENTITY_ALLOWLIST: JSON.stringify({ emails: ['fixture-replacement-admin@syss.edu.hk'] }),
   };
   await expectRejected(() => validateAdminSessionToken(session.token, changedAllowlist, { nowMillis }));
 });
@@ -1685,11 +1820,12 @@ Deno.test('public support page stays edge-served while bounded reports reach the
   assertEquals(publicResponse.status, 200);
   assert(publicBody.includes('提交到本機安全收件匣，並取得追溯碼'));
   assert(publicBody.includes('id="supportTheme"'));
-  assert(publicBody.includes('<script src="/theme-bootstrap.js"></script>'));
-  assert(publicBody.includes('服事方向 · 非以役人，乃役於人（可 10:45）'));
-  assert(publicBody.includes('Why we serve · Not to be served, but to serve (Mark 10:45)'));
-  assert(publicBody.includes('服事良心 · 對神對人，常存無虧的良心（徒 24:16）'));
-  assert(publicBody.includes('How we serve · A conscience without offense toward God and men (Acts 24:16)'));
+  assert(/src="\/theme-bootstrap\.js\?v=[a-f0-9]{64}"/.test(publicBody));
+  const footer = publicBody.match(/<footer class="site-footer">([\s\S]*?)<\/footer>/)?.[1] || '';
+  assert(footer.includes('href="/?reading=1"'));
+  assert(footer.includes('經文閱讀（選讀）') && footer.includes('Optional scripture reading'));
+  assert(!footer.includes('site-footer-principle') && !footer.includes('style='));
+  assert(!footer.includes('服事方向') && !footer.includes('服事良心'));
   assertEquals(publicResponse.headers.get('Cache-Control'), 'no-store');
   assertEquals(observed.length, 0, 'public support must not reach the origin');
 
@@ -2048,3 +2184,123 @@ Deno.test('reads lists replays and deletes legacy share records without rewritin
   assertEquals(recreateBody.error, 'share_revoked');
   assertEquals(kv.records.size, 1);
 });
+import '../../nicegui_app/assets/browser_audio_preferences_test.js';
+import '../../nicegui_app/assets/music/music_controller_test.js';
+
+
+for (const previousMode of ['admin', 'guest']) {
+  Deno.test(`legacy ${previousMode} logout requires explicit revoking POST`, async () => {
+    const env = accessEnvironment(`logout-confirm-${previousMode}`);
+    const now = Math.floor(Date.now() / 1000);
+    const cookie = previousMode === 'admin'
+      ? await adminSessionCookiePair(env, configuredAdminEmails(env)[0], now + 600)
+      : await guestSessionCookiePair(env);
+    const calls = [];
+    env.ROSTER_ORIGIN = {fetch(request) { calls.push(request); return new Response(null, {status: 204}); }};
+    const confirmation = await worker.fetch(new Request('https://gateway.example/logout', {
+      headers: {Cookie: cookie},
+    }), env, {waitUntil() { throw new Error('Revocation must not be detached'); }});
+    assertEquals(confirmation.status, 200);
+    assertEquals(confirmation.headers.get('Set-Cookie'), null);
+    assertEquals(calls.length, 0, 'GET must not mutate session authority');
+    const html = await confirmation.text();
+    assert(html.includes('id="member-sign-out"') && html.includes('/member-sign-out.js'));
+    const wrongOrigin = await worker.fetch(new Request('https://gateway.example/auth/logout', {
+      method: 'POST', headers: {Cookie: cookie, Origin: 'https://other.example'},
+    }), env, {});
+    assertEquals(wrongOrigin.status, 403);
+    assertEquals(calls.length, 0);
+    assertEquals(wrongOrigin.headers.get('Set-Cookie'), null);
+    const settled = await worker.fetch(new Request('https://gateway.example/auth/logout', {
+      method: 'POST', headers: {Cookie: cookie, Origin: 'https://gateway.example'},
+    }), env, {});
+    assertEquals(settled.status, 303);
+    assertEquals(calls.length, 1);
+    const principal = signedPayload(calls[0].headers.get('X-Sing-Yin-Origin-Principal'));
+    assertEquals(principal.mode, previousMode);
+    assert((settled.headers.get('Set-Cookie') || '').includes('Max-Age=0'));
+  });
+
+  for (const nextMode of ['admin', 'guest']) {
+    for (const revokeStatus of [204, 503]) {
+      Deno.test(`session replacement ${previousMode} to ${nextMode} with revocation ${revokeStatus}`, async () => {
+        const env = accessEnvironment(`replacement-${previousMode}-${nextMode}-${revokeStatus}`);
+        const now = Math.floor(Date.now() / 1000);
+        const previous = previousMode === 'admin'
+          ? await createAdminSessionToken(configuredAdminEmails(env)[0], now + 600, env)
+          : await createGuestSessionToken(env);
+        const previousSid = previousMode === 'admin' ? previous.payload.nonce : previous.payload.sid;
+        const cookieName = previousMode === 'admin' ? ADMIN_SESSION_COOKIE_NAME : GUEST_SESSION_COOKIE_NAME;
+        const calls = [];
+        env.ROSTER_ORIGIN = {fetch(request) {
+          calls.push(request);
+          return new Response(null, {status: revokeStatus});
+        }};
+        const signing = await signingFixture();
+        const access = await signedJwt(validClaims(env, now));
+        const originalFetch = globalThis.fetch;
+        globalThis.fetch = jwksFetcher(signing.jwk);
+        try {
+          const destination = nextMode === 'admin' ? '/auth/login' : '/auth/guest/start';
+          const headers = {Cookie: `${cookieName}=${encodeURIComponent(previous.token)}`,
+            Origin: 'https://gateway.example', 'Sec-Fetch-Site': 'same-origin'};
+          if (nextMode === 'admin') headers['Cf-Access-Jwt-Assertion'] = access;
+          const result = await worker.fetch(new Request('https://gateway.example' + destination, {
+            method: nextMode === 'admin' ? 'GET' : 'POST', headers,
+          }), env, {waitUntil() { throw new Error('Revocation must precede replacement'); }});
+          assertEquals(calls.length, 1, 'Every supported prior mode must be revoked exactly once');
+          assertEquals(calls[0].method, 'POST');
+          assertEquals(new URL(calls[0].url).pathname, '/api/auth/session/revoke');
+          const principal = signedPayload(calls[0].headers.get('X-Sing-Yin-Origin-Principal'));
+          assertEquals(principal.mode, previousMode);
+          assert(principal.sid === previousSid, 'Revocation must identify the previous session');
+          assertEquals(calls[0].headers.get('X-Forwarded-Host'), 'gateway.example');
+          assertEquals(calls[0].headers.get('X-Forwarded-Proto'), 'https');
+          const publicRevoke = new Request('https://gateway.example/api/auth/session/revoke', {method: 'POST'});
+          assert(principal.request_binding === await originRequestBinding(publicRevoke), 'Revocation must bind the public request before loopback forwarding');
+          if (revokeStatus !== 204) {
+            assert(result.status >= 400, 'Unconfirmed revocation must refuse replacement');
+            assertEquals(result.headers.get('Set-Cookie'), null, 'Failure must preserve old cookies');
+          } else {
+            assertEquals(result.status, nextMode === 'admin' ? 302 : 303);
+            const replacementName = nextMode === 'admin' ? ADMIN_SESSION_COOKIE_NAME : GUEST_SESSION_COOKIE_NAME;
+            const replacement = result.headers.get('Set-Cookie') || '';
+            assert(replacement.includes(`${replacementName}=`));
+            const encoded = replacement.split(`${replacementName}=`)[1].split(';')[0];
+            const current = nextMode === 'admin'
+              ? await validateAdminSessionToken(decodeURIComponent(encoded), env)
+              : await validateGuestSessionToken(decodeURIComponent(encoded), env);
+            assert((nextMode === 'admin' ? current.nonce : current.sid) !== previousSid,
+              'A settled replacement must have a fresh session identity');
+          }
+        } finally {
+          globalThis.fetch = originalFetch;
+        }
+      });
+    }
+  }
+}
+
+for (const mode of ['admin', 'guest']) {
+  Deno.test(`${mode} logout retains cookies when origin revocation fails`, async () => {
+    const env = accessEnvironment(`logout-failure-${mode}`);
+    const now = Math.floor(Date.now() / 1000);
+    const cookie = mode === 'admin'
+      ? await adminSessionCookiePair(env, configuredAdminEmails(env)[0], now + 600)
+      : await guestSessionCookiePair(env);
+    for (const status of [503, 'throw']) {
+      let calls = 0;
+      env.ROSTER_ORIGIN = {fetch() {
+        calls++;
+        if (status === 'throw') throw new Error('synthetic unavailable origin');
+        return new Response(null, {status});
+      }};
+      const result = await worker.fetch(new Request('https://gateway.example/auth/logout', {
+        method: 'POST', headers: {Cookie: cookie, Origin: 'https://gateway.example', Accept: 'application/json'},
+      }), env, {});
+      assertEquals(result.status, 503);
+      assertEquals(result.headers.get('Set-Cookie'), null);
+      assertEquals(calls, 1);
+    }
+  });
+}

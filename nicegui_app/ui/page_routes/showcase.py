@@ -278,8 +278,16 @@ def platform_page() -> None:
                        "platform-solutions-details", render_platform_solutions_section)
 
         def render_platform_convictions_section() -> None:
+            from nicegui_app.ui.i18n import current_locale, ZH_HK
             acts_conviction = next(entry for entry in load_devotional_seed() if entry.id == "dv-0122")
-            acts_scripture_en = acts_conviction.scripture_en.removesuffix(" (NKJV)")
+            zh = current_locale() == ZH_HK
+            scripture = (f'「{acts_conviction.scripture_zh}」' if zh else
+                f'“{acts_conviction.scripture_en.removesuffix(" (NKJV)")}”')
+            reference = acts_conviction.reference_zh if zh else acts_conviction.reference_en
+            translation_key = 'platform_conviction_zh_translation' if zh else 'platform_conviction_en_translation'
+            source_key = 'platform_conviction_zh_source' if zh else 'platform_conviction_en_source'
+            source_url = ("https://www.bible.com/bible/2625/ACT.24.16.%E5%92%8C%E5%90%88%E6%9C%AC2010%20-%20%E7%A5%9E%E7%89%88" if zh else
+                "https://www.bible.com/bible/114/ACT.24.16.NKJV")
             with ui.element("section").classes("w-full").props(
                 f' aria-label="{attr(t("platform_convictions_title"))}" '
                 'data-testid=platform-core-convictions'
@@ -308,31 +316,12 @@ def platform_page() -> None:
                         ui.label(t("platform_conviction_how_title")).classes("sy-platform-conviction-title")
                         ui.label(t("platform_conviction_how_body")).classes("sy-platform-conviction-copy")
                         with ui.element("div").classes("sy-platform-scriptures"):
-                            with ui.element("blockquote").classes("sy-platform-scripture").props("lang=zh-Hant"):
-                                ui.label(f"「{acts_conviction.scripture_zh}」").classes("sy-platform-scripture-text")
-                                ui.label(
-                                    f"{acts_conviction.reference_zh} · {t('platform_conviction_zh_translation')}"
-                                ).classes("sy-platform-scripture-cite")
-                                ui.link(
-                                    t("platform_conviction_zh_source"),
-                                    "https://www.bible.com/bible/2625/ACT.24.16.%E5%92%8C%E5%90%88%E6%9C%AC2010%20-%20%E7%A5%9E%E7%89%88",
-                                    new_tab=True,
-                                ).props(
+                            with ui.element("blockquote").classes("sy-platform-scripture").props("lang=zh-Hant" if zh else "lang=en"):
+                                ui.label(scripture).classes("sy-platform-scripture-text")
+                                ui.label(f"{reference} · {t(translation_key)}").classes("sy-platform-scripture-cite")
+                                ui.link(t(source_key), source_url, new_tab=True).props(
                                     f'target=_blank rel="noopener noreferrer" referrerpolicy=no-referrer '
-                                    f'aria-label="{attr(t("platform_conviction_zh_source"))}"'
-                                ).classes("sy-platform-scripture-source")
-                            with ui.element("blockquote").classes("sy-platform-scripture").props("lang=en"):
-                                ui.label(f'“{acts_scripture_en}”').classes("sy-platform-scripture-text")
-                                ui.label(
-                                    f"{acts_conviction.reference_en} · {t('platform_conviction_en_translation')}"
-                                ).classes("sy-platform-scripture-cite")
-                                ui.link(
-                                    t("platform_conviction_en_source"),
-                                    "https://www.bible.com/bible/114/ACT.24.16.NKJV",
-                                    new_tab=True,
-                                ).props(
-                                    f'target=_blank rel="noopener noreferrer" referrerpolicy=no-referrer '
-                                    f'aria-label="{attr(t("platform_conviction_en_source"))}"'
+                                    f'aria-label="{attr(t(source_key))}"'
                                 ).classes("sy-platform-scripture-source")
 
         _trust_section(navigation, "platform-convictions-section", "platform_convictions_title",
@@ -588,7 +577,7 @@ def engineering_page() -> None:
                                         "align": "left",
                                     },
                                 ],
-                                row_key="id",
+                                label=t("engineering_evidence_title"),
                                 test_id="engineering-evidence-table",
                             )
                         else:

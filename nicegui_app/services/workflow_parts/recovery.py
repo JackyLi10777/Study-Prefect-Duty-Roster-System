@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from functools import lru_cache
+import os
+import re
 
-from alembic.config import Config
-from alembic.script import ScriptDirectory
 
-from nicegui_app.config import PROJECT_ROOT
 from nicegui_app.persistence.database import current_migration_heads, policy_storage_is_valid
 from nicegui_app.persistence.dated_drafts import DATED_DRAFT_TABLES, dated_drafts_are_valid
+from nicegui_app.persistence.publications import PUBLICATION_TABLES, publications_are_valid
+from nicegui_app.persistence.models import (
+    DatedDraftCurrentRecord,
+    ExternalShareOutboxRecord,
+    PublicationRevisionRecord,
+)
+from nicegui_app.persistence.member_sessions import active_revocations, merge_revocations
 from nicegui_app.services.workflow_dependencies import (
     BackupResult,
     BackupRunRecord,
@@ -20,9 +25,7 @@ from nicegui_app.services.workflow_dependencies import (
     MaintenanceModeError,
     Path,
     PrefectRecord,
-    RosterWeekRecord,
     Session,
-    ThreadPoolExecutor,
     WorkflowError,
     WorkflowMaintenanceError,
     ZIP_DEFLATED,
@@ -41,107 +44,36 @@ from nicegui_app.services.workflow_dependencies import (
     uuid4,
 )
 from nicegui_app.services.workflow_fencing import fenced_workflow_write
+from nicegui_app.services.maintenance_protection import protection_fields, protection_is_valid
 
 
 _REQUIRED_DATABASE_TABLES = required_database_tables()
-_RESTORABLE_CORE_TABLES = frozenset(
-    {
-        "alembic_version",
-        "prefects",
-        "prefect_availability",
-        "roster_weeks",
-        "roster_assignments",
-        "fairness_ledger",
-        "leave_adjustments",
-        "leave_declarations",
-        "audit_events",
-        "backup_runs",
-    }
-)
-_MINIMUM_RESTORABLE_REVISION = "0007"
-_V12_PERSISTENCE_TABLES = _RESTORABLE_CORE_TABLES | frozenset(
-    {
-        "operation_commands",
-        "backup_obligations",
-        "external_share_outbox",
-    }
-)
-_DAY_CLOSURE_TABLES = _V12_PERSISTENCE_TABLES | frozenset(
-    {"roster_day_closures"}
-)
-_SLOT_EXCEPTION_TABLES = _DAY_CLOSURE_TABLES | frozenset(
-    {"roster_slot_exceptions"}
-)
+# Old rehearsal databases remain paired with their old release bundles.
+# The fresh baseline does not migrate historical schemas during restore.
+_RESTORABLE_CORE_TABLES = _REQUIRED_DATABASE_TABLES
 _POLICY_TABLES = frozenset({"school_year_policy_revisions", "school_year_policy_current"})
-# A backup must satisfy the table contract of the revision it claims to be.
-# Keeping the map explicit forces future table-creating migrations to state
-# which historical revisions legitimately predate the new table.
-_REQUIRED_TABLES_BY_REVISION: dict[str, frozenset[str]] = {
-    "0007": _RESTORABLE_CORE_TABLES,
-    "0008": _V12_PERSISTENCE_TABLES,
-    "0009": _V12_PERSISTENCE_TABLES,
-    "0010": _V12_PERSISTENCE_TABLES,
-    "0011": _V12_PERSISTENCE_TABLES,
-    "0012": _V12_PERSISTENCE_TABLES,
-    "0013": _DAY_CLOSURE_TABLES,
-    "0014": _SLOT_EXCEPTION_TABLES,
-    "0015": _SLOT_EXCEPTION_TABLES | _POLICY_TABLES,
-    "0016": _SLOT_EXCEPTION_TABLES | _POLICY_TABLES | DATED_DRAFT_TABLES,
-}
+_REQUIRED_TABLES_BY_REVISION = {head: _REQUIRED_DATABASE_TABLES for head in current_migration_heads()}
 
 
-@lru_cache(maxsize=1)
 def _restorable_migration_revisions() -> frozenset[str]:
-    """Return the supported linear migration chain from the current head to 0007."""
-
-    config = Config(str(PROJECT_ROOT / "alembic.ini"))
-    config.set_main_option("script_location", str(PROJECT_ROOT / "migrations"))
-    scripts = ScriptDirectory.from_config(config)
-    heads = current_migration_heads()
-    if len(heads) != 1:
-        return frozenset()
-
-    revisions: set[str] = set()
-    revision: str | None = next(iter(heads))
-    while revision is not None:
-        script = scripts.get_revision(revision)
-        if script is None:
-            return frozenset()
-        revisions.add(script.revision)
-        if script.revision == _MINIMUM_RESTORABLE_REVISION:
-            return frozenset(revisions)
-        if not isinstance(script.down_revision, str):
-            return frozenset()
-        revision = script.down_revision
-    return frozenset()
+    return current_migration_heads()
 
 
 class RecoveryWorkflowMixin:
     def handover_readiness(self) -> dict[str, object]:
         """Return non-sensitive, practical checks for a successor's local handover."""
-        with self._session() as session:
-            prefect_count = session.scalar(
-                select(func.count()).select_from(PrefectRecord).where(PrefectRecord.active.is_(True))
-            ) or 0
-            roster_count = session.scalar(select(func.count()).select_from(RosterWeekRecord)) or 0
-        backup = self.backup_status()
-        latest_verification = backup["latestVerification"] or {}
-        return {
-            "activePrefectCount": prefect_count,
-            "rosterCount": roster_count,
-            "verifiedBackup": bool(latest_verification.get("valid")),
-            "backupPath": backup["latestPath"],
-        }
+        return self.backup_overview(limit=1)["readiness"]
 
-    def backup_overview(self, limit: int = 12) -> dict[str, object]:
+    def backup_overview(self, limit: int = 12, *, refresh: bool = False) -> dict[str, object]:
         """Build one time-stamped backup view without repeating integrity checks."""
-        inventory = self.backup_inventory(limit=limit)
+        inventory = self.backup_inventory(limit=limit, recheck=refresh)
         verified_by_path = {
             Path(item["path"]).resolve(): item["verification"]
             for item in inventory["items"]
             if isinstance(item, dict) and item.get("path") is not None
         }
         with self._session() as session:
+            self._begin_consistent_read(session)
             latest = session.scalar(
                 select(BackupRunRecord)
                 .order_by(BackupRunRecord.created_at.desc(), BackupRunRecord.id.desc())
@@ -150,13 +82,14 @@ class RecoveryWorkflowMixin:
             prefect_count = session.scalar(
                 select(func.count()).select_from(PrefectRecord).where(PrefectRecord.active.is_(True))
             ) or 0
-            roster_count = session.scalar(select(func.count()).select_from(RosterWeekRecord)) or 0
+            roster_count = session.scalar(select(func.count()).select_from(DatedDraftCurrentRecord)) or 0
         latest_path = Path(latest.backup_path) if latest and latest.backup_path else None
         latest_verification = None
         if latest_path is not None:
             latest_verification = verified_by_path.get(latest_path.resolve())
             if latest_verification is None:
-                latest_verification = self.verify_backup(latest_path)
+                latest_verification = self.verify_backup(latest_path) if refresh else self._recorded_backup_verification(latest_path)
+        policy_version = self._new_command_backup_policy_version()
         status = {
             "databasePath": self.database_path,
             "backupDirectory": self.backup_dir,
@@ -164,6 +97,10 @@ class RecoveryWorkflowMixin:
             "latestPath": latest_path,
             "latestCreatedAt": latest.created_at if latest else None,
             "latestVerification": latest_verification,
+            "verificationScope": "fresh" if refresh else "last_observed",
+            # Presentation evidence only; the creation API independently
+            # enforces the adopted policy and any legacy obligation.
+            "manualSnapshotSupported": type(policy_version) is int and policy_version == 1,
         }
         readiness = {
             "activePrefectCount": prefect_count,
@@ -196,6 +133,44 @@ class RecoveryWorkflowMixin:
             }
 
     def verify_backup(self, backup_path: Path) -> dict[str, object]:
+        """Always inspect bytes; retain a bounded display-only result afterwards."""
+        with self._backup_display_lock:
+            generation = self._backup_display_generation
+        before = self._backup_display_stamp(backup_path)
+        result = self._verify_backup_contents(backup_path)
+        after = self._backup_display_stamp(backup_path)
+        if before == after:
+            key = str(backup_path.resolve())
+            with self._backup_display_lock:
+                if generation != self._backup_display_generation:
+                    return result
+                self._backup_display_evidence[key] = (after, {**result, "checkedAt": datetime.now(timezone.utc)})
+                self._backup_display_evidence.move_to_end(key)
+                while len(self._backup_display_evidence) > 24:
+                    self._backup_display_evidence.popitem(last=False)
+        return result
+
+    @staticmethod
+    def _backup_display_stamp(path: Path) -> tuple[object, ...]:
+        result = []
+        for candidate in (path, path.with_suffix(".manifest.json"), *RecoveryWorkflowMixin._sqlite_sidecar_paths(path)):
+            try:
+                stat = candidate.stat()
+                result.append((stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns))
+            except OSError:
+                result.append(None)
+        return tuple(result)
+
+    def _recorded_backup_verification(self, path: Path) -> dict[str, object]:
+        stamp = self._backup_display_stamp(path)
+        with self._backup_display_lock:
+            recorded = self._backup_display_evidence.get(str(path.resolve()))
+            if recorded is not None and recorded[0] == stamp:
+                return {**recorded[1], "evidenceScope": "last_observed"}
+        # Unknown is not corrupt, and not permission to restore without preflight.
+        return {"valid": False, "reasonCode": "not_rechecked", "checkedAt": None, "evidenceScope": "unknown"}
+
+    def _verify_backup_contents(self, backup_path: Path) -> dict[str, object]:
         """Validate a current or supported legacy snapshot without mutating it."""
         if not backup_path.exists() or not backup_path.is_file():
             return {"valid": False, "reasonCode": "missing_file", "error": "Backup file was not found."}
@@ -217,6 +192,10 @@ class RecoveryWorkflowMixin:
             )
             try:
                 integrity = connection.execute("PRAGMA integrity_check").fetchone()[0]
+                from nicegui_app.persistence.backup_policy import backup_policy_is_valid
+                if not backup_policy_is_valid(connection):
+                    return {"valid": False, "reasonCode": "backup_policy_invalid",
+                            "error": "Command backup policy and recovery evidence do not reconcile."}
                 table_rows = connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
                 table_names = {str(row[0]) for row in table_rows}
                 revision_rows = (
@@ -235,6 +214,27 @@ class RecoveryWorkflowMixin:
                 )
                 policy_valid = policy_storage_is_valid(connection) if _POLICY_TABLES <= table_names else None
                 dated_drafts_valid = dated_drafts_are_valid(connection) if DATED_DRAFT_TABLES <= table_names else None
+                publications_valid = publications_are_valid(connection) if PUBLICATION_TABLES <= table_names else None
+                from nicegui_app.persistence.availability_collections import collection_records_are_valid
+                collections_valid = collection_records_are_valid(connection)
+                from nicegui_app.persistence.data_lifecycle import lifecycle_storage_is_valid
+                lifecycle_valid = lifecycle_storage_is_valid(connection)
+                from nicegui_app.persistence.member_profile_settings import profile_settings_are_valid
+                profile_settings_valid = profile_settings_are_valid(connection)
+                from nicegui_app.persistence.notification_state import notification_state_is_valid
+                notification_state_valid = notification_state_is_valid(connection)
+                from nicegui_app.persistence.teacher_readers import teacher_readers_are_valid
+                teacher_readers_valid = teacher_readers_are_valid(connection)
+                from nicegui_app.persistence.attendance_proofs import attendance_storage_is_valid
+                attendance_valid = attendance_storage_is_valid(connection)
+                from nicegui_app.persistence.notification_delivery_exclusions import delivery_exclusions_are_valid
+                delivery_policy_valid = delivery_exclusions_are_valid(connection)
+                from nicegui_app.persistence.coordination_proofs import coordination_is_valid
+                if {"coordination_sources", "coordination_events"} <= table_names and not coordination_is_valid(connection):
+                    return {"valid": False, "reasonCode": "coordination_invalid", "error": "External source/event proofs do not reconcile."}
+                from nicegui_app.persistence.departure_proofs import departures_are_valid
+                if "membership_departures" in table_names and not departures_are_valid(connection):
+                    return {"valid": False, "reasonCode": "departure_invalid", "error": "Membership termination proofs do not reconcile."}
             finally:
                 connection.close()
         except sqlite3.Error as error:
@@ -276,6 +276,14 @@ class RecoveryWorkflowMixin:
                 "integrity": integrity,
                 "sha256": checksum,
                 "error": "Backup manifest must contain a JSON object.",
+            }
+        if not protection_is_valid(manifest):
+            return {
+                "valid": False,
+                "reasonCode": "maintenance_protection_invalid",
+                "integrity": integrity,
+                "sha256": checksum,
+                "error": "Maintenance recovery purpose/version does not reconcile.",
             }
         manifest_checksum = manifest.get("sha256")
         if not isinstance(manifest_checksum, str) or manifest_checksum != checksum:
@@ -335,6 +343,27 @@ class RecoveryWorkflowMixin:
                 ),
             }
         migration_required = revisions != current_migration_heads()
+        if not lifecycle_valid:
+            return {'valid':False,'reasonCode':'data_lifecycle_invalid','sha256':checksum,
+                    'error':'Lifecycle policy, holds, tombstones or command/audit anchors do not reconcile.'}
+        if not attendance_valid:
+            return {'valid': False, 'reasonCode': 'attendance_invalid', 'sha256': checksum,
+                    'error': 'Attendance policy, revisions or grant command anchors do not reconcile.'}
+        if not teacher_readers_valid:
+            return {'valid': False, 'reasonCode': 'teacher_reader_invalid', 'sha256': checksum,
+                    'error': 'Reader authority, activation and commands do not reconcile.'}
+        if not delivery_policy_valid:
+            return {"valid": False, "reasonCode": "notification_delivery_policy_invalid", "sha256": checksum,
+                    "error": "Delivery policy, command and audit evidence do not reconcile."}
+        if not notification_state_valid:
+            return {'valid': False, 'reasonCode': 'notification_state_invalid', 'sha256': checksum,
+                    'error': 'Personal notification state, history and commands do not reconcile.'}
+        if not profile_settings_valid:
+            return {"valid": False, "reasonCode": "member_profile_settings_invalid", "sha256": checksum,
+                    "error": "Contact or classification history and commands do not reconcile."}
+        if not collections_valid:
+            return {"valid": False, "reasonCode": "availability_collection_invalid", "sha256": checksum,
+                    "error": "Questionnaire history, pointers or command evidence do not reconcile."}
         if (_POLICY_TABLES & table_names and policy_valid is not True):
             return {
                 "valid": False,
@@ -354,6 +383,14 @@ class RecoveryWorkflowMixin:
                 "sha256": checksum,
                 "error": "Backup contains committed writes without a settled recovery snapshot.",
             }
+        if publications_valid is not True:
+            return {
+                "valid": False,
+                "reasonCode": "publication_invalid",
+                "integrity": integrity,
+                "sha256": checksum,
+                "error": "Backup publication history, rebuild proofs or current occupancy are invalid.",
+            }
         return {
             "valid": True,
             "reasonCode": "verified_migration_required" if migration_required else "verified",
@@ -365,10 +402,32 @@ class RecoveryWorkflowMixin:
             "migrationRequired": migration_required,
         }
 
-    def restore_backup(self, backup_path: Path) -> dict[str, object]:
+    def restore_backup(self, backup_path: Path, *, expected_sha256: str | None = None) -> dict[str, object]:
         """Preflight a snapshot in isolation, then restore with automatic rollback."""
+        if expected_sha256 is not None and (
+            type(expected_sha256) is not str or re.fullmatch(r"[0-9a-f]{64}", expected_sha256) is None
+        ):
+            raise WorkflowError("The reviewed backup checksum is invalid. Review the backup again.")
+        # Capture current disposal authority before entering destructive
+        # maintenance, then require an exact recheck after ordinary writers drain.
+        from nicegui_app.persistence.data_lifecycle import capture_frontier
+        from nicegui_app.data_lifecycle_contract import digest as lifecycle_digest
         try:
-            with self.maintenance.maintenance("restore"):
+            with self._session() as session:
+                self._begin_consistent_read(session)
+                lifecycle_frontier = capture_frontier(session)
+        except Exception as error:
+            raise WorkflowError('Current disposal authority is unavailable; restore stopped before maintenance.') from error
+        try:
+            with self.maintenance.restore_scope():
+                with self._session() as session:
+                    self._begin_consistent_read(session)
+                    try:
+                        current_frontier = capture_frontier(session)
+                    except ValueError as error:
+                        raise WorkflowError(str(error)) from error
+                    if lifecycle_digest(current_frontier) != lifecycle_digest(lifecycle_frontier):
+                        raise WorkflowError('Disposal authority changed during restore admission; review again.')
                 managed_directory = self.backup_dir.resolve()
                 requested_path = backup_path.resolve()
                 try:
@@ -378,13 +437,46 @@ class RecoveryWorkflowMixin:
 
                 staged_path: Path | None = None
                 prepared_path: Path | None = None
+                rollback_path: Path | None = None
+                restore_error: BaseException | None = None
                 try:
                     staged_path, verification = self._stage_restore_source(requested_path)
+                    if expected_sha256 is not None and verification["sha256"] != expected_sha256:
+                        raise WorkflowError("The selected backup changed after review. Review and confirm it again.")
+                    try:
+                        with self._session() as session:
+                            member_revocations = active_revocations(session, now=int(datetime.now(timezone.utc).timestamp()))
+                            from nicegui_app.services.identity_recovery import capture_security
+                            identity_security = capture_security(session)
+                    except Exception as error:
+                        raise WorkflowError(
+                            "Current member session revocation evidence is unavailable; restore was stopped before installation."
+                        ) from error
+                    with self._session() as session:
+                        external_shares = self._external_share_restore_evidence(session)
                     prepared_path = self._prepare_restore_candidate(
                         staged_path,
                         expected_sha256=str(verification["sha256"]),
+                        member_revocations=member_revocations,
+                        identity_security=identity_security,
+                        external_shares=external_shares,
+                        lifecycle_frontier=lifecycle_frontier,
                     )
-                    pre_restore = self._create_and_record_backup("pre_restore", None)
+                    # The prepared candidate is independent of this source copy.
+                    # Refuse before replacing live data if the copy cannot be removed.
+                    try:
+                        self._cleanup_restore_staging(
+                            (staged_path, staged_path.with_suffix(".manifest.json")), None,
+                        )
+                    except OSError as error:
+                        raise WorkflowError(
+                            "Restore staging cleanup failed before the live database was replaced."
+                        ) from error
+                    staged_path = None
+                    protection = ({"_maintenance_purpose": "restore"}
+                                  if self._new_command_backup_policy_version() == 2 else {})
+                    pre_restore = self._create_and_record_backup(
+                        "pre_restore", None, **protection)
                     pre_restore_path = self._require_backup(pre_restore)
                     try:
                         self._install_prepared_database(prepared_path)
@@ -398,15 +490,15 @@ class RecoveryWorkflowMixin:
                                     "preRestoreBackup": str(pre_restore_path),
                                     "sha256": verification["sha256"],
                                     "sourceSchemaRevision": verification["schemaRevision"],
+                                    "memberSessionRevocationsPreserved": len(member_revocations),
                                 },
                             )
                             self._assert_fairness_reconciled(session)
                             session.commit()
-                        restored_backup = self._create_and_record_backup("backup_restored", None)
+                        restored_backup = self._create_and_record_backup(
+                            "backup_restored", None, **protection)
                         restored_backup_path = self._require_backup(restored_backup, committed_event="backup_restored")
                     except Exception as error:
-                        if prepared_path is not None:
-                            prepared_path.unlink(missing_ok=True)
                         try:
                             rollback_verification = self.verify_backup(pre_restore_path)
                             if not rollback_verification.get("valid"):
@@ -414,6 +506,9 @@ class RecoveryWorkflowMixin:
                             rollback_path = self._prepare_restore_candidate(
                                 pre_restore_path,
                                 expected_sha256=str(rollback_verification["sha256"]),
+                                member_revocations=member_revocations,
+                                identity_security=identity_security,
+                                lifecycle_frontier=lifecycle_frontier,
                             )
                             self._install_prepared_database(rollback_path)
                         except Exception as rollback_error:
@@ -425,19 +520,41 @@ class RecoveryWorkflowMixin:
                         raise WorkflowError(
                             "Backup restore was not completed; the original database was restored automatically."
                         ) from error
+                    # A successful replacement consumed the prepared path.
+                    prepared_path = None
                     return {
                         "restoredFrom": backup_path,
                         "preRestoreBackup": pre_restore_path,
                         "restoredBackup": restored_backup_path,
+                        "memberSessionRevocationsPreserved": len(member_revocations),
                     }
+                except BaseException as error:
+                    restore_error = error
+                    raise
                 finally:
-                    if prepared_path is not None:
-                        prepared_path.unlink(missing_ok=True)
-                    if staged_path is not None:
-                        staged_path.unlink(missing_ok=True)
-                        staged_path.with_suffix(".manifest.json").unlink(missing_ok=True)
+                    self._cleanup_restore_staging(
+                        (prepared_path, rollback_path, staged_path,
+                         staged_path.with_suffix(".manifest.json") if staged_path is not None else None),
+                        restore_error,
+                    )
         except MaintenanceModeError as error:
             raise WorkflowMaintenanceError(str(error)) from error
+
+    @staticmethod
+    def _cleanup_restore_staging(paths: tuple[Path | None, ...], restore_error: BaseException | None) -> None:
+        cleanup_error = None
+        for path in paths:
+            if path is None:
+                continue
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as error:
+                if restore_error is not None:
+                    restore_error.add_note(f"Restore staging cleanup failed for {path.name}: {error}")
+                elif cleanup_error is None:
+                    cleanup_error = error
+        if cleanup_error is not None:
+            raise cleanup_error
 
     def _stage_restore_source(self, source_path: Path) -> tuple[Path, dict[str, object]]:
         """Copy one immutable source pair, then verify exactly the bytes used for restore."""
@@ -464,7 +581,58 @@ class RecoveryWorkflowMixin:
             staged_manifest_path.unlink(missing_ok=True)
             raise
 
-    def _prepare_restore_candidate(self, source_path: Path, *, expected_sha256: str) -> Path:
+    @staticmethod
+    def _external_share_restore_evidence(session: Session) -> dict[str, tuple]:
+        """Capture only identity/provenance, never a delivery envelope or key."""
+        result = {}
+        for row in session.scalars(select(ExternalShareOutboxRecord)):
+            if row.status == "revoked":
+                continue
+            if (row.status not in {"pending", "delivering", "delivered", "revocation_pending"}
+                    or not re.fullmatch(r"[A-Za-z0-9_-]{20,64}", row.share_id)):
+                raise WorkflowError("Public share delivery evidence is invalid; restore was stopped before installation.")
+            revision = session.get(PublicationRevisionRecord, (row.publication_id, row.roster_version)) if row.publication_id else None
+            source_digest = hashlib.sha256(revision.document.encode("utf-8")).hexdigest() if revision else None
+            result[row.share_id] = (
+                (row.command_id, row.publication_id, row.roster_week_id, row.roster_version, row.content_digest),
+                row.status,
+                source_digest,
+            )
+        return result
+
+    def _assert_restore_preserves_external_shares(self, session: Session, live_shares: Mapping) -> None:
+        """Refuse loss of external capability ownership before replacing SQLite."""
+        candidate = self._external_share_restore_evidence(session)
+        for share_id, (identity, status, source_digest) in live_shares.items():
+            target = session.scalar(select(ExternalShareOutboxRecord).where(ExternalShareOutboxRecord.share_id == share_id))
+            target_identity = None if target is None else (
+                target.command_id, target.publication_id, target.roster_week_id, target.roster_version, target.content_digest
+            )
+            preserved = target_identity == identity
+            if preserved and target.status == "revoked":
+                revision = session.get(PublicationRevisionRecord, (target.publication_id, target.roster_version)) if target.publication_id else None
+                target_digest = hashlib.sha256(revision.document.encode("utf-8")).hexdigest() if revision else None
+                preserved = target_digest == source_digest
+            if preserved and target.status != "revoked":
+                target_state = candidate.get(share_id)
+                preserved = target_state is not None and (
+                    target.status == "revocation_pending"
+                    or (
+                        status != "revocation_pending"
+                        and source_digest is not None
+                        and target_state[2] == source_digest
+                        and self._share_is_current(session, target)
+                    )
+                )
+            if not preserved:
+                raise WorkflowError(
+                    "Restore stopped before installation because it would discard unsettled public-share work "
+                    f"(link ending {share_id[-8:]}). "
+                    "In Access Control, revoke the affected active links and complete pending revocation retries; "
+                    "after acknowledgment, review and retry this backup. The current database and selected backup were not replaced."
+                )
+
+    def _prepare_restore_candidate(self, source_path: Path, *, expected_sha256: str, member_revocations=(), identity_security=None, external_shares=None, lifecycle_frontier=None) -> Path:
         """Clone, migrate and reconcile a candidate without touching live data."""
         prepared_path = self.database_path.with_name(
             f".{self.database_path.name}.restore-{uuid4().hex}.tmp.sqlite3"
@@ -516,7 +684,27 @@ class RecoveryWorkflowMixin:
                     raise WorkflowError(
                         "Backup preflight failed: recovery snapshot obligations are not settled."
                     )
+                from nicegui_app.persistence.backup_policy import backup_policy_is_valid
+                if not backup_policy_is_valid(session.connection().connection.driver_connection):
+                    raise WorkflowError("Backup preflight failed: command backup policy evidence is invalid.")
                 self._assert_fairness_reconciled(session)
+                if external_shares is not None:
+                    self._assert_restore_preserves_external_shares(session, external_shares)
+                active_revocations(session, now=int(datetime.now(timezone.utc).timestamp()))
+                merge_revocations(session, member_revocations)
+                from nicegui_app.services.identity_recovery import preserve_security
+                preserve_security(session, identity_security)
+                from nicegui_app.persistence.data_lifecycle import preserve_frontier
+                try:
+                    preserve_frontier(session,lifecycle_frontier)
+                except ValueError as error:
+                    raise WorkflowError(str(error)) from error
+                session.commit()
+            # The composed security/disposal overlay must pass the ordinary
+            # full read-only validators before it can replace the live path.
+            from nicegui_app.persistence.database import database_readiness
+            if database_readiness(prepared_path) != "ok":
+                raise WorkflowError("Restored candidate evidence failed final readiness validation.")
             return prepared_path
         except Exception:
             if sessions is not None:
@@ -562,15 +750,23 @@ class RecoveryWorkflowMixin:
             Path(f"{database_path}-journal"),
         )
 
-    def backups(self, limit: int = 12) -> list[dict[str, object]]:
+    def backups(self, limit: int = 12, *, recheck: bool = True) -> list[dict[str, object]]:
         """List recent managed snapshots with current verification evidence."""
         if limit < 1:
             return []
         selected = self._managed_backup_candidates(limit=limit)
         if not selected:
             return []
-        with ThreadPoolExecutor(max_workers=min(4, len(selected)), thread_name_prefix="backup-verify") as executor:
-            verifications = list(executor.map(self.verify_backup, (path for path, _modified_at in selected)))
+        if recheck:
+            if not self._backup_scan_lock.acquire(blocking=False):
+                raise WorkflowError("Backup verification is already running; wait for it to finish.")
+            try:
+                # One scan at a time; moving work off the UI thread does not lower CPU.
+                verifications = [self.verify_backup(path) for path, _modified_at in selected]
+            finally:
+                self._backup_scan_lock.release()
+        else:
+            verifications = [self._recorded_backup_verification(path) for path, _modified_at in selected]
         return [
             {
                 "path": path,
@@ -592,11 +788,12 @@ class RecoveryWorkflowMixin:
         candidates.sort(key=lambda item: item[1], reverse=True)
         return candidates if limit is None else candidates[:limit]
 
-    def backup_inventory(self, limit: int = 12) -> dict[str, object]:
+    def backup_inventory(self, limit: int = 12, *, recheck: bool = True) -> dict[str, object]:
         """Summarize recent snapshot trust without exposing raw verification errors."""
-        items = self.backups(limit=limit)
+        items = self.backups(limit=limit, recheck=recheck)
         reason_counts: dict[str, int] = defaultdict(int)
         verified_count = 0
+        unchecked_count = 0
         for item in items:
             verification = item["verification"]
             if not isinstance(verification, dict):
@@ -605,13 +802,17 @@ class RecoveryWorkflowMixin:
             if verification.get("valid"):
                 verified_count += 1
                 continue
+            if verification.get("reasonCode") == "not_rechecked":
+                unchecked_count += 1
+                continue
             reason_code = str(verification.get("reasonCode") or "unknown")
             reason_counts[reason_code] += 1
         return {
             "items": items,
-            "checkedCount": len(items),
+            "checkedCount": len(items) - unchecked_count,
             "verifiedCount": verified_count,
-            "invalidCount": len(items) - verified_count,
+            "invalidCount": len(items) - verified_count - unchecked_count,
+            "uncheckedCount": unchecked_count,
             "invalidReasonCounts": dict(sorted(reason_counts.items())),
         }
 
@@ -619,6 +820,22 @@ class RecoveryWorkflowMixin:
         """Create an operator-requested recovery snapshot without changing roster data."""
         with self.maintenance.serialized_operation():
             backup = self._create_and_record_backup("manual_verified_backup", None)
+            backup_path = self._require_backup(backup)
+            self._complete_backup_obligations_with_snapshot(backup_path)
+            return backup_path
+
+    def create_verified_maintenance_backup(self, *, purpose: str) -> Path:
+        """Protect an explicit maintenance/export request; never a command receipt.
+
+        No route or environment flag invokes this method. Ordinary v2 writes and
+        the general manual-backup API keep their existing no-snapshot policy.
+        """
+        if type(purpose) is not str or purpose not in (
+                "release_update", "candidate_readiness", "offsite_export"):
+            raise WorkflowMaintenanceError("Unsupported maintenance recovery purpose.")
+        with self.maintenance.serialized_operation():
+            backup = self._create_and_record_backup(
+                "maintenance_" + purpose, None, _maintenance_purpose=purpose)
             backup_path = self._require_backup(backup)
             self._complete_backup_obligations_with_snapshot(backup_path)
             return backup_path
@@ -664,48 +881,99 @@ class RecoveryWorkflowMixin:
         )
 
     @fenced_workflow_write(internal_backup=True)
-    def _create_and_record_backup(self, event_type: str, roster_week_id: int | None) -> BackupResult:
+    def _create_and_record_backup(self, event_type: str, roster_week_id: int | None, *,
+                                _legacy_command_id=None, _maintenance_purpose=None) -> BackupResult:
+        protection = {}
+        if _maintenance_purpose is not None:
+            if roster_week_id is not None:
+                raise WorkflowMaintenanceError("Maintenance protection cannot describe a roster command.")
+            try:
+                protection = protection_fields(event_type, _maintenance_purpose)
+            except ValueError as error:
+                raise WorkflowMaintenanceError(str(error)) from error
+        policy_version = self._new_command_backup_policy_version()
+        if type(policy_version) is not int or policy_version not in (1, 2):
+            raise WorkflowMaintenanceError("Unknown command backup policy cannot authorize recovery protection.")
+        if policy_version != 1 and not protection:
+            with self._session() as session:
+                if _legacy_command_id is None or self._command_backup_version(session, _legacy_command_id) != 1:
+                    raise WorkflowMaintenanceError("The current policy does not create additional recovery snapshots.")
         backup_path: Path | None = None
+        published_backup = False
         try:
             self.backup_dir.mkdir(parents=True, exist_ok=True)
             stamp = self._now().strftime("%Y%m%d-%H%M%S-%f")
-            backup_path = self.backup_dir / f"{stamp}-{event_type}.sqlite3"
-            temporary_path = backup_path.with_suffix(".sqlite3.tmp")
-            source = sqlite3.connect(str(self.database_path))
-            destination = sqlite3.connect(str(temporary_path))
+            # The maintenance manifest carries the exact event and purpose.
+            # Keep the basename compact for snapshots under a Demo workspace.
+            label = "m" if protection else event_type
+            backup_path = self.backup_dir / f"{stamp}-{label}-{uuid4().hex}.sqlite3"
+            # Do not repeat the published name in the staging path. Demo
+            # backups already sit below the boot and workspace directories.
+            temporary_path = self.backup_dir / f".stage-{uuid4().hex}.tmp"
+            # Reserve only this attempt's staging file. Never open an existing
+            # snapshot/staging file through SQLite or replace a published pair.
+            with temporary_path.open("xb"):
+                pass
+            owned_sidecars = False
             try:
-                source.backup(destination)
+                if any(sidecar.exists() for sidecar in self._sqlite_sidecar_paths(temporary_path)):
+                    raise FileExistsError("Backup staging sidecar already exists.")
+                owned_sidecars = True
+                source = sqlite3.connect(str(self.database_path))
+                try:
+                    destination = sqlite3.connect(str(temporary_path))
+                    try:
+                        source.backup(destination)
+                    finally:
+                        destination.close()
+                finally:
+                    source.close()
+                self._settle_snapshot_backup_obligations(temporary_path, backup_path)
+                # Exclusive creation is portable and refuses UUID/path collisions.
+                # The manifest is published last; incomplete output never counts
+                # as a verified snapshot and is retained for failure diagnosis.
+                with backup_path.open("xb") as destination:
+                    published_backup = True
+                    with temporary_path.open("rb") as source:
+                        while chunk := source.read(1024 * 1024):
+                            destination.write(chunk)
+                    destination.flush()
+                    os.fsync(destination.fileno())
+                manifest_path = backup_path.with_suffix(".manifest.json")
+                with manifest_path.open("xb") as manifest:
+                    manifest.write(json.dumps(
+                        {
+                            "eventType": event_type,
+                            "rosterWeekId": roster_week_id,
+                            "createdAt": self._now().isoformat(),
+                            "database": self.database_path.name,
+                            "sha256": self._sha256(backup_path),
+                            **protection,
+                        },
+                        ensure_ascii=False,
+                        indent=2,
+                    ).encode("utf-8"))
+                    manifest.flush()
+                    os.fsync(manifest.fileno())
+                verification = self.verify_backup(backup_path)
+                if not verification.get("valid"):
+                    result = BackupResult(
+                        False,
+                        backup_path,
+                        f"Snapshot verification failed: {verification.get('error', 'unknown error')}",
+                    )
+                else:
+                    result = BackupResult(True, backup_path)
             finally:
-                destination.close()
-                source.close()
-            self._settle_snapshot_backup_obligations(temporary_path, backup_path)
-            temporary_path.replace(backup_path)
-            manifest_path = backup_path.with_suffix(".manifest.json")
-            manifest_path.write_text(
-                json.dumps(
-                    {
-                        "eventType": event_type,
-                        "rosterWeekId": roster_week_id,
-                        "createdAt": self._now().isoformat(),
-                        "database": self.database_path.name,
-                        "sha256": self._sha256(backup_path),
-                    },
-                    ensure_ascii=False,
-                    indent=2,
-                ),
-                encoding="utf-8",
-            )
-            verification = self.verify_backup(backup_path)
-            if not verification.get("valid"):
-                result = BackupResult(
-                    False,
-                    backup_path,
-                    f"Snapshot verification failed: {verification.get('error', 'unknown error')}",
-                )
-            else:
-                result = BackupResult(True, backup_path)
+                # Only this exclusively reserved staging file and sidecars
+                # created after its empty-sidecar check belong to this attempt.
+                try:
+                    if owned_sidecars:
+                        self._remove_sqlite_sidecars(temporary_path)
+                finally:
+                    temporary_path.unlink(missing_ok=True)
         except Exception as error:  # pragma: no cover - exercised by filesystem failures
-            result = BackupResult(False, backup_path if backup_path and backup_path.exists() else None, str(error))
+            result = BackupResult(False, backup_path if published_backup else None, str(error))
         try:
             self._record_backup_result(event_type, roster_week_id, result)
         except Exception as error:  # pragma: no cover - forced through a deterministic test seam

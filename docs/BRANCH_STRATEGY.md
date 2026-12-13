@@ -2,26 +2,29 @@
 
 ## Current workflow
 
-`main` is the sole active integration and release line. Start each task from
-the latest `origin/main`, use an isolated worktree and a `codex/<task>` branch,
-and submit its pull request directly to `main`. One writable worktree has one
-owner. Preserve existing uncommitted work; do not reuse a dirty checkout.
+Protected `main` carries the reviewed public source. Use a pull request and the required checks.
+The public `codex/service-weave-20261212` branch is a reviewed source selection based on
+`origin/main`. Its public commit must have no private repository history as a parent.
+Use the active integration source for ongoing work and keep one writer per worktree.
+Preserve uncommitted work. A public review snapshot cannot replace a deployment checkout.
+Record the public commit, internal source, running release and acceptance evidence separately.
+A public push never activates a host.
 
 | Branch | Role |
 |---|---|
-| `main` | Protected integration line; no direct or force pushes |
-| `codex/<task>` | Isolated implementation or review; PR to `main` |
+| `main` | Reviewed public source and local practice. Verify host activation separately |
+| `codex/service-weave-20261212` | Source review only. Keep the original history and leave host material out |
+| `codex/<task>` | Isolated implementation or review against the current integration source |
 | `codex/mainline` | Historical integration line; not a new base or PR target |
 | `collab/agent-workspace`, `collab/*` | Historical collaboration references; preserve existing work |
 | `nicegui-self-hosted` | Matching platform release snapshot |
-| `streamlit-cloud` | Read-only historical Streamlit reference |
 
 Full task rules are in [AI Agent Git Guide](AI_AGENT_GIT_GUIDE.md).
 These documentation changes do not change remote protection rules.
 
 ## Source and integration rules
 
-- Fetch before creating a task branch; record its base SHA.
+- Record the intended base SHA. Fetch when working with a remote. Use the verified local source for independent integration work.
 - Review explicit paths and commit by concern. Never stage an unreviewed
   `git add -A` or `git add .`.
 - Integrate completed peer work from an immutable SHA and a reviewed functional
@@ -32,32 +35,12 @@ These documentation changes do not change remote protection rules.
 - If main advances, synchronize by a normal reviewed merge and revalidate.
   Never rebase or amend already shared history.
 - Keep credentials, runtime databases, logs and unapproved data out of commits.
-- Preserve immutable release tags and historical evidence; never force-push,
-  delete remote branches, or move a release tag as a cleanup shortcut.
+- Preserve immutable release tags and historical evidence. Never replace shared
+  history. GitHub can delete a task branch when its PR merges. Protect long-lived
+  branches and review their purpose before changing those rules.
+- For authorized manual cleanup, check that the exact tip was integrated, exclude
+  live worktrees and open reviews, verify a recoverable copy, then remove only
+  unchanged references. Keep unmerged work and deployment or rollback references.
+  See [the Git guide](AI_AGENT_GIT_GUIDE.md#分支整理).
 - `nicegui-self-hosted` is not a second implementation line. Update it only
   when it represents the matching verified platform release.
-
-## Verification and release sequence
-
-1. Review and stage intended changes. Run
-   `python -X utf8 scripts/verify_update.py --staged`.
-   This is pre-push verification, not a release drill.
-2. Push the task branch and open a PR directly to `main`. Require
-   `test-and-audit`, `analyze` and every applicable required check; resolve
-   review conversations before merge. Do not use an administrator bypass.
-3. After merge, create a clean release checkout at that exact protected-main
-   commit and run `python -X utf8 scripts/verify_update.py --release`.
-   Bind all evidence to that source; a branch report cannot certify the merge.
-4. Reconcile host, database, verified backup and Worker state before deployment.
-   Use the immutable bundle and controlled recovery workflow, never a code-only
-   rollback across incompatible schemas.
-5. Update the generated current-release state only after observed deployment.
-   CI, a merge, HTTP 200 and a running host do not prove formal school adoption.
-
-The school has not formally adopted the system. The approved
-[prelaunch plan](plans/20260905-system-integration.md) uses a new formal database
-and separate fictional test data; historical host release records remain
-evidence of their observed technical deployment only.
-
-The [security and privacy contract](SECURITY_AND_PRIVACY.md), immutable Actions
-references, protected main and verified recovery obligations remain in force.

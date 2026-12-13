@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "captureDate": "2026-12-13",
+  "files": [
+    {
+      "file": "availability-help-zh.png",
+      "locale": "zh",
+      "theme": "light",
+      "width": 740,
+      "height": 1424,
+      "sha256": "2b4566a9b0e61781328261e61788c0fcb20cfd1ce60a4975685434708b1b1977"
+    },
+    {
+      "file": "availability-help-en.png",
+      "locale": "en",
+      "theme": "light",
+      "width": 740,
+      "height": 1512,
+      "sha256": "da2e9f0c0b7293e4dbdb508c174cf0d858e03f2917af1d07529ef68b02abadee"
+    },
+    {
+      "file": "security-help-zh.png",
+      "locale": "zh",
+      "theme": "light",
+      "width": 740,
+      "height": 530,
+      "sha256": "2e6cb279e0a28887b7aadfcaef3e03fad2e5db772d340998d12dba981163a377"
+    },
+    {
+      "file": "security-help-en.png",
+      "locale": "en",
+      "theme": "light",
+      "width": 740,
+      "height": 610,
+      "sha256": "c27bdd5e59ef6014a6a8a4bed33967657b41388e95e94ae3faca0ec8113a174c"
+    },
+    {
+      "file": "exchange-offline-zh.png",
+      "locale": "zh",
+      "theme": "light",
+      "width": 740,
+      "height": 772,
+      "sha256": "d24560b498e4e254a9bbb1a126cef1e27b142cb948c469f3ff82da9fd0cd45f0"
+    },
+    {
+      "file": "exchange-offline-en.png",
+      "locale": "en",
+      "theme": "light",
+      "width": 740,
+      "height": 772,
+      "sha256": "0ea8970df819f6408f6195327e5e4ecd41e6b81e6a1e101a6642e6189d12aa46"
+    }
+  ]
+}

@@ -23,6 +23,11 @@ class ScheduleSource(Protocol):
     def roster_schedule_snapshot(self, roster_week_id: int) -> tuple[dict[str, object], list[dict[str, object]]]: ...
 
 
+class RenderableRoster(Protocol):
+    @property
+    def presentation(self) -> RosterSchedulePresentation: ...
+
+
 def _freeze(value: object) -> object:
     if isinstance(value, Mapping):
         return MappingProxyType({key: _freeze(item) for key, item in value.items()})

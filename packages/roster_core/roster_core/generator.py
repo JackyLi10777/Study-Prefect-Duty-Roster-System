@@ -467,12 +467,13 @@ def _legacy_assist_schedule(
     leave_days: Mapping[str, set[SchoolDay]],
     history_priority_multiplier: float,
     scheduled_days: tuple[SchoolDay, ...],
+    candidate_prefects: list[Prefect] | None = None,
 ) -> dict[SchoolDay, Prefect]:
     if not scheduled_days:
         return {}
     canonical = _canonical_assist_schedule(prefects)
     eligible_by_day = {
-        day: _eligible_assist_candidates(prefects, day=day, leave_days=leave_days)
+        day: _eligible_assist_candidates(candidate_prefects if candidate_prefects is not None else prefects, day=day, leave_days=leave_days)
         for day in scheduled_days
     }
     for day, candidates in eligible_by_day.items():
@@ -592,16 +593,63 @@ def _assist_schedule(
     rotation_key: str,
     previous_assist_assignments: Mapping[SchoolDay, str],
     scheduled_days: tuple[SchoolDay, ...],
+    locked: Mapping[SchoolDay, Prefect] | None = None,
+    candidate_prefects: list[Prefect] | None = None,
+    override_days: frozenset[SchoolDay] = frozenset(), choice_seed: str | None = None,
 ) -> dict[SchoolDay, Prefect]:
+    if override_days:
+        locked = locked or {}
+        inherited = set(scheduled_days) - override_days
+        canonical = ({day: person for day, person in _canonical_assist_schedule(prefects).items() if day in inherited}
+                     if mode is AssistAssignmentMode.LEGACY_FIXED_WEEKDAY and inherited else None)
+        candidates = {day: [locked[day]] if day in locked else
+                      _eligible_assist_candidates(candidate_prefects if candidate_prefects is not None else prefects, day=day, leave_days=leave_days)
+                      for day in scheduled_days}
+        seeded_rotation = f"{rotation_key}:{choice_seed}"
+        # Preserve inherited occupants where feasible, then prefer distinct
+        # assistants before the established nonconsecutive repetition fallback.
+        preferred = {}
+        for day, options in candidates.items():
+            owner = next((person for person in options if canonical and day in canonical
+                          and person.id == canonical[day].id), None)
+            preferred[day] = [owner] if owner is not None and day not in locked else options
+        unique = _find_min_cost_unique_weekday_matching(preferred, history_priority_multiplier=history_priority_multiplier,
+            rotation_key=seeded_rotation, previous_assist_assignments=previous_assist_assignments)
+        if unique is not None:
+            return unique
+        result = _find_nonconsecutive_weekday_schedule(candidates, canonical=canonical,
+            history_priority_multiplier=history_priority_multiplier, rotation_key=seeded_rotation,
+            previous_assist_assignments=previous_assist_assignments)
+        if result is None:
+            raise RosterGenerationError("No feasible daily Assist selection schedule is available.")
+        return result
+    if locked:
+        canonical = _canonical_assist_schedule(prefects) if mode is AssistAssignmentMode.LEGACY_FIXED_WEEKDAY else None
+        candidates = {day: [locked[day]] if day in locked else
+                      _eligible_assist_candidates(candidate_prefects if candidate_prefects is not None else prefects, day=day, leave_days=leave_days)
+                      for day in scheduled_days}
+        if canonical is None:
+            unique = _find_min_cost_unique_weekday_matching(candidates,
+                history_priority_multiplier=history_priority_multiplier, rotation_key=rotation_key,
+                previous_assist_assignments=previous_assist_assignments)
+            if unique is not None:
+                return unique
+        result = _find_nonconsecutive_weekday_schedule(candidates, canonical=canonical,
+            history_priority_multiplier=history_priority_multiplier, rotation_key=rotation_key,
+            previous_assist_assignments=previous_assist_assignments)
+        if result is None:
+            raise RosterGenerationError("No Assist schedule can preserve the locked assignments.")
+        return result
     if mode is AssistAssignmentMode.LEGACY_FIXED_WEEKDAY:
         return _legacy_assist_schedule(
             prefects,
             leave_days=leave_days,
             history_priority_multiplier=history_priority_multiplier,
             scheduled_days=scheduled_days,
+            candidate_prefects=candidate_prefects,
         )
     return _flexible_assist_schedule(
-        prefects,
+        candidate_prefects if candidate_prefects is not None else prefects,
         leave_days=leave_days,
         history_priority_multiplier=history_priority_multiplier,
         rotation_key=rotation_key,

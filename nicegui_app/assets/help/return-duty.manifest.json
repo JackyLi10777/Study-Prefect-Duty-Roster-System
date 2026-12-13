@@ -1,0 +1,134 @@
+{
+  "schemaVersion": 1,
+  "captureDate": "2026-12-12",
+  "files": [
+    {
+      "file": "cover-bounded-proposal-en.png",
+      "locale": "en",
+      "theme": "light",
+      "width": 390,
+      "height": 624,
+      "sha256": "0ece251a7733c85b100b093ae4d87d669f7a5686812f214fff04add4141607ac"
+    },
+    {
+      "file": "cover-bounded-proposal-zh.png",
+      "locale": "zh",
+      "theme": "light",
+      "width": 390,
+      "height": 621,
+      "sha256": "88fee6fe24410bd6832e08345fea18ce938fdf566255836f2bdd6725bdea4c58"
+    },
+    {
+      "file": "cover-linked-obligation-en.png",
+      "locale": "en",
+      "theme": "light",
+      "width": 390,
+      "height": 1056,
+      "sha256": "d3f9e1a4dc00ee82a7afef2ef1ed0bb096f5d2074215f174bddc7e46f926ef3f"
+    },
+    {
+      "file": "cover-linked-obligation-zh.png",
+      "locale": "zh",
+      "theme": "light",
+      "width": 390,
+      "height": 950,
+      "sha256": "3464f6bdda0dd970450a817567b05f8bb30180cdd96186fc2618e0c12b38a7c6"
+    },
+    {
+      "file": "cover-return-awaiting-publication-en.png",
+      "locale": "en",
+      "theme": "light",
+      "width": 390,
+      "height": 1281,
+      "sha256": "94624c5076062e2071624ba2983adc4e7e40634150b38980308cfa2519eeaba7"
+    },
+    {
+      "file": "cover-return-awaiting-publication-zh.png",
+      "locale": "zh",
+      "theme": "light",
+      "width": 390,
+      "height": 1211,
+      "sha256": "f83ebc6c59177a45379cb526459e5f63ce0499e1eea5d98d6d84c1ed96415460"
+    },
+    {
+      "file": "cover-return-effective-en.png",
+      "locale": "en",
+      "theme": "light",
+      "width": 390,
+      "height": 1234,
+      "sha256": "613878a6f7b6cce9e71b93350ed3628277c1e91f8e9cb77f35202a5b127cf128"
+    },
+    {
+      "file": "cover-return-effective-zh.png",
+      "locale": "zh",
+      "theme": "light",
+      "width": 390,
+      "height": 1126,
+      "sha256": "010d815bdd67b8aad3f67632a46da492f1121f48fa4c0e1bd63a0bc3dc6a004d"
+    },
+    {
+      "file": "global-waiver-impact-en.png",
+      "locale": "en",
+      "theme": "light",
+      "width": 716,
+      "height": 1716,
+      "sha256": "95a54c76c24a0c9a0808ffc922fafe95e47651f6357f85be88de912e507d35b5"
+    },
+    {
+      "file": "global-waiver-impact-zh.png",
+      "locale": "zh",
+      "theme": "light",
+      "width": 716,
+      "height": 1618,
+      "sha256": "fb90c43f6a5650c716560fbaca39dcf93483d678d9b2a96e3bd9c5439c43801d"
+    },
+    {
+      "file": "global-waiver-recorded-en.png",
+      "locale": "en",
+      "theme": "light",
+      "width": 716,
+      "height": 1692,
+      "sha256": "7550261c8209086ff1cf9938efa01284c59199dc0a39daf6d7919a451d8c7c3a"
+    },
+    {
+      "file": "global-waiver-recorded-zh.png",
+      "locale": "zh",
+      "theme": "light",
+      "width": 716,
+      "height": 1590,
+      "sha256": "272df189ad106be260ce7f8e1ebc6211b8870800108ed1576dde536267e7441f"
+    },
+    {
+      "file": "guide-member-inbox-en.png",
+      "locale": "en",
+      "theme": "light",
+      "width": 716,
+      "height": 1078,
+      "sha256": "0477cc6617923e03bee8d8fe6cb01dcd6c2b018edff885b2037783a75008eec3"
+    },
+    {
+      "file": "guide-member-inbox-zh.png",
+      "locale": "zh",
+      "theme": "light",
+      "width": 716,
+      "height": 910,
+      "sha256": "7ab65359639ab7604b43ec5d8ab7511840356d9c4f5ffd7b09a0ed5a165cf00b"
+    },
+    {
+      "file": "guide-member-review-en.png",
+      "locale": "en",
+      "theme": "light",
+      "width": 716,
+      "height": 366,
+      "sha256": "7dd86285966d17941bbc4fc35bf0a1dc1c5aaafb71c020dddf7b85cbedd9b6f0"
+    },
+    {
+      "file": "guide-member-review-zh.png",
+      "locale": "zh",
+      "theme": "light",
+      "width": 716,
+      "height": 358,
+      "sha256": "411307a0837560d4b3fc580264e831117f2186f4ef321cb12742d07b3702b1d8"
+    }
+  ]
+}

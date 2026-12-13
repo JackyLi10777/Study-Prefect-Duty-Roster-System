@@ -1,0 +1,37 @@
+.trial-tour {display:flex;align-items:center}
+@media(max-width:900px) {
+  .trial-tour > button span {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+}
+.sy-tour-layer {
+  position:fixed;inset:0;margin:0;padding:0;width:100%;height:100%;max-width:none;max-height:none;
+  border:0;background:transparent;color:var(--sy-ink);overflow:clip;overscroll-behavior:contain
+}
+.sy-tour-layer::backdrop {background:transparent}
+.sy-tour-hole {
+  position:fixed;pointer-events:none;border-radius:7px;
+  box-shadow:0 0 0 2px white,0 0 0 4px #235c65,0 0 0 200vmax rgb(8 17 23 / .72)
+}
+.sy-tour-card {
+  box-sizing:border-box;position:fixed;margin:0;padding:18px;border:1px solid var(--sy-line);
+  border-radius:var(--sy-radius-control,12px);background:var(--sy-surface);color:var(--sy-ink);
+  overflow:auto;overscroll-behavior:contain;text-align:start;
+  overflow-wrap:anywhere;font:inherit;line-height:1.5
+}
+.sy-tour-card .sy-tour-step {color:var(--sy-muted);font-size:.85rem;font-variant-numeric:tabular-nums}
+.sy-tour-card h2 {margin:4px 0 6px;color:inherit;font-size:1.16rem;font-weight:650;line-height:1.35}
+.sy-tour-card p {margin:0;font-size:1rem;line-height:1.55}
+.sy-tour-card footer {display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-top:14px}
+.sy-tour-layer .sy-tour-card footer button {
+  min-height:44px;min-width:44px;padding:8px 10px;border:0;border-radius:var(--sy-radius-control,8px);
+  background:transparent;color:var(--sy-ink);font:inherit;font-size:.9rem;line-height:1.35;cursor:pointer
+}
+.sy-tour-card footer button:first-child {margin-inline-end:auto}
+.sy-tour-layer .sy-tour-card footer button:last-child {background:var(--sy-ink);color:var(--sy-surface);font-weight:650}
+.sy-tour-layer .sy-tour-card footer button:hover:not(:disabled) {text-decoration:underline}
+.sy-tour-layer .sy-tour-card footer button:disabled {opacity:.5;cursor:default}
+.sy-tour-resume {min-height:44px;padding:4px 0;background:transparent;border:0;color:inherit;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.sy-tour-card button:focus-visible {outline:2px solid var(--sy-focus);outline-offset:2px}
+@media(forced-colors:active) {
+  .sy-tour-card,.sy-tour-hole {outline:2px solid Highlight}
+  .sy-tour-hole {forced-color-adjust:none}
+}

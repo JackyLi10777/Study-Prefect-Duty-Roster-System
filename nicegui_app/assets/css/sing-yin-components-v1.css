@@ -26,6 +26,8 @@
 .sy-product-mark-image--dark { opacity: 0; }
 .body--dark .sy-product-mark-image--light { opacity: 0; }
 .body--dark .sy-product-mark-image--dark { opacity: 1; }
+.sy-product-mark-current { background: var(--sy-mark-light) center / contain no-repeat; }
+.body--dark .sy-product-mark-current { background-image: var(--sy-mark-dark); }
 
 .sy-product-mark--display {
   width: clamp(132px, 16vw, 190px);
@@ -67,7 +69,7 @@
 .sy-field-error {
   color: var(--sy-role-danger);
   font-size: 12px;
-  font-weight: 650;
+  font-weight: 700;
   line-height: 1.55;
 }
 
@@ -83,7 +85,7 @@
   border: 1px solid currentColor;
   border-radius: 999px;
   font-size: 12px;
-  font-weight: 780;
+  font-weight: 700;
   line-height: 1.3;
   white-space: normal;
 }
@@ -106,11 +108,25 @@
 
 .sy-dialog {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   border: 1px solid color-mix(in srgb, var(--sy-luminous-edge) 72%, var(--sy-line));
   border-radius: 22px;
   background: var(--sy-material-transient);
   box-shadow: inset 0 1px 0 color-mix(in srgb, white 24%, transparent), 0 18px 46px rgba(23, 38, 61, .12);
+}
+
+.sy-dialog-content {
+  min-width: 0;
+}
+
+.sy-settings-diff.q-table__container .q-table th,
+.sy-settings-diff.q-table__container .q-table td {
+  padding: 8px 6px;
+}
+
+.sy-settings-diff th {
+  white-space: nowrap;
 }
 
 .sy-dialog--sheet {
@@ -134,6 +150,108 @@
 .sy-native-dialog::backdrop {
   background: rgba(9, 20, 38, .46);
 }
+
+.workbench-controls dialog.sy-roster-export-dialog {
+  width: min(calc(100vw - 32px), 68rem);
+}
+
+.sy-roster-export-dialog .sy-dialog-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px 16px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.sy-roster-export-dialog .sy-dialog-content > * {
+  min-width: 0;
+  grid-column: 1 / -1;
+}
+
+.sy-roster-export-dialog .sy-export-period {
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sy-roster-export-dialog .sy-export-field label {
+  display: block;
+  margin-bottom: 4px;
+  font-weight: 500;
+}
+
+.sy-roster-export-dialog .sy-export-field select {
+  max-width: 100%;
+}
+
+@media (min-width: 760px) {
+  .sy-roster-export-dialog .sy-dialog-content {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .sy-roster-export-dialog .sy-dialog-content > .sy-export-field {
+    grid-column: auto;
+  }
+}
+
+.sy-roster-export-dialog [data-testid="head-export-status"]:empty,
+.sy-export-stale .sy-dialog-content > :not(.sy-export-period, .sy-export-actions, [data-testid="head-export-status"]) {
+  display: none !important;
+}
+
+.workbench-controls dialog.sy-roster-export-dialog.sy-export-stale {
+  width: min(calc(100vw - 32px), 34rem);
+}
+
+.sy-export-stale [data-testid="head-export-status"] {
+  text-wrap: balance;
+}
+
+.sy-download-reference {
+  width: fit-content;
+  max-width: 100%;
+  font-size: .92em;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.sy-download-reference summary {
+  cursor: pointer;
+  color: var(--sy-accent);
+  padding-block: 10px;
+  min-height: 44px;
+  text-decoration: underline;
+  text-underline-offset: .18em;
+}
+
+.sy-roster-export-dialog [data-testid="head-export-preview-image"] {
+  width: 100%;
+  min-width: 0;
+  overflow: auto;
+}
+
+.sy-roster-export-dialog .sy-roster-preview-zoom svg,
+.sy-roster-export-dialog .sy-roster-preview-zoom canvas {
+  min-width: 720px !important;
+}
+/* Both the roster and the reports embed this PDF viewer. */
+.sy-report-pdf-paging {
+  display: grid;
+  grid-template-columns: 44px minmax(0, auto) 44px;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.sy-report-pdf-paging .sy-native-action {
+  min-height: 44px;
+  padding: 0;
+}
+.sy-roster-export-dialog .sy-report-pdf-actions {display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap;margin-bottom:12px}
+.sy-roster-export-dialog .sy-report-pdf-page {display:block;width:100%;height:auto;border:1px solid var(--sy-line);background:#fff}
 
 .sy-native-dialog > .sy-dialog {
   width: 100%;
@@ -162,7 +280,7 @@
   color: var(--sy-teal);
   background: var(--sy-surface);
   font: inherit;
-  font-weight: 680;
+  font-weight: 700;
   line-height: 1.35;
   cursor: pointer;
   touch-action: manipulation;
@@ -247,7 +365,7 @@
 .sy-dialog-title {
   color: var(--sy-ink);
   font-size: 21px;
-  font-weight: 760;
+  font-weight: 700;
   line-height: 1.3;
 }
 
@@ -282,7 +400,7 @@
 .sy-progress-state-title {
   color: var(--sy-ink);
   font-size: 16px;
-  font-weight: 730;
+  font-weight: 700;
 }
 
 .sy-restricted-state-copy,
@@ -322,14 +440,14 @@
   border-radius: 13px;
   background: var(--sy-role-attention-soft);
   color: var(--sy-status-attention-fg);
-  font-weight: 800;
+  font-weight: 700;
 }
 
 .sy-guest-capacity-kicker {
   margin: 18px 0 8px;
   color: var(--sy-muted);
   font-size: 12px;
-  font-weight: 780;
+  font-weight: 700;
   letter-spacing: .08em;
 }
 
@@ -359,7 +477,7 @@
   background: var(--sy-role-action);
   color: var(--sy-on-action);
   font: inherit;
-  font-weight: 720;
+  font-weight: 700;
   cursor: pointer;
 }
 
@@ -431,7 +549,7 @@
 .sy-support-hero-kicker {
   color: var(--sy-role-stable);
   font-size: 12px;
-  font-weight: 800;
+  font-weight: 700;
   letter-spacing: .12em;
   text-transform: uppercase;
 }
@@ -440,7 +558,7 @@
   max-width: 15ch;
   color: var(--sy-ink);
   font-size: clamp(28px, 3.5vw, 48px);
-  font-weight: 760;
+  font-weight: 700;
   line-height: 1.08;
 }
 
@@ -465,13 +583,13 @@
   gap: 10px;
   color: var(--sy-ink);
   font-size: 14px;
-  font-weight: 650;
+  font-weight: 700;
 }
 
 .sy-support-hero-step-number {
   color: var(--sy-role-action);
   font-size: 11px;
-  font-weight: 820;
+  font-weight: 700;
   letter-spacing: .08em;
 }
 
@@ -493,7 +611,7 @@
   border-radius: 999px;
   color: var(--sy-muted);
   font-size: 12px;
-  font-weight: 760;
+  font-weight: 700;
 }
 
 .sy-support-browser-copy {
@@ -524,7 +642,7 @@
   background: var(--sy-surface-subtle);
   color: var(--sy-ink);
   font: inherit;
-  font-weight: 500;
+  font-weight: 400;
 }
 
 .sy-support-browser-field textarea {
@@ -553,7 +671,7 @@
   background: var(--sy-surface);
   color: var(--sy-role-action);
   font: inherit;
-  font-weight: 720;
+  font-weight: 700;
   cursor: pointer;
 }
 
@@ -583,7 +701,7 @@ details.sy-support-details > summary {
   min-height: 44px;
   padding: 12px 2px;
   color: var(--sy-role-action);
-  font-weight: 720;
+  font-weight: 700;
   cursor: pointer;
 }
 
@@ -598,7 +716,7 @@ details.sy-support-details[open] > summary { margin-bottom: 14px; }
   min-height: 24px;
   color: var(--sy-role-stable);
   font-family: "Cascadia Code", "SFMono-Regular", monospace;
-  font-weight: 720;
+  font-weight: 700;
 }
 
 .sy-code-sample-header {
@@ -610,7 +728,7 @@ details.sy-support-details[open] > summary { margin-bottom: 14px; }
 .sy-code-sample-label {
   color: #E2E8F0;
   font-size: 12px;
-  font-weight: 720;
+  font-weight: 700;
   letter-spacing: .04em;
 }
 
@@ -657,7 +775,7 @@ details.sy-support-details[open] > summary { margin-bottom: 14px; }
 .sy-evidence-record-title {
   color: var(--sy-ink);
   font-size: 16px;
-  font-weight: 740;
+  font-weight: 700;
   line-height: 1.4;
 }
 
@@ -852,7 +970,7 @@ details.sy-support-details[open] > summary { margin-bottom: 14px; }
   align-items: center;
   color: var(--sy-muted);
   font-size: 12px;
-  font-weight: 720;
+  font-weight: 700;
   letter-spacing: .04em;
 }
 
@@ -997,7 +1115,7 @@ button.sy-draft-mobile-cell--closed {
 .sy-draft-cell-name {
   overflow-wrap: anywhere;
   font-size: 14px;
-  font-weight: 720;
+  font-weight: 700;
   line-height: 1.35;
 }
 
@@ -1149,3 +1267,58 @@ button.sy-draft-mobile-cell--closed {
     outline-offset: -3px;
   }
 }
+
+/* Shared tables: available in both role workbenches and the legacy shell. */
+.sy-table { border-radius: 16px; overflow: hidden; border: 1px solid var(--sy-line); background: var(--sy-surface); }
+.sy-table.sy-responsive-table { max-height: min(32rem, 56vh); max-width: 100%; overflow: auto; }
+.sy-responsive-table:focus-visible { outline: 2px solid var(--sy-accent); outline-offset: -2px; }
+.sy-responsive-table table { width: 100%; min-width: 17rem; border-spacing: 0; color: var(--sy-ink); }
+.sy-responsive-table--wide table { min-width: 31rem; }
+.sy-directory-preview table { min-width: 35rem; table-layout: fixed; }
+.sy-directory-live tr > :first-child { min-width: 7.25rem; max-width: 12rem; }
+.sy-directory-live tbody td:nth-child(4) { min-width: 9.5rem; }
+.sy-directory-live .sy-directory-person > :first-child { min-width: 0; overflow-wrap: anywhere; }
+.sy-directory-live .sy-directory-person > .material-icons { flex: none; }
+.sy-responsive-table th, .sy-responsive-table td { padding: .5rem .65rem; border-bottom: 1px solid var(--sy-line); text-align: start; overflow-wrap: anywhere; }
+.sy-responsive-table .sy-table-number { text-align: end; font-variant-numeric: tabular-nums; }
+.sy-responsive-table th:has(.sy-table-sort) { padding: 0; }
+.sy-table-sort { display: flex; align-items: center; gap: .25rem; width: 100%; min-height: 44px; padding: .375rem .5rem; border: 0; background: transparent; color: inherit; font: inherit; text-align: start; white-space: nowrap; cursor: pointer; }
+.sy-responsive-table th.sy-table-number .sy-table-sort { justify-content: flex-end; }
+.sy-table-sort:hover { background: var(--sy-action-soft); }
+.sy-table-sort:focus-visible { outline: 2px solid var(--sy-accent); outline-offset: -2px; }
+.sy-table-sort-icon { flex: none; color: var(--sy-muted); }
+.sy-table-sort-icon::before { content: "↕"; }
+.sy-responsive-table th[aria-sort="ascending"] .sy-table-sort-icon::before { color: var(--sy-ink); content: "↑"; }
+.sy-responsive-table th[aria-sort="descending"] .sy-table-sort-icon::before { color: var(--sy-ink); content: "↓"; }
+.sy-responsive-table thead th { position: sticky; inset-block-start: 0; z-index: 2; background: var(--sy-surface-subtle); }
+.sy-responsive-table tr > :first-child { position: sticky; inset-inline-start: 0; z-index: 1; border-inline-end: 1px solid var(--sy-line); }
+.sy-responsive-table thead th:first-child { z-index: 3; }
+.sy-responsive-table tbody th { background: var(--sy-surface); font-weight: 600; }
+.sy-responsive-table tbody tr:nth-child(even) > * {
+  background: color-mix(in srgb,var(--sy-surface-subtle) 35%,var(--sy-surface));
+}
+.sy-people-title .q-btn { width:auto; max-width:100%; }
+.sy-directory-panel .sy-people-editor:empty,
+.sy-directory-tools [data-testid=prefect-inline-save-result]:empty { display:none; }
+.sy-directory-panel .sy-directory-tools { margin-block-end:12px; }
+.sy-directory-tools .sy-directory-filters > .q-field { min-width:0; flex:1 1 138px; }
+.sy-directory-tools .sy-directory-filters > .q-btn { width:auto; }
+@media(min-width:900px) {
+  .sy-directory-panel .sy-directory-tools {
+    display:grid;grid-template-columns:minmax(200px,2fr) minmax(330px,3fr);align-items:center
+  }
+  .sy-directory-tools > :is([data-testid=prefect-save-dock],[data-testid=prefect-inline-save-result]) { grid-column:1/-1; }
+}
+.sy-directory-person { display: inline-flex; gap: .35rem; align-items: center; min-height: 44px; max-width: 100%; padding: .25rem 0; border: 0; background: transparent; color: var(--sy-role-action); font: inherit; text-align: start; cursor: pointer; }
+.sy-directory-person:hover { text-decoration: underline; }
+.sy-directory-person:focus-visible { outline: 2px solid var(--sy-accent); outline-offset: 2px; }
+.sy-directory-person small { display: block; color: var(--sy-muted); font-weight: 400; }
+.sy-directory-person .material-icons { font-size: 1rem; }
+.sy-directory-preview thead th:first-child { width: 8rem; }
+.sy-directory-preview thead th:nth-child(2), .sy-directory-preview thead th:nth-child(3) { width: 4rem; }
+.sy-directory-preview thead th:nth-child(4) { width: 8rem; }
+.sy-directory-preview-filter { display: grid; gap: .25rem; }
+.sy-directory-preview-filter select, .sy-directory-preview-reset { min-height: 44px; }
+.sy-directory-preview-body:not(:has([aria-sort], [data-sy-weekday-filtered])) .sy-directory-preview-reset { display: none; }
+.sy-directory-scroll-hint { display: none; color: var(--sy-muted); font-size: .875rem; }
+@media (max-width: 48rem) { .sy-directory-scroll-hint { display: block; } }

@@ -28,12 +28,13 @@
   --sy-focus: #147A70;
   --sy-nav-ink: #303231;
   --sy-gold: #FF9F0A;
-  --sy-ink: #1C1C1E;
-  --sy-muted: #5F6065;
+  --sy-ink: #1D2D38;
+  --sy-muted: #576773;
   --sy-surface: #FFFFFF;
   --sy-ground: #F2F2F7;
-  --sy-line: rgba(60, 60, 67, .18);
-  --sy-line-strong: rgba(60, 60, 67, .34);
+  --sy-line: rgba(45, 69, 86, .16);
+  --sy-line-strong: rgba(45, 69, 86, .30);
+  --sy-control-boundary: #798A96;
   --sy-surface-subtle: #E5E5EA;
   --sy-luminous-edge: rgba(83, 108, 132, .34);
   --sy-woven-line: linear-gradient(90deg, rgba(53,100,124,.18), rgba(15,118,110,.72), rgba(194,161,91,.34));
@@ -55,7 +56,7 @@
   --sy-motion-expressive-slow: 420ms;
   --sy-image-sidebar: url('/assets/atmosphere/sidebar-stewardship-light-v1.webp');
   --sy-image-weekly-pulse: url('/assets/atmosphere/weekly-pulse-light-v1.webp');
-  --sy-image-devotional: url('/assets/atmosphere/devotional-sacred-light-v2.webp');
+  --sy-image-devotional: url('/assets/atmosphere/devotional-sacred-light-v3.webp');
   --sy-image-weekly-operations: url('/assets/atmosphere/weekly-operations-light-v1.webp');
   --sy-image-people-fairness: url('/assets/atmosphere/people-fairness-light-v1.webp');
   --sy-image-administration-recovery: url('/assets/atmosphere/administration-recovery-light-v1.webp');
@@ -77,7 +78,7 @@
   --sy-radius-control: 10px;
   --sy-radius-panel: 14px;
   --sy-radius-feature: 17px;
-  --sy-shadow-panel: 0 1px 2px rgba(20, 36, 45, .035), 0 8px 24px rgba(20, 36, 45, .045);
+  --sy-shadow-panel: 0 2px 6px rgba(20, 36, 45, .035);
   --sy-shadow-float: 0 16px 42px rgba(20, 36, 45, .11);
   --sy-control-shadow-hover: 0 3px 0 rgba(32, 63, 80, .74), 0 12px 24px rgba(40, 76, 96, .23);
   --sy-control-outline-shadow: inset 0 1px 0 rgba(255,255,255,.72), 0 1px 2px rgba(28,28,30,.06), 0 6px 14px rgba(40,76,96,.09);
@@ -125,6 +126,21 @@
   --sy-tactile-track-active: #35647C;
   --sy-tactile-inset: inset 0 3px 7px rgba(31,62,78,.30), inset 0 -1px 0 rgba(255,255,255,.72);
   --sy-tactile-thumb-shadow: 0 2px 5px rgba(31,62,78,.30), inset 0 1px 0 rgba(255,255,255,.88);
+  --sy-font-ui: "Weave Text","PingFang HK","Noto Sans HK","Microsoft JhengHei UI","Microsoft JhengHei","Noto Sans CJK HK","Noto Sans TC",system-ui,sans-serif;
+  --sy-text-body: 16px;
+  --sy-text-small: 14px;
+  --sy-text-section: 20px;
+  --sy-text-title: 30px;
+  --sy-control-height: 44px;
+  --sy-field-height: 48px;
+  --sy-nav-material: rgba(247,249,251,.94);
+  --sy-space-1: 4px;
+  --sy-space-2: 8px;
+  --sy-space-3: 12px;
+  --sy-space-4: 16px;
+  --sy-space-5: 20px;
+  --sy-space-6: 24px;
+  --sy-space-8: 32px;
   --q-primary: #35647C;
   --q-secondary: #0F766E;
   --q-accent: #0F766E;
@@ -154,6 +170,7 @@
   --sy-ground: #0D1117;
   --sy-line: rgba(235, 235, 245, .19);
   --sy-line-strong: rgba(235, 235, 245, .34);
+  --sy-control-boundary: #8E8E93;
   --sy-surface-subtle: #2C2C2E;
   --sy-luminous-edge: rgba(155, 194, 210, .40);
   --sy-woven-line: linear-gradient(90deg, rgba(155,194,210,.18), rgba(114,214,199,.72), rgba(194,161,91,.38));
@@ -166,7 +183,7 @@
   --sy-nav-ink: #E8E6DF;
   --sy-image-sidebar: url('/assets/atmosphere/sidebar-stewardship-dark-v1.webp');
   --sy-image-weekly-pulse: url('/assets/atmosphere/weekly-pulse-dark-v1.webp');
-  --sy-image-devotional: url('/assets/atmosphere/devotional-sacred-dark-v2.webp');
+  --sy-image-devotional: url('/assets/atmosphere/devotional-sacred-dark-v3.webp');
   --sy-image-weekly-operations: url('/assets/atmosphere/weekly-operations-dark-v1.webp');
   --sy-image-people-fairness: url('/assets/atmosphere/people-fairness-dark-v1.webp');
   --sy-image-administration-recovery: url('/assets/atmosphere/administration-recovery-dark-v1.webp');
@@ -235,6 +252,21 @@
   --sy-tactile-track-active: #47758B;
   --sy-tactile-inset: inset 0 3px 8px rgba(0,0,0,.58), inset 0 -1px 0 rgba(255,255,255,.08);
   --sy-tactile-thumb-shadow: 0 2px 6px rgba(0,0,0,.50), inset 0 1px 0 rgba(255,255,255,.20);
+  --sy-font-ui: "Weave Text","PingFang HK","Noto Sans HK","Microsoft JhengHei UI","Microsoft JhengHei","Noto Sans CJK HK","Noto Sans TC",system-ui,sans-serif;
+  --sy-text-body: 16px;
+  --sy-text-small: 14px;
+  --sy-text-section: 20px;
+  --sy-text-title: 30px;
+  --sy-control-height: 44px;
+  --sy-field-height: 48px;
+  --sy-nav-material: rgba(28,28,30,.94);
+  --sy-space-1: 4px;
+  --sy-space-2: 8px;
+  --sy-space-3: 12px;
+  --sy-space-4: 16px;
+  --sy-space-5: 20px;
+  --sy-space-6: 24px;
+  --sy-space-8: 32px;
   --q-primary: #47758B;
   --q-secondary: #0F766E;
   --q-accent: #0F766E;
@@ -244,5 +276,59 @@
   --q-negative: #9A4A43;
   --q-info: #35647C;
   --q-warning: #F0C96A;
+}
+:root[data-sy-site-palette="coast"] body {
+  --sy-role-action: #24597E;
+  --sy-role-action-strong: #184565;
+  --sy-role-action-soft: #E4F0F8;
+  --sy-button-primary-bg: #24597E;
+  --sy-button-primary-bg-strong: #184565;
+  --sy-focus: #246F9A;
+  --sy-ground: #EEF4F8;
+  --sy-nav-material: rgb(238 245 250 / .94);
+}
+:root[data-sy-site-palette="woodland"] body {
+  --sy-role-action: #305D47;
+  --sy-role-action-strong: #214C38;
+  --sy-role-action-soft: #E7F1E9;
+  --sy-button-primary-bg: #305D47;
+  --sy-button-primary-bg-strong: #214C38;
+  --sy-focus: #2F6F51;
+  --sy-ground: #F0F5EF;
+  --sy-nav-material: rgb(240 246 239 / .94);
+}
+:root[data-sy-site-palette="coast"][data-sy-resolved-theme="dark"] body,
+:root[data-sy-site-palette="coast"] body.body--dark {
+  --sy-role-action: #B1D9F5;
+  --sy-role-action-strong: #437CAB;
+  --sy-role-action-soft: #1C3447;
+  --sy-button-primary-bg: #305E84;
+  --sy-button-primary-bg-strong: #23496A;
+  --sy-focus: #A0CDF2;
+  --sy-ground: #101A26;
+  --sy-nav-material: rgb(19 32 48 / .94);
+}
+:root[data-sy-site-palette="woodland"][data-sy-resolved-theme="dark"] body,
+:root[data-sy-site-palette="woodland"] body.body--dark {
+  --sy-role-action: #B2DBBC;
+  --sy-role-action-strong: #55946F;
+  --sy-role-action-soft: #233D30;
+  --sy-button-primary-bg: #35634C;
+  --sy-button-primary-bg-strong: #284C3C;
+  --sy-focus: #A4D1B3;
+  --sy-ground: #131E19;
+  --sy-nav-material: rgb(22 34 28 / .94);
+}
+:root[data-sy-site-palette] body {
+  --sy-accent: var(--sy-role-action);
+  --sy-accent-deep: var(--sy-role-action-strong);
+  --sy-action-soft: var(--sy-role-action-soft);
+  --sy-status-action-fg: var(--sy-role-action);
+  --sy-status-action-bg: var(--sy-role-action-soft);
+  --sy-progress-fill: var(--sy-button-primary-bg);
+}
+:root[data-sy-resolved-theme="light"]:not([data-sy-site-palette]) body:not(.body--dark) {
+  --sy-ground: #fff;
+  --sy-nav-material: #fff;
 }
 }

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import contextmanager
 from contextvars import ContextVar
 import logging
 from logging.handlers import RotatingFileHandler
@@ -11,6 +12,7 @@ from pathlib import Path
 import re
 import sys
 import threading
+from types import TracebackType
 from time import perf_counter
 import traceback as traceback_module
 from uuid import uuid4
@@ -31,6 +33,115 @@ _ASYNCIO_HOOK_MARKER = "_sing_yin_asyncio_exception_handler_installed"
 _WINDOWS_CLIENT_DISCONNECT_CODES = frozenset({64, 10054})
 _HIGH_VOLUME_SUCCESS_CATEGORIES = frozenset({"asset", "health", "nicegui_internal"})
 _DEFAULT_SLOW_REQUEST_MS = 1_000
+_actor_request_reference: ContextVar[str] = ContextVar("sing_yin_log_actor_reference", default="-")
+_bridge_state = threading.local()
+_SERVICE_EVENTS = {
+    "policy_workflow": (logging.WARNING, "Policy command committed; recovery snapshot pending (%s)", "backup_pending", "committed"),
+    "dated_draft_workflow": (logging.WARNING, "Dated draft committed; backup pending (%s)", "backup_pending", "committed"),
+    "publication_workflow": (logging.WARNING, "Publication committed; backup pending (%s)", "backup_pending", "committed"),
+    "member_exchange_jobs": (logging.WARNING, "%s deferred (%s)", "job_deferred", "unknown"),
+    "guest_downloads": (logging.ERROR, "event=generated_download_cleanup_failed", "download_cleanup_failed", "unknown"),
+    "member_review_migration": (logging.WARNING, "Selected review migration unconfirmed (%s)", "review_migration_unconfirmed", "unknown"),
+}
+
+
+@contextmanager
+def bind_actor_request_reference(reference):
+    """Bind only the validated logging copy; never rewrite the audit actor."""
+    value = reference if type(reference) is str and _REQUEST_REFERENCE_PATTERN.fullmatch(reference) else "-"
+    token = _actor_request_reference.set(value)
+    try:
+        yield
+    finally:
+        _actor_request_reference.reset(token)
+
+
+def current_actor_request_reference() -> str:
+    return _actor_request_reference.get()
+
+
+class _SafeHandlerErrors:
+    def handleError(self, record):
+        # logging's default prints record.msg/args and the active exception.
+        if getattr(self, "_sing_yin_error_reported", False):
+            return
+        self._sing_yin_error_reported = True
+        try:
+            sys.stderr.write("Local support logging unavailable.\n")
+            sys.stderr.flush()
+        except Exception:
+            pass
+
+
+class _SafeRotatingFileHandler(_SafeHandlerErrors, RotatingFileHandler):
+    pass
+
+
+class _SafeStreamHandler(_SafeHandlerErrors, logging.StreamHandler):
+    pass
+
+
+def _safe_error_label(value):
+    return value if type(value) is str and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,79}", value) else "unknown"
+
+
+def _record_exception(record, fallback):
+    info = record.exc_info
+    if (type(info) is tuple and len(info) == 3 and isinstance(info[0], type)
+            and isinstance(info[1], BaseException) and type(info[1]) is info[0]
+            and (info[2] is None or isinstance(info[2], TracebackType))):
+        name = _safe_error_label(type.__getattribute__(info[0], "__name__"))
+        frames, trace = [], info[2]
+        while trace is not None and len(frames) < 16:
+            code = trace.tb_frame.f_code
+            leaf = re.sub(r"[^A-Za-z0-9_.-]", "_", Path(code.co_filename).name)[:120]
+            function = re.sub(r"[^A-Za-z0-9_.<>-]", "_", code.co_name)[:80]
+            frames.append(f"{leaf}:{trace.tb_lineno}:{function}")
+            trace = trace.tb_next
+        return name, ">".join(frames)[:4096] or "unknown"
+    return _safe_error_label(fallback), "unknown"
+
+
+class _ServiceLogBridge(logging.Handler):
+    """Translate allowlisted records; never format or forward the raw record."""
+    def emit(self, record):
+        if getattr(_bridge_state, "active", False):
+            return
+        _bridge_state.active = True
+        try:
+            source = record.name.removeprefix("nicegui_app.services.")
+            expected = _SERVICE_EVENTS.get(source)
+            if expected is None:
+                return
+            known = type(record.msg) is str and record.msg == expected[1] and record.levelno == expected[0]
+            event, durable = expected[2:] if known else ("service_diagnostic", "unknown")
+            args = record.args if type(record.args) is tuple else ()
+            job = "-"
+            if known and source == "member_exchange_jobs":
+                job = args[0] if len(args) == 2 and type(args[0]) is str and args[0] in {"reconcile_exchanges", "reconcile_reciprocal"} else "unknown"
+                fallback = args[1] if len(args) == 2 else None
+            else:
+                fallback = args[0] if known and len(args) == 1 else None
+            error_type, location = _record_exception(record, fallback)
+            http, actor = current_request_reference(), current_actor_request_reference()
+            relation = ("same" if http == actor else "different") if http != "-" and actor != "-" else (
+                "http_only" if http != "-" else "actor_only" if actor != "-" else "none")
+            severity = record.levelno if type(record.levelno) is int and logging.DEBUG <= record.levelno <= logging.CRITICAL else logging.WARNING
+            logger().log(severity,
+                "event=%s source=%s durable_state=%s error_type=%s location=%s job=%s actor_req=%s relation=%s",
+                event, source, durable, error_type, location, job, actor, relation)
+        except Exception:
+            # Diagnostics cannot change the outcome of the original operation.
+            pass
+        finally:
+            _bridge_state.active = False
+
+
+def _install_service_bridges():
+    for name in _SERVICE_EVENTS:
+        source = logging.getLogger("nicegui_app.services." + name)
+        if not any(isinstance(handler, _ServiceLogBridge) for handler in source.handlers):
+            source.addHandler(_ServiceLogBridge())
 
 
 def _positive_int_from_environment(name: str, default: int) -> int:
@@ -102,50 +213,50 @@ def configure_local_logging(log_path: Path | None = None) -> Path:
         "%(asctime)s %(levelname)s %(name)s trace=%(request_id)s %(message)s",
         datefmt="%Y-%m-%dT%H:%M:%S%z",
     )
-    configured_file_handler: RotatingFileHandler | None = None
-    configured_console_handler: logging.Handler | None = None
-
-    for handler in list(logger.handlers):
-        if isinstance(handler, RotatingFileHandler):
-            try:
-                if Path(handler.baseFilename).resolve() == destination:
-                    configured_file_handler = handler
-                    continue
-            except (OSError, RuntimeError):
-                pass
-            handler.close()
-            logger.removeHandler(handler)
-        elif getattr(handler, "_sing_yin_console", False):
-            if _console_logging_enabled():
-                configured_console_handler = handler
-            else:
-                handler.close()
-                logger.removeHandler(handler)
-
+    owned_files = [handler for handler in logger.handlers if isinstance(handler, RotatingFileHandler)
+        and (getattr(handler, "_sing_yin_file", False)
+             or any(isinstance(item, _RequestTraceFilter) for item in handler.filters))]
+    configured_file_handler = next((handler for handler in owned_files
+        if isinstance(handler, _SafeRotatingFileHandler)
+        and Path(handler.baseFilename).resolve() == destination), None)
     if configured_file_handler is None:
-        configured_file_handler = RotatingFileHandler(
+        # Open the replacement before detaching any existing sink.
+        configured_file_handler = _SafeRotatingFileHandler(
             destination,
             maxBytes=_positive_int_from_environment("SING_YIN_LOG_MAX_BYTES", 2_000_000),
             backupCount=_positive_int_from_environment("SING_YIN_LOG_BACKUP_COUNT", 5),
             encoding="utf-8",
         )
+        configured_file_handler._sing_yin_file = True
         logger.addHandler(configured_file_handler)
+    for handler in owned_files:
+        if handler is not configured_file_handler:
+            logger.removeHandler(handler)
+            handler.close()
     configured_file_handler.setLevel(logger.level)
     configured_file_handler.setFormatter(formatter)
     _attach_trace_filter(configured_file_handler)
 
+    owned_console = [handler for handler in logger.handlers if getattr(handler, "_sing_yin_console", False)]
+    configured_console_handler = next((handler for handler in owned_console
+        if isinstance(handler, _SafeStreamHandler)), None) if _console_logging_enabled() else None
     if _console_logging_enabled() and configured_console_handler is None:
-        configured_console_handler = logging.StreamHandler()
-        configured_console_handler._sing_yin_console = True  # type: ignore[attr-defined]
+        configured_console_handler = _SafeStreamHandler()
+        configured_console_handler._sing_yin_console = True
         logger.addHandler(configured_console_handler)
+    for handler in owned_console:
+        if handler is not configured_console_handler:
+            logger.removeHandler(handler)
+            handler.close()
     if configured_console_handler is not None:
         configured_console_handler.setLevel(logger.level)
         configured_console_handler.setFormatter(formatter)
         _attach_trace_filter(configured_console_handler)
+    _install_service_bridges()
 
     logger.info(
         "event=logging_ready log_file=%s rotation_bytes=%s backups=%s console=%s",
-        destination,
+        destination.name,
         configured_file_handler.maxBytes,
         configured_file_handler.backupCount,
         _console_logging_enabled(),
@@ -395,7 +506,8 @@ def install_asyncio_exception_handler(loop: asyncio.AbstractEventLoop | None = N
     Windows' proactor transport reports a browser closing a localhost socket as
     an event-loop exception.  That condition is recorded as an informational
     disconnect instead of alarming the operator.  Every other asynchronous
-    failure remains critical and is delegated to the previous/default handler.
+    failure remains critical. The default handler receives a safe reference;
+    an explicitly installed host handler retains its context contract.
     """
     event_loop = loop or asyncio.get_running_loop()
     if getattr(event_loop, _ASYNCIO_HOOK_MARKER, False):
@@ -413,15 +525,19 @@ def install_asyncio_exception_handler(loop: asyncio.AbstractEventLoop | None = N
 
         error_type = type(error).__name__ if isinstance(error, BaseException) else "UnknownAsyncioError"
         traceback = error.__traceback__ if isinstance(error, BaseException) else None
+        reference = new_operation_reference()
         logger().critical(
-            "event=uncaught_async_exception error_type=%s location=%s",
+            "event=uncaught_async_exception error_type=%s reference=%s location=%s",
             error_type,
+            reference,
             _trace_location(traceback),
         )
         if previous_handler is not None:
             previous_handler(active_loop, context)
         else:
-            active_loop.default_exception_handler(context)
+            active_loop.default_exception_handler({
+                "message": f"Unhandled event loop failure ({error_type}); reference={reference}",
+            })
 
     event_loop.set_exception_handler(handle_asyncio_exception)
     setattr(event_loop, _ASYNCIO_HOOK_MARKER, True)

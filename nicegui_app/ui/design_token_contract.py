@@ -133,6 +133,7 @@ def render_nicegui_css(contract: Mapping[str, Any] | None = None) -> str:
         " */",
         "@layer sy.tokens {",
     ]
+    managed_tokens = set()
     for mode, selector in (
         ("light", platform["selectors"]["light"]),
         ("dark", platform["selectors"]["dark"]),
@@ -141,7 +142,9 @@ def render_nicegui_css(contract: Mapping[str, Any] | None = None) -> str:
         lines.append(
             f"  --sy-design-contract-version: {active_contract['contractVersion']};"
         )
-        for name, value in resolved_token_map(active_contract, "nicegui", mode).items():
+        tokens = resolved_token_map(active_contract, "nicegui", mode)
+        managed_tokens.update(tokens)
+        for name, value in tokens.items():
             lines.append(f"  {name}: {value};")
         # Keep Quasar's framework variables on the same selector as the
         # semantic theme tokens.  System-theme resolution happens in the
@@ -150,6 +153,13 @@ def render_nicegui_css(contract: Mapping[str, Any] | None = None) -> str:
         for name, value in quasar_palette(active_contract, mode).items():
             css_name = name.replace("_", "-")
             lines.append(f"  --q-{css_name}: {value};")
+        lines.append("}")
+    for selector, overrides in platform.get("appearanceOverrides", {}).items():
+        lines.append(f"{selector} {{")
+        for name, raw_value in overrides.items():
+            if name not in managed_tokens:
+                raise DesignTokenContractError(f"Unknown NiceGUI appearance token: {name}")
+            lines.append(f"  {name}: {_resolve_value(active_contract, raw_value)};")
         lines.append("}")
     lines.append("}")
     return "\n".join(lines) + "\n"

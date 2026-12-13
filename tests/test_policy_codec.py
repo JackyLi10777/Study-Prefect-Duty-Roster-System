@@ -23,6 +23,14 @@ def test_default_round_trip_is_canonical_and_contains_no_derived_minutes():
     assert "minutes" not in encoded
     assert "revision" not in raw
     assert "407" in encoded and "406" in encoded
+    posts = {post["business"]: post for post in raw["businesses"]}
+    assert posts["study_room"]["opening"] == {"start": "15:45", "end": "17:00"}
+    assert posts["study_room"]["service"] == {"start": "15:40", "end": "17:00"}
+    assert posts["study_room"]["linked"] is False
+    assert posts["homework_completion"]["opening"] == posts["homework_completion"]["service"] == {
+        "start": "15:40", "end": "17:00",
+    }
+    assert posts["homework_completion"]["linked"] is True
 
 
 def test_custom_room_capacity_f1_and_independent_service_time_survive_reload():
@@ -78,7 +86,8 @@ def test_unknown_or_non_integer_schema_versions_fail(version):
     lambda raw: raw["businesses"][1].pop("room"),
     lambda raw: raw["businesses"][1]["opening"].update(minutes=80),
     lambda raw: raw["businesses"][1]["service"].update(start="15:40:00"),
-    lambda raw: raw["businesses"][1]["service"].update(end="16:30"),
+    # Assist still links opening/service; a mismatched linked window is invalid.
+    lambda raw: raw["businesses"][0]["service"].update(end="16:30"),
 ])
 def test_invalid_documents_cannot_bypass_policy_invariants(mutation):
     raw = json.loads(encode_weekly_policy(default_weekly_policy()))
