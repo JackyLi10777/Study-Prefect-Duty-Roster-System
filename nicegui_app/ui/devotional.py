@@ -100,24 +100,25 @@ def render_devotional_reading(*, return_to='/', return_label=None) -> None:
         with ui.element("div").classes("sy-devotional-details-grid"):
             with ui.element("article").classes("sy-devotional-reflection"):
                 ui.label(t("devotional_reflection_title")).classes("sy-devotional-caption").props(
-                    "role=heading aria-level=3")
+                    "role=heading aria-level=2")
                 ui.label(reflection.get("body", "")).classes("sy-devotional-prose")
             with ui.element("article").classes("sy-devotional-prayer"):
                 ui.label(t("devotional_prayer_title")).classes("sy-devotional-caption").props(
-                    "role=heading aria-level=3")
+                    "role=heading aria-level=2")
                 ui.label(reflection.get("prayer", t("why_we_serve"))).classes("sy-devotional-prose")
                 ui.label(t("devotional_prepare_body")).classes("sy-devotional-note")
-            ui.link("回到經文" if locale_is_zh else "Back to the verse", "#devotional-heading").classes(
-                "sy-devotional-top").props("tabindex=0")
+            with ui.link(target="#devotional-source").classes("sy-devotional-top").props("tabindex=0"):
+                ui.icon("north").props("aria-hidden=true")
+                ui.label("回到經文" if locale_is_zh else "Back to the verse")
         tone = str(preference_get("devotional_tone", "auto"))
         if tone not in {"auto", "guidance", "comfort"}:
             tone = "auto"
         with ui.column().classes("sy-devotional-direction"):
-            ui.label(t("devotional_tone_label")).classes("font-semibold")
+            ui.label(t("devotional_tone_label")).classes("font-semibold").props("id=devotional-tone-label")
             tone_select = ui.radio({
                 "auto": t("devotional_tone_auto"), "guidance": t("devotional_tone_guidance"),
                 "comfort": t("devotional_tone_comfort"),
-            }, value=tone).props("inline data-testid=devotional-tone")
+            }, value=tone).props("inline data-testid=devotional-tone aria-labelledby=devotional-tone-label")
             tone_select.on_value_change(lambda event: set_devotional_tone(str(event.value)))
 
     with ui.element("section").classes("sy-devotional-reader").props(
@@ -149,18 +150,27 @@ def render_devotional_reading(*, return_to='/', return_label=None) -> None:
                     const reveal = button.getAttribute('aria-expanded') !== 'true';
                     button.setAttribute('aria-expanded', String(reveal));
                     if (reveal) {
-                        const bar = document.querySelector('.trial-global-bar');
-                        bar?.querySelector('button:not(:disabled)')?.focus();
-                        bar?.scrollIntoView({block: 'start'});
+                        const bar = button.closest('.trial-navigation-enabled')?.querySelector('.trial-global-bar');
+                        if (!bar) return;
+                        const controls = bar.querySelectorAll('button:not(:disabled)');
+                        Array.from(controls).find(control => control.getClientRects().length)?.focus({preventScroll: true});
+                        bar.scrollIntoView({block: 'start'});
+                    } else {
+                        button.focus({preventScroll: true});
+                        button.scrollIntoView({block: 'nearest'});
                     }
                 }"""):
                     ui.icon("menu").props("aria-hidden=true")
                     ui.icon("close").props("aria-hidden=true")
         with ui.element("article").classes("sy-chapel sy-devotional-page sy-devotional-scene").props(
-            "data-testid=devotional-scene"
+            "data-testid=devotional-scene aria-labelledby=devotional-source"
         ):
             with ui.element("div").classes("sy-devotional-verse-panel"):
-                ui.label(t("daily_verse")).classes("sy-devotional-caption")
+                with ui.element("div").classes("sy-devotional-source").props(
+                    "id=devotional-source role=heading aria-level=2 tabindex=-1"
+                ):
+                    ui.label(t("daily_verse")).classes("sy-devotional-caption")
+                    ui.label(reference).classes("sy-devotional-reference")
                 with ui.element("blockquote").classes("sy-devotional-quote"):
                     verse_text = ui.label(scripture).classes("sy-verse")
                     if len(scripture) > (62 if locale_is_zh else 210):
@@ -168,7 +178,6 @@ def render_devotional_reading(*, return_to='/', return_label=None) -> None:
                     elif locale_is_zh and any(mark in scripture for mark in ("； ", "， ", "。 ")):
                         # Honour existing phrase breaks without changing the supplied text.
                         verse_text.classes("sy-verse-phrases")
-                ui.label(reference).classes("sy-devotional-reference")
                 ui.label(t("verse_translation_label")).classes("sy-devotional-translation")
                 with ui.element("div").classes("sy-devotional-actions"):
                     with ui.link(target="#devotional-reflection").classes("sy-devotional-reflection-link").props(

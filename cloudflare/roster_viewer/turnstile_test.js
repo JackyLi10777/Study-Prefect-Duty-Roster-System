@@ -1,3 +1,4 @@
+import {fixtureSession, issuedSession} from './session_contract.js';
 import worker, {createAdminSessionToken, createGuestSessionToken, stripAccessCredentials} from './worker.js';
 import {createMemberSession, MEMBER_COOKIE} from './member_session.js';
 import {createTurnstileClient} from './turnstile_client.js';
@@ -93,7 +94,7 @@ Deno.test('Turnstile page config and CSP are confined to two anonymous pages', a
   }
   const session = await createGuestSessionToken(env);
   env.ROSTER_ORIGIN = {fetch: async () => new Response('authenticated-support', {headers: {'Content-Security-Policy': "default-src 'self'"}})};
-  const authenticated = await worker.fetch(request('/support', {method: 'GET', headers: {Cookie: `__Host-SingYinGuestSession=${session.token}`}}), env, {});
+  const authenticated = await worker.fetch(request('/support', {method: 'GET', headers: {Cookie: await fixtureSession('__Host-SingYinGuestSession',session.token)}}), env, {});
   equal(await authenticated.text(), 'authenticated-support');
   equal(authenticated.headers.get('Content-Security-Policy'), "default-src 'self'");
 });
@@ -179,14 +180,14 @@ Deno.test('Turnstile successful Guest start preserves cookies and a later revoca
   await mockVerify(() => accepted('guest_start'), async () => {
     const env = environment();
     const result = await worker.fetch(request('/auth/guest/start'), env, {});
-    equal(result.status, 201); assert(result.headers.get('Set-Cookie').includes('__Host-SingYinGuestSession='));
+    equal(result.status, 201); await issuedSession(result, '__Host-SingYinGuestSession');
     const now = Math.floor(Date.now() / 1000);
     const session = await createMemberSession({email: 'synthetic@syss.edu.hk', sub: 'synthetic-subject',
       iss: env.ACCESS_TEAM_DOMAIN, iat: now, exp: now + 600}, env);
     let revocations = 0;
     env.ROSTER_ORIGIN = {fetch: async req => {equal(new URL(req.url).pathname, '/api/auth/session/revoke');
       assert(!req.headers.has('CF-Turnstile-Response')); revocations++; return new Response('', {status: 503});}};
-    const refused = await worker.fetch(request('/auth/guest/start', {headers: {Cookie: `${MEMBER_COOKIE}=${session.token}`}}), env, {});
+    const refused = await worker.fetch(request('/auth/guest/start', {headers: {Cookie: await fixtureSession(MEMBER_COOKIE,session.token)}}), env, {});
     assert(refused.status >= 400); noCookie(refused); equal(revocations, 1);
   });
 });
@@ -354,7 +355,7 @@ for (const mode of ['admin', 'guest']) {
       ? await createAdminSessionToken('synthetic@syss.edu.hk', Math.floor(Date.now() / 1000) + 600, env)
       : await createGuestSessionToken(env);
     const name = mode === 'admin' ? '__Host-SingYinAdminSession' : '__Host-SingYinGuestSession';
-    const headers = {Cookie: `${name}=${encodeURIComponent(previous.token)}`};
+    const headers = {Cookie: await fixtureSession(name,previous.token)};
     let originCalls = 0;
     env.ROSTER_ORIGIN = {fetch() {originCalls++; throw new Error('Unverified replacement reached origin');}};
     await mockVerify(() => new Response(JSON.stringify({success: false})), async calls => {
@@ -378,11 +379,11 @@ for (const mode of ['admin', 'guest']) {
       }};
       await mockVerify(() => {order.push('verify'); return accepted('guest_start');}, async calls => {
         const result = await worker.fetch(request('/auth/guest/start', {
-          headers: {Cookie: `${name}=${encodeURIComponent(previous.token)}`},
+          headers: {Cookie: await fixtureSession(name,previous.token)},
         }), env, {});
         equal(order.join(','), 'verify,revoke'); equal(calls(), 1);
         if (revokeStatus === 204) {
-          equal(result.status, 201); assert(result.headers.get('Set-Cookie').includes('__Host-SingYinGuestSession='));
+          equal(result.status, 201); await issuedSession(result, '__Host-SingYinGuestSession');
         } else {assert(result.status >= 400); noCookie(result);}
       });
     });

@@ -28,10 +28,14 @@ def receipt_matches(result, attempt):
         grant = result.get('attendanceGrant')
         return (type(grant) is dict and type(grant.get('version')) is int and type(grant.get('active')) is bool
             and grant == expected['after'])
+    if 'approved' in attempt['kwargs']:
+        statuses = ('REVIEWED',) if attempt['kwargs']['approved'] else ('REJECTED',)
+    else:
+        statuses = ('PENDING_REVIEW', 'RECORDED')
     return (result.get('exceptionId') == expected['identity'] and type(result.get('version')) is int
         and result.get('version') == expected['version'] + 1
         and result.get('target') == expected['target'] and result.get('effect') == 'RECORD_ONLY'
-        and result.get('status') in ('PENDING_REVIEW', 'RECORDED', 'REVIEWED', 'REJECTED'))
+        and result.get('status') in statuses)
 
 
 def history_caption(row):
@@ -51,10 +55,10 @@ def attendance_back(reviewer):
         '/members/security/manage' if reviewer else '/members/rosters').classes('min-h-11')
 
 
-def mutation(protected, prefix):
+def mutation(protected, prefix, *, describe=None):
     status = ui.label().props(f'role=status aria-live=polite tabindex=-1 data-testid={prefix}-status')
-    return MemberMutation(protected, status, describe=lambda value: L('紀錄已保存，請重新載入核對。',
-        'Record saved; reload to review.'), test_id=prefix, validator=receipt_matches, concise=True)
+    return MemberMutation(protected, status, describe=describe or (lambda value: L('紀錄已保存，請重新載入核對。',
+        'Record saved; reload to review.')), test_id=prefix, validator=receipt_matches, concise=True)
 
 
 @ui.page('/members/attendance')
@@ -110,13 +114,13 @@ async def attendance_history_page(identity, *, reviewer):
             ui.label(L('沒有可查看的紀錄。', 'There are no records to show.')).props('role=status')
         else:
             ui.label(L('更表版本 ', 'Roster version ') + str(rows[0]['target']['publicationVersion']))
-        for row in rows:
-            ui.label(history_caption(row)).classes('font-medium')
-            if row.get('reviewReason'):
-                ui.label(L('覆核原因', 'Reason for review')).classes('text-sm')
-                ui.label(row['reviewReason']).style('white-space:pre-wrap;overflow-wrap:anywhere')
-            else:
-                ui.label(row['reason']).style('white-space:pre-wrap;overflow-wrap:anywhere')
+            with ui.element('ol').classes('attendance-history').props('role=list'):
+                for row in rows:
+                    with ui.element('li'):
+                        ui.label(history_caption(row)).classes('font-semibold')
+                        if row.get('reviewReason'):
+                            ui.label(L('覆核原因', 'Reason for review')).classes('attendance-review-label')
+                        ui.label(row.get('reviewReason') or row['reason']).style('white-space:pre-wrap;overflow-wrap:anywhere')
         async def changed(_revision):
             ui.navigate.reload()
         MemberLive(SimpleNamespace(home_revision=lambda: service.revision(reviewer=reviewer)), initial,
@@ -220,10 +224,12 @@ async def attendance_page(*, reviewer, page=1):
                 ui.label(L('本頁暫時沒有出席例外紀錄。', 'No attendance exceptions on this page.')).props('role=status')
             else:
                 ui.label(L('本頁沒有可記錄的當值。', 'There are no assigned duties on this page.')).props('role=status')
-        for item in items:
-            item_owner = exception_form(service, protected, item, data, reviewer=reviewer, signals=signals)
-            if item_owner is not None:
-                owners.append(item_owner)
+        else:
+            with ui.column().classes('attendance-list w-full'):
+                for item in items:
+                    item_owner = exception_form(service, protected, item, data, reviewer=reviewer, signals=signals)
+                    if item_owner is not None:
+                        owners.append(item_owner)
         if data['page'] > 1 or data['page'] < data['pages']:
             path = '/members/security/attendance' if reviewer else '/members/attendance'
             if data['page'] > 1:
@@ -291,42 +297,55 @@ def grant_form(service, protected, row, policy_revision, signals):
 
 
 def exception_form(service, protected, item, data, *, reviewer, signals):
-    with ui.column().classes('w-full gap-1 border-b py-3') as entry:
+    with ui.column().classes('attendance-entry w-full') as entry:
         target = item['target']
         day = date_range_text(item['date'], item['date'])
         post = business_label(parse_business_id(item['post']), item.get('postLabel'), item.get('postLabelZh'))
         place = post + (f" · {item['room']}" if item['room'] else '')
         seat = L(f"第 {item['seatIndex']} 席", f"Seat {item['seatIndex']}")
-        ui.label(item['name'] + ' · ' + day).classes('font-semibold').style('overflow-wrap:anywhere')
-        ui.label(f"{item['serviceStart']}–{item['serviceEnd']} · {place} · {seat}").style('overflow-wrap:anywhere')
-        ui.label(L('更表', 'Roster') + f" v{target['publicationVersion']}").classes('text-sm')
+        with ui.column().classes('attendance-duty-line w-full'):
+            ui.label(item['name'] + ' · ' + day).classes('font-semibold')
+            ui.label(f"{item['serviceStart']}–{item['serviceEnd']} · {place} · {seat}").classes('attendance-place')
+            ui.label(L('更表', 'Roster') + f" v{target['publicationVersion']}").classes('attendance-version')
         history = item['history']
-        if history:
-            row = history[-1]
-            ui.label(history_caption(row)).classes('font-medium')
-            ui.label(row['reason']).style('white-space:pre-wrap;overflow-wrap:anywhere')
-            if row.get('reviewReason'):
-                ui.label(L('覆核原因', 'Reason for review')).classes('text-sm')
-                ui.label(row['reviewReason']).style('white-space:pre-wrap;overflow-wrap:anywhere')
-        for audit in item['auditHistories']:
-            path = '/members/security/attendance/history/' if reviewer else '/members/attendance/history/'
-            ui.link(L(f"查看更表 v{audit['publicationVersion']} 的紀錄", f"View records for roster v{audit['publicationVersion']}"),
-                path + audit['identity']).classes('min-h-11')
+        path = '/members/security/attendance/history/' if reviewer else '/members/attendance/history/'
+        def show_record(row, *, saved=False):
+            if row:
+                ui.label(history_caption(row)).classes('font-medium')
+                ui.label(row['reason']).style('white-space:pre-wrap;overflow-wrap:anywhere')
+                if row.get('reviewReason'):
+                    ui.label(L('覆核原因', 'Reason for review')).classes('text-sm')
+                    ui.label(row['reviewReason']).style('white-space:pre-wrap;overflow-wrap:anywhere')
+            if saved:
+                ui.link(L('核對紀錄（新分頁）', 'Check history (new tab)'),
+                    path + item['exceptionId'], new_tab=True).classes('min-h-11')
+            for audit in item['auditHistories']:
+                if saved and audit['identity'] == item['exceptionId']:
+                    continue
+                ui.link(L(f"查看更表 v{audit['publicationVersion']} 的紀錄", f"View records for roster v{audit['publicationVersion']}"),
+                    path + audit['identity']).classes('min-h-11')
+
+        with ui.column().classes('w-full gap-1') as current:
+            show_record(history[-1] if history else None)
+        current.set_visibility(bool(history or item['auditHistories']))
         version = len(history)
         if reviewer and (not history or history[-1]['status'] != 'PENDING_REVIEW'):
             return
         if not reviewer and not item['canCorrect']:
             ui.label(L('只有最初記錄的老師可更正。', 'Only the teacher who made this record can correct it.'))
             return
-        form = entry
-        if not reviewer:
-            form = ui.element('details').classes('w-full').props('data-testid=attendance-editor')
+        if reviewer:
+            editor = form = ui.column().classes('attendance-editor-fields w-full gap-3')
+        else:
+            editor = form = ui.element('details').classes('w-full').props('data-testid=attendance-editor')
             action = L('更正出席紀錄', 'Correct record') if history else L('記錄出席例外', 'Record exception')
             with form:
                 name = f"{action} · {item['name']} · {day} · {place} · {seat}"
                 with ui.element('summary').props(f'aria-label="{attr(name)}"').classes('cursor-pointer min-h-11 py-2 font-medium'):
                     ui.label(action).style('display:inline')
-                form = ui.column().classes('w-full gap-3 pt-3')
+                form = ui.column().classes('attendance-editor-fields w-full gap-3 pt-3')
+        owner = mutation(protected, 'attendance-exception-' + item['exceptionId'],
+            describe=lambda value: L('紀錄已保存。', 'Record saved.'))
         with form:
             if reviewer:
                 decision = ui.select({'accept': L('接受', 'Accept'), 'reject': L('不接受', 'Reject')},
@@ -336,7 +355,6 @@ def exception_form(service, protected, item, data, *, reviewer, signals):
                     label=L('出席例外類別', 'Exception type')).classes('w-full')
             reason = ui.textarea(L('原因', 'Reason')).props('autogrow rows=2 maxlength=1000').classes('w-full')
             confirmed = ui.checkbox(L('我已核對人員、當值及更表版本', 'I have checked the person, duty and roster version'))
-            owner = mutation(protected, 'attendance-exception-' + item['exceptionId'])
             async def save():
                 if owner.blocked() or signals['stale'] or signals['denied']:
                     return
@@ -356,10 +374,23 @@ def exception_form(service, protected, item, data, *, reviewer, signals):
                     kwargs['approved'] = decision.value == 'accept'
                 else:
                     kwargs['state'] = decision.value
+                # The validated receipt supplies the outcome, even after an unknown-result retry.
+                # Use the captured command for the submitted fields, never the live editor.
+                def saved(receipt):
+                    if reviewer:
+                        row = {**history[-1], 'reviewReason': kwargs['reason']}
+                    else:
+                        row = {'stateLabel': data['policy']['states'][kwargs['state']], 'reason': kwargs['reason']}
+                    current.clear()
+                    with current:
+                        show_record({**row, 'status': receipt['status'], 'version': receipt['version']}, saved=True)
+                    current.set_visibility(True)
+                    editor.set_visibility(False)
+
                 await owner.submit(service.review if reviewer else service.record,
                     [target['publicationId'], target['publicationVersion'], target['cell']], kwargs,
                     expected={'kind': 'exception', 'identity': item['exceptionId'], 'version': version,
-                        'target': deepcopy(target)}, result_path=None)
+                        'target': deepcopy(target)}, result_path=None, after=saved)
             ui.button(L('儲存覆核決定', 'Save review') if reviewer else L('儲存出席例外', 'Save attendance exception'),
                 on_click=save).classes('min-h-11')
         return owner

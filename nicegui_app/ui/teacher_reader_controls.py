@@ -9,8 +9,8 @@ from nicegui_app.ui.person_labels import person_options
 
 
 async def reader_controls(service, security, protected, *, section=None):
-    ui.label(L('老師只可查看已發布的更表。這項授權不包括下載、查閱私人資料或管理隊伍，也不會加入風紀隊。新帳戶須先以指定電郵登入。',
-        'Teachers can view published rosters only. This access excludes downloads, private records, team management and prefect membership. New readers must sign in with the specified email.'))
+    ui.label(L('只限查閱已發布更表，不可下載、查閱私人資料或管理隊伍。授權不會新增隊籍。新帳戶須先用指定電郵登入。',
+        'View published rosters only. No downloads, private records, team management or prefect membership. New users must sign in with the email below.'))
     status = ui.label().props('role=status aria-live=polite tabindex=-1 data-testid=reader-command-status')
     state = {'rows': {}, 'generation': 0, 'loading': True, 'busy': False, 'review': None,
              'command': None, 'newId': str(uuid4()), 'account': None}
@@ -33,7 +33,7 @@ async def reader_controls(service, security, protected, *, section=None):
                 selected.props.pop('display-value', None)
                 mailbox.set_text('')
             mailbox.set_visibility(record is not None)
-            for control in (search, search_button, existing, name, email):
+            for control in (lookup, existing, name, email):
                 control.set_visibility(record is None)
             # Only the opposite of the current grant is a valid change.
             action.props[':option-disable'] = ('opt => opt.value !== 1' if record and record['active']
@@ -219,17 +219,21 @@ async def reader_controls(service, security, protected, *, section=None):
             state['busy'] = False
             sync()
     selected = ui.select({'new': L('準備新的唯讀授權', 'Prepare new reader access')}, value='new',
-        label=L('授權記錄', 'Reader record'), on_change=selected_changed).classes('w-full').props('data-testid=reader-record')
+        label=L('授權記錄', 'Reader record'), on_change=selected_changed).classes('sy-choice-wrap w-full').props('data-testid=reader-record')
     mailbox = ui.label().classes('w-full text-sm').style('overflow-wrap:anywhere').props('data-testid=reader-mailbox')
-    search = ui.input(L('按姓名搜尋已有帳戶', 'Find an account by name')).classes('w-full')
-    search_button = ui.button(L('搜尋帳戶', 'Search accounts'), on_click=search_accounts).props('outline data-testid=reader-search')
-    existing = ui.select({}, label=L('既有帳戶（沒有帳戶才留空）', 'Existing account (leave empty only for a new account)'),
-        on_change=account_changed).classes('w-full').props('data-testid=reader-account')
+    with ui.row().classes('sy-person-search w-full items-center gap-3') as lookup:
+        search = ui.input(L('搜尋姓名', 'Search names')).classes('w-full')
+        search_button = ui.button(L('搜尋帳戶', 'Search accounts'), on_click=search_accounts).props('outline data-testid=reader-search')
+    existing = ui.select({}, label=L('現有帳戶（新帳戶留空）', 'Existing account (blank for new accounts)'),
+        on_change=account_changed).classes('sy-choice-wrap w-full').props('label-slot data-testid=reader-account')
+    with existing.add_slot('label'):
+        ui.label(L('現有帳戶', 'Existing account'))
+    existing.props['hint'] = L('新帳戶請留空。', 'Leave blank for a new account.')
     name = ui.input(L('姓名', 'Name'), on_change=changed).classes('w-full').props('data-testid=reader-name-input')
-    email = ui.input(L('可信登入信箱', 'Trusted sign-in email'), on_change=changed).classes('w-full').props('type=email data-testid=reader-email')
-    ui.label(L('下一項操作', 'Next action')).classes('font-medium')
+    email = ui.input(L('登入電郵', 'Sign-in email'), on_change=changed).classes('w-full').props('type=email data-testid=reader-email')
+    ui.label(L('閱表權限', 'Roster access')).classes('font-medium').props('id=reader-action-label')
     action = ui.radio({'grant': L('授權唯讀', 'Grant read-only access'), 'revoke': L('撤銷唯讀授權', 'Revoke reader access')},
-        value='grant', on_change=changed).props('data-testid=reader-action')
+        value='grant', on_change=changed).props('inline aria-labelledby=reader-action-label data-testid=reader-action')
     reason = ui.textarea(L('原因（必填）', 'Reason (required)'), on_change=changed).classes('w-full').props('data-testid=reader-reason')
     preview_button = ui.button(L('預覽授權變更', 'Review access change'), on_click=preview).props('outline data-testid=reader-preview')
     status.move(ui.context.slot.parent)

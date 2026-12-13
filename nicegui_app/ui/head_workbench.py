@@ -160,22 +160,24 @@ class HeadDesk:
                         f'flat no-caps data-testid=head-view-{task}')
         with self.overview:
             with ui.element('section').classes('head-roster-start'):
-                ui.label(L('更表工作', 'Roster tasks')).props('role=heading aria-level=2')
+                ui.label(L('編排當值', 'Duty planning')).props('role=heading aria-level=2')
                 with ui.row().classes('head-overview-actions'):
-                    ui.button(L('建立／繼續草稿', 'Create / continue a draft'), icon='edit_calendar',
+                    ui.button(L('建立或繼續草稿', 'Start or continue a draft'), icon='edit_calendar',
                         on_click=self.open_workspace).props('no-caps data-testid=head-desk-generate')
-                    ui.button(L('查看已發布更表', 'Review published rosters'), icon='calendar_month',
+                    ui.button(L('查看更表或登記調更', 'View rosters or record a change'), icon='calendar_month',
                         on_click=lambda:self.select_view('published')).props('outline no-caps data-testid=head-desk-published')
-                    ui.button(L('登記已議定安排', 'Record an agreed change'), icon='swap_horiz',
-                        on_click=lambda:self.open_registration(registration)).props('flat no-caps data-testid=head-desk-register')
+                    from nicegui_app.ui.trial_navigation import guarded_navigation_link
+                    with guarded_navigation_link(ui.link(target='/members/head/rosters?task=leave').props(
+                            'data-testid=head-queue-leave')):
+                        ui.icon('event_busy').props('aria-hidden=true')
+                        ui.label(L('排表前請假', 'Leave before scheduling'))
         with self.rail:
-            management_title = L('其他 Head 管理工作', 'Other Head management')
-            with ui.expansion(management_title).classes('w-full head-desk-management'):
-                with ui.element('nav').classes('head-desk-task-links').props(f'aria-label="{attr(management_title)}"'):
-                    ui.link(L('調更審批', 'Review exchanges'), '/members/head/exchanges')
-                    ui.link(L('審核可當值日申請', 'Review availability requests'), '/members/head/availability').props('data-testid=head-desk-availability')
-                    ui.link(L('學年隊籍與分類', 'School-year memberships and classification'), '/members/head/memberships').props('data-testid=head-desk-memberships')
-                    ui.link(L('問卷收集與進度', 'Questionnaire collections and progress'), '/members/head/availability-collections')
+            with ui.element('nav').classes('head-desk-management head-desk-task-links').props(
+                    f'aria-label="{attr(L("隊伍管理", "Team management"))}"'):
+                ui.link(L('全部調更申請', 'All duty change requests'), '/members/head/exchanges')
+                ui.link(L('學年隊籍與分類', 'School-year memberships and classification'), '/members/head/memberships').props(
+                    'data-testid=head-desk-memberships')
+                ui.link(L('問卷收集與進度', 'Questionnaire progress'), '/members/head/availability-collections')
             from nicegui_app.ui.devotional import render_daily_summary
             render_daily_summary()
         self.select_view(self.task, initial=True)
@@ -202,30 +204,33 @@ class HeadDesk:
             ui.label(L('待處理申請', 'Requests to handle')).props('role=heading aria-level=2')
             with ui.element('nav').classes('head-desk-task-links').props(
                     f'aria-label="{attr(L("Head 待處理事項", "Head work queue"))}" data-testid=head-work-queue'):
+                clear = queue is not None and not (any(queue['reviews'].values()) or queue['application'] or queue['availability'])
+
                 def link(label, route, key, count=None):
-                    text = label if not count else L(f'{label} · {count} 項', f'{label} · {count}')
+                    text = label if count is None else L(f'{label} · {count} 項', f'{label} · {count}')
                     with guarded_navigation_link(ui.link(target=route).props(
                             f'data-testid=head-queue-{key} aria-label="{attr(text)}"')):
                         ui.label(label)
-                        if count:
-                            ui.label(L(f'{count} 項', str(count))).classes('head-queue-count has-work')
+                        if count is not None and not clear:
+                            ui.label(L(f'{count} 項', str(count))).classes('head-queue-count has-work' if count else 'head-queue-count')
 
                 if queue is None:
                     ui.label(L('未能更新待辦數目，可直接開啟審核頁。', 'Counts are unavailable. You can open the review pages.')).props('role=status')
-                elif not (sum(queue['reviews'].values()) or queue['application'] or queue['availability']):
-                    ui.label(L('目前沒有待處理申請。', 'No requests need your attention.')).props('role=status')
-                if queue is not None:
+                elif clear:
+                    with ui.row().classes('head-queue-clear').props('role=status'):
+                        ui.icon('check_circle_outline').props('aria-hidden=true')
+                        ui.label(L('暫無待處理申請', 'No requests pending'))
+                if queue is not None and any(queue['reviews'].values()):
                     for key, label in review_groups().items():
                         if queue['reviews'][key]:
                             link(L(f'審核{label}', f'Review {label.lower()}'),
                                 head_exchange_destination('review', key), key, queue['reviews'][key])
                 else:
-                    link(L('調更審核', 'Review duty changes'), head_exchange_destination('review'), 'review')
-                link(L('待發布或套用', 'Awaiting publication or application'), head_exchange_destination('apply'),
+                    link(L('調更審核', 'Review duty changes'), head_exchange_destination('review'), 'review', 0 if queue is not None else None)
+                link(L('待發布或套用的調更', 'Changes to publish or apply'), head_exchange_destination('apply'),
                     'apply', queue['application'] if queue is not None else None)
                 link(L('可當值日申請', 'Availability requests'), '/members/head/availability',
                     'availability', queue['availability'] if queue is not None else None)
-                link(L('排表前請假', 'Pre-generation leave'), '/members/head/rosters?task=leave', 'leave')
 
     async def open_workspace(self):
         await open_full_workspace(self.owner, self.workspace_destination, editor=self.settings_editor)
@@ -254,18 +259,3 @@ class HeadDesk:
         ui.run_javascript('''const url=new URL(location.href);
             if(url.pathname==='/members/head'){url.searchParams.set('task', '''+json.dumps(task)+''');
             history.replaceState(null,'',url.pathname+url.search+url.hash);}''')
-
-    async def open_registration(self, registration):
-        if self.task != 'published':
-            outcome = self.select_view('published')
-            if inspect.isawaitable(outcome):
-                await outcome
-            return
-        if registration is None:
-            return
-        identifier = json.dumps(registration.html_id)
-        ui.run_javascript('''const root=document.getElementById('''+identifier+''');
-            const editor=root?.querySelector('[data-testid="head-registration-editor"]');
-            const header=editor?.querySelector('.q-item');
-            if(header?.getAttribute('aria-expanded')!=='true')header?.click();
-            header?.focus();editor?.scrollIntoView({block:'nearest'});''')

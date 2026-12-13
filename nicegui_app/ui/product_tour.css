@@ -1,4 +1,8 @@
 .trial-tour {display:flex;align-items:center}
+.trial-tour > .tour-suggested {
+  background:var(--sy-role-action-soft);
+  color:var(--sy-role-action);
+}
 @media(max-width:900px) {
   .trial-tour > button span {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 }

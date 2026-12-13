@@ -500,14 +500,12 @@ export default {
   },
   template: `
     <section class="weave-workspace" :class="{'weave-compact-rows':compactRows}" data-testid="roster-workspace" :aria-busy="model.busy" @keydown.esc="escape">
-      <div class="weave-viewbar">
+      <div :class="model.viewFilters || model.rangeEdit ? 'weave-edit-tools' : 'weave-viewbar'">
         <div class="weave-view-switch" :aria-label="labels.week">
           <button type="button" :aria-pressed="daily" @click="chooseView('day')" data-testid="workspace-day-view">{{labels.day}}</button>
           <button type="button" :aria-pressed="!daily" @click="chooseView('week')" data-testid="workspace-week-view">{{labels.week}}</button>
         </div>
         <span v-if="model.showVersion !== false" class="weave-version">v{{model.version}}</span>
-      </div>
-      <div v-if="model.viewFilters || model.rangeEdit" class="weave-edit-tools">
         <details v-if="model.viewFilters" class="weave-view-filters">
           <summary>{{labels.viewFilters}}</summary>
           <p class="weave-note">{{labels.filterNote}}</p>

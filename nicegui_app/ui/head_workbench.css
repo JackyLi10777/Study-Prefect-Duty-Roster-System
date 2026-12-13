@@ -79,7 +79,6 @@
   .head-workbench *, .head-workbench *::before,.head-workbench *::after {scroll-behavior:auto!important;transition:none!important;animation:none!important}
 }
 
-.head-desk-management > .q-expansion-item__container > .q-expansion-item__content {padding:0 4px 4px}
 .head-desk-task-links {display:flex;flex-direction:column;width:100%}
 .head-desk-task-links > a {
   display:flex;align-items:center;width:100%;min-height:44px;box-sizing:border-box;padding:8px 12px;
@@ -111,16 +110,38 @@
 
 /* Explicit trial task views preserve panel state without stacking whole workflows. */
 .head-desk-trial .head-desk-grid {grid-template-columns:minmax(0,1fr);gap:16px}
-.head-desk-trial .head-task-overview {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px}
+.head-workbench .head-task-overview {
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--sy-space-6);
+  padding-block:var(--sy-space-4)
+}
+:root[data-sy-page-background]:not([data-sy-page-background="plain"]) .head-workbench .head-task-overview {
+  background:var(--sy-v2-panel,var(--sy-surface));
+  border-radius:4px;box-shadow:0 0 0 10px var(--sy-v2-panel,var(--sy-surface))
+}
 .head-task-intro {color:var(--sy-muted);max-width:65ch}
 .head-roster-start,.head-review-start {min-width:0}
 .head-review-start {border-left:1px solid var(--sy-line);padding-left:28px}
 .head-review-start .head-desk-task-links {margin-top:8px}
 .head-overview-actions {display:flex;flex-direction:column;align-items:stretch;gap:8px;margin-top:16px;width:100%;max-width:25rem}
 .head-overview-actions .q-btn__content {justify-content:flex-start}
+.workbench-controls .head-overview-actions > a {
+  display:flex;align-items:center;gap:12px;min-height:44px;padding-inline:16px;
+  text-decoration:none;color:var(--sy-role-action);border-radius:var(--sy-radius-control)
+}
+.head-overview-actions > a .q-icon {font-size:1.3em}
+.head-overview-actions > a:is(:focus-visible,:hover) {background:var(--sy-role-action-soft)}
+.head-review-start .head-queue-clear {align-items:center;gap:8px;padding-block:8px}
+.head-review-start .head-queue-clear .q-icon {font-size:1.2rem;color:var(--sy-role-action)}
+.head-review-start .head-desk-task-links > a {padding-inline-start:0}
+.head-review-start a:has(.has-work) {font-weight:650}
+.head-desk-rail .head-desk-management {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:0 24px}
+.head-desk-rail .head-desk-management a {padding-block:12px}
+.head-desk-rail .head-desk-management a+a {border-top:0}
 .head-desk-rail .head-desk-management {border-block:1px solid var(--sy-line)}
 @media(max-width:1000px) {
-  .head-desk-trial .head-task-overview {grid-template-columns:minmax(0,1fr);gap:20px}
+  .head-workbench .head-task-overview {grid-template-columns:minmax(0,1fr);gap:20px;padding-block:0}
+  .head-desk-rail .head-desk-management {grid-template-columns:minmax(0,1fr);gap:0}
+  .head-desk-rail .head-desk-management a+a {border-top:1px solid var(--sy-line)}
   .head-review-start {border:0;border-top:1px solid var(--sy-line);padding:16px 0 0}
   .head-overview-actions {max-width:none}
 }

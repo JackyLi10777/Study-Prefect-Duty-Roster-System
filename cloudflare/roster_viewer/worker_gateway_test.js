@@ -1,3 +1,4 @@
+import {fixtureSession, issuedSession} from './session_contract.js';
 import worker, {
   accessTokenFromRequest,
   adminSessionCookieNameForTest,
@@ -251,12 +252,12 @@ Deno.test('missing operator configuration has honest public guidance without a d
 
 async function adminSessionCookiePair(env, email, accessExpiresAt, options = {}) {
   const session = await createAdminSessionToken(email, accessExpiresAt, env, options);
-  return `${ADMIN_SESSION_COOKIE_NAME}=${encodeURIComponent(session.token)}`;
+  return fixtureSession(ADMIN_SESSION_COOKIE_NAME, session.token);
 }
 
 async function guestSessionCookiePair(env, options = {}) {
   const session = await createGuestSessionToken(env, options);
-  return `${GUEST_SESSION_COOKIE_NAME}=${encodeURIComponent(session.token)}`;
+  return fixtureSession(GUEST_SESSION_COOKIE_NAME, session.token);
 }
 
 function signedPayload(token) {
@@ -401,7 +402,7 @@ Deno.test('uses Worker-compatible JWKS fetch options for the complete Access cal
   assertEquals(result.status, 302);
   assertEquals(result.headers.get('Location'), 'https://gateway.example/');
   const cookies = result.headers.get('Set-Cookie') || '';
-  assert(cookies.startsWith(`${ADMIN_SESSION_COOKIE_NAME}=`));
+  await issuedSession(result, ADMIN_SESSION_COOKIE_NAME);
   const adminToken = decodeURIComponent(cookies.split(';', 1)[0].split('=', 2)[1]);
   assertEquals((await validateAdminSessionToken(adminToken, env)).theme, 'light');
   assert(cookies.includes('__Host-SingYinThemeHandoff='));
@@ -1163,7 +1164,7 @@ Deno.test('admin sessions are bounded and reject tampering, expiry, and removed 
   let originCalls = 0;
   env.ROSTER_ORIGIN = { fetch() { originCalls += 1; return new Response('unexpected'); } };
   const rejectedRoute = await worker.fetch(new Request('https://gateway.example/rosters', {
-    headers: { Cookie: `${ADMIN_SESSION_COOKIE_NAME}=${encodeURIComponent(tampered)}` },
+    headers: { Cookie: await fixtureSession(ADMIN_SESSION_COOKIE_NAME, tampered) },
   }), env, { waitUntil() {} });
   assertEquals(rejectedRoute.status, 403);
   assertEquals(originCalls, 0);
@@ -1235,7 +1236,7 @@ Deno.test('creates a bounded guest session only through a same-origin POST', asy
   assertEquals(body.authenticated, true);
   assertEquals(body.redirect, '/');
   const cookie = started.headers.get('Set-Cookie') || '';
-  assert(cookie.startsWith(`${GUEST_SESSION_COOKIE_NAME}=`));
+  await issuedSession(started, GUEST_SESSION_COOKIE_NAME);
   for (const attribute of ['Max-Age=', 'Path=/', 'HttpOnly', 'Secure', 'SameSite=Lax']) {
     assert(cookie.includes(attribute), `missing guest cookie attribute: ${attribute}`);
   }
@@ -1503,7 +1504,7 @@ Deno.test('serves the immutable Service Weave PNG identity and redirects the old
   assertEquals(legacy.headers.get('Location'), 'https://gateway.example/favicon.png');
 });
 
-Deno.test('admin principal wins when both valid gateway cookies are present', async () => {
+Deno.test('ambiguous selectors deny access while a selected administrator retains authority', async () => {
   const env = accessEnvironment('sing-yin-runtime-principal-precedence');
   const nowSeconds = Math.floor(Date.now() / 1_000);
   const adminCookie = await adminSessionCookiePair(env, configuredAdminEmails(env)[0], nowSeconds + 600);
@@ -1518,7 +1519,13 @@ Deno.test('admin principal wins when both valid gateway cookies are present', as
   const result = await worker.fetch(new Request('https://gateway.example/settings', {
     headers: { Cookie: `${adminCookie}; ${guestCookie}; session=nicegui-session` },
   }), env, { waitUntil() {} });
-  assertEquals(await result.text(), 'admin');
+  assertEquals(result.status, 403);
+  assertEquals(originRequest, undefined);
+  assertEquals(result.headers.get('Set-Cookie'), null);
+  const valid = await worker.fetch(new Request('https://gateway.example/settings', {
+    headers: { Cookie: adminCookie + '; session=nicegui-session' },
+  }), env, {waitUntil() {}});
+  assertEquals(await valid.text(), 'admin');
   const principal = signedPayload(originRequest.headers.get('X-Sing-Yin-Origin-Principal') || '');
   assertEquals(principal.mode, 'admin');
   assertEquals(principal.subject, configuredAdminEmails(env)[0]);
@@ -1653,6 +1660,81 @@ Deno.test('authenticated logout revokes admin and guest origin sessions before c
   }
 });
 
+for (const mode of ['admin', 'guest']) {
+  Deno.test(mode + ' view scope distinguishes sessions with identical expiry', async () => {
+    const env = accessEnvironment('scope-' + mode);
+    const nowMillis = Date.now();
+    const issue = () => mode === 'admin'
+      ? adminSessionCookiePair(env, configuredAdminEmails(env)[0], Math.floor(nowMillis / 1000) + 600, {nowMillis})
+      : guestSessionCookiePair(env, {nowMillis});
+    const old = await issue(), current = await issue();
+    const payload = cookie => signedPayload(decodeURIComponent(cookie.split(';')[0].split('=')[1]));
+    assertEquals(payload(old).exp, payload(current).exp);
+    const sid = payload(old).nonce || payload(old).sid;
+    const material = new TextEncoder().encode(['sy-view-v1', mode, sid].join('\x00'));
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', material));
+    const scope = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
+    const seen = [];
+    env.ROSTER_ORIGIN = {fetch(req) {
+      seen.push(req);
+      return new Response(null, {status: req.method === 'GET' ? 200 : 204});
+    }};
+    const send = (path, cookie, value) => worker.fetch(new Request('https://gateway.example/auth/' + path, {
+      method: path === 'logout' ? 'POST' : 'GET',
+      headers: {Cookie: cookie, Origin: 'https://gateway.example', Accept: 'application/json',
+        'X-Sing-Yin-View-Scope': value},
+    }), env, {});
+    const confirmScope = async cookie => {
+      const response = await worker.fetch(new Request('https://gateway.example/logout', {
+        headers: {Cookie: cookie},
+      }), env, {});
+      assertEquals(response.status, 200);
+      assertEquals(response.headers.get('Cache-Control'), 'no-store');
+      const html = await response.text();
+      assert(!html.includes(sid));
+      return html.match(/data-view-scope="([^"]+)"/)?.[1];
+    };
+    assertEquals(await confirmScope(old), scope);
+    const broken = old.split('=')[0] + '=invalid';
+    const refused = await send('logout', broken, 'expired');
+    assertEquals(refused.status, 409);
+    assertEquals(refused.headers.get('Set-Cookie'), null);
+    const expired = await fixtureSession(mode === 'admin' ? ADMIN_SESSION_COOKIE_NAME : GUEST_SESSION_COOKIE_NAME, 'invalid');
+    const stale = await confirmScope(expired);
+    assertEquals(stale, 'expired');
+    const changed = await send('logout', current, stale);
+    assertEquals(changed.status, 409);
+    assertEquals(changed.headers.get('Set-Cookie'), null);
+    assertEquals((await send('logout', expired, stale)).status, 200);
+    for (const path of ['logout', 'status']) {
+      for (const [cookie, value] of [[current, scope], [old, ''], [old, scope + ', ' + scope]]) {
+        const result = await send(path, cookie, value);
+        assertEquals(result.status, 409);
+        assertEquals(result.headers.get('Set-Cookie'), null);
+        assertEquals((await result.json()).error, 'session_changed');
+      }
+    }
+    for (const cookie of ['', old.split('=')[0] + '=invalid']) {
+      const result = await send('logout', cookie, scope);
+      assertEquals(result.status, 409);
+      assertEquals(result.headers.get('Set-Cookie'), null);
+    }
+    assertEquals(seen.length, 0);
+    assertEquals((await send('status', old, scope)).status, 200);
+    const result = await send('logout', old, scope);
+    assertEquals(result.status, 200);
+    assert(applySessionResponse(current, result) === current);
+    assert(!applySessionResponse(old, result).includes(old.split('=')[0]));
+    assertEquals((await result.json()).authenticated, false);
+    assertEquals(seen.length, 2);
+    assertEquals(new URL(seen[1].url).pathname, '/api/auth/session/revoke');
+    for (const req of seen) {
+      assert(!req.headers.has('X-Sing-Yin-View-Scope'));
+      assertEquals(signedPayload(req.headers.get('X-Sing-Yin-Origin-Principal')).sid, sid);
+    }
+  });
+}
+
 Deno.test('authenticated logout fails closed when origin revocation is not confirmed', async () => {
   const env = accessEnvironment('sing-yin-runtime-revocation-failure');
   const guestCookie = await guestSessionCookiePair(env);
@@ -1727,13 +1809,13 @@ Deno.test('authenticated app routes return the VPC response directly without clo
     assertEquals(login.status, 302);
     assertEquals(login.headers.get('Location'), 'https://gateway.example/');
     const setCookie = login.headers.get('Set-Cookie') || '';
-    assert(setCookie.startsWith(`${ADMIN_SESSION_COOKIE_NAME}=`));
+    const active = await issuedSession(login, ADMIN_SESSION_COOKIE_NAME);
     assert(setCookie.includes('Path=/'));
     assert(setCookie.includes('HttpOnly'));
     assert(setCookie.includes('Secure'));
     assert(setCookie.includes('SameSite=Lax'));
     assert(!setCookie.includes(token), 'the Access JWT must never be copied into the first-party session');
-    const adminCookie = setCookie.split(';', 1)[0];
+    const adminCookie = active.header;
 
     const result = await worker.fetch(new Request('https://gateway.example/op', {
       headers: {
@@ -1916,7 +1998,19 @@ Deno.test('authenticated status verifies the private origin without exposing ide
   const body = await result.text();
 
   assertEquals(result.status, 200);
-  assertEquals(originRequest.url, 'http://127.0.0.1:8080/healthz');
+  assertEquals(originRequest.url, 'http://127.0.0.1:8080/api/auth/session/status');
+  assertEquals(originRequest.method, 'GET');
+  assert(originRequest.headers.has('X-Sing-Yin-Origin-Principal'));
+  assert(!originRequest.headers.has('Cookie'));
+  for (const status of [401, 503]) {
+    env.ROSTER_ORIGIN = {fetch: () => new Response(null, {status})};
+    const denied = await worker.fetch(new Request('https://gateway.example/auth/status', {
+      headers: {Cookie: adminCookie},
+    }), env, {});
+    assertEquals(denied.status, status);
+    assert(!denied.headers.has('Set-Cookie'));
+    if (status === 401) assertEquals((await denied.json()).authenticated, false);
+  }
   assert(body.includes('"gateway":"ok"'));
   assert(body.includes('"access":"ok"'));
   assert(body.includes('"origin":"ok"'));
@@ -2242,7 +2336,7 @@ for (const previousMode of ['admin', 'guest']) {
         globalThis.fetch = jwksFetcher(signing.jwk);
         try {
           const destination = nextMode === 'admin' ? '/auth/login' : '/auth/guest/start';
-          const headers = {Cookie: `${cookieName}=${encodeURIComponent(previous.token)}`,
+          const headers = {Cookie: await fixtureSession(cookieName, previous.token),
             Origin: 'https://gateway.example', 'Sec-Fetch-Site': 'same-origin'};
           if (nextMode === 'admin') headers['Cf-Access-Jwt-Assertion'] = access;
           const result = await worker.fetch(new Request('https://gateway.example' + destination, {
@@ -2264,9 +2358,7 @@ for (const previousMode of ['admin', 'guest']) {
           } else {
             assertEquals(result.status, nextMode === 'admin' ? 302 : 303);
             const replacementName = nextMode === 'admin' ? ADMIN_SESSION_COOKIE_NAME : GUEST_SESSION_COOKIE_NAME;
-            const replacement = result.headers.get('Set-Cookie') || '';
-            assert(replacement.includes(`${replacementName}=`));
-            const encoded = replacement.split(`${replacementName}=`)[1].split(';')[0];
+            const {token: encoded} = await issuedSession(result, replacementName);
             const current = nextMode === 'admin'
               ? await validateAdminSessionToken(decodeURIComponent(encoded), env)
               : await validateGuestSessionToken(decodeURIComponent(encoded), env);
@@ -2304,3 +2396,120 @@ for (const mode of ['admin', 'guest']) {
     }
   });
 }
+
+// Each input is a complete cookie pair issued for an independent browser
+// response. Concurrent responses overwrite the selector, not each other.
+function combineSessionPairs(pairs) {
+  return [...pairs.slice(0, -1).map(pair => pair.split(';')[0]), pairs.at(-1)].join('; ');
+}
+
+function applySessionResponse(cookie, result) {
+  const jar = new Map(cookie.split('; ').map(part => part.split('=')));
+  for (const line of result.headers.getSetCookie()) {
+    const [name, value] = line.split(';')[0].split('=');
+    if (line.includes('Max-Age=0;')) jar.delete(name);
+    else jar.set(name, value);
+  }
+  return Array.from(jar, ([name, value]) => name + '=' + value).join('; ');
+}
+
+const canonicalPairs = cookie => cookie.split('; ').sort().join('; ');
+
+function sessionRequest(env, path, cookie, scope) {
+  const headers = {Cookie: cookie, Origin: 'https://gateway.example', Accept: 'application/json'};
+  if (scope) headers['X-Sing-Yin-View-Scope'] = scope;
+  const method = path === '/auth/logout' || path === '/auth/guest/start' ? 'POST' : 'GET';
+  return worker.fetch(new Request('https://gateway.example' + path, {method, headers}), env, {});
+}
+
+Deno.test('overlapping sign-outs retire the selected session first, retry a lost receipt and keep a replacement intact', async () => {
+  const env = accessEnvironment('batch-revoke');
+  const pairs = await Promise.all(Array.from({length: 10}, () => guestSessionCookiePair(env)));
+  const cookie = combineSessionPairs(pairs);
+  const selected = signedPayload(pairs.at(-1).split(';')[0].split('=')[1]).sid;
+  const confirm = await sessionRequest(env, '/logout', cookie);
+  const scope = (await confirm.text()).match(/data-view-scope="([a-f0-9]{64})"/)?.[1];
+  assert(scope && !confirm.headers.has('Set-Cookie'));
+  const calls = [], denied = new Set();
+  env.ROSTER_ORIGIN = {fetch(req) {
+    assertEquals(req.method, 'POST');
+    assertEquals(new URL(req.url).pathname, '/api/auth/session/revoke');
+    assert(!req.headers.has('Cookie'));
+    const sid = signedPayload(req.headers.get('X-Sing-Yin-Origin-Principal')).sid;
+    calls.push(sid);
+    denied.add(sid);
+    if (calls.length === 2) throw new Error('synthetic lost response after commit');
+    return new Response(null, {status: 204});
+  }};
+  const failed = await sessionRequest(env, '/auth/logout', cookie, scope);
+  assertEquals(failed.status, 503);
+  assert(!failed.headers.has('Set-Cookie') && calls[0] === selected && denied.size === 2);
+  const interim = await sessionRequest(env, '/auth/logout', cookie, scope);
+  assertEquals(interim.status, 429);
+  assertEquals((await interim.json()).error, 'session_cleanup_pending');
+  assert(!interim.headers.has('Location') && calls[2] === selected && calls[3] === calls[1]);
+  assertEquals(calls.length, 10);
+  assertEquals(denied.size, 8);
+  const remaining = applySessionResponse(cookie, interim);
+  assert(remaining.includes(pairs.at(-1)) && remaining.split('; ').length === 4);
+  const final = await sessionRequest(env, '/auth/logout', remaining, scope);
+  assertEquals(final.status, 200);
+  assertEquals((await final.json()).authenticated, false);
+  assert(calls[10] === selected && denied.size === 10);
+  const newer = await guestSessionCookiePair(env);
+  const changed = await sessionRequest(env, '/auth/logout', newer, scope);
+  assert(changed.status === 409 && !changed.headers.has('Set-Cookie') && calls.length === 13);
+  assert(applySessionResponse(applySessionResponse(newer, interim), final) === newer);
+});
+
+Deno.test('replacement resumes after a bounded batch and never issues a login early', async () => {
+  const env = accessEnvironment('batch-login');
+  const pairs = await Promise.all(Array.from({length: 16}, () => guestSessionCookiePair(env)));
+  const firstSid = signedPayload(pairs.at(-1).split(';')[0].split('=')[1]).sid;
+  const calls = [];
+  env.ROSTER_ORIGIN = {fetch(req) {
+    calls.push(signedPayload(req.headers.get('X-Sing-Yin-Origin-Principal')).sid);
+    return new Response(null, {status: 204});
+  }};
+  let cookie = combineSessionPairs(pairs);
+  for (const count of [8, 16]) {
+    const pending = await sessionRequest(env, '/auth/guest/start', cookie);
+    assertEquals(pending.status, 429);
+    assertEquals(calls.length, count);
+    assert(calls[count - 8] === firstSid && !pending.headers.has('Location'));
+    assert(pending.headers.getSetCookie().every(line => line.includes('Max-Age=0;')));
+    cookie = applySessionResponse(cookie, pending);
+    assert(cookie.includes(pairs.at(-1)));
+  }
+  const done = await sessionRequest(env, '/auth/guest/start', cookie);
+  assertEquals(done.status, 201);
+  assertEquals(new Set(calls).size, 16);
+  const next = await issuedSession(done, GUEST_SESSION_COOKIE_NAME);
+  assert(canonicalPairs(applySessionResponse(cookie, done)) === canonicalPairs(next.header));
+});
+
+Deno.test('expired or missing selection leaves a public login without reopening an older account', async () => {
+  const env = accessEnvironment('recover-selection');
+  const now = Math.floor(Date.now() / 1000);
+  const old = await adminSessionCookiePair(env, configuredAdminEmails(env)[0], now + 3600);
+  const expired = await guestSessionCookiePair(env, {nowMillis: (now - 1900) * 1000});
+  const unused = old.split(';')[0];
+  for (const cookie of [unused, unused + '; ' + expired.split('; ')[1], combineSessionPairs([old, expired])]) {
+    let calls = 0;
+    env.ROSTER_ORIGIN = {fetch(req) {
+      calls++;
+      assertEquals(new URL(req.url).pathname, '/api/auth/session/revoke');
+      assertEquals(signedPayload(req.headers.get('X-Sing-Yin-Origin-Principal')).mode, 'admin');
+      return new Response(null, {status: 204});
+    }};
+    const root = await sessionRequest(env, '/', cookie);
+    assert(root.status === 200 && !root.headers.has('Set-Cookie') && !root.headers.has('Location'));
+    assertEquals((await sessionRequest(env, '/settings', cookie)).status, 403);
+    assertEquals((await sessionRequest(env, '/auth/status', cookie)).status, 403);
+    const changed = await sessionRequest(env, '/auth/logout', cookie, '0'.repeat(64));
+    assert(changed.status === 409 && !changed.headers.has('Set-Cookie') && calls === 0);
+    const fresh = await sessionRequest(env, '/auth/guest/start', cookie);
+    assert(fresh.status === 201 && calls === 1);
+    assert(canonicalPairs(applySessionResponse(cookie, fresh)) === canonicalPairs((await issuedSession(fresh, GUEST_SESSION_COOKIE_NAME)).header));
+  }
+});

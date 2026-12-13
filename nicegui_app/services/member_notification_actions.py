@@ -143,11 +143,15 @@ def _reciprocal(portal, session, actor, instant, first):
     return _projection(status=value["status"])
 
 
-def _person(portal, session, actor, instant, notice, *, source_command):
+def _availability_submission(command):
+    return command.operation_type in {"member_availability_submitted", "member_dated_availability_submitted"}
+
+
+def _person(portal, session, actor, instant, notice, *, source_command, events):
     command = source_command
     if command is None or command.status != "committed":
         raise WorkflowConflictError("A person notification needs its committed source command.")
-    if command.operation_type in {"member_availability_submitted", "member_dated_availability_submitted"}:
+    if _availability_submission(command):
         receipt = portal._workflow._decode_operation_receipt(command.result_json)
         identity = receipt.get("requestId")
         if identity is None:
@@ -182,8 +186,6 @@ def _person(portal, session, actor, instant, notice, *, source_command):
         if record.prefect_id != actor.person.id:
             return _projection(reason="source_not_readable")
         return _projection(status=record.status)
-    events = session.scalars(select(ExchangeEventRecord).where(
-        ExchangeEventRecord.command_id == notice.command_id)).all()
     matching = []
     for event in events:
         if type(event.version) is not int or not 1 <= event.version <= 2**63 - 1:
@@ -263,6 +265,13 @@ def current_actions(portal, session, actor, items):
     iterator = iter(items)
     while batch := list(islice(iterator, _BATCH_SIZE)):
         people, commands, notices, exchanges_by_id = _batch_sources(session, actor, batch)
+        # Only commands behind this actor's own notices. Keep per-notice proof checks below.
+        event_groups = {key: [] for key, command in commands.items()
+                        if command.status == "committed" and not _availability_submission(command)}
+        if event_groups:
+            for event in session.scalars(select(ExchangeEventRecord).where(
+                    ExchangeEventRecord.command_id.in_(tuple(event_groups)))).all():
+                event_groups[event.command_id].append(event)
         for item in batch:
             if not isinstance(item, Mapping):
                 raise ValueError("Choose typed inbox rows.")
@@ -279,7 +288,8 @@ def current_actions(portal, session, actor, items):
                 notice = people.get(identity)
                 if notice is None:
                     raise PermissionError("The notification is not addressed to this person.")
-                projection = _person(portal, session, actor, instant, notice, source_command=commands.get(notice.command_id))
+                projection = _person(portal, session, actor, instant, notice,
+                    source_command=commands.get(notice.command_id), events=event_groups.get(notice.command_id, ()))
             else:
                 _uuid(identity)
                 notice = notices.get(key)

@@ -31,8 +31,8 @@
       "locale": "zh",
       "theme": "light",
       "width": 716,
-      "height": 338,
-      "sha256": "4ceb3a7ab4463330c22b9d69f56c386716ee09cc0675c3fdad532864c2eea373"
+      "height": 340,
+      "sha256": "c699d62c1f170e31aef01106a7e615045dcd77055cdf68944f8d2fc11a58b8d0"
     },
     {
       "file": "guide-head-publish-en.png",
@@ -40,7 +40,7 @@
       "theme": "light",
       "width": 716,
       "height": 1068,
-      "sha256": "9df4c994d255e474008ec778b61ccc0c51d5b61264c621b8ed5771931d6cbf79"
+      "sha256": "cbfccb3087e349a4ca57fb4175467849dd6830318c092d4f61141d3eefc63fe8"
     },
     {
       "file": "guide-head-publish-zh.png",
@@ -48,7 +48,7 @@
       "theme": "light",
       "width": 716,
       "height": 916,
-      "sha256": "0b96cfd4a452865e883df71b671d5c18816d94908b2f52384dc2ebea2a3c32f4"
+      "sha256": "f6139f0f5cd219c2500a5570f5db1afc2d37638c9aa2c17d32d8287c5e82b8be"
     }
   ]
 }

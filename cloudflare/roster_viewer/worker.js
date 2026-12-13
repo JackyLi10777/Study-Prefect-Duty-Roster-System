@@ -7,7 +7,7 @@ import {createAudioPreferences} from '../../nicegui_app/assets/browser_audio_pre
 import {createRosterReader} from './roster_reader.js';
 import {MEMBER_COOKIE, MemberAccessError, memberConfiguration, normalizeSchoolMemberEmail,
   createMemberSession, validateMemberSession, memberCookie, clearMemberCookie, memberPathAllowed} from './member_session.js';
-import {memberEntryHtml, MEMBER_SIGN_OUT_JS, safeMemberReturn} from './member_entry.js';
+import {memberEntryHtml, memberExitHtml, MEMBER_SIGN_OUT_JS, safeMemberReturn} from './member_entry.js';
 import {createTurnstileClient} from './turnstile_client.js';
 
 const SHARE_SCHEMA = 'sing-yin-public-roster-v1';
@@ -34,8 +34,8 @@ const ADMIN_SESSION_COOKIE_NAME = '__Host-SingYinAdminSession';
 const GUEST_SESSION_COOKIE_NAME = '__Host-SingYinGuestSession';
 const THEME_HANDOFF_COOKIE_NAME = '__Host-SingYinThemeHandoff';
 const THEME_HANDOFF_MAX_AGE_SECONDS = 120;
-const ADMIN_SESSION_VERSION = 2;
-const GUEST_SESSION_VERSION = 1;
+const ADMIN_SESSION_VERSION = 3;
+const GUEST_SESSION_VERSION = 2;
 const ADMIN_SESSION_MAX_AGE_SECONDS = 8 * 60 * 60;
 const GUEST_SESSION_MAX_AGE_SECONDS = 30 * 60;
 const ADMIN_SESSION_MAX_TOKEN_BYTES = 2_048;
@@ -1660,7 +1660,11 @@ button, input, select, textarea { font: inherit; }
 .guest-actions [hidden] { display: none; }
 
 /* The member gateway is shared by pupils and staff. No role selector. */
-.member-entry { background: var(--surface); }
+.member-entry {
+  background: var(--surface);
+  font-family: "Source Sans 3", "Segoe UI", "Noto Sans HK", "PingFang HK", "Microsoft JhengHei", system-ui, sans-serif;
+}
+:root[data-theme="light"] .member-entry { background: #fff; }
 .member-gate {
   width: min(29rem, calc(100% - 2.5rem));
   margin: auto;
@@ -1669,12 +1673,20 @@ button, input, select, textarea { font: inherit; }
   line-height: 1.55;
 }
 .member-gate header { display: flex; align-items: center; gap: .8rem; }
-.member-gate header strong { line-height: 1.3; letter-spacing: .04em; }
+.member-gate header strong, .member-gate h1 {
+  font-family: "Noto Serif HK", "Songti TC", PMingLiU, serif;
+  line-height: 1.35;
+  letter-spacing: .04em;
+}
+.member-gate [lang="en"] { font-family: "Source Sans 3", "Segoe UI", system-ui, sans-serif; letter-spacing: normal; }
 .member-gate header span { display: block; font-size: .85rem; color: var(--brand); letter-spacing: 0; }
 .member-gate h1 { margin: 1.65rem 0 .7rem; line-height: 1.28; font-size: clamp(1.65rem, 4vw, 2rem); }
 .member-gate h1 span { display: block; margin-top: .22em; font-size: 1.05rem; color: var(--ink-muted); }
 .member-gate p { margin: 0; }
-.member-gate p[lang] { font-size: .94rem; color: var(--ink-muted); }
+.member-gate p[lang], #member-sign-out-status span { display: block; font-size: .94rem; color: var(--ink-muted); }
+.member-gate .member-primary[hidden] { display: none; }
+.member-gate .member-primary:disabled { background: var(--surface-muted); color: var(--ink-muted); cursor: wait; }
+#member-sign-out-status:focus { outline-offset: 5px; }
 .member-gate p[lang] + p { margin-top: 1.1rem; }
 .member-status { border-left: 3px solid var(--brand); padding-left: .85rem; margin-block: 1.25rem; }
 .member-gate nav span { font-weight: 400; font-size: .88rem; display: block; }
@@ -4162,9 +4174,8 @@ function stripAccessCredentials(inputHeaders) {
       const separator = part.indexOf('=');
       const name = (separator < 0 ? part : part.slice(0, separator)).trim().toLowerCase();
       return name !== ACCESS_COOKIE_NAME.toLowerCase()
-        && name !== ADMIN_SESSION_COOKIE_NAME.toLowerCase()
-        && name !== GUEST_SESSION_COOKIE_NAME.toLowerCase()
-        && name !== MEMBER_COOKIE.toLowerCase()
+        && !name.startsWith(SESSION_SELECTOR.toLowerCase())
+        && !SESSION_BASES.some(base => name === base.toLowerCase() || name.startsWith(base.toLowerCase() + '-'))
         && name !== THEME_HANDOFF_COOKIE_NAME.toLowerCase();
     });
   if (retainedCookies.length) headers.set('Cookie', retainedCookies.join('; '));
@@ -4228,18 +4239,55 @@ async function notifyOriginSessionRevocation(request, env, principal) {
   if (!result || result.status !== 204) throw new AccessValidationError('origin_logout_rejected');
 }
 
-async function revokePreviousGatewaySession(request, env) {
-  let principal;
-  try { principal = await gatewayPrincipalFromRequest(request, env); }
-  catch (error) {
-    if (isConfigurationError(error)) throw error;
-    return; // Expired/invalid credentials never authorize a callback.
+async function revokePreviousGatewaySession(request, env, current = null) {
+  const {entries, choices} = presentedSessions(request);
+  // Revoke the selected session first, even when a later item will need a
+  // retry. A verified principal can be revoked again until its expiry.
+  const selected = entries.find(({name, base}) => name === base + '-' + choices[0]);
+  if (current) await notifyOriginSessionRevocation(request, env, current);
+  if (new Set(entries.map(item => item.name)).size !== entries.length) {
+    throw new AccessValidationError('gateway_session_ambiguous');
   }
-  if (principal) await notifyOriginSessionRevocation(request, env, principal);
+  const others = entries.filter(item => item !== selected);
+  const batch = others.slice(0, REVOCATION_BATCH - (selected ? 1 : 0));
+  if (selected && !current) batch.unshift(selected);
+  for (const entry of batch) {
+    if (entry.name !== entry.base + '-' + await generation(entry.token)) continue;
+    let principal;
+    try { principal = await verifySessionEntry(entry, env); }
+    catch (error) {
+      if (isConfigurationError(error) || !(error instanceof AccessValidationError || error instanceof MemberAccessError)) throw error;
+      continue; // expired or invalid credentials have no authority
+    }
+    await notifyOriginSessionRevocation(request, env, principal);
+  }
+  if (entries.length <= REVOCATION_BATCH) return null;
+
+  // No new sign-in or logout acknowledgement until every batch is done.
+  // Only remove completed, non-selected generations. An older response can
+  // never write the selector or a subsequently issued credential.
+  const headers = new Headers({'Cache-Control': 'no-store', 'Retry-After': '1'});
+  for (const entry of batch) if (entry !== selected) expireGeneration(headers, entry);
+  if (request.headers.get('Accept')?.toLowerCase().includes('application/json')) {
+    headers.set('Content-Type', 'application/json; charset=utf-8');
+    return response(JSON.stringify({error: 'session_cleanup_pending'}), 429, headers);
+  }
+  headers.set('Content-Type', 'text/plain; charset=utf-8');
+  return response('正在清理舊登入。操作尚未完成，請再試一次。\nOlder sessions are being cleared. Please retry to finish.', 429, headers);
 }
 
 async function memberEntryResponse(request, env, {help = false, failed = false, logout = false, status = 200} = {}) {
-  const html = memberEntryHtml({enabled: env.MEMBER_ACCESS_ENABLED === '1', help, failed, logout,
+  let signOutScope;
+  if (logout) {
+    try {
+      const principal = await gatewayPrincipalFromRequest(request, env);
+      signOutScope = principal ? await sessionViewScope(principal) : 'expired';
+    } catch (error) {
+      if (isConfigurationError(error)) return jsonResponse({error: 'service_unavailable'}, 503);
+      signOutScope = 'expired';
+    }
+  }
+  const html = memberEntryHtml({enabled: env.MEMBER_ACCESS_ENABLED === '1', help, failed, logout, signOutScope,
     homeIsSignIn: env.SING_YIN_RELEASE_PROFILE === 'internal',
     returnTo: safeMemberReturn(new URL(request.url).searchParams.get('returnTo')) || '/members'});
   return staticResponse(request, await contentAddressedHtml(publicOperatorHtml(html, env)), status, {
@@ -4256,12 +4304,10 @@ async function memberLoginResponse(request, env) {
     const session = await createMemberSession(access.payload, env, {themeHandoff: themeHandoffFromRequest(request)});
     // Downgrading must also invalidate already-open origin callbacks before
     // cookies change. A failed revocation cannot be reported as a new login.
-    await revokePreviousGatewaySession(request, env);
+    const pending = await revokePreviousGatewaySession(request, env);
+    if (pending) return pending;
     const result = redirectResponse(safeMemberReturn(new URL(request.url).searchParams.get('returnTo')) || '/members', request.url, 303);
-    result.headers.append('Set-Cookie', memberCookie(session.token, session.payload.exp));
-    result.headers.append('Set-Cookie', adminSessionClearCookie());
-    result.headers.append('Set-Cookie', guestSessionClearCookie());
-    result.headers.append('Set-Cookie', themeHandoffClearCookie());
+    await issueSession(result.headers, request, session, memberCookie);
     return result;
   } catch (error) {
     console.warn(JSON.stringify({event: 'member_login_bridge_failure', reference: gatewayReference(),
@@ -4309,18 +4355,17 @@ function logoutResponse(requestUrl) {
   return response(null, 302, headers);
 }
 
-function authLogoutResponse(requestUrl, acceptsJson = false) {
+const SIGNED_OUT_PATH = '/auth/signed-out';
+
+function authLogoutResponse(request, acceptsJson = false) {
   const headers = new Headers({
-    Location: new URL('/', requestUrl).toString(),
+    Location: new URL(SIGNED_OUT_PATH, request.url).toString(),
   });
-  headers.append('Set-Cookie', adminSessionClearCookie());
-  headers.append('Set-Cookie', guestSessionClearCookie());
-  headers.append('Set-Cookie', clearMemberCookie());
-  headers.append('Set-Cookie', themeHandoffClearCookie());
+  clearPresentedSessions(headers, request);
   if (acceptsJson) {
     headers.delete('Location');
     headers.set('Content-Type', 'application/json; charset=utf-8');
-    return response(JSON.stringify({authenticated: false, mode: 'public', redirect: '/'}), 200, headers);
+    return response(JSON.stringify({authenticated: false, mode: 'public', redirect: SIGNED_OUT_PATH}), 200, headers);
   }
   return response(null, 303, headers);
 }
@@ -4330,51 +4375,108 @@ function isConfigurationError(error) {
     && error.reason.endsWith('_configuration');
 }
 
-async function gatewayPrincipalFromRequest(request, env) {
-  const memberToken = cookieValueFromRequest(request, MEMBER_COOKIE);
-  // Never fall back from a stale member cookie to a retained admin cookie.
-  if (memberToken) {
-    const session = await validateMemberSession(memberToken, env);
-    return {mode: 'member', subject: session.subject, sid: session.sid, exp: session.exp, themeHandoff: session.theme, login: session.login};
-  }
-  const adminToken = cookieValueFromRequest(request, ADMIN_SESSION_COOKIE_NAME);
-  let invalidCredential = false;
-  if (adminToken) {
-    try {
-      const session = await validateAdminSessionToken(adminToken, env);
-      return {
-        mode: 'admin',
-        subject: session.email,
-        sid: session.nonce,
-        exp: session.exp,
-        themeHandoff: session.theme,
-      };
-    } catch (error) {
-      if (isConfigurationError(error)) throw error;
-      invalidCredential = true;
-    }
-  }
+// Compare only against the verified cookie principal. This hint cannot grant access.
+// Older callers do not yet send it. Never learn a replacement scope from status.
+const VIEW_SCOPE_HEADER = 'X-Sing-Yin-View-Scope';
 
-  const guestToken = cookieValueFromRequest(request, GUEST_SESSION_COOKIE_NAME);
-  if (guestToken) {
-    try {
-      const session = await validateGuestSessionToken(guestToken, env);
-      return {
-        mode: 'guest',
-        subject: 'guest',
-        sid: session.sid,
-        exp: session.exp,
-        themeHandoff: session.theme,
-      };
-    } catch (error) {
-      if (isConfigurationError(error)) throw error;
-      invalidCredential = true;
-    }
-  }
-  if (invalidCredential) throw new AccessValidationError('gateway_session_invalid');
-  return null;
+async function sessionViewScope(principal) {
+  const digest = await sha256('sy-view-v1\0' + principal.mode + '\0' + principal.sid);
+  return Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
+async function matchesViewScope(request, principal) {
+  const supplied = request.headers.get(VIEW_SCOPE_HEADER);
+  if (supplied === null) return true;
+  if (!principal || !/^[0-9a-f]{64}$/.test(supplied)) return false;
+  return supplied === await sessionViewScope(principal);
+}
+
+// Only a login writes the selector. It cannot authenticate anyone by itself.
+// A delayed logout may expire credentials it received, never a new generation.
+const SESSION_SELECTOR = '__Host-SingYinSessionChoice';
+const SESSION_BASES = [ADMIN_SESSION_COOKIE_NAME, GUEST_SESSION_COOKIE_NAME, MEMBER_COOKIE];
+const REVOCATION_BATCH = 8;
+
+function presentedSessions(request) {
+  const entries = [];
+  const choices = [];
+  let retired = false;
+  for (const pair of (request.headers.get('Cookie') || '').split(';')) {
+    const index = pair.indexOf('=');
+    const name = (index < 0 ? pair : pair.slice(0, index)).trim();
+    const raw = index < 0 ? '' : pair.slice(index + 1).trim();
+    if (name === SESSION_SELECTOR) {
+      choices.push(raw);
+      continue;
+    }
+    if (SESSION_BASES.includes(name)) {
+      retired = true;
+      continue; // Fixed names are only cleared. They can never authenticate.
+    }
+    const base = SESSION_BASES.find(value => name.startsWith(value + '-'));
+    if (!base || !/^-[0-9a-f]{32}$/.test(name.slice(base.length))) continue;
+    let token = '';
+    try { token = decodeURIComponent(raw); } catch { /* invalid credential */ }
+    entries.push({base, name, token});
+  }
+  return {entries, choices, retired};
+}
+
+async function generation(token) {
+  const digest = await sha256('sy-session-cookie-v1\0' + token);
+  return Array.from(digest.slice(0, 16), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function clearPresentedSessions(headers, request) {
+  // Remove any retired fixed credentials, never the current selector.
+  headers.append('Set-Cookie', adminSessionClearCookie());
+  headers.append('Set-Cookie', guestSessionClearCookie());
+  headers.append('Set-Cookie', clearMemberCookie());
+  headers.append('Set-Cookie', themeHandoffClearCookie());
+  for (const entry of presentedSessions(request).entries) expireGeneration(headers, entry);
+}
+
+function expireGeneration(headers, {name}) {
+  headers.append('Set-Cookie', name + '=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/; HttpOnly; Secure; SameSite=Lax');
+}
+
+async function issueSession(headers, request, session, serialize) {
+  const cookie = serialize(session.token, session.payload.exp);
+  const index = cookie.indexOf('=');
+  const attrs = cookie.slice(cookie.indexOf(';'));
+  const tag = await generation(session.token);
+  headers.append('Set-Cookie', cookie.slice(0, index) + '-' + tag + cookie.slice(index));
+  headers.append('Set-Cookie', SESSION_SELECTOR + '=' + tag + attrs);
+  clearPresentedSessions(headers, request);
+}
+
+async function verifySessionEntry({base, token}, env) {
+  if (base === MEMBER_COOKIE) {
+    const session = await validateMemberSession(token, env);
+    return {mode: 'member', subject: session.subject, sid: session.sid, exp: session.exp, themeHandoff: session.theme, login: session.login};
+  }
+  if (base === ADMIN_SESSION_COOKIE_NAME) {
+    const session = await validateAdminSessionToken(token, env);
+    return {mode: 'admin', subject: session.email, sid: session.nonce, exp: session.exp, themeHandoff: session.theme};
+  }
+  const session = await validateGuestSessionToken(token, env);
+  return {mode: 'guest', subject: 'guest', sid: session.sid, exp: session.exp, themeHandoff: session.theme};
+}
+
+async function gatewayPrincipalFromRequest(request, env) {
+  const {entries, choices} = presentedSessions(request);
+  if (!entries.length) return null; // a leftover selector carries no authority
+  // Concurrent logins can leave more than one credential. Only the exact
+  // generation named by the last delivered login may be used. Never scan for
+  // another valid account if it is absent, expired or malformed.
+  if (choices.length === 1 && /^[0-9a-f]{32}$/.test(choices[0])) {
+    const selected = entries.filter(({name, base}) => name === base + '-' + choices[0]);
+    if (selected.length === 1 && await generation(selected[0].token) === choices[0]) {
+      return verifySessionEntry(selected[0], env);
+    }
+  }
+  throw new AccessValidationError('gateway_session_ambiguous');
+}
 
 // Opt-in applies only to Guest start and the public Support submission surface.
 // Keep dormant settings inert so the current renderer remains compatible by default.
@@ -4470,14 +4572,11 @@ async function guestStartResponse(request, env) {
   const session = await createGuestSessionToken(env, {
     themeHandoff: themeHandoffFromRequest(request),
   });
-  await revokePreviousGatewaySession(request, env);
+  const pending = await revokePreviousGatewaySession(request, env);
+  if (pending) return pending;
   const acceptsJson = (request.headers.get('Accept') || '').toLowerCase().includes('application/json');
-  const headers = new Headers({
-    'Set-Cookie': guestSessionSetCookie(session.token, session.payload.exp),
-  });
-  headers.append('Set-Cookie', adminSessionClearCookie());
-  headers.append('Set-Cookie', clearMemberCookie());
-  headers.append('Set-Cookie', themeHandoffClearCookie());
+  const headers = new Headers();
+  await issueSession(headers, request, session, guestSessionSetCookie);
   if (acceptsJson) {
     headers.set('Content-Type', 'application/json; charset=utf-8');
     return response(JSON.stringify({
@@ -5126,12 +5225,19 @@ async function route(request, env, context) {
     return methodNotAllowed('GET, POST, DELETE');
   }
 
+  // Never resolve a replacement account on a tab completing sign-out.
+  if (path === SIGNED_OUT_PATH || path === '/auth/sign-out-cancelled') {
+    const cancelled = path !== SIGNED_OUT_PATH;
+    if (!['GET', 'HEAD'].includes(request.method)) return methodNotAllowed('GET, HEAD');
+    return staticResponse(request, memberExitHtml(cancelled), 200, {'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store'});
+  }
+
   if (path === '/logout') {
     if (request.method !== 'GET') return methodNotAllowed('GET');
     // GET only asks for confirmation. The same-origin POST must settle
     // revocation of captured origin authority before clearing session cookies.
-    if ([MEMBER_COOKIE, ADMIN_SESSION_COOKIE_NAME, GUEST_SESSION_COOKIE_NAME]
-      .some(name => cookieValueFromRequest(request, name))) {
+    const {entries, retired} = presentedSessions(request);
+    if (retired || entries.length) {
       return memberEntryResponse(request, env, {logout: true});
     }
     return logoutResponse(request.url);
@@ -5165,24 +5271,28 @@ async function route(request, env, context) {
     if (url.search || !authenticatedProxyRequestAllowed(request)) return accessFailureResponse();
     const acceptsJson = (request.headers.get('Accept') || '').toLowerCase().includes('application/json');
     let logoutPrincipal = null;
+    let invalidCredential = false;
     try {
       logoutPrincipal = await gatewayPrincipalFromRequest(request, env);
     } catch (error) {
       if (isConfigurationError(error)) return jsonResponse({ error: 'service_unavailable' }, 503);
-      // An invalid or expired gateway cookie has no usable origin session.
-      // Clear it locally without claiming that a valid session was revoked.
-      return authLogoutResponse(request.url, acceptsJson);
-    }
-    if (logoutPrincipal) {
-      try {
-        // Complete this notification before clearing cookies. waitUntil would
-        // leave an already-open NiceGUI callback active if delivery failed.
-        await notifyOriginSessionRevocation(request, env, logoutPrincipal);
-      } catch {
-        return jsonResponse({ error: 'logout_temporarily_unavailable' }, 503);
+      invalidCredential = true;
+      const supplied = request.headers.get(VIEW_SCOPE_HEADER);
+      if (supplied !== null && (supplied !== 'expired' || error.reason === 'gateway_session_ambiguous')) {
+        return jsonResponse({error: 'session_changed'}, 409);
       }
     }
-    return authLogoutResponse(request.url, acceptsJson);
+    const expiredPage = !logoutPrincipal && request.headers.get(VIEW_SCOPE_HEADER) === 'expired';
+    if (!invalidCredential && !expiredPage && !await matchesViewScope(request, logoutPrincipal)) {
+      return jsonResponse({error: 'session_changed'}, 409);
+    }
+    try {
+      const pending = await revokePreviousGatewaySession(request, env, logoutPrincipal);
+      if (pending) return pending;
+    } catch {
+      return jsonResponse({ error: 'logout_temporarily_unavailable' }, 503);
+    }
+    return authLogoutResponse(request, acceptsJson);
   }
 
   if (path === '/auth/login') {
@@ -5200,15 +5310,13 @@ async function route(request, env, context) {
       session = await createAdminSessionToken(access.payload.email, access.payload.exp, env, {
         themeHandoff: themeHandoffFromRequest(request),
       });
-      await revokePreviousGatewaySession(request, env);
+      const pending = await revokePreviousGatewaySession(request, env);
+      if (pending) return pending;
     } catch (error) {
       return loggedAccessFailure(request, 'admin_session', error);
     }
     const redirect = redirectResponse('/', request.url);
-    redirect.headers.append('Set-Cookie', adminSessionSetCookie(session.token, session.payload.exp));
-    redirect.headers.append('Set-Cookie', guestSessionClearCookie());
-    redirect.headers.append('Set-Cookie', clearMemberCookie());
-    redirect.headers.append('Set-Cookie', themeHandoffClearCookie());
+    await issueSession(redirect.headers, request, session, adminSessionSetCookie);
     return redirect;
   }
 
@@ -5217,8 +5325,13 @@ async function route(request, env, context) {
     principal = await gatewayPrincipalFromRequest(request, env);
   } catch (error) {
     if (isConfigurationError(error)) return jsonResponse({ error: 'service_unavailable' }, 503);
-    if (cookieValueFromRequest(request, MEMBER_COOKIE)) return memberEntryResponse(request, env, {failed: true, status: 403});
-    return accessFailureResponse();
+    // The public entry must stay reachable when the selected credential
+    // expires before a different, unselected one. Never proxy either one.
+    if (path !== '/' || !['GET', 'HEAD'].includes(request.method)) {
+      if (presentedSessions(request).entries.some(entry => entry.base === MEMBER_COOKIE)) return memberEntryResponse(request, env, {failed: true, status: 403});
+      return accessFailureResponse();
+    }
+    principal = null;
   }
   if (!principal) {
     if (path === '/auth/status') {
@@ -5264,13 +5377,19 @@ async function route(request, env, context) {
   }
   if (path === '/auth/status') {
     if (request.method !== 'GET') return methodNotAllowed('GET');
+    if (!await matchesViewScope(request, principal)) {
+      return jsonResponse({error: 'session_changed'}, 409);
+    }
     const reference = gatewayReference();
     try {
-      const originHealthRequest = new Request(new URL('/healthz', request.url), {
+      const originHealthRequest = new Request(new URL('/api/auth/session/status', request.url), {
         method: 'GET',
         headers: request.headers,
       });
       const originHealth = await proxyToRosterOrigin(originHealthRequest, env, principal);
+      if (originHealth.status === 401) {
+        return jsonResponse({authenticated: false, error: 'session_revoked'}, 401);
+      }
       const healthy = originHealth.status === 200;
       return jsonResponse(
         {

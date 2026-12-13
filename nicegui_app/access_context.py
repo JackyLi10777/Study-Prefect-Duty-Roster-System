@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
+from hashlib import sha256
 from typing import Any, Iterable
 
 
@@ -145,6 +146,13 @@ class Principal:
     def require_active(self, *, now: datetime | None = None) -> None:
         if self.is_expired(now=now):
             raise PrincipalExpiredError(f"{self.mode.value} session has expired")
+
+
+def session_view_scope(principal: Principal) -> str | None:
+    """Compare a rendered view with a verified session. Never grant access from this digest."""
+    if not principal.session_id or principal.mode not in {AccessMode.ADMIN, AccessMode.GUEST, AccessMode.MEMBER}:
+        return None
+    return sha256(f"sy-view-v1\0{principal.mode.value}\0{principal.session_id}".encode()).hexdigest()
 
 
 @dataclass(frozen=True)

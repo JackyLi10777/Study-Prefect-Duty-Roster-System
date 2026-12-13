@@ -160,8 +160,8 @@ def head_tour_groups(context, path, query, word):
                      '切換每日或整週檢視，核對房間、時間及人選。',
                      'Use day or week view to check rooms, times and assignees.'),
                 step('dated-download', '下載已發布更表', 'Download the publication',
-                     '下載這個已發布版本；議定變更請使用「登記已議定安排」。',
-                     'Download this published revision. Use Record an agreed change for agreed updates.', continueHere=True),
+                     '下載這一版更表。要登記已議定調更，請先點選當值。',
+                     'Download this roster. To record an agreed change, select a duty first.', continueHere=True),
             ]),
         ]
         return groups

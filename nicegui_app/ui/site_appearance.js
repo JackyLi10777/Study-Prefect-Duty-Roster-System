@@ -145,6 +145,8 @@
       if (!dialog || dialog.open) return;
       refreshControls(dialog);
       dialog.addEventListener('close', () => opener.focus({preventScroll: true}), {once: true});
+      // Let the native dialog restore focus inside the settings panel on WebKit.
+      opener.focus({preventScroll: true});
       dialog.showModal();
     }
     event.target.closest?.('.sy-site-appearance-close')?.closest('dialog')?.close();

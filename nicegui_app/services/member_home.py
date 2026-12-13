@@ -149,9 +149,17 @@ def read_home(portal, *, revision_only=False):
         by_id = {p.identity.value: p for p in publications}
         duties = _duties_with_actions(session, actor, temporal_context, publications, occupied)
         duties.sort(key=lambda d: (d["date"], d["serviceStart"], d["seat"], d["scheduleId"]))
-        upcoming = [d for d in duties if reference and d["date"] + "T" + d["serviceEnd"] > reference.isoformat()[:16]]
-        past = [d for d in reversed(duties) if d not in upcoming]
-        duties = (upcoming + past)[:50] if reference else duties[:50]
+        upcoming = []
+        if reference:
+            cutoff = reference.isoformat()[:16]
+            past = []
+            for duty in duties:
+                if duty["date"] + "T" + duty["serviceEnd"] > cutoff:
+                    upcoming.append(duty)
+                else:
+                    past.append(duty)
+            duties = upcoming + past[::-1]
+        duties = duties[:50]
         own_duty_status(session, actor.person.id, duties, now=now, publications=publications)
         eligible = [m for m in metadata if m[3:5] == ("weekly", "published")]
         selected = max(eligible, key=lambda m: (m[5], m[0])) if eligible and active else None
@@ -276,6 +284,8 @@ def project_publication_duties(workflow, session, actor, schedules, contexts, *,
 
 
 def _duties_with_actions(session, actor, temporal, publications, occupied):
+    if not occupied:
+        return []
     active = bool(actor.membership and actor.membership.active and actor.membership.team_id == "study_prefects")
     claims = {(r.schedule_id, r.duty_date, r.business, r.seat_index): {"requestId": request.id,
         "status": request.status, "needsRecheck": request.needs_recheck}

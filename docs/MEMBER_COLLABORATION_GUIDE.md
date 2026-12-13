@@ -18,3 +18,9 @@ server-provided school reference time. The link goes to the authorized Member
 home, not a permanent public link to that historical week. A revision clears the
 old caption. No school timezone means no caption timestamp can be asserted, so
 preparation is disabled. Preparing/copying never posts a group message.
+
+## Shared devices
+
+Choose **Log out** and wait for confirmation. If you used Cloudflare Access,
+follow the separate sign-out link. Sign out of the school account and close
+all browser windows before handing over the device.

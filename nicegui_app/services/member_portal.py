@@ -875,8 +875,8 @@ class MemberPortal(StudyWorkAccess):
         with self._workflow._session() as session:
             self._workflow._begin_consistent_read(session)
             self._study_head(session)
-            revision, policy = self._policy(session)
-            return {"revision": revision, "policy": asdict(policy)}
+            clock = member_business_time(session)
+            return {"revision": clock.policy_revision, "policy": asdict(clock.policy)}
 
     def head_work_queue(self):
         from nicegui_app.services.member_exchanges import head_exchange_totals

@@ -364,8 +364,8 @@ class RequestTracingMiddleware(BaseHTTPMiddleware):
                     "form-action 'self'; "
                     "object-src 'none'"
                 )
-            if category not in {"asset", "nicegui_internal"}:
                 response.headers["Cache-Control"] = "no-store"
+                response.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive, nosnippet"
             duration_ms = round((perf_counter() - started_at) * 1000)
             is_slow = duration_ms >= _slow_request_threshold_ms()
             request_logger = logger()

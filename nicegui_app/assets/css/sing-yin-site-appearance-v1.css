@@ -114,6 +114,7 @@
 }
 
 .sy-site-appearance-dialog {
+  box-sizing: border-box;
   inset: 0;
   width: min(28rem, calc(100vw - 2rem));
   max-height: calc(100dvh - 2rem);
@@ -147,6 +148,8 @@
 
 .sy-appearance-field select,
 .sy-site-appearance-close {
+  box-sizing: border-box;
+  min-width: 0;
   min-height: 44px;
   border: 1px solid var(--sy-control-boundary);
   border-radius: var(--sy-radius-control);
