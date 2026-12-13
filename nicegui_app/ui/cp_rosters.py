@@ -509,7 +509,7 @@ def render_creation(workflow, *, reviewed=None, custom_profile=None, copy_source
                 from nicegui_app.ui.person_labels import class_detail, person_options
                 person = ui.select(person_options((item.person_id, item.name,
                     class_detail(item.class_name, item.form)) for item in people),
-                    with_input=True, label=L("搜尋人員", "Search people")).classes("w-full").props("data-testid=cp-leave-person")
+                    with_input=True, label=L("搜尋人員", "Search people")).classes("sy-choice-wrap w-full").props("data-testid=cp-leave-person", remove="hide-selected fill-input")
                 field("leave_date", L("不可當值日期", "Unavailable date"), date.today().isoformat(), "date")
                 entries = ui.column().classes("w-full")
                 def show():

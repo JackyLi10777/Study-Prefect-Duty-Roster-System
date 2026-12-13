@@ -159,7 +159,7 @@ async def system_deadlines():
                 state["busy"] = False
                 sync()
         choice = ui.select(options(data["items"]), label=L("選擇已同意提案", "Choose an agreed request"), with_input=True,
-            on_change=changed).classes("w-full").props("data-testid=deadline-choice data-sy-browse-only")
+            on_change=changed).classes("sy-choice-wrap w-full").props("data-testid=deadline-choice data-sy-browse-only", remove="hide-selected fill-input")
         with ui.row().classes("gap-2"):
             previous = ui.button(L("上一頁", "Previous"), on_click=lambda: load(state["page"]-1)).props("flat")
             previous.disable()

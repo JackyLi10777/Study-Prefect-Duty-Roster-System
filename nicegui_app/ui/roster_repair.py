@@ -61,7 +61,7 @@ def open_repair(workflow, editor, receipt, refresh):
             with form:
                 ui.checkbox(L("本次比較加入模擬限制", "Include this simulated restriction"), on_change=lambda e:change_simulation(simulate=bool(e.value)))
                 ui.select({p.id:p.name for p in source.people},with_input=True,label=L("人員", "Person"),
-                    on_change=lambda e:change_simulation(person=e.value)).classes("w-full").props("data-testid=repair-person")
+                    on_change=lambda e:change_simulation(person=e.value)).classes("sy-choice-wrap w-full").props("data-testid=repair-person", remove="hide-selected fill-input")
                 ui.select({day.isoformat():date_range_text(day,day) for day in source.schedule.dates},label=L("實際日期", "Actual date"),
                     on_change=lambda e:change_simulation(day=e.value)).classes("w-full").props("data-testid=repair-day")
         simulation.on_value_change(mount)

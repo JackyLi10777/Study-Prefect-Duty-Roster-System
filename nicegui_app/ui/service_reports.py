@@ -217,8 +217,8 @@ def _render_coverage_issues(report, *, language):
                 "w-48 max-w-full").props("outlined data-testid=period-coverage-filter")
             duty_filter = ui.select({"": L("所有崗位及地點", "All duties and locations"),
                                      **{duty: duty for duty in duties}}, label=L("崗位及地點", "Duty and location"),
-                                    value="", with_input=True).classes("grow basis-48 min-w-0 max-w-full").props(
-                "outlined data-testid=period-coverage-duty")
+                                    value="", with_input=True).classes("sy-choice-wrap grow basis-48 min-w-0 max-w-full").props(
+                "outlined data-testid=period-coverage-duty", remove="hide-selected fill-input")
         status = ui.label().props("role=status aria-live=polite data-testid=period-coverage-status")
         table = ui.table(columns=[
             dict(name="date", field="date", label=L("日期", "Date"), align="left",

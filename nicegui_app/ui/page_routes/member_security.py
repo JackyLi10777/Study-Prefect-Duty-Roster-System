@@ -761,7 +761,7 @@ async def account_controls(security, *, protected, section=None):
     search_button = ui.button(L("搜尋帳戶", "Search accounts"), on_click=lambda: search_accounts()).props("outline data-testid=security-search")
     results = ui.column().classes("w-full gap-1").props("aria-live=polite")
     targets = ui.select({}, label=L("選擇帳戶", "Select account"), with_input=True,
-                        on_change=lambda _: None if state["loading"] else select_target()).classes("w-full").props("data-testid=security-account")
+                        on_change=lambda _: None if state["loading"] else select_target()).classes("sy-choice-wrap w-full").props("data-testid=security-account", remove="hide-selected fill-input")
 
     def show_identifier():
         person = state["target"]
@@ -791,7 +791,7 @@ async def account_controls(security, *, protected, section=None):
     action = ui.radio({"suspend": L("暫停帳戶", "Suspend account"), "resume": L("恢復帳戶", "Resume account"),
         "disable_login": L("停用單一登入", "Disable one login"), "enable_login": L("啟用單一登入", "Enable one login"),
         "add_login": L("加入待驗證信箱", "Add email for verification")}, on_change=changed).props("data-testid=security-action")
-    logins = ui.select({}, label=L("選擇登入信箱", "Select login email"), with_input=True, on_change=changed).classes("w-full")
+    logins = ui.select({}, label=L("選擇登入信箱", "Select login email"), with_input=True, on_change=changed).classes("sy-choice-wrap w-full").props(remove="hide-selected fill-input")
     email = ui.input(L("待驗證的新信箱", "New email to verify"), on_change=changed).classes("w-full").props("type=email data-testid=security-email")
     reason = ui.textarea(L("原因（選填）", "Reason (optional)"), on_change=changed).classes("w-full").props("autogrow rows=2")
     preview_button = ui.button(L("核對變更", "Review change"), on_click=preview).props("outline data-testid=security-preview")

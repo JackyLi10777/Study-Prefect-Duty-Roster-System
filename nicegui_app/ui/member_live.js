@@ -75,6 +75,16 @@ function rosterDay(isoDate) {
   return rosterWeekday.format(new Date(isoDate + 'T00:00:00Z')) + ' ' + Number(day) + '/' + Number(month);
 }
 
+function dutyException(duty, labels) {
+  if (!duty.occupancyException && !duty.assignmentException) return null;
+  const {h} = Vue;
+  return h('p', {'data-testid': 'member-duty-exception'}, [
+    duty.occupancyException ? labels.exception : null,
+    duty.occupancyException && duty.assignmentException && labels.locale === 'en' ? ' ' : null,
+    duty.assignmentException ? h('span', {'data-testid': 'member-rule-exception'}, labels.assignmentException) : null,
+  ]);
+}
+
 function externalDutyMessages(duty, labels, paragraph) {
   return ['externalHardConflict', 'externalHardAccepted', 'externalSoftWarning', 'coordinationIncomplete']
     .filter(status => duty[status]).map(status => paragraph(labels[status]));
@@ -450,7 +460,7 @@ export default {
               h('span', `${serviceLabel(d, this.snapshot.posts, l.locale)} · ${l.calendarSeat} ${d.seatIndex} · ${d.room || '—'}`),
               h('span', {class: 'member-live-muted'}, `${l.version} v${d.version}`),
             ]),
-            d.occupancyException || d.assignmentException ? h('p', l.exception) : null,
+            dutyException(d, l),
             ...externalDutyMessages(d, l, message => h('p', message)),
             this.concernButton(d),
             this.dutyActions(d, chosen.length > 1),
@@ -647,7 +657,7 @@ export default {
         ], {class: 'member-duty-place'}),
         this.noticeRequested ? button(l.viewCalendarDay, () => this.viewDutyDate(d), {'data-testid': 'notice-duty-calendar', 'data-seat': d.seat, 'aria-label': `${l.viewCalendarDay} · ${dutyDateText(d.date, this.labels.locale)} · ${d.serviceStart}`}) : null,
         this.concernButton(d),
-        d.occupancyException || d.assignmentException ? p(l.exception, {'data-testid': 'member-duty-exception'}) : null,
+        dutyException(d, l),
         ...externalDutyMessages(d, l, p),
         this.dutyActions(d),
       ])),

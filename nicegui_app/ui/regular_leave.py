@@ -23,7 +23,7 @@ async def open_regular_leave(workflow, monday):
                 presentation="sheet", test_id="regular-leave") as modal:
         ui.label(date_range_text(monday, monday + timedelta(days=4)))
         status = ui.label(L("正在讀取…", "Loading…")).classes("sy-dated-receipt").props("role=status aria-live=polite data-testid=regular-leave-status")
-        people = ui.select({}, with_input=True, label=L("搜尋人員", "Search people")).classes("w-full").props("data-testid=regular-leave-person")
+        people = ui.select({}, with_input=True, label=L("搜尋人員", "Search people")).classes("sy-choice-wrap w-full").props("data-testid=regular-leave-person", remove="hide-selected fill-input")
         dates = {day.name: f"{date_range_text(monday + timedelta(days=int(day)), monday + timedelta(days=int(day)))} · {day_label(day)}" for day in SchoolDay}
         selected_day = ui.select(dates, label=L("請假日期", "Leave date")).classes("w-full").props("data-testid=regular-leave-day")
         reason = ui.input(t("leave_reason")).classes("w-full").props("data-testid=regular-leave-reason")

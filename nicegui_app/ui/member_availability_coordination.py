@@ -105,7 +105,7 @@ class CoordinationEditor:
         if row["action"].value == "replace" and row["select"] is None:
             with row["holder"]:
                 row["select"] = ui.select(row["options"], value=row["person"], with_input=True,
-                    label=L("替補人員（必選）", "Replacement (required)")).classes("w-full").props("data-testid=coordination-candidate")
+                    label=L("替補人員（必選）", "Replacement (required)")).classes("sy-choice-wrap w-full").props("data-testid=coordination-candidate", remove="hide-selected fill-input")
                 row["select"].on_value_change(lambda _: self.invalidate())
                 row["load"] = ui.button(L("載入／更新合資格人員", "Load / refresh eligible people"), on_click=lambda: self.load(row)).props("outline data-testid=coordination-load").classes("min-h-11")
                 row["message"] = ui.label().props("role=status")

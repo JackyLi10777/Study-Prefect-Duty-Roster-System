@@ -59,7 +59,7 @@ async def review_import_identities(workflow, rows, *, lifetime=None):
                     else:
                         ui.select(identity_options, label=L("新建或重用已有身份", "Create or reuse an existing person"),
                             value=choices[index], with_input=True,
-                            on_change=lambda e, i=index: choose(i, e.value)).classes("w-full").props(f"clearable data-testid=import-person-{index}")
+                            on_change=lambda e, i=index: choose(i, e.value)).classes("sy-choice-wrap w-full").props(f"clearable data-testid=import-person-{index}", remove="hide-selected fill-input")
             previous.set_enabled(state["page"] > 0)
             following.set_enabled((state["page"]+1)*20 < len(rows))
 

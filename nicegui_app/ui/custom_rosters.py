@@ -180,7 +180,7 @@ def _render_creation_sources(workflow, *, initial_profile=None, initial_copy=Non
                     ui.label(L("目前沒有可重用的自訂排表。", "There are no saved custom rosters to reuse."))
                 else:
                     source = ui.select({key: f"{entry.title} · {date_range_text(entry.week_start, entry.week_start)} · v{entry.draft_version}" for key, entry in options.items()},
-                        label=L("重用設定來源", "Settings to reuse"), with_input=True).classes("w-full").props("data-testid=custom-reuse-source")
+                        label=L("重用設定來源", "Settings to reuse"), with_input=True).classes("sy-choice-wrap w-full").props("data-testid=custom-reuse-source", remove="hide-selected fill-input")
                     async def use_saved():
                         entry = options.get(source.value)
                         epoch = selection_epoch()

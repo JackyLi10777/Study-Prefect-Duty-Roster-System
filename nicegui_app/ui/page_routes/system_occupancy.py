@@ -397,21 +397,21 @@ async def system_occupancy(request_id: str = "", version: int = 0, disposition: 
 
 
         publication = ui.select(publications(initial), label=L("已發布更表", "Published roster"), with_input=True,
-            on_change=choose_publication).classes("w-full").props("data-testid=occupancy-publication")
+            on_change=choose_publication).classes("sy-choice-wrap w-full").props("data-testid=occupancy-publication", remove="hide-selected fill-input")
         with ui.row().classes("gap-2"):
             previous = ui.button(L("上一頁", "Previous"), on_click=lambda: load(state["page"]["page"]-1)).props("flat")
             previous.disable()
             following = ui.button(L("下一頁", "Next"), on_click=lambda: load(state["page"]["page"]+1)).props("flat")
             following.set_enabled(initial["hasNext"])
             reload = ui.button(L("重新載入", "Reload"), on_click=lambda: load(state["page"]["page"])).props("outline")
-        slots = ui.select({}, label=L("崗位", "Duty post"), with_input=True, on_change=clear_people).classes("w-full").props("data-testid=occupancy-seat")
+        slots = ui.select({}, label=L("崗位", "Duty post"), with_input=True, on_change=clear_people).classes("sy-choice-wrap w-full").props("data-testid=occupancy-seat", remove="hide-selected fill-input")
         with ui.row().classes("w-full items-center"):
             search = ui.input(L("搜尋人員", "Search people")).classes("grow").props("data-testid=occupancy-search")
             clear_suggestions = attach_suggestions(search, suggest_people, scope=seat_scope,
                 active=lambda: not request_ref and mutation.alive() and not mutation.navigation_locked() and not state["busy"])
             slots.on_value_change(lambda _: clear_suggestions())
             search_button = ui.button(L("搜尋", "Search"), on_click=search_people).props("outline data-testid=occupancy-search-button")
-        person = ui.select({}, label=L("新安排人員", "New assigned person"), with_input=True).classes("w-full").props("data-testid=occupancy-person")
+        person = ui.select({}, label=L("新安排人員", "New assigned person"), with_input=True).classes("sy-choice-wrap w-full").props("data-testid=occupancy-person", remove="hide-selected fill-input")
         search.on_value_change(lambda _: clear_people())
         vacancy = ui.checkbox(L("明確留空", "Explicit vacancy"))
         add_button = ui.button(L("加入本次修改", "Stage this change"), on_click=add).props("outline data-testid=occupancy-add")

@@ -236,9 +236,9 @@ async def login_transfer_page():
         with ui.row().classes("gap-2"):
             previous = ui.button(L("上一頁", "Previous"), on_click=lambda: search(state["page"]-1)).props("flat")
             following = ui.button(L("下一頁", "Next"), on_click=lambda: search(state["page"]+1)).props("flat")
-        source = ui.select(labels, label=L("原帳戶", "Source account"), with_input=True, on_change=select_source).classes("w-full").props("data-testid=transfer-source data-sy-browse-only")
+        source = ui.select(labels, label=L("原帳戶", "Source account"), with_input=True, on_change=select_source).classes("sy-choice-wrap w-full").props("data-testid=transfer-source data-sy-browse-only", remove="hide-selected fill-input")
         logins = ui.select({}, label=L("已驗證登入", "Verified login"), on_change=changed).classes("w-full").props("data-testid=transfer-login data-sy-browse-only")
-        target = ui.select(labels, label=L("目的帳戶", "Destination account"), with_input=True, on_change=changed).classes("w-full").props("data-testid=transfer-target")
+        target = ui.select(labels, label=L("目的帳戶", "Destination account"), with_input=True, on_change=changed).classes("sy-choice-wrap w-full").props("data-testid=transfer-target", remove="hide-selected fill-input")
         action = ui.radio({"prepare": L("準備轉移", "Prepare transfer"), "cancel": L("取消待處理轉移", "Cancel pending transfer")}, on_change=changed)
         reason = ui.textarea(L("原因（選填）", "Reason (optional)"), on_change=changed).classes("w-full")
         ui_summary = ui.label().style("overflow-wrap:anywhere")

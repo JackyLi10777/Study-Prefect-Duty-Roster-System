@@ -28,7 +28,7 @@ def open_publication_transfer(workflow, publication, source, receipt, *, on_comm
             days = {day.isoformat(): date_range_text(day, day) for day in publication.plan.schedule.dates}
             day = ui.select(days, value=source.duty_date.isoformat(), with_input=len(days) > 15,
                             label=L("目標日期", "Target date")).classes("w-full").props("data-testid=transfer-day")
-            target = ui.select({}, with_input=True, label=L("另一項當值", "Other duty")).classes("w-full").props("data-testid=transfer-target")
+            target = ui.select({}, with_input=True, label=L("另一項當值", "Other duty")).classes("sy-choice-wrap w-full").props("data-testid=transfer-target", remove="hide-selected fill-input")
             status = ui.label().classes("sy-dated-receipt").props("role=status aria-live=polite data-testid=transfer-status")
             summary = ui.column().classes("w-full gap-2").props("data-testid=transfer-summary")
             reason = ui.input(L("調整原因（選填）", "Reason for change (optional)")).classes("w-full").props("data-testid=transfer-reason")

@@ -14,7 +14,7 @@ from nicegui_app.ui.person_labels import directory_person_options
 def render_directory_management(workflow, people, *, flush, reviewed_version, full_edit, on_archived=None):
     def render():
         options = directory_person_options(people)
-        selected = ui.select(label=t("select_prefect"), options=options, value=None, with_input=True).classes("w-full").props("data-testid=directory-managed-person")
+        selected = ui.select(label=t("select_prefect"), options=options, value=None, with_input=True).classes("sy-choice-wrap w-full").props("data-testid=directory-managed-person", remove="hide-selected fill-input")
         busy = [False]
         archived = set()
         async def edit():

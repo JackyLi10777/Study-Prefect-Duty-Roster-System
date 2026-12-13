@@ -300,13 +300,13 @@ async def identity_correction_page():
             following = ui.button(L("下一頁", "Next"), on_click=lambda: search(state["page"]+1)).props("flat")
             following.set_enabled(len(initial) == 20)
         options = people_labels()
-        person = ui.select(options, with_input=True, label=L("來源身份", "Source person"), on_change=changed).classes("w-full").props("data-testid=correction-person data-sy-browse-only")
+        person = ui.select(options, with_input=True, label=L("來源身份", "Source person"), on_change=changed).classes("sy-choice-wrap w-full").props("data-testid=correction-person data-sy-browse-only", remove="hide-selected fill-input")
         action = ui.radio({"correct_name": L("更正姓名", "Correct name"), "move_source_mapping": L("更正來源識別碼歸屬", "Correct source-key ownership"),
             "merge_reviewed": L("核對並合併身份（含帳戶與安排）", "Review and merge identities with accounts and duties"),
             "separate_reviewed": L("更正誤合併並逐項核對歸屬", "Correct a mistaken merge with explicit attribution"),
             "attribute_manual_fairness": L("更正手動公平基準歸屬", "Correct manual fairness baseline attribution"),
             "correct_scheduling_inputs": L("更正雙方資格與可當值設定", "Correct both people's scheduling inputs")}, on_change=changed).props("data-testid=correction-action")
-        target = ui.select(options, with_input=True, label=L("目標身份", "Target person"), on_change=changed).classes("w-full").props("data-testid=correction-target")
+        target = ui.select(options, with_input=True, label=L("目標身份", "Target person"), on_change=changed).classes("sy-choice-wrap w-full").props("data-testid=correction-target", remove="hide-selected fill-input")
         name_zh = ui.input(L("已確認中文姓名", "Confirmed Chinese name"), on_change=changed).classes("w-full").props("data-testid=correction-name")
         name_en = ui.input(L("英文姓名（選填）", "English name (optional)"), on_change=changed).classes("w-full")
         namespace = ui.input(L("來源系統", "Source namespace"), on_change=changed).classes("w-full")
