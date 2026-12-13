@@ -62,8 +62,12 @@ def configured_sender():
 
 
 class _RosterTransport(SmtpTlsTransport):
+    def __init__(self, config, *, subject, recipient_for, before_data):
+        super().__init__(config, recipient_for=recipient_for, before_data=before_data)
+        self.subject = subject
+
     def _compose(self, message, payload):
-        message['Subject'] = '服事經緯 · 更表已發布 | Service Weave'
+        message['Subject'] = self.subject
         message.set_content(payload)
 
 
@@ -226,13 +230,14 @@ class RosterEmail:
                     counts['retry'] += 1
                 messages[person] = (key, people[person], body, other_state)
         approved = bool(sender and actor.identity.issuer == sender.issuer and sender.issuer != 'synthetic')
-        fingerprint = digest(canonical([source_hash, mode, actor.evidence(), url,
+        subject = 'Study Prefect duty roster' if version == 1 else 'Updated Study Prefect duty roster'
+        fingerprint = digest(canonical([source_hash, mode, actor.evidence(), url, subject,
             sender.smtp.sender if approved else None, counts, [(key, endpoint[1], digest(body), other_state)
                 for key, endpoint, body, other_state in messages.values()]]))
         preview = dict(dates=dates, version=version, mode=mode, total=len(audience), ready=len(messages),
             missing=counts['missing'], accepted=counts['accepted'], unknown=counts['unknown'],
             retry=counts['retry'], overlap=counts['overlap'], enabled=approved,
-            sample=sample, fingerprint=fingerprint)
+            subject=subject, sample=sample, fingerprint=fingerprint)
         return preview, messages, actor.evidence(), source_hash
 
     def preview(self, identity, version, mode='assigned'):
@@ -283,7 +288,8 @@ class RosterEmail:
                     if session.get(Command, key) is None or session.get(Command, _result_key(key)):
                         raise WorkflowConflictError('The delivery intent is no longer current.')
 
-            transport = _RosterTransport(sender.smtp, recipient_for=lambda *_: endpoint[0], before_data=before_data)
+            transport = _RosterTransport(sender.smtp, subject=preview['subject'],
+                                         recipient_for=lambda *_: endpoint[0], before_data=before_data)
             halt = False
             try:
                 transport.accept(key, body)

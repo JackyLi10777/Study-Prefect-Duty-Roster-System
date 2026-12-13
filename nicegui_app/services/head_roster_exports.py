@@ -119,7 +119,7 @@ def document_digest(document):
     return hashlib.sha256(raw.encode('utf8')).hexdigest()
 
 
-def capture(portal,identity,expected_version):
+def capture(portal,identity,expected_version, *, for_group=False):
     if type(identity) is not str or type(expected_version) is not int or expected_version<1:
         raise ValueError('Select an exact weekly roster version.')
     typed=PublicationId(identity) if identity.startswith('ROSTER-') else identity
@@ -135,9 +135,28 @@ def capture(portal,identity,expected_version):
             raise WorkflowConflictError('The roster changed. Reload it before exporting.')
         return dated_document(value)
     workspace = portal.roster_workspace()
-    return portal._head_roster_call(read, operations=(), target=workspace._target(
-        publication=typed if isinstance(typed, PublicationId) else None,
-        draft=None if isinstance(typed, PublicationId) else typed))
+    target = workspace._target(publication=typed if isinstance(typed, PublicationId) else None,
+                               draft=None if isinstance(typed, PublicationId) else typed)
+    if not for_group:
+        return portal._head_roster_call(read, operations=(), target=target)
+
+    # Use the same authority clock as My duties and the exact revision, not the
+    # original draft date, the newest revision of a different roster or device time.
+    def group_target(session, year):
+        nonlocal published_at, clock
+        from sqlalchemy import select
+        from nicegui_app.persistence.models import PublicationRevisionRecord as Revision
+        from nicegui_app.services.member_authorization import member_business_time
+
+        target(session, year)
+        if isinstance(typed, PublicationId):
+            clock = member_business_time(session)
+            published_at = session.scalar(select(Revision.created_at).where(
+                Revision.schedule_id == identity, Revision.version == expected_version))
+
+    published_at = clock = None
+    document = portal._head_roster_call(read, operations=(), target=group_target)
+    return document, published_at, clock
 
 
 def render(document, *, format, variant='whatsapp', language='en', page=1,

@@ -99,7 +99,7 @@ function displayedRoster(vm) {
 // Reads only. No mutation, consent, or command retry is performed by this clock.
 export default {
   props: {initial: Object, labels: Object, home: Boolean, presentation: String, trialNavigation: Boolean, noticePublication: String, initialNotice: Object},
-  emits: ["refresh", "calendar", "duty_concern"],
+  emits: ["refresh", "calendar", "duty_concern", "share_roster"],
   data() {return {snapshot: this.initial, state: "ok", sequence: 0, inFlight: false,
     dutyView: "list", calendarMonth: null, calendarDate: null, calendarSnapshot: null, calendarState: "idle", calendarSequence: 0, calendarPending: false, calendarQueued: false,
     notice: this.initialNotice, noticeSeat: null, noticeReading: false, focusCalendar: false, revealOnLoad: null,
@@ -682,7 +682,9 @@ export default {
               ]))),
             ]),
           ]) : null,
-          button(l.caption, this.prepareCaption, {disabled: state !== 'ok' || !s.referenceTime, 'data-testid': 'group-caption-prepare'}),
+          s.head ? button(l.shareRoster, () => this.$emit('share_roster', [roster.scheduleId, roster.version]),
+            {disabled: state !== 'ok', 'data-testid': 'head-share-image'}) :
+            button(l.caption, this.prepareCaption, {disabled: state !== 'ok' || !s.referenceTime, 'data-testid': 'group-caption-prepare'}),
           this.caption ? h('div', [
             h('label', [l.caption, h('textarea', {ref: 'caption', value: this.caption, readonly: true, rows: '7', 'data-testid': 'group-caption-text'})]),
             button(l.captionCopy, this.copyCaption), p(this.captionNotice, {role: 'status'}),

@@ -47,12 +47,13 @@ def labels():
         ("noticeRoster", "這份通知所屬的常規更表", "Weekly roster for this notice"),
         ("viewNoticeRoster", "查看這份更表的全隊安排", "View the whole team on this roster"),
         ("distribution", "請以網站的最新安排為準；已下載的圖片及 PDF 不會自動更新。", "Follow the latest roster on the website. Downloaded images and PDFs do not update automatically."),
+        ("shareRoster", "分享更表", "Share roster"),
         ("caption", "產生群組分享文字", "Prepare text to share with the group"),
         ("captionCopy", "複製分享文字", "Copy sharing text"),
         ("captionSnapshot", "快照核對時間（學校時區）", "Snapshot checked (school time)"),
         ("captionCopyFailed", "請選取以下文字手動複製。", "Select the text below and copy manually."),
         ("captionCopied", "已複製；尚未傳送。", "Copied; not sent."),
-        ("captionPolicy", "隊員可在網站申請調更，亦可由 Head 登記已議定的互調或代崗。請以網站的生效版本為準。群組例行更新圖片至星期六中午十二時；已下載的圖片及 PDF 保留原版本。", "Members can request a change online, or the Head can record an agreed swap or cover. Check the effective roster on the website. Routine group image updates end at noon on Saturday. Downloaded images and PDFs keep their original version."),
+        ("captionPolicy", "如需 Head 協助調更，須在當值週前的星期六中午十二時前提出。其後請在 WhatsApp 私訊可當值的風紀議定互調，再通知 Head。", "If you need the Head to arrange a change, please ask before 12:00 noon on the Saturday before your duty week. After that, please arrange a swap by private message with another available Study Prefect and inform the Head."),
         ("noRoster", "目前沒有可查看的已發布常規更表。", "No published Regular roster is available."),
         ("requests", "我的申請與回覆", "My requests and replies"), ("noRequests", "目前沒有與你有關的申請。", "There are no requests involving you yet."),
         ("requestProgress", "查看最近的申請", "View recent requests"),
@@ -96,7 +97,7 @@ def labels():
         ("attendanceConcern", "請 Head 協助核對出席紀錄", "Ask the Head for help with an attendance record"),
         ("attendanceRequest", "請 Head 協助轉交獲授權人員核對這項當值的出席紀錄。", "Please ask the authorised attendance reviewer to check the record for this duty."),
         ("concernExchange", "申請互調或代崗", "Request a swap or cover"),
-        ("concernExchangeHint", "在新分頁繼續申請。", "Continue the request in a new tab."),
+        ("concernExchangeHint", "請 Head 協助調更須在當值週前的星期六中午十二時前提出。網上申請另有時限，會在新分頁開啟。", "Ask the Head to arrange a change before 12:00 noon on the Saturday before your duty week. Online requests open in a new tab and have their own deadline."),
         ("concernExchangeClosed", "這個班格目前不能發起調更申請。", "A new swap or cover request is unavailable for this duty."),
         ("concernDetail", "補充內容（選填）", "Additional details (optional)"),
         ("concernDraft", "給 Head 的電郵草稿（尚未發送）", "Email draft for the Head (not sent)"),
@@ -175,6 +176,30 @@ class MemberLive(Element, component="member_live.js"):
         self._calendar_reading = False
         self.client.on_delete(self.dispose)
 
+        def update_share_target(current, selected):
+            # Keep a notice tied to its own roster even when a newer week exists.
+            if 'head' in current:
+                self._share_head = current['head']
+            roster = ((selected or {}).get('roster') if notice_publication is not None
+                      else current.get('latestPublishedRoster'))
+            target = (roster['scheduleId'], roster['version']) if roster and self._share_head else None
+            if target != getattr(self, '_share_target', None):
+                self.close_share()
+            self._share_target = target
+
+        if home:
+            self._share_head = False
+            update_share_target(snapshot, notice)
+
+            def share(event):
+                if not self._share_target or event.args != list(self._share_target):
+                    return
+                from nicegui_app.ui.head_sharing import open_group_share
+                open_group_share(portal, self, *self._share_target, ready=self.alive,
+                                 denied=lambda: self.run_method('deny'))
+
+            self.on("share_roster", share)
+
         async def refresh(event):
             if not self.alive():
                 return
@@ -206,8 +231,11 @@ class MemberLive(Element, component="member_live.js"):
                     if after_notice["readVersion"] != current["readVersion"]:
                         reply = {"status": "stale"}
                 if self.alive():
+                    if home and reply['status'] == 'ok' and (changed or 'notice' in reply):
+                        update_share_target(current, reply.get('notice'))
                     self.run_method("acknowledge", packet["sequence"], reply)
             except PermissionError:
+                self.close_share()
                 if self.alive() and on_denied:
                     on_denied()
                 if self.alive():
@@ -268,5 +296,11 @@ class MemberLive(Element, component="member_live.js"):
     def alive(self):
         return not self._disposed and not self.is_deleted
 
+    def close_share(self):
+        close = getattr(self, '_head_export_cleanup', None)
+        if close:
+            close()
+
     def dispose(self):
         self._disposed = True
+        self.close_share()

@@ -448,12 +448,32 @@ body:has(.workbench-controls) :is(.q-dialog,.q-menu) :focus-visible {outline:2px
 
 /* A preview stays on the same page. Only the image viewport can pan. */
 .sy-native-dialog.sy-image-handoff {width:min(48rem,96vw);max-width:96vw}
-.sy-image-handoff>.sy-dialog {max-width:none;padding:clamp(16px,3vw,28px);gap:10px}
+.sy-native-dialog.sy-image-handoff>.sy-dialog {max-width:none;padding:clamp(16px,3vw,24px);gap:10px}
 .sy-message.sy-share-image {max-width:none;display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
-.sy-share-image .sy-share-caption {font-size:1rem;color:var(--sy-ink);font-weight:550;line-height:1.6;white-space:pre-line;font-variant-numeric:tabular-nums}
+.sy-share-image .sy-share-caption {display:flex;align-items:baseline;flex-wrap:wrap;gap:0 12px;color:var(--sy-muted);line-height:1.6;font-variant-numeric:tabular-nums}
+.sy-share-caption>span {margin:0}
+.sy-share-caption>span:nth-child(2) {color:var(--sy-ink);font-size:1rem;font-weight:600}
 .sy-share-image :is(.sy-share-caption,[role=status]):empty {display:none}
 .sy-share-image .sy-share-scroll {overflow:auto;max-height:45dvh;overscroll-behavior:contain;border:1px solid var(--sy-line);background:white}
-.sy-share-link {overflow-wrap:anywhere;user-select:all}
+.sy-message-heading,.sy-message-options {display:flex;flex-wrap:wrap;align-items:center;gap:0 16px}
+.sy-message-heading {justify-content:space-between}
+.sy-group-message .sy-message-heading label {margin:0;font-size:1rem;font-weight:600}
+.sy-group-message button {
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;
+  color:var(--sy-role-action);font:inherit;font-size:15px;font-weight:550;
+  padding:4px;border:0;border-radius:var(--sy-radius-control);background:transparent;cursor:pointer;
+}
+.sy-group-message button .q-icon {font-size:18px}
+.sy-group-message button:hover {background:var(--sy-wash,var(--sy-ground))}
+.sy-group-message button:disabled {opacity:.55;cursor:default}
+.sy-group-message textarea {
+  margin:0;field-sizing:content;min-height:4rem;max-height:44dvh;line-height:1.45;
+  font-family:var(--sy-font-ui);overflow-wrap:anywhere;border-color:var(--sy-control-boundary);
+}
+.sy-share-image:has(.sy-group-message) .sy-share-scroll:not(.sy-share-zoom) img {max-height:32dvh;object-fit:contain}
+@media (max-width:36rem) {
+  .sy-share-caption>span:first-child {flex-basis:100%}
+}
 .sy-share-heading {display:flex;align-items:center;justify-content:space-between;gap:4px}
 .sy-share-magnify {flex:none;width:44px;height:44px;font-size:22px;border:0;background:transparent;color:var(--sy-role-action);cursor:pointer}
 .sy-share-scroll button {position:relative;width:100%;display:block;cursor:zoom-in;border:none;background:white;padding:0}
@@ -468,6 +488,11 @@ body:has(.workbench-controls) :is(.q-dialog,.q-menu) :focus-visible {outline:2px
   position:absolute;right:12px;top:12px;width:44px;padding:0;color:var(--sy-ink);
 }
 .sy-share-image .sy-message-actions :is(a,button):not(.sy-message-close) {flex:1 1 auto}
+@media (max-width:36rem) {
+  .sy-image-handoff .sy-message .sy-message-actions .sy-message-close {top:6px;right:6px}
+  .sy-share-image .sy-message-actions :is(a,button):not(.sy-message-close) {padding-inline:10px}
+  .sy-message.sy-share-image {gap:6px}
+}
 .sy-message .sy-message-actions :is(a,button).sy-share-primary {color:var(--sy-on-action);background:var(--sy-button-primary-bg)}
 .sy-message .sy-message-actions :is(a,button).sy-share-primary:hover {background:var(--sy-role-action)}
 

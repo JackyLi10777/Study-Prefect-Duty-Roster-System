@@ -68,6 +68,7 @@ async def open_roster_email(portal, owner, publication):
                 label = L('電郵樣本 · 每人只看到自己的安排', 'Sample · each recipient sees only their own duties') if result['mode'] == 'assigned' else L(
                     '電郵樣本 · 逐人寄出，不附當值名單', 'Sample · sent individually, without the team list')
                 ui.label(label).classes('sy-mail-example')
+                ui.label(result['subject']).classes('font-semibold').props('lang=en data-testid=roster-mail-subject')
                 ui.label(result['sample']).classes('sy-mail-body').props('data-testid=roster-mail-sample')
         if ready and result['enabled']:
             follow_up = result['overlap'] == ready

@@ -161,7 +161,7 @@ TOPICS = (
 3. 按「查看全隊常規更表」查閱最新生效的週表，核對日期及版本。
 4. 本頁在前景時每 30 秒核對一次。返回分頁或重新連線時也會核對。若未能更新，按「重新載入當值」，取得最新安排後才確認。
 
-**記住：** PDF／圖片是下載時的快照，網站最新正式安排才是依據。星期六中午十二時只結束 Head 在群組例行更新圖片；全週調更流程及原有審批規則不變。""",
+**記住：** 如要 Head 協助調更，必須在當值週前的星期六中午十二時前提出。其後請私訊可當值的風紀議定互調，再通知 Head。亦可按原有時限在網站申請互調。請以「我的當值」的最新安排為準。""",
         """**Before you start:** sign in. Full-team roster viewing requires current membership in the authorized team.
 
 1. **List** shows your next or current duty. Choose **Calendar** and select a date to check another day. If the school time zone is missing, check with your Head.
@@ -169,7 +169,7 @@ TOPICS = (
 3. Choose **View the team's weekly roster** and check the dates and version of the latest effective roster.
 4. This page checks for updates every 30 seconds while visible, when you return to the tab and after reconnection. If it cannot update, select **Refresh duties** and check the latest arrangement before confirming.
 
-**Remember:** PDF/images are versioned snapshots; current official website duties are authoritative. Saturday noon only ends routine Head image reposting to the group. The same swap workflow and existing approval rules apply all week.""")),
+**Remember:** If you need the Head to arrange a change, please ask before 12:00 noon on the Saturday before your duty week. After that, arrange a swap by private message with another available Study Prefect and inform the Head. Online swaps have their own deadline. Check **My duties** for the latest arrangements.""")),
     ("exchange", "member", ("申請互調", "Request a swap from your own duty"), (
         """**前提：** 你有可互調的有效常規當值；對方安排及資格仍有效。此入口不表示 CP／自訂互調已支援。
 
@@ -426,7 +426,7 @@ If the page reloads or you need to sign in again, check the latest versions in *
 
 隊伍管理操作的原因可選填。如果你以當事人身分提出自己的申請，仍須按該表單的要求填寫。
 
-**範圍：** 星期六中午只結束例行群組圖片更新，沒有新審批政策。不要用電話對應或信箱綁定授予權限；真實設定及復原演練另需授權。""",
+**範圍：** 請 Head 協助調更的限期是當值週前的星期六中午十二時，必須在此之前提出。之後仍可登記已議定的調更。不要用電話對應或信箱綁定授予權限；真實設定及復原演練另需授權。""",
         """**Before you start:** current Head authority for this team. Technical Admin access or a school mailbox does not grant it.
 
 1. Open pending Head requests; inspect exact arrangements, required bilateral consent, reasons and current blockers.
@@ -437,7 +437,7 @@ If the page reloads or you need to sign in again, check the latest versions in *
 
 Reasons are optional for team management actions. If you submit your own request as a participant, follow that form’s requirements.
 
-**Boundary:** Saturday noon ends routine group-image posting only. Contacts and mailbox bindings do not grant authority. Real configuration and supervised recovery require separate authorization.""")),
+**Boundary:** Requests for the Head to arrange changes must reach the Head before 12:00 noon on the Saturday before the duty week. The Head can still record an agreed change afterwards. Contacts and mailbox bindings do not grant authority. Real configuration and supervised recovery require separate authorization.""")),
     ("system-admin", "system-admin", ("系統管理員：例外及復原", "System Administrator: exceptions and recovery"), (
         """**前提：** 另行授予的有效全域權限；不是技術 ADMIN、登入成功或一般 Head。
 

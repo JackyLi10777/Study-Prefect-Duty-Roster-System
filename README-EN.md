@@ -23,6 +23,8 @@ An approved Wednesday restriction from 15:30 to 16:00 stays in effect when the m
 
 The Head can share a saved roster image marked as a draft. After publication, email is optional. A configured service can send a sign-in link to each team member or an individual schedule to each assigned prefect. Members can share a WhatsApp reminder asking a classmate to sign in and respond to a duty change. Keep practice messages away from live recipients.
 
+Choose **Share roster** on the publication receipt, the published roster or My duties. Review and edit the English message before copying it or sharing the image. Requests for the Head to arrange a change must reach the Head before 12:00 noon on the Saturday before the duty week. Agreed swaps may still be reported afterwards. Online requests have their own deadline.
+
 If a save succeeds but the backup is incomplete, check the saved version and the backup status before taking further action. Repeating a publication may produce another version.
 
 ## Source guide
