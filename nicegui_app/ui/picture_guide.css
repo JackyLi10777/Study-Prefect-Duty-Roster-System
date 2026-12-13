@@ -28,6 +28,15 @@
 .sy-picture-guide .sy-dialog-content {display:flex;flex-direction:column;min-height:0}
 .sy-picture-guide .help-guide-figure {margin-inline:auto}
 .picture-guide-close {align-self:flex-end}
+.picture-guide-example {line-height:1.7;overflow-wrap:anywhere}
+.picture-guide-example li+li {margin-top:8px}
+.picture-guide-example img {align-self:center}
+@media(min-width:860px) {
+  .sy-native-dialog.sy-picture-guide:has(.picture-guide-example) {width:min(54rem,calc(100% - 48px))}
+  .picture-guide-example.nicegui-column {display:grid;grid-template-columns:minmax(0,340px) minmax(0,1fr);gap:12px 28px;align-items:start}
+  .picture-guide-example > :not(.guide-body) {grid-column:1}
+  .picture-guide-example > .guide-body {grid-column:2;grid-row:1 / span 3}
+}
 .picture-guide-scroll {overflow:auto;overscroll-behavior:contain;min-height:0;padding:4px}
 @media(forced-colors:active) {
   .help-guide-step + .help-guide-step,.help-guide-figure img,.help-guide-mark {border-color:CanvasText}

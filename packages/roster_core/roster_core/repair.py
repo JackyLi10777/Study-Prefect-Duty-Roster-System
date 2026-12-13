@@ -48,7 +48,7 @@ class RepairResult:
     work: int
 
 
-def repair_draft(draft, *, people=None, leaves=None, occupied=None, history=None, exclusions=(), editable_keys=None, work_limit=WORK_LIMIT, ordinary_history=None):
+def repair_draft(draft, *, people=None, leaves=None, occupied=None, history=None, exclusions=(), editable_keys=None, work_limit=WORK_LIMIT, ordinary_history=None, friday_history=None):
     validate_draft(draft)
     if type(work_limit) is not int or not 0 <= work_limit <= WORK_LIMIT:
         raise DraftError("Use the bounded repair work budget.")
@@ -80,6 +80,8 @@ def repair_draft(draft, *, people=None, leaves=None, occupied=None, history=None
     allocation = None if cp else context_for_plan(draft, ordinary_history)
     if allocation is not None:
         seed = replace(seed, ordinary_history=allocation.history)
+    if friday_history is not None:
+        seed = replace(seed, supervisor_history=friday_history)
     if cp:
         selected_history = tuple(row for row in draft.history if row[0] in {p.id for p in directory}) if history is None else _history(history,directory)
         seed = replace(seed, history=selected_history)
@@ -103,7 +105,7 @@ def repair_draft(draft, *, people=None, leaves=None, occupied=None, history=None
         counts[person.id] += 1
     pending = [key for key in required if key in editable and key not in locks]
     pools = {}
-    friday_order = {day: friday_ranks(rule, draft.supervisor_history)
+    friday_order = {day: friday_ranks(rule, seed.supervisor_history)
                     for day in draft.schedule.dates
                     if day.weekday() == 4 and (rule := rotation_for_date(day)) is not None}
     for key in pending:

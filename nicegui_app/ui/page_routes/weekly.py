@@ -85,7 +85,9 @@ def _head_page(render):
                 guarded_navigation_link(ui.link(L('選擇隊伍工作範圍', 'Choose team work scope'), '/members/security/manage?task=study'))
 
 
-@ui.page('/members/head/rosters')
+# Keep the in-memory editor and its original command across a brief network change.
+# Readback and writes still use the current Head scope and draft version.
+@ui.page('/members/head/rosters', reconnect_timeout=20)
 def head_rosters_page(mode: str = 'weekly', cp_edit: str = '', cp_version: int = 0,
                       custom_edit: str = '', custom_version: int = 0, custom_copy: bool = False):
     _head_page(lambda: rosters_page(mode, cp_edit, cp_version, custom_edit, custom_version, custom_copy))
@@ -96,7 +98,7 @@ def head_roster_history_page(page: int = 1, mode: str = 'weekly'):
     _head_page(lambda: roster_history_page(page, mode))
 
 
-@ui.page('/members/head/rosters/{roster_week_id}')
+@ui.page('/members/head/rosters/{roster_week_id}', reconnect_timeout=20)
 def head_roster_detail_page(roster_week_id: str, from_task: str = '', page: int = 1):
     _head_page(lambda: _open_workspace(roster_week_id, from_task=from_task, page=page))
 

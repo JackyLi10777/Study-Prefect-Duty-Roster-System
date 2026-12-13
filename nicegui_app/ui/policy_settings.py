@@ -10,6 +10,7 @@ from nicegui import ui
 from roster_core.policy_settings import PolicyNotFound
 from roster_policy.configurable import FRIDAY_FAIR_ORDER
 from nicegui_app.services.policy_form import policy_form_values, policy_from_form
+from nicegui_app.access_context import AccessMode
 from nicegui_app.ui.components import dialog
 from nicegui_app.ui.i18n import current_locale
 from nicegui_app.ui.roster_context import navigate_to
@@ -153,8 +154,8 @@ async def open_policy_settings(workflow, *, year, on_saved=None, return_focus_id
     if not isinstance(parent, dict) or type(parent.get('dirty')) is not bool:
         raise RuntimeError('The current page state could not be established.')
     with dialog(title=L("學年規則", "School-year rules"),
-                description=L("修改規則不會自動重排、採用或發布原草稿；返回後保留原排表內容。",
-                              "Changing rules does not adopt, regenerate or publish the original draft. Returning keeps its page inputs."),
+                description=L("新規則用於新草稿。原有草稿可另行採用，已發布更表保持不變。",
+                              "New drafts use these rules. Existing drafts can adopt them separately. Published rosters stay unchanged."),
                 persistent=True, presentation="sheet", test_id="roster-policy-panel") as modal:
         controls = _render_editor(workflow, year, on_return=lambda: modal.submit(None),
                                   on_saved=on_saved, parent_dirty=parent['dirty'], week_start=week_start)
@@ -204,13 +205,34 @@ def render_policy_settings(workflow, *, year=None, on_return=None, on_saved=None
 def _render_editor(workflow, year, *, on_return=None, on_saved=None, parent_dirty=False, week_start=None):
     with ui.column().classes("sy-policy-settings w-full gap-4") as root:
         ui.add_css(".sy-policy-settings .q-field__native,.sy-policy-settings input{font-size:16px}.sy-policy-settings .q-btn{min-height:44px}.sy-policy-settings .q-field{min-width:0}.sy-policy-settings .q-checkbox{min-height:44px}")
-        ui.label(L("新規則適用於新草稿，或明確採用新版規則的草稿。更表最多顯示 20 行；停用服務仍保留，封存服務則不顯示。",
-                   "New rules apply to new drafts and drafts that explicitly adopt them. Rosters allow 20 rows; disabled services retain their rows, archived services do not."))
-        with ui.row().classes("w-full items-center flex-wrap"):
+        head_year = getattr(workflow, 'access_mode', None) is AccessMode.MEMBER
+        ui.add_css("""
+        .sy-policy-settings .sy-rule-tools{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));gap:4px;width:100%}
+        .sy-policy-settings .sy-rule-tools .q-btn{padding-inline:8px;text-align:start}
+        .sy-policy-settings .sy-rule-tools .q-btn__content{flex-wrap:nowrap;justify-content:flex-start}
+        .sy-policy-settings .sy-rule-tools .q-btn__content>span{line-height:1.4}
+        .sy-policy-settings .sy-rule-tools .q-icon{font-size:20px}
+        .sy-rule-feedback:empty,.sy-rule-feedback:has(> :only-child:empty){display:none}
+        """)
+        with ui.row().classes("w-full items-center flex-wrap gap-2"):
             year_input = ui.input(L("學年開始年份", "School-year start"), value=str(year)).classes("grow basis-48").props("type=number min=1 max=9998 data-testid=policy-year")
-            load_button = ui.button(L("讀取學年", "Load year"), on_click=lambda: load()).props("outline data-testid=policy-load")
-        receipt = ui.label().classes("w-full whitespace-pre-line break-words").props("role=status data-testid=policy-receipt")
-        pending = ui.label(L("本頁沒有未儲存的修改", "No unsaved changes")).classes("text-sm").props("role=status data-testid=policy-pending")
+            year_input.set_visibility(not head_year)
+            if head_year:
+                year_label = ui.label(L(f"{year}–{year+1} 學年", f"{year}–{year+1}")).classes('grow font-medium').props('data-testid=policy-version')
+                reload_text = L("重新讀取規則", "Reload rules")
+                load_button = ui.button(icon='refresh', on_click=lambda: load()).props(
+                    f'flat round aria-label="{reload_text}" data-testid=policy-load').tooltip(reload_text)
+            else:
+                load_button = ui.button(L("讀取學年", "Load year"), on_click=lambda: load()).props("outline no-caps data-testid=policy-load")
+            year_input.disable()
+            load_button.disable()
+        if not head_year:
+            year_label = ui.label().props('data-testid=policy-version').classes('font-medium')
+            year_label.set_visibility(False)
+        feedback = ui.column().classes('w-full sy-rule-feedback')
+        with feedback:
+            receipt = ui.label().classes("w-full whitespace-pre-line break-words").props("role=status data-testid=policy-receipt")
+        pending = ui.label(L("正在讀取學年規則…", "Loading year rules…")).classes("text-sm").props("role=status data-testid=policy-pending")
         rows = ui.column().classes("w-full").style('min-width:0;max-width:100%')
         with ui.expansion(L('已封存服務', 'Archived services')).classes('w-full').props('data-testid=policy-archived-services') as archived_section:
             ui.label(L('還原後仍為停用；需要安排當值時再啟用。已發布更表保持原樣。',
@@ -222,8 +244,12 @@ def _render_editor(workflow, year, *, on_return=None, on_saved=None, parent_dirt
                  "discarding": False, "returning": False, "new_services": set(), "panels": {},
                  "allocation_control": None, "locations": (), "location_pickers": {}}
         def dirty(_=None):
+            if not state["dirty"] and not state['blocked'] and not state['presentation_failed']:
+                receipt.set_text('')
             state["dirty"] = True
-            pending.set_text(L("本頁修改尚未儲存", "Page changes are not saved yet"))
+            discard_button.set_visibility(True)
+            pending.set_text(L("尚未儲存修改", "Unsaved changes"))
+            pending.set_visibility(True)
             year_input.disable()
             load_button.disable()
             profile_button.disable()
@@ -232,7 +258,8 @@ def _render_editor(workflow, year, *, on_return=None, on_saved=None, parent_dirt
             ui.run_javascript(f"document.getElementById('c{root.id}').dataset.dirty = 'true'; document.body.dataset.syFormDirty = 'true';")
         def reset_dirty():
             state["dirty"] = False
-            pending.set_text(L("本頁沒有未儲存的修改", "No unsaved changes"))
+            discard_button.set_visibility(False)
+            pending.set_visibility(False)
             year_input.enable()
             load_button.enable()
             save_button.disable()
@@ -343,7 +370,7 @@ def _render_editor(workflow, year, *, on_return=None, on_saved=None, parent_dirt
                     f'flat data-testid=policy-archive-{identity}')
         def show_row(identity, value, *, new=False):
             name = (value.get('display_name_zh') if current_locale() != 'en' else None) or value.get('display_name') or (
-                L('新增服務', 'New service') if new else 'Duty Supervisor' if identity == 'assist_in_charge' else business_label(identity))
+                L('新增服務', 'New service') if new else business_label(identity))
             with ui.expansion(f"{name} · {value['capacity']} {L('人', 'prefects')}", value=new).classes('w-full').props(
                     f'data-testid=policy-row-{identity}') as expansion:
                 container = ui.column().classes('w-full')
@@ -437,7 +464,10 @@ def _render_editor(workflow, year, *, on_return=None, on_saved=None, parent_dirt
                          panels={}, locations=displayed.locations, location_pickers={}, allocation_seed=displayed.allocation)
             rows.clear()
             with rows:
-                ui.label(L(f"{base.year_start}–{base.year_start + 1} 學年 · 規則 v{base.revision}", f"{base.year_start}–{base.year_start + 1} · rules v{base.revision}")).props("data-testid=policy-version")
+                version = L(f"{base.year_start}–{base.year_start + 1} 學年 · 規則 v{base.revision}",
+                            f"{base.year_start}–{base.year_start + 1} · rules v{base.revision}")
+                year_label.set_text(version)
+                year_label.set_visibility(True)
                 with ui.expansion(L('普通服務分配方式', 'Ordinary service allocation')).classes('w-full').props('data-testid=policy-allocation-panel'):
                     from nicegui_app.ui.ordinary_allocation import OrdinaryAllocationSettings
                     state['allocation_control'] = OrdinaryAllocationSettings(displayed.allocation, on_change=dirty).classes('w-full').props(
@@ -445,14 +475,17 @@ def _render_editor(workflow, year, *, on_return=None, on_saved=None, parent_dirt
                 for identity in display_order():
                     show_row(identity, state['values'][identity])
             refresh_archived()
+            rule_actions.set_visibility(True)
+            save_button.set_visibility(True)
             reset_dirty()
         async def run_action(call):
             return await _run_with_progress(call, title_key="settings", working_key="progress_policy_working", icon="settings", success_feedback=False)
         async def load():
             if state["dirty"] or state["busy"]:
                 return
+            receipt.move(feedback)
             try:
-                selected = int(str(year_input.value))
+                selected = year if head_year else int(str(year_input.value))
                 if not 1 <= selected <= 9998:
                     raise ValueError()
             except ValueError:
@@ -466,19 +499,36 @@ def _render_editor(workflow, year, *, on_return=None, on_saved=None, parent_dirt
             state["busy"] = True
             year_input.disable()
             load_button.disable()
+            for part in (rows, archived_section, rule_actions):
+                part.props('inert')
             result = await run_action(read)
             state["busy"] = False
             if root.is_deleted:
                 return
+            for part in (rows, archived_section, rule_actions):
+                part.props(remove='inert')
+            if state["dirty"]:
+                return
+            pending.set_visibility(False)
             year_input.enable()
             load_button.enable()
             if result is _OPERATION_FAILED:
                 if state["base"] is not None:
                     year_input.set_value(str(state["base"].year_start))
-                receipt.set_text(L("未能讀取新學年，原頁資料仍保留。", "The requested year could not be loaded; the existing page is retained."))
+                receipt.set_text(L('未能讀取規則。請核對所選日期是否在你負責的學年內。', 'Could not load rules. Check that the selected date falls in your school year.')
+                                 if head_year else L("未能讀取新學年，原頁資料仍保留。", "Could not load this school year. Your previous settings are still here."))
                 return
+            if result is not None and result == state["base"] and not state["presentation_failed"]:
+                receipt.set_text(L('已是最新規則。', 'These rules are up to date.'))
+                return
+            receipt.set_text('')
             if result is None:
-                state.update(base=None, values={}, controls={})
+                state.update(base=None, values={}, controls={}, panels={}, allocation_control=None)
+                rule_actions.set_visibility(False)
+                save_button.set_visibility(False)
+                year_label.set_visibility(head_year)
+                archived_section.set_visibility(False)
+                archived_rows.clear()
                 rows.clear()
                 with rows:
                     ui.label(L("此學年尚未設定。由你確認後才建立預設規則。", "This year is not configured. Defaults are created only on your confirmation."))
@@ -641,6 +691,7 @@ def _render_editor(workflow, year, *, on_return=None, on_saved=None, parent_dirt
             save_button.disable()
             discard_button.disable()
             rows.props("inert")
+            receipt.move(save_feedback)
             # Capture DOM values after the click, including the final input character.
             # IDs and year/version are server-owned; only whitelisted fields are read.
             try:
@@ -822,28 +873,38 @@ def _render_editor(workflow, year, *, on_return=None, on_saved=None, parent_dirt
                 return True
             from nicegui_app.ui.policy_locations import edit_locations
             edit_locations(state['locations'], apply=apply, return_focus_id=locations_button.id)
-        ui.button(L('新增服務', 'Add service'), icon='add', on_click=add_service).props('outline data-testid=policy-add-service')
-        locations_button = ui.button(L('管理當值地點', 'Manage duty locations'), icon='place', on_click=open_locations).props(
-            'outline data-testid=policy-locations')
-        order_button = ui.button(L('排列更表服務', 'Arrange roster services'), icon='swap_vert', on_click=reorder_services).props('outline data-testid=policy-order-open')
-        ui.button(L('規則生效日期', 'Rule effective dates'), icon='date_range', on_click=calendar_dates).props('outline data-testid=policy-calendar-open')
-        ui.button(L('預覽更表影響', 'Preview roster impact'), icon='preview', on_click=impact).props('outline data-testid=policy-impact')
-        scenarios_button = ui.button(L('比較排班方案', 'Compare scheduling scenarios'), icon='compare_arrows', on_click=lambda: impact(scenarios=True)).props('outline data-testid=policy-scenarios-open')
-        profile_button=ui.button(L('匯入／匯出設定','Import / export settings'),icon='import_export',on_click=profiles).props('outline data-testid=policy-profiles')
-        profile_button.disable()
-        save_button = ui.button(L("儲存學年規則", "Save year rules"), on_click=save).props("data-testid=policy-save")
-        save_button.disable()
-        discard_button = ui.button(L("放棄本頁修改", "Discard page changes"), on_click=lambda: discard()).props("flat data-testid=policy-discard")
-        discard_button.disable()
+        with ui.column().classes('w-full gap-2').props('data-testid=policy-actions') as rule_actions:
+            ui.button(L('新增服務', 'Add service'), icon='add', on_click=add_service).props('outline no-caps data-testid=policy-add-service')
+            ui.label(L('更表最多 20 行。停用的服務仍佔行，封存後才會隱藏。',
+                       'Rosters allow 20 rows. Disabled services still take up rows until archived.')).classes('w-full text-sm')
+            with ui.element('div').classes('sy-rule-tools'):
+                locations_button = ui.button(L('管理當值地點', 'Manage duty locations'), icon='place', on_click=open_locations).props(
+                    'flat no-caps data-testid=policy-locations')
+                order_button = ui.button(L('排列更表服務', 'Arrange roster services'), icon='swap_vert', on_click=reorder_services).props('flat no-caps data-testid=policy-order-open')
+                ui.button(L('規則生效日期', 'Rule effective dates'), icon='date_range', on_click=calendar_dates).props('flat no-caps data-testid=policy-calendar-open')
+                ui.button(L('預覽更表影響', 'Preview roster impact'), icon='preview', on_click=impact).props('flat no-caps data-testid=policy-impact')
+                scenarios_button = ui.button(L('比較排更方案', 'Compare scheduling scenarios'), icon='compare_arrows', on_click=lambda: impact(scenarios=True)).props('flat no-caps data-testid=policy-scenarios-open')
+                profile_button = ui.button(L('匯入／匯出設定', 'Import / export settings'), icon='import_export', on_click=profiles).props('flat no-caps data-testid=policy-profiles')
+                profile_button.disable()
+        rule_actions.set_visibility(False)
+        save_feedback = ui.column().classes('w-full sy-rule-feedback')
         return_action = lambda: discard(close_after=True)
-        ui.button(L("返回排更", "Return to roster") if on_return is not None else L("返回更表", "Back to rosters"),
-                  on_click=return_action).props("flat data-testid=policy-return")
+        with ui.row().classes('w-full gap-2 flex-wrap items-center'):
+            save_button = ui.button(L("儲存學年規則", "Save year rules"), on_click=save).props("no-caps data-testid=policy-save")
+            save_button.disable()
+            save_button.set_visibility(False)
+            ui.button(L("返回排更", "Return to roster") if on_return is not None else L("返回更表", "Back to rosters"),
+                      on_click=return_action).props("flat no-caps data-testid=policy-return")
+            discard_button = ui.button(L("放棄本頁修改", "Discard page changes"), on_click=lambda: discard()).props("flat no-caps data-testid=policy-discard")
+            discard_button.disable()
+            discard_button.set_visibility(False)
         ui.run_javascript(f"""(() => {{
           const root = document.getElementById('c{root.id}');
           const start = () => root.dataset.composing = 'true';
           const end = () => root.dataset.composing = 'false';
+          const yearField = document.getElementById('c{year_input.id}');
           const edited = event => {{
-            if (event.isTrusted) {{root.dataset.dirty = 'true'; document.body.dataset.syFormDirty = 'true';}}
+            if (event.isTrusted && !yearField?.contains(event.target)) {{root.dataset.dirty = 'true'; document.body.dataset.syFormDirty = 'true';}}
           }};
           root.addEventListener('compositionstart', start);
           root.addEventListener('compositionend', end);

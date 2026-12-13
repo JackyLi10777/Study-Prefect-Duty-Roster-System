@@ -105,11 +105,11 @@ def resolve_actor(session, principal, *, head=False, system_admin=False, require
         if not allow_reader:
             raise PermissionError("This account can only read explicitly authorized published rosters.")
         from nicegui_app.persistence.models import TeacherReaderRecord
-        from nicegui_app.services.teacher_readers import validate
+        from nicegui_app.services.teacher_readers import reader_login_current, validate
         validate(session)
         reader = session.scalar(select(TeacherReaderRecord).where(
             TeacherReaderRecord.account_id == account.id, TeacherReaderRecord.active.is_(True)))
-        if reader is None or reader.person_id != person.id:
+        if reader is None or reader.person_id != person.id or not reader_login_current(session, reader, principal):
             raise PermissionError("Published-roster access has been revoked or is unavailable.")
     if require_team and (membership is None or not membership.active):
         raise PermissionError("An active Study Prefects membership is required.")

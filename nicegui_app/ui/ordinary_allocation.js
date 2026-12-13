@@ -248,6 +248,7 @@ export default {
           :error="integerError(weeks,52,false)" :error-message="labels.week_error" @update:model-value="change" data-testid="allocation-weeks" />
       </div>
       <p v-if="!initialOrders" class="text-sm q-my-xs">{{labels.basis}}</p>
+      <p v-if="priorities.includes('mentoring_support')" class="text-sm q-my-xs" data-testid="allocation-mentoring-basis">{{labels.mentoring}}</p>
       <p v-if="priorities.includes('same_service_experience')" class="text-sm q-my-xs" data-testid="allocation-experience-basis">{{labels.experience}}</p>
       <p v-if="priorities.includes('longest_wait')" class="text-sm q-my-xs">{{labels.unknown}}</p>
       <div v-if="!initialOrders" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr));gap:12px;min-width:0">

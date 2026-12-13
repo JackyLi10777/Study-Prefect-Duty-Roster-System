@@ -18,7 +18,7 @@ from nicegui_app.services.roster_presentation import service_search_terms
 from nicegui_app.ui.reference_search_select import ReferenceSearchSelect
 from nicegui_app.services.workflow_types import WorkflowConflictError
 from nicegui_app.ui.member_workload import render_workload, render_workload_summary
-from nicegui_app.ui.member_exchange_workbench import exchange_chrome, request_chrome, source_view, arrangement_view, duty_change, request_method_switch, proposal_people
+from nicegui_app.ui.member_exchange_workbench import exchange_chrome, request_chrome, source_view, arrangement_view, duty_change, request_method_switch, no_request_candidates, proposal_people
 from nicegui_app.ui.workflow_navigation import render_back_action, render_task_navigation
 
 
@@ -348,11 +348,16 @@ async def new_exchange(publication: str = "", date: str = "", post: str = "", in
         reminder = ui.column().classes("w-full gap-0 empty:hidden")
 
         def submitted(value):
-            from nicegui_app.ui.member_message import show_request_reminder
+            editor.set_visibility(False)
             reminder.clear()
             if value["backupStatus"] != "pending":
+                from nicegui_app.services.member_display_time import school_deadlines
+                from nicegui_app.ui.member_message import show_request_reminder
                 with reminder:
                     show_request_reminder(portal, value, mutation)
+                    if value["status"] == "WAITING_RECIPIENT" and value.get("replyDeadline"):
+                        clock = school_deadlines(readiness.get("timezone"), reply=value["replyDeadline"], final=None)
+                        render_request_deadline({**value, "displayTime": clock}, "reply", test_id="exchange-reply-deadline")
 
         try:
             portal = get_member_portal()
@@ -370,27 +375,36 @@ async def new_exchange(publication: str = "", date: str = "", post: str = "", in
                 return
             unavailable_duty(L("無法使用此當值；請從自己的有效安排重新進入。", "This duty is unavailable. Start from your own effective assignment."))
             return
-        source_view(choices["source"])
-        method_fields = []
-        busy = stale = False
-        request_method_switch(portal, mutation, 'exchange', publication, source, lambda: choices['version'],
-                              method_fields, lambda: busy or stale)
-        stage = ui.label(L("1 填寫調更安排", "1 Enter the exchange details")).classes('sy-flow-stage').props('role=status aria-live=polite data-testid=exchange-stage')
-        ui.label(L("選擇想互調的當值。送出後要等對方回覆，互調生效才會更新更表。",
-            "Choose the duty to swap with. The other prefect must reply. The roster changes when the swap takes effect."))
-        if readiness["exchange"]:
-            unavailable_duty(L("Head 尚需設定：", "Head setup required: ") + missing_policy_settings(readiness["exchange"]))
-            return
-        targets = {str(i): item for i, item in enumerate(choices["targets"])}
-        selection = ReferenceSearchSelect({i: duty_label(item) + (L("（已有保留）", " (reserved)") if item["reserved"] else "")
-            for i, item in targets.items()}, reference=lambda i: service_search_terms(targets[i]["post"], targets[i].get("postLabel")),
-            label=L("對方當值（必選）", "Counterpart duty (required)")).classes("w-full").props("data-testid=exchange-target")
-        empty = unavailable_duty(L("目前沒有可供互調的當值。", "There are no counterpart duties to choose from."), alert=False)
-        empty.set_visibility(not targets)
-        reason = ui.textarea(L("調更原因（雙方及 Head 可見，必填）", "Reason (both parties and Head can see it; required)")).props("autogrow maxlength=1000 data-testid=exchange-reason").classes("w-full")
-        preview_body = ui.column().classes("w-full gap-2").props("data-testid=exchange-preview")
-        consent = ui.checkbox(L("我同意以上安排，邀請對方確認", "I agree and invite the other prefect to confirm"), value=False).classes("min-h-11").props("data-testid=exchange-consent")
-        consent.set_visibility(False)
+        with ui.column().classes("w-full") as editor:
+            source_view(choices["source"])
+            method_fields = []
+            busy = stale = False
+            request_method_switch(portal, mutation, 'exchange', publication, source, lambda: choices['version'],
+                                  method_fields, lambda: busy or stale)
+            if readiness["exchange"]:
+                unavailable_duty(L("Head 尚需設定：", "Head setup required: ") + missing_policy_settings(readiness["exchange"]))
+                return
+            def available_targets():
+                return {str(i): item for i, item in enumerate(choices["targets"]) if not item["reserved"]}
+
+            no_swap = L("目前沒有可互調的當值。可改選申請方式，或稍後再試。",
+                        "No duty is available to swap. Try another request method or check again later.")
+            targets = available_targets()
+            if not targets:
+                no_request_candidates(no_swap, test_id="exchange-recheck")
+                return
+            stage = ui.label(L("1 填寫調更安排", "1 Enter the exchange details")).classes('sy-flow-stage').props('role=status aria-live=polite data-testid=exchange-stage')
+            ui.label(L("送出後等對方回覆。互調生效後，更表會自動更新。",
+                "Wait for the other prefect to reply. The roster updates when the swap takes effect."))
+            selection = ReferenceSearchSelect({i: duty_label(item)
+                for i, item in targets.items()}, reference=lambda i: service_search_terms(targets[i]["post"], targets[i].get("postLabel")),
+                label=L("對方當值（必選）", "Counterpart duty (required)")).classes("w-full").props("data-testid=exchange-target")
+            empty = ui.label(no_swap).props("role=status data-testid=duty-request-unavailable")
+            empty.set_visibility(False)
+            reason = ui.textarea(L("調更原因（雙方及 Head 可見，必填）", "Reason (both parties and Head can see it; required)")).props("autogrow maxlength=1000 data-testid=exchange-reason").classes("w-full")
+            preview_body = ui.column().classes("w-full gap-2").props("data-testid=exchange-preview")
+            consent = ui.checkbox(L("我同意以上安排，邀請對方確認", "I agree and invite the other prefect to confirm"), value=False).classes("min-h-11").props("data-testid=exchange-consent")
+            consent.set_visibility(False)
         pending = None
         one_off = None
         method_fields.extend((selection, reason, consent))
@@ -453,9 +467,8 @@ async def new_exchange(publication: str = "", date: str = "", post: str = "", in
                 mutation.controls((selection, reason, button, consent, one_off), submit=(button, consent, one_off))
                 if stale and mutation.alive() and not button.is_deleted:
                     button.disable()
-        button = ui.button(L("核對調更提案", "Review exchange proposal"), on_click=save).props("data-testid=exchange-submit").classes("min-h-11")
-        if not targets:
-            button.disable()
+        with editor:
+            button = ui.button(L("核對調更提案", "Review exchange proposal"), on_click=save).props("data-testid=exchange-submit").classes("min-h-11")
         selection.on_value_change(invalidated)
         reason.on_value_change(invalidated)
 
@@ -464,7 +477,7 @@ async def new_exchange(publication: str = "", date: str = "", post: str = "", in
 
         def mark_stale():
             nonlocal stale
-            if not mutation.alive():
+            if not mutation.alive() or mutation.settled_receipt:
                 return
             stale = True
             invalidated()
@@ -474,26 +487,32 @@ async def new_exchange(publication: str = "", date: str = "", post: str = "", in
 
         async def changed(current):
             nonlocal choices, targets, stale
+            if mutation.settled_receipt:
+                return
             if busy or mutation.unresolved():
                 # The in-flight command keeps its identity. Never auto-resubmit.
                 mark_stale()
                 raise WorkflowConflictError("Wait for the current command receipt before refreshing.")
             invalidated()
             refreshed = await run.io_bound(portal.exchange_choices, publication, source)
-            if not live.alive() or protected.is_deleted or selection.is_deleted:
+            if not live.alive() or protected.is_deleted or selection.is_deleted or mutation.settled_receipt:
                 return
             prior = targets.get(selection.value)
             choices = refreshed
-            targets = {str(i): item for i, item in enumerate(choices["targets"])}
+            targets = available_targets()
             empty.set_visibility(not targets)
+            selection.set_visibility(bool(targets))
+            button.set_visibility(bool(targets))
             kept = next((i for i, item in targets.items() if prior and all(item[k] == prior[k]
                 for k in ("date", "post", "seatIndex", "personId"))), None)
-            selection.set_options({i: duty_label(item) + (L("（已有保留）", " (reserved)") if item["reserved"] else "")
+            selection.set_options({i: duty_label(item)
                 for i, item in targets.items()}, value=kept)
             stale = False
             mutation.controls((button, consent), submit=(button, consent))
             if not targets:
                 button.disable()
+                mutation.note(L("已填寫的原因會保留。", "Your reason is kept.") if reason.value else "")
+                return
             mutation.note(L("安排已重新核對；原因保留，請重新核對提案並同意。", "Assignments refreshed; reason retained. Review the proposal and consent again."))
 
         from nicegui_app.ui.member_live import MemberLive

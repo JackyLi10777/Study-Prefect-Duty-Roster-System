@@ -1,4 +1,5 @@
 """Edit effective-date rules without replacing the surrounding policy editor."""
+from collections import Counter
 from datetime import date
 import json
 from uuid import uuid4
@@ -30,8 +31,39 @@ def event_kinds():
 
 
 def calendar_service_names(policies):
-    return {post.business.value: business_label(post.business, post.display_name, post.display_name_zh)
-            for policy in policies for post in getattr(policy, 'display_businesses', policy.businesses) if not post.archived}
+    """Keep one option per service, retaining names in effective date order."""
+    labels = {}
+    for policy in policies:
+        posts = [post for post in getattr(policy, 'display_businesses', policy.businesses) if not post.archived]
+        names = [business_label(post.business, post.display_name, post.display_name_zh) for post in posts]
+        counts = Counter(names)
+        titles = [f'{name} · {post.room}' if counts[name] > 1 and post.room else name
+                  for name, post in zip(names, posts)]
+        duplicates = Counter(titles)
+        for index, (post, title) in enumerate(zip(posts, titles), 1):
+            if duplicates[title] > 1:
+                title += L(f' · 第 {index} 項', f' · Service {index}')
+            labels.setdefault(post.business.value, {})[title] = None
+    return {key: ' → '.join(versions) for key, versions in labels.items()}
+
+
+def event_rule_versions(start, end, baseline, periods):
+    """Only include rules that can cover this event, including gaps between periods."""
+    if not start or (end and end < start):
+        return tuple(dict.fromkeys([baseline, *(v for _, _, v in periods)]))
+    stop = end or start
+    versions = []
+    covered = None
+    for left, right, revision in sorted(periods):
+        if not left or not right or right < left or right < start or left > stop:
+            continue
+        if (not covered and left > start) or (covered and (date.fromisoformat(left) - date.fromisoformat(covered)).days > 1):
+            versions.append(baseline)
+        versions.append(revision)
+        covered = max(covered or right, right)
+    if not covered or covered < stop:
+        versions.append(baseline)
+    return tuple(dict.fromkeys(versions))
 
 
 def calendar_from_fields(year, baseline, periods, read_revision, *, events=()):
@@ -72,6 +104,7 @@ async def open_policy_calendar(workflow, *, year, run_action, return_to_planning
     latest, snapshot = loaded
     versions = {revision: L(f'規則 v{revision}', f'Rules v{revision}') for revision in range(1, latest.revision+1)}
     state = {'snapshot': snapshot, 'busy': False, 'dirty': False, 'intent': None, 'blocked': False}
+    policies = {latest.revision: latest.policy}
     period_controls = []
     event_controls = []
     bounds = f'min={year}-09-01 max={year+1}-08-31'
@@ -94,6 +127,8 @@ async def open_policy_calendar(workflow, *, year, run_action, return_to_planning
         .sy-calendar-event .sy-calendar-event-name{grid-column:1/-1}
         .sy-calendar-event .sy-calendar-event-scope{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;grid-column:1/-1}
         .sy-calendar-event .sy-calendar-event-scope .q-select,.sy-calendar-event .sy-calendar-event-note{grid-column:1/-1}
+        .sy-calendar-event-scope .q-chip{height:auto;min-height:1.75em;max-width:100%;margin-inline:0}
+        .sy-calendar-event-scope .q-chip__content,.sy-calendar-event-scope .q-chip__content .ellipsis{white-space:normal;overflow-wrap:anywhere;line-height:1.4}
         .sy-calendar-event .q-btn{grid-column:1/-1;justify-self:end;min-width:44px;min-height:44px}
         @media(max-width:560px){.sy-calendar-event .sy-calendar-event-choice{grid-column:1/-1}}
         @media(max-width:380px){.sy-calendar-event{grid-template-columns:minmax(0,1fr)}}
@@ -112,8 +147,10 @@ async def open_policy_calendar(workflow, *, year, run_action, return_to_planning
             ui.label(L('校務日程', 'School events')).classes('font-medium mt-3')
             event_rows = ui.column().classes('w-full gap-0')
             add_event_button = ui.button(L('新增校務日程', 'Add school event'), icon='add').props('outline data-testid=calendar-add-event')
-        with ui.row().classes('w-full gap-2 flex-wrap'):
+        with ui.row().classes('w-full gap-2 flex-wrap mt-4'):
             save = ui.button(L('儲存日曆', 'Save calendar')).props('data-testid=calendar-save')
+            impact = ui.button(L('預覽更表影響', 'Preview roster impact'), icon='compare_arrows').props(
+                'outline no-caps data-testid=calendar-impact')
             disable = ui.button(L('停用日曆', 'Disable calendar')).props('outline data-testid=calendar-disable')
             reload_button = ui.button(L('重新讀取', 'Reload')).props('flat data-testid=calendar-reload')
             close = ui.button(L('返回排表', 'Back to roster planning') if return_to_planning else
@@ -125,6 +162,7 @@ async def open_policy_calendar(workflow, *, year, run_action, return_to_planning
         save.set_enabled(not state['busy'] and not state['blocked'] and
                          (state['dirty'] or state['intent'] is not None or state['snapshot'].calendar is None))
         save.set_text(L('重試並核對結果', 'Retry and check result') if state['intent'] is not None else L('儲存日曆', 'Save calendar'))
+        impact.set_enabled(editing)
         disable.set_enabled(editing and state['snapshot'].calendar is not None)
         reload_button.set_enabled(editing)
         close.set_enabled(not state['busy'])
@@ -133,23 +171,64 @@ async def open_policy_calendar(workflow, *, year, run_action, return_to_planning
         state['dirty'] = True
         refresh_buttons()
 
+    def service_options(item, chosen):
+        periods = [(p['start'].value or '', p['end'].value or '', p['revision'].value) for p in period_controls]
+        selected = event_rule_versions(item['start'].value, item['end'].value, baseline.value, periods)
+        names = calendar_service_names(policies[v] for v in selected if v in policies)
+        names.update({service.value: business_label(service)
+                      for service in (BusinessId.CP_FORM_1, BusinessId.CP_FORM_2, BusinessId.CP_FORM_3)})
+        for service in chosen:
+            if service not in names:
+                old = calendar_service_names(policies.values()).get(service, L('已停用服務', 'Inactive service'))
+                names[service] = old + L('（請核對日期）', ' (check dates)')
+        return names
+
+    def refresh_services():
+        for item in event_controls:
+            field = item['services']
+            options = service_options(item, field.value)
+            if options != field.options:
+                field.set_options(options)
+
+    def dates_changed():
+        changed()
+        refresh_services()
+
+    def revision_changed(event):
+        changed()
+        revision = event.value
+        if revision in policies:
+            refresh_services()
+            return
+
+        async def read_selected_rule():
+            reference = await run_action(lambda: workflow.policy_revision(year, revision))
+            if modal.is_deleted:
+                return
+            if reference is _OPERATION_FAILED:
+                status.set_text(L('未能讀取服務名稱。請重新選擇規則。', 'Could not load service names. Select the rules again.'))
+                return
+            policies[revision] = reference.policy
+            refresh_services()
+        return read_selected_rule()
+
     def add_period(start='', end='', revision=None, *, mark=True):
         item = {}
         with rows:
             with ui.element('div').classes('sy-calendar-period w-full') as row:
-                item['start'] = ui.input(L('開始日期', 'Start date'), value=start, on_change=changed).props(f'type=date outlined {bounds} data-testid=calendar-start')
-                item['end'] = ui.input(L('結束日期', 'End date'), value=end, on_change=changed).props(f'type=date outlined {bounds} data-testid=calendar-end')
-                item['revision'] = ui.select(versions, label=L('使用規則', 'Use rules'), value=revision or latest.revision, on_change=changed).props('outlined data-testid=calendar-period-version')
+                item['start'] = ui.input(L('開始日期', 'Start date'), value=start, on_change=dates_changed).props(f'type=date outlined {bounds} data-testid=calendar-start')
+                item['end'] = ui.input(L('結束日期', 'End date'), value=end, on_change=dates_changed).props(f'type=date outlined {bounds} data-testid=calendar-end')
+                item['revision'] = ui.select(versions, label=L('使用規則', 'Use rules'), value=revision or latest.revision, on_change=revision_changed).props('outlined data-testid=calendar-period-version')
                 def remove():
                     period_controls.remove(item)
                     row.delete()
                     empty.set_visibility(not period_controls)
-                    changed()
+                    dates_changed()
                 ui.button(icon='delete_outline', on_click=remove).props(f'flat round aria-label="{attr(L("移除此期間", "Remove period"))}" data-testid=calendar-remove')
         period_controls.append(item)
         empty.set_visibility(False)
         if mark:
-            changed()
+            dates_changed()
 
     def add_event(event=None):
         item = {}
@@ -177,10 +256,10 @@ async def open_policy_calendar(workflow, *, year, run_action, return_to_planning
         with event_rows, ui.element('div').classes('sy-calendar-event w-full') as row:
             item['name'] = ui.input(L('日程名稱', 'Event name'), value=event.name if event else '', on_change=changed).props(
                 'outlined maxlength=120 data-testid=calendar-event-name').classes('sy-calendar-event-name')
-            item['start'] = ui.input(L('日期', 'Date'), value=event.start.isoformat() if event else '', on_change=changed).props(
+            item['start'] = ui.input(L('日期', 'Date'), value=event.start.isoformat() if event else '', on_change=dates_changed).props(
                 f'type=date outlined {bounds} data-testid=calendar-event-start')
             end = event.end.isoformat() if event and event.end != event.start else ''
-            item['end'] = ui.input(L('結束日（選填）', 'End (optional)'), value=end, on_change=changed).props(
+            item['end'] = ui.input(L('結束日（選填）', 'End (optional)'), value=end, on_change=dates_changed).props(
                 f'type=date outlined {bounds} data-testid=calendar-event-end')
             item['kind'] = ui.select(event_kinds(), label=L('類別', 'Category'), value=event.kind if event else 'school_activity',
                                      on_change=choose_kind).props('outlined data-testid=calendar-event-kind').classes('sy-calendar-event-choice')
@@ -188,15 +267,8 @@ async def open_policy_calendar(workflow, *, year, run_action, return_to_planning
                               'services' if event.services else 'note') if event else 'note'
             item['effect'] = ui.select(effects, label=L('服務安排', 'Service operation'), value=initial_effect, on_change=choose_effect).props(
                 'outlined data-testid=calendar-event-operation').classes('sy-calendar-event-choice')
-            calendar = state['snapshot'].calendar
-            policies = ([calendar.baseline.policy, *(period.policy_ref.policy for period in calendar.periods)]
-                        if calendar else [])
-            service_names = calendar_service_names((*policies, latest.policy))
-            service_names.update({service.value: business_label(service)
-                                  for service in (BusinessId.CP_FORM_1, BusinessId.CP_FORM_2, BusinessId.CP_FORM_3)})
             chosen = [service.value for service in event.services] if event else []
-            for service in chosen:
-                service_names.setdefault(service, L('已停用服務', 'Inactive service'))
+            service_names = service_options(item, chosen)
             with ui.element('div').classes('sy-calendar-event-scope') as item['scope']:
                 item['services'] = ui.select(service_names, value=chosen, multiple=True, label=L('服務', 'Services'),
                                              on_change=changed).props('outlined use-chips data-testid=calendar-event-services')
@@ -223,6 +295,10 @@ async def open_policy_calendar(workflow, *, year, run_action, return_to_planning
         period_controls.clear()
         event_rows.clear()
         event_controls.clear()
+        policies[latest.revision] = latest.policy
+        if value.calendar:
+            for ref in (value.calendar.baseline, *(period.policy_ref for period in value.calendar.periods)):
+                policies[ref.revision] = ref.policy
         baseline.set_value(value.calendar.baseline.revision if value.calendar else latest.revision)
         for period in value.calendar.periods if value.calendar else ():
             add_period(period.start.isoformat(), period.end.isoformat(), period.policy_ref.revision, mark=False)
@@ -234,8 +310,8 @@ async def open_policy_calendar(workflow, *, year, run_action, return_to_planning
                         L('日期安排未啟用。可選擇規則及期間後儲存。', 'Date schedule is off. Choose rules and periods, then save.'))
         refresh_buttons()
 
-    async def save_intent(*, disabling=False):
-        if state['busy'] or state['blocked']:
+    async def handle_calendar(*, preview=False, disabling=False):
+        if state['busy'] or state['blocked'] or (preview and state['intent'] is not None):
             return
         state['busy'] = True
         refresh_buttons()
@@ -277,6 +353,10 @@ async def open_policy_calendar(workflow, *, year, run_action, return_to_planning
                         status.set_text(L('請填齊日程名稱和日期。日期須在本學年內，規則期間不可重疊，日程不可重複。',
                                           'Enter event names and dates within this school year. Rule periods must not overlap and events must be distinct.'))
                         return
+                if preview:
+                    from nicegui_app.ui.policy_impact import open_policy_impact
+                    open_policy_impact(workflow, latest, calendar, run_action=run_action, return_focus_id=impact.id)
+                    return
                 state['intent'] = (calendar, state['snapshot'].revision, f'policy-calendar:{uuid4().hex}')
             calendar, revision, command = state['intent']
             outcome, result = await submit_calendar(workflow, year, calendar, revision, command, run_action)
@@ -330,10 +410,11 @@ async def open_policy_calendar(workflow, *, year, run_action, return_to_planning
         else:
             modal.close()
 
-    baseline.on_value_change(changed)
+    baseline.on_value_change(revision_changed)
     add.on_click(lambda: add_period())
-    save.on_click(lambda: save_intent())
-    disable.on_click(lambda: save_intent(disabling=True))
+    save.on_click(lambda: handle_calendar())
+    impact.on_click(lambda: handle_calendar(preview=True))
+    disable.on_click(lambda: handle_calendar(disabling=True))
     reload_button.on_click(reload_calendar)
     close.on_click(leave)
     modal.on('keydown', leave, js_handler="event => {if(event.key==='Escape' && !event.defaultPrevented){event.preventDefault();event.stopPropagation();emit();}}")

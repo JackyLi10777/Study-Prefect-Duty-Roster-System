@@ -1,5 +1,5 @@
 """Member date-bounded changes on the existing consent/command/backup owner."""
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 import hashlib
 import json
 from uuid import uuid4
@@ -46,15 +46,24 @@ def _with_restriction(scope, allowed, restriction):
     return {**scope, "restriction": dict(restriction)}
 
 
-def restriction_start(scope, clock):
-    """First remaining weekday. Never change earlier dates when restoring availability."""
+def restriction_release_window(scope, clock):
+    """Resolve the same remaining dates for history and the member's write."""
     today = clock.membership_date
     finish = scope["restriction"].get("end")
     if finish and clock.reference and clock.reference.strftime("%H:%M") >= finish:
         today += timedelta(days=1)
     start = max(date.fromisoformat(scope["start"]), today)
     offset = min((DAY_CODES.index(day) - start.weekday()) % 7 for day in scope["weekdays"])
-    return start + timedelta(days=offset) if offset <= (date.fromisoformat(scope["end"]) - start).days else None
+    if offset > (date.fromisoformat(scope["end"]) - start).days:
+        return "expired", None
+    first = start + timedelta(days=offset)
+    if finish and clock.reference is None:
+        # UTC still determines membership dates. A local cutoff needs the
+        # school clock unless it is ahead of every possible UTC offset.
+        cutoff = datetime.combine(first, time.fromisoformat(finish))
+        if cutoff < clock.utc_now + timedelta(days=1):
+            return "timezone_needed", None
+    return "active", first
 
 
 class DatedAvailabilityMixin:
@@ -218,7 +227,9 @@ class DatedAvailabilityMixin:
             if session.scalar(select(AvailabilityChangeRecord.sequence).where(
                     AvailabilityChangeRecord.request_id == record.id, AvailabilityChangeRecord.allowed.is_(True))):
                 raise WorkflowConflictError("This duty restriction was already released.")
-            effective = restriction_start(scope, member_business_time(session))
+            state, effective = restriction_release_window(scope, member_business_time(session))
+            if state == "timezone_needed":
+                raise WorkflowConflictError("Set the school timezone to check this restriction's end time.")
             if effective is None:
                 raise WorkflowConflictError("This personal restriction has ended.")
             now = self.workflow._now()

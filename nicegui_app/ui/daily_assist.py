@@ -219,7 +219,7 @@ async def open_daily_editor(workflow, editor, receipt, refresh):
                 dispatched[0] = True
                 return guarded_selection(lambda: workflow.regenerate_dated_draft(reviewed.schedule_id,
                     expected_version=reviewed.version, command_id=command, assist_choices=submitted_choices))
-            await run_roster_action(work, on_settled=settle)
+            await run_roster_action(work, on_settled=settle, progress="generate")
 
         confirm = ui.button(L("儲存選擇並重新生成", "Save choices and regenerate"), on_click=submit).props("data-testid=daily-assist-save")
         close = ui.button(L("取消本次修改", "Cancel these changes"), on_click=modal.close).props("flat")

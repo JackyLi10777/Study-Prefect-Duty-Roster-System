@@ -12,6 +12,7 @@ PRIORITIES = {
     'grade_ascending': ('年級由低至高', 'Lower forms first'),
     'grade_descending': ('年級由高至低', 'Higher forms first'),
     'longest_wait': ('距上次安排較久優先', 'Longest since last assignment first'),
+    'mentoring_support': ('同崗師徒支援優先', 'Prefer mentoring at the same post'),
     'same_service_experience': ('同一服務的過往安排較多優先', 'More previous assignments in this service first'),
 }
 
@@ -87,6 +88,8 @@ class OrdinaryAllocationSettings(Element, component='ordinary_allocation.js'):
             limits=L('留空表示不加上限。上限計入期間內所有已發布安排（包括未來安排）及本草稿；主管安排亦計入，CP 另計。',
                      'Blank adds no limit. Limits count all published assignments in the selected period, including future assignments, plus this draft. Supervisor duties count; CP is separate.'),
             basis=L('歷史統計以當值日前的已發布安排為準。', 'Historical totals use published assignments before the duty date.'),
+            mentoring=L('同日同崗同地點，優先安排需要支援的風紀與統計期內曾獲編此崗的同伴一起當值。',
+                        'At the same post and location on the same day, pair a prefect needing support with a peer previously assigned there in the history window when possible.'),
             experience=L('同一服務的過往安排不計本草稿，亦扣除已記錄未當值的安排。',
                          'Previous assignments in the same service exclude this draft and duties recorded as not served.'),
             unknown=L('沒有上次安排日期表示資料不足，不等於從未當值。',

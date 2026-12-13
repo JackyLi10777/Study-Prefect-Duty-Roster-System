@@ -111,9 +111,10 @@ class MemberPortal(StudyWorkAccess):
                 reader = session.scalar(select(TeacherReaderRecord).where(
                     TeacherReaderRecord.account_id == account.id, TeacherReaderRecord.active.is_(True)))
                 if reader is not None:
-                    from nicegui_app.services.teacher_readers import validate
+                    from nicegui_app.services.teacher_readers import reader_login_current, validate
                     validate(session)
-                    result['publishedRosterReader'] = True
+                    if reader_login_current(session, reader, principal):
+                        result['publishedRosterReader'] = True
                 return result
             from nicegui_app.services.teacher_readers import pending_reader
             if pending_reader(session, principal) is not None:

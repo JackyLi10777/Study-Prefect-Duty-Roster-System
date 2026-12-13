@@ -672,7 +672,7 @@ def render_creation(workflow, *, reviewed=None, custom_profile=None, copy_source
                 source_id=reviewed.schedule_id if reviewed else None,
                 expected_version=reviewed.version if reviewed else None,
                 default_rooms=baseline is None, return_focus_id=scenarios_button.id)
-        scenarios_button = ui.button(L('比較排班方案', 'Compare scheduling scenarios'), icon='compare_arrows',
+        scenarios_button = ui.button(L('比較排更方案', 'Compare scheduling scenarios'), icon='compare_arrows',
                   on_click=compare_scenarios).props('outline data-testid=cp-scenarios-open')
 
         async def generate():
@@ -721,12 +721,14 @@ def render_creation(workflow, *, reviewed=None, custom_profile=None, copy_source
                         assist_mode=getattr(seed, "assist_mode", AssistAssignmentMode.LEGACY_FIXED_WEEKDAY),
                         history_multiplier=getattr(seed, "history_multiplier", 1.0))
                     result = await _run(lambda: workflow.revise_custom_draft(reviewed.schedule_id, args[0], args[5],
-                        expected_version=reviewed.version, **options) if old else workflow.create_custom_draft(args[0], args[5], **options))
+                        expected_version=reviewed.version, **options) if old else workflow.create_custom_draft(args[0], args[5], **options),
+                        progress="generate")
                 else:
                     result = await _run(lambda: workflow.revise_cp_draft(reviewed.schedule_id, args[0].policy, *args[1:4],
                         leaves=args[4], rooms_confirmed=True, expected_version=reviewed.version,
                         exceptions=old.exceptions, command_id=state["intent"][1], calendar_revisions=revisions) if old else workflow.create_cp_draft(
-                        *args[:4], leaves=args[4], rooms_confirmed=True, command_id=state["intent"][1], calendar_revisions=revisions))
+                        *args[:4], leaves=args[4], rooms_confirmed=True, command_id=state["intent"][1], calendar_revisions=revisions),
+                        progress="generate")
                 if result is _OPERATION_FAILED:
                     status.set_text(L("未能確認生成；輸入已保留，相同選擇可重試。", "Generation not confirmed; inputs remain and unchanged choices can be retried."))
                 else:
@@ -797,7 +799,7 @@ def render_cp_regeneration(workflow, editor, receipt, refresh):
                             modal.close()
                     refresh()
                 await _run(lambda: workflow.regenerate_dated_draft(reviewed.schedule_id,
-                    expected_version=reviewed.version, command_id=command), on_settled=settled)
+                    expected_version=reviewed.version, command_id=command), on_settled=settled, progress="generate")
             ui.button(L("確認重新生成", "Regenerate"), on_click=submit)
             ui.button(L("取消", "Cancel"), on_click=modal.close).props("flat")
         modal.on("hide", modal.delete)

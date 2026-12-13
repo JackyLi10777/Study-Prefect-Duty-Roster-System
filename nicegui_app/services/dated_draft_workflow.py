@@ -36,7 +36,7 @@ from nicegui_app.services.transaction_policy_repository import TransactionPolicy
 from nicegui_app.services.workflow_types import WorkflowConflictError, WorkflowError, WorkflowMaintenanceError
 from nicegui_app.services.cp_workflow import CpWorkflowMixin
 from nicegui_app.services.custom_workflow import CustomWorkflowMixin, prepare_custom
-from nicegui_app.services.ordinary_history import fairness_occupancy, ordinary_history_arguments
+from nicegui_app.services.ordinary_history import fairness_occupancy, ordinary_history_arguments, ranking_history_arguments
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -174,7 +174,7 @@ class DatedDraftWorkflowMixin(CpWorkflowMixin, CustomWorkflowMixin):
             if snapshot.version != expected_version:
                 raise WorkflowConflictError("This draft changed; reload before choosing a person.")
             people, leaves, occupied = self._publication_inputs(session, snapshot.draft)
-            history_args = ordinary_history_arguments(snapshot.draft, self._current_publications(session), session=session)
+            history_args = ranking_history_arguments(snapshot.draft, self._current_publications(session), session=session, seat=seat)
             stat = self.database_path.stat()
             source = (str(self.database_path.resolve()), stat.st_dev, stat.st_ino, stat.st_ctime_ns)
         return cached_candidate_review(source, snapshot, seat, people, leaves, occupied, changes, locks, cache, **history_args)
@@ -237,7 +237,7 @@ class DatedDraftWorkflowMixin(CpWorkflowMixin, CustomWorkflowMixin):
                             snapshot.draft.leaves,year_start=snapshot.draft.policy_ref.year_start)
                     else:
                         people, leaves, occupied = self._publication_inputs(session,snapshot.draft)
-                    history_args = ordinary_history_arguments(snapshot.draft, self._current_publications(session), session=session)
+                    history_args = ranking_history_arguments(snapshot.draft, self._current_publications(session), session=session)
                     stamp = self._dated_input_stamp(session)
                 preview = preview_repair(snapshot,people=people,leaves=leaves,occupied=occupied,
                     changes=changes,locks=locks,exclusions=exclusions,history=history,editable_keys=editable_keys, **history_args)

@@ -35,6 +35,15 @@ class LocalSyntheticWorkflow(RosterWorkflow):
             backup_dir=Path(contract["backupDirectory"]), seed_path=None,
             notification_smtp_policy="local-synthetic-smtp-v1")
 
+    @staticmethod
+    def _synthetic_reader_reauthentication(session, reader, principal):
+        # The local issuer uses this machine's clock, and cannot admit the
+        # teacher while revoked. Exclude the entire second of revocation.
+        from nicegui_app.persistence.models import TeacherReaderRevisionRecord
+        revoked = session.get(TeacherReaderRevisionRecord, (reader.id, reader.version - 1))
+        issued = principal.provider_token_issued_at
+        return issued is not None and issued > int(revoked.created_at.replace(tzinfo=timezone.utc).timestamp())
+
     def _require_synthetic_context(self, context_id, *, bootstrap):
         if (not self._local_seeding or context_id != self._local_seed_context
                 or self.database_path != Path(self.local_contract["databasePath"])

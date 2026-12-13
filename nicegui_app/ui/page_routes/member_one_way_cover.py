@@ -52,30 +52,31 @@ async def new_one_way_cover(publication: str = "", date: str = "", post: str = "
             unavailable_duty(L("這張更表已更新，請從「我的當值」核對目前安排。",
                                "This roster has changed. Check your current assignment in My duties."))
             return
-        source_view(choices["source"])
-        method_fields = []
-        busy = False
-        request_method_switch(portal, mutation, 'oneWayCover', publication, source, lambda: choices['version'],
-                              method_fields, lambda: busy)
-        if ready["oneWayCover"]:
-            unavailable_duty(L("Head 尚需設定：", "Head setup required: ") + missing_policy_settings(ready["oneWayCover"]))
-            return
-        if not has_cover_candidates(choices):
-            return
-        ui.label(L("選擇代崗人選。發出邀請前可核對安排及回覆期限。這次毋須補當值。",
-                   "Choose a prefect. Review the arrangement and reply deadline before sending. No return duty is owed."))
-        search = ui.input(L("搜尋當日沒有當值的成員", "Search members without a duty that day")).props("clearable maxlength=100 data-testid=cover-search").classes("w-full")
-        offer_names, clear_suggestions = attach_loaded_suggestions(search)
-        selection = ReferenceSearchSelect(
-            {item["id"]: person_label(item["name"], match_code=item.get("matchCode")) for item in choices["items"]},
-            label=L("代崗成員（必選）", "Covering member (required)"), reference=None, with_input=False).classes("w-full").props("data-testid=cover-recipient")
-        empty = unavailable_duty(L("找不到符合搜尋條件的風紀。請更改或清除搜尋字詞。", "No matching prefects. Change or clear your search."), alert=False)
-        empty.set_visibility(False)
-        candidates = ui.row().classes("w-full")
-        reason = ui.textarea(L("原因（雙方及 Head 可見，必填）", "Reason (visible to both parties and Head; required)")).props("autogrow maxlength=1000 data-testid=cover-reason").classes("w-full")
-        preview = ui.column().classes("w-full gap-2").props("data-testid=cover-preview")
-        consent = ui.checkbox(L("我同意由對方代崗，這次毋須補當值", "I consent to this one-way cover; no return duty is arranged"), value=False).classes("min-h-11").props("data-testid=cover-consent")
-        consent.set_visibility(False)
+        with ui.column().classes("w-full") as editor:
+            source_view(choices["source"])
+            method_fields = []
+            busy = False
+            request_method_switch(portal, mutation, 'oneWayCover', publication, source, lambda: choices['version'],
+                                  method_fields, lambda: busy)
+            if ready["oneWayCover"]:
+                unavailable_duty(L("Head 尚需設定：", "Head setup required: ") + missing_policy_settings(ready["oneWayCover"]))
+                return
+            if not has_cover_candidates(choices):
+                return
+            ui.label(L("選擇代崗人選。發出邀請前可核對安排及回覆期限。這次毋須補當值。",
+                       "Choose a prefect. Review the arrangement and reply deadline before sending. No return duty is owed."))
+            search = ui.input(L("搜尋當日沒有當值的成員", "Search members without a duty that day")).props("clearable maxlength=100 data-testid=cover-search").classes("w-full")
+            offer_names, clear_suggestions = attach_loaded_suggestions(search)
+            selection = ReferenceSearchSelect(
+                {item["id"]: person_label(item["name"], match_code=item.get("matchCode")) for item in choices["items"]},
+                label=L("代崗成員（必選）", "Covering member (required)"), reference=None, with_input=False).classes("w-full").props("data-testid=cover-recipient")
+            empty = unavailable_duty(L("找不到符合搜尋條件的風紀。請更改或清除搜尋字詞。", "No matching prefects. Change or clear your search."), alert=False)
+            empty.set_visibility(False)
+            candidates = ui.row().classes("w-full")
+            reason = ui.textarea(L("原因（雙方及 Head 可見，必填）", "Reason (visible to both parties and Head; required)")).props("autogrow maxlength=1000 data-testid=cover-reason").classes("w-full")
+            preview = ui.column().classes("w-full gap-2").props("data-testid=cover-preview")
+            consent = ui.checkbox(L("我同意由對方代崗，這次毋須補當值", "I consent to this one-way cover; no return duty is arranged"), value=False).classes("min-h-11").props("data-testid=cover-consent")
+            consent.set_visibility(False)
         pending, generation = None, 0
         proposal_revision = 0
         controls = [selection, reason, consent, search]
@@ -130,6 +131,10 @@ async def new_one_way_cover(publication: str = "", date: str = "", post: str = "
                 if turn == generation:
                     clear_suggestions()
                     mutation.note(L("未能更新候選；已填內容保留。", "Candidates could not refresh; your input is retained."))
+        def submitted(result):
+            editor.set_visibility(False)
+            open_exchange_result(result)
+
         async def save():
             nonlocal pending, busy
             if busy or mutation.blocked():
@@ -162,7 +167,7 @@ async def new_one_way_cover(publication: str = "", date: str = "", post: str = "
                     expected_version=choices["version"], preview_fingerprint=pending[0]["fingerprint"],
                     request_reason=reason.value, confirmed=True, command_id=pending[1]),
                     expected={"kind": "submission", "proposal": pending[0]},
-                    after=open_exchange_result)
+                    after=submitted)
             except PermissionError:
                 mutation.deny()
             except Exception:
@@ -171,7 +176,8 @@ async def new_one_way_cover(publication: str = "", date: str = "", post: str = "
                 busy = False
                 mutation.controls(controls, submit=controls)
                 update_action()
-        button = ui.button(L("預覽單向代崗", "Preview one-way cover"), on_click=save).classes("min-h-11").props("data-testid=cover-submit")
+        with editor:
+            button = ui.button(L("預覽單向代崗", "Preview one-way cover"), on_click=save).classes("min-h-11").props("data-testid=cover-submit")
         for control in (selection, reason):
             control.on_value_change(lambda _: invalidate())
         consent.on_value_change(lambda _: update_action())

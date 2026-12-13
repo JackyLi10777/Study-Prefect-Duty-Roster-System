@@ -15,7 +15,7 @@ import time
 from uuid import uuid4
 
 from nicegui_app.demo_contract import (DemoLocalBinding, DemoLimits, DemoLease, DemoUnavailable,
-    DemoCapacityError, DemoTakeoverRequired, OWNER, ROLES, physical_path)
+    DemoCapacityError, DemoTakeoverRequired, DemoCleanupPending, OWNER, ROLES, physical_path)
 from nicegui_app.services.guest_workspace import GuestSnapshotCodec, GuestSnapshotError
 from nicegui_app.services.roster_workflow import RosterWorkflow
 from nicegui_app.services.command_outcome import CommandOutcome, failure_outcome
@@ -34,6 +34,7 @@ class _Workspace:
     expires_at: float
     scenario: datetime
     generation: int = 1
+    write_order: int = 0
     role: str = "head"
     running: bool = False
     seeding: bool = True
@@ -64,8 +65,15 @@ class _DemoWorkflow(RosterWorkflow):
             if type(lease) is not DemoLease or lease.role != role:
                 raise DemoUnavailable("This synthetic role does not own the callback.")
 
+    def _synthetic_reader_reauthentication(self, session, reader, principal):
+        # Changing to the administrator and back issues a different lease.
+        # The previous teacher generation can no longer enter this workflow.
+        self._require_synthetic_role(self._demo_workspace.identity, "teacher")
+        return principal == self._demo_workspace.fixture["principals"]["teacher"]
+
     def _now(self):
-        return self._demo_workspace.scenario
+        workspace = self._demo_workspace
+        return workspace.scenario + timedelta(microseconds=workspace.write_order)
 
     def _assert_business_write_admitted(self, *args, **kwargs):
         self._demo_guard()
@@ -189,7 +197,7 @@ class DemoRegistry:
             with self._condition:
                 self._require(lease)
             return True
-        except DemoUnavailable:
+        except PermissionError:
             return False
 
     def open(self, owner, client_id):
@@ -204,9 +212,9 @@ class DemoRegistry:
             prior = self._contexts.get(self._owners.get(owner))
             if prior is not None:
                 if prior.stopped:
-                    raise DemoUnavailable("Previous context cleanup is incomplete.")
+                    raise DemoCleanupPending("Previous context cleanup is incomplete.")
                 if prior.client_id != client_id:
-                    raise DemoTakeoverRequired("Another page owns this context. Explicit takeover is required.")
+                    raise DemoTakeoverRequired(prior.identity, prior.generation)
                 return self._issue(prior)
             if len(self._contexts) >= self.limits.maximum_contexts:
                 raise DemoCapacityError("Demo capacity is full; existing contexts remain unchanged.")
@@ -234,15 +242,17 @@ class DemoRegistry:
             finally:
                 _CALL.reset(token)
 
-    def takeover(self, owner, client_id):
+    def takeover(self, owner, client_id, *, expected):
         self._owner(owner)
         self._client(client_id)
-        if self._owner_guard is not None:
-            self._owner_guard(owner)
         with self._condition:
+            if self._owner_guard is not None:
+                self._owner_guard(owner)
             workspace = self._contexts.get(self._owners.get(owner))
             if workspace is None or workspace.owner != owner or workspace.stopped or self._monotonic() >= workspace.expires_at:
                 raise DemoUnavailable("No active context belongs to this owner.")
+            if expected != (workspace.identity, workspace.generation):
+                raise DemoUnavailable("The offered Demo has since changed.")
             if workspace.running:
                 raise DemoCapacityError("Wait for the current action to settle before takeover.")
             workspace.generation += 1
@@ -321,6 +331,10 @@ class DemoRegistry:
                 raise ValueError("Read operations do not accept command identities.")
             with self._admitted(lease) as workspace:
                 self._storage_bound(workspace)
+                if writing:
+                    # Separate consecutive commands in frozen scenario time. Otherwise
+                    # newest-first requests and notices sort by random ID on ties.
+                    workspace.write_order += 1
                 dispatched = True
                 try:
                     result = invoke(self, workspace, lease, operation, payload, command_id)
@@ -494,7 +508,7 @@ class DemoRegistry:
             workspace.stopped = True
             self._purge(workspace)
             if not workspace.cleanup_complete:
-                raise DemoUnavailable("Reset refused because cleanup is incomplete.")
+                raise DemoCleanupPending("Reset refused because cleanup is incomplete.")
             return self.open(owner, client)
 
     def stop_context(self, lease):

@@ -12,10 +12,10 @@ class DatedRepairPreview:
     result: RepairResult
 
 
-def preview_repair(snapshot, *, people, leaves, occupied, history=None, changes=None, locks=None, exclusions=(), editable_keys=None, ordinary_history=None):
+def preview_repair(snapshot, *, people, leaves, occupied, history=None, changes=None, locks=None, exclusions=(), editable_keys=None, **ranking):
     # Page changes are checked against the reviewed source. Live inputs may
     # invalidate the old occupants: repairing those is the purpose of this seam.
     draft = edit_draft(snapshot.draft, changes or {}, locks=locks)
     return DatedRepairPreview(snapshot, repair_draft(draft,people=people,leaves=leaves,
         occupied=occupied,history=history,exclusions=exclusions,editable_keys=editable_keys,
-        **({"ordinary_history": ordinary_history} if ordinary_history is not None else {})))
+        **ranking))

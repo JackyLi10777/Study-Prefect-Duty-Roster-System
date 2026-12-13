@@ -60,6 +60,8 @@ def _request_status(record):
     state = record.get("restrictionState")
     if state:
         return {"active": L("已批准 · 限制生效中", "Approved · restriction in effect"),
+                "timezone_needed": L("已批准 · 請 Head 設定校方時區後再核對結束時間。",
+                                     "Approved · Ask the Head to set the school time zone, then check the end time."),
                 "expired": L("已批准 · 限制已到期", "Approved · restriction ended"),
                 "released": L("已由本人解除限制", "Restriction lifted by member")}[state]
     return _status(record["status"])
@@ -113,10 +115,14 @@ def _withdrawal_receipt_matches(result, request_id, version, command):
 async def availability_page():
     with surface(L("我的可當值日", "My availability")) as main:
         from nicegui_app.ui.member_workbench import member_chrome
-        with member_chrome(main):
-            ui.link(L("我的當值", "My duties"), "/members").props("tabindex=0")
-            ui.link(L("可當值日使用說明", "Availability help"), "/members/help#availability").props("tabindex=0")
+        member_chrome(main)
         ui.label(L("我的可當值日", "My availability")).classes("text-2xl font-semibold").props("role=heading aria-level=1")
+        from nicegui_app.ui.picture_guide import picture_guide_button
+        from nicegui_app.ui.trial_navigation import guarded_navigation_link
+        from nicegui_app.ui.workflow_navigation import page_shortcuts
+        with page_shortcuts(L("可當值日相關入口", "Availability shortcuts")):
+            guarded_navigation_link(ui.link(L("返回我的當值", "Back to my duties"), "/members"))
+            picture_guide_button("availability")
         try:
             portal = get_member_portal()
             current = await run.io_bound(portal.my_availability)
@@ -125,9 +131,9 @@ async def availability_page():
             return
         if main.is_deleted:
             return
-        with ui.column().classes('w-full member-availability-intro'):
-            questionnaire = current.get('questionnaire', {})
-            if questionnaire.get('managed'):
+        questionnaire = current.get('questionnaire', {})
+        if questionnaire.get('managed'):
+            with ui.column().classes('w-full member-availability-intro'):
                 ui.label(L("恆常可當值日", "Recurring available weekdays")).classes("text-lg font-semibold").props("role=heading aria-level=2")
                 ui.label(L("目前生效：", "Currently effective: ") + days_label(current["days"])).props("data-testid=member-recurring-effective")
                 ui.label(L('沒有變更便毋須每學年重填。', 'No changes? You do not need to resubmit each academic year.'))

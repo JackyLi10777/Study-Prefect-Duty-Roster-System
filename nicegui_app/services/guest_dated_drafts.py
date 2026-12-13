@@ -17,7 +17,7 @@ from nicegui_app.services.dated_draft_types import DatedDraftCommandResult, Date
 from nicegui_app.services.dated_command_outcome import _DatedCommandOutcome
 from nicegui_app.services.daily_assist import selection_intent, selection_payload, validate_selection_update
 from nicegui_app.services.guest_policy import GuestPolicyRepository, guest_policy_command_id, validate_policy_state
-from nicegui_app.services.ordinary_history import capture_ordinary_history, ordinary_history_arguments
+from nicegui_app.services.ordinary_history import capture_ordinary_history, ordinary_history_arguments, ranking_history_arguments
 from nicegui_app.services.workflow_types import WorkflowConflictError, WorkflowError
 from nicegui_app.services.cp_workflow import GuestCpWorkflowMixin
 from nicegui_app.services.custom_workflow import GuestCustomWorkflowMixin, prepare_custom
@@ -178,7 +178,7 @@ class GuestDatedDraftMixin(GuestCpWorkflowMixin, GuestCustomWorkflowMixin):
         people, leaves, occupied = self._guest_publication_inputs(state, snapshot.draft)
         return cached_candidate_review((view.workspace_id, view.revision), snapshot, seat,
             people, leaves, occupied, changes, locks, cache,
-            **ordinary_history_arguments(snapshot.draft, self._guest_current_publications(state)))
+            **ranking_history_arguments(snapshot.draft, self._guest_current_publications(state), seat=seat))
 
     def dated_draft_edit_preview(self, schedule_id, *, expected_version, changes, locks):
         from nicegui_app.services.guest_publication import require_editable_publication_draft
@@ -222,7 +222,7 @@ class GuestDatedDraftMixin(GuestCpWorkflowMixin, GuestCustomWorkflowMixin):
             people, leaves, occupied = self._guest_publication_inputs(state,snapshot.draft)
         preview = preview_repair(snapshot,people=people,leaves=leaves,occupied=occupied,
             changes=changes,locks=locks,exclusions=exclusions,history=history,editable_keys=editable_keys,
-            **ordinary_history_arguments(snapshot.draft, self._guest_current_publications(state)))
+            **ranking_history_arguments(snapshot.draft, self._guest_current_publications(state)))
         if self._view().revision != view.revision:
             raise WorkflowConflictError("Inputs changed during the search; compare again.")
         return preview

@@ -9,6 +9,7 @@ from nicegui_app.runtime import get_member_portal
 from nicegui_app.ui.member_surface import surface, L
 from nicegui_app.ui.date_display import history_time_text
 from nicegui_app.ui.person_notice import ADMINISTRATOR_NOTICE_LABELS
+from nicegui_app.ui.person_labels import person_options
 from nicegui_app.ui.account_mutation import AccountMutation
 from nicegui_app.ui.account_mutation_receipts import security_receipt_matches
 
@@ -366,11 +367,12 @@ async def account_controls(security, *, protected, section=None):
         state["generation"] += 1
         state["searchGeneration"] += 1
         state["historyGeneration"] += 1
-    mutation = AccountMutation(protected, status, test_id="security",
+    mutation = AccountMutation(protected, status, test_id="security", concise=True,
         describe=lambda result: L("帳戶變更已提交，通知已記錄", "Account change committed; notification recorded")
-            + f" · v{result['version']} · {result['commandId']}" + " · " + (
+            + f" · v{result['version']} · " + (
                 backup_label(result, L("備份已核對", "Backup verified"), L("備份待修復", "Backup repair pending")))
             + (" · " + impact if (impact := _session_impact(result, committed=True)) else ""),
+        describe_details=lambda result: L("指令編號 ", "Command ID ") + result["commandId"],
         validator=security_receipt_matches, on_terminal=terminal, on_idle=lambda: sync())
     if section is not None:
         from nicegui_app.ui.head_workbench import keep_recovery_visible
@@ -394,18 +396,36 @@ async def account_controls(security, *, protected, section=None):
         history.set_enabled(active_target)
         for control in (action, logins, email, reason, consent):
             control.set_enabled(active_target)
-        preview_button.set_enabled(active_target and not mutation.blocked())
-        submit.set_enabled(bool(active_target and not mutation.blocked() and state["review"] and consent.value))
+        # Keep the selected intent in view while a request is settling.
+        selected = state["target"] is not None
+        picking_login = action.value in {"disable_login", "enable_login"}
+        adding_email = action.value == "add_login"
+        action.set_visibility(selected)
+        logins.set_visibility(selected and picking_login)
+        email.set_visibility(selected and adding_email)
+        reason.set_visibility(selected and bool(action.value))
+        reviewable = bool(action.value and (not picking_login or logins.value)
+                          and (not adding_email or (email.value or "").strip()))
+        reviewed = state["review"] is not None
+        preview_button.set_visibility(selected and not reviewed)
+        preview_button.set_enabled(active_target and reviewable and not mutation.blocked())
+        ui_summary.set_visibility(reviewed)
+        consent.set_visibility(reviewed)
+        submit.set_visibility(reviewed)
+        submit.set_enabled(bool(active_target and not mutation.blocked() and reviewed and consent.value))
 
     def changed():
         if not mutation.alive() or state["loading"]:
             return
+        had_review = state["review"] is not None
         state.update(review=None, reviewArgs=None, command=None)
+        ui_summary.set_text("")
         state["generation"] += 1
         consent.set_value(False)
         submit.disable()
-        if mutation.unresolved():
+        if mutation.unresolved() or had_review:
             mutation.note("")
+        sync()
 
     def clear_history():
         state["historyGeneration"] += 1
@@ -418,6 +438,9 @@ async def account_controls(security, *, protected, section=None):
     def clear_target():
         changed()
         clear_history()
+        account_details.set_value(False)
+        account_details.set_visibility(False)
+        account_identifiers.set_text("")
         state["target"] = None
         state["loading"] = True
         try:
@@ -463,7 +486,7 @@ async def account_controls(security, *, protected, section=None):
             data = await run.io_bound(lambda: security.accounts(query=term, page=requested, with_page=True))
             if not current() or mutation.navigation_locked():
                 return
-            options = {row["id"]: f"{row['name']} · {row['personId']}" for row in data["items"]}
+            options = person_options((row["id"], row["name"], "") for row in data["items"])
             selected = targets.value if targets.value in options else None
             if selected is None:
                 clear_target()
@@ -527,7 +550,10 @@ async def account_controls(security, *, protected, section=None):
                 logins.set_options({row["id"]: row["email"] for row in target["logins"] if row["bound"]}, value=None)
             finally:
                 state["loading"] = False
-            mutation.note(f"{target['name']} · v{target['version']} · {target['status']}")
+            account_details.set_visibility(True)
+            status_label = {"active": L("使用中", "Active"), "suspended": L("已暫停", "Suspended")}
+            status_text = status_label.get(target["status"], L("請核對狀態", "Check status"))
+            mutation.note(f"{target['name']} · v{target['version']} · {status_text}")
             mutation.projection_loaded()
         except PermissionError:
             mutation.deny()
@@ -610,8 +636,7 @@ async def account_controls(security, *, protected, section=None):
             return
         history_body.clear()
         with history_body:
-            ui.label(L(f"所選帳戶：{target['name']} · {target['personId']}",
-                       f"Selected account: {target['name']} · {target['personId']}"))
+            ui.label(L(f"所選帳戶：{target['name']}", f"Selected account: {target['name']}"))
             if data["latestSequence"] > data["throughSequence"]:
                 ui.label(L("有較新的事件。按「搜尋紀錄」更新結果。",
                            "Newer events are available. Select Search history to update the results."))
@@ -627,12 +652,15 @@ async def account_controls(security, *, protected, section=None):
                 with ui.column().classes("w-full gap-1 py-2 border-b"):
                     ui.label(_security_event_label(entry["kind"])).classes("font-semibold")
                     ui.label(_history_time(entry["createdAt"]))
-                    actor = entry["actorId"] or L("未有記錄", "Not recorded")
-                    ui.label(L(f"操作者帳戶：{actor}", f"Actor account: {actor}")).style("overflow-wrap:anywhere")
-                    trace = L(f"事件 #{entry['sequence']}", f"Event #{entry['sequence']}")
-                    if entry["commandId"]:
-                        trace += L(f" · 指令 {entry['commandId']}", f" · Command {entry['commandId']}")
-                    ui.label(trace).classes("text-sm").style("overflow-wrap:anywhere")
+                    with ui.element("details").classes("w-full text-sm"):
+                        with ui.element("summary"):
+                            ui.label(L("操作者及紀錄編號", "Actor and record references"))
+                        actor = entry["actorId"] or L("未有記錄", "Not recorded")
+                        ui.label(L(f"操作者帳戶：{actor}", f"Actor account: {actor}")).style("overflow-wrap:anywhere")
+                        trace = L(f"事件 #{entry['sequence']}", f"Event #{entry['sequence']}")
+                        if entry["commandId"]:
+                            trace += L(f" · 指令 {entry['commandId']}", f" · Command {entry['commandId']}")
+                        ui.label(trace).classes("text-sm").style("overflow-wrap:anywhere")
             _pager(data, lambda p: read_history(p, through_sequence=data["throughSequence"]),
                    prefix="security-history", alive=history_open)
 
@@ -658,6 +686,9 @@ async def account_controls(security, *, protected, section=None):
                     or result["action"] != selected_action or result["loginId"] != kwargs["login_id"]
                     or result["membershipAndDutiesUnchanged"] is not True):
                 raise ValueError("Security review does not match the captured intent")
+            address = kwargs["email"] or logins.options.get(kwargs["login_id"])
+            summary = f"{state['target']['name']} · {action.options[selected_action]}"
+            ui_summary.set_text(f"{summary}\n{address}" if address else summary)
             state.update(review=deepcopy(result), reviewArgs=deepcopy(kwargs), command="security:" + uuid4().hex)
             impact = _session_impact(result)
             mutation.note(L("已核對：隊籍及當值維持原狀。請確認後提交。",
@@ -731,6 +762,16 @@ async def account_controls(security, *, protected, section=None):
     results = ui.column().classes("w-full gap-1").props("aria-live=polite")
     targets = ui.select({}, label=L("選擇帳戶", "Select account"), with_input=True,
                         on_change=lambda _: None if state["loading"] else select_target()).classes("w-full").props("data-testid=security-account")
+
+    def show_identifier():
+        person = state["target"]
+        account_identifiers.set_text(L("人員編號 ", "Person ID ") + person["personId"]
+                                     if person and account_details.value else "")
+
+    with ui.expansion(L("核對所選帳戶的識別碼", "Check selected account ID")).classes("w-full") as account_details:
+        account_identifiers = ui.label().classes("text-sm").style("overflow-wrap:anywhere")
+    account_details.set_visibility(False)
+    account_details.on_value_change(show_identifier)
     with ui.expansion(L("帳戶安全變更紀錄", "Account security change history")).classes("w-full") as history:
         ui.label(L("只列出以此帳戶為對象的安全事件。目前登入及存取權請以帳戶現況為準。可用事件編號追溯原指令。",
                    "Only recorded security events targeting this account appear here. Check the current account for sign-in and access rights. Each event number identifies its original command.")).classes("text-sm")
@@ -751,10 +792,11 @@ async def account_controls(security, *, protected, section=None):
         "disable_login": L("停用單一登入", "Disable one login"), "enable_login": L("啟用單一登入", "Enable one login"),
         "add_login": L("加入待驗證信箱", "Add email for verification")}, on_change=changed).props("data-testid=security-action")
     logins = ui.select({}, label=L("選擇登入信箱", "Select login email"), with_input=True, on_change=changed).classes("w-full")
-    email = ui.input(L("新信箱（只限加入）", "New email (add only)"), on_change=changed).classes("w-full").props("type=email data-testid=security-email")
-    reason = ui.textarea(L("原因（選填）", "Reason (optional)"), on_change=changed).classes("w-full")
-    consent = ui.checkbox(L("我確認這項存取權變更", "I confirm this access change"), on_change=lambda: sync()).props("data-testid=security-confirm")
+    email = ui.input(L("待驗證的新信箱", "New email to verify"), on_change=changed).classes("w-full").props("type=email data-testid=security-email")
+    reason = ui.textarea(L("原因（選填）", "Reason (optional)"), on_change=changed).classes("w-full").props("autogrow rows=2")
     preview_button = ui.button(L("核對變更", "Review change"), on_click=preview).props("outline data-testid=security-preview")
+    ui_summary = ui.label().props("role=status data-testid=security-review-change").classes("font-semibold").style("white-space:pre-line;overflow-wrap:anywhere")
+    consent = ui.checkbox(L("我確認這項存取權變更", "I confirm this access change"), on_change=lambda: sync()).props("data-testid=security-confirm")
     submit = ui.button(L("確認提交", "Confirm change"), on_click=apply).props("data-testid=security-submit")
     controls = (search, search_button, targets, action, logins, email, reason, consent, preview_button, submit)
     state["loading"] = False

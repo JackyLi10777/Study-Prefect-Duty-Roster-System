@@ -675,6 +675,7 @@ class PersistenceWorkflowMixin:
                     # Member authorization resolves this clock inside its own
                     # transaction; generic scheduling keeps its existing date.
                     session.info["member_utc_clock"] = self._now
+                    session.info["synthetic_reader_reauthentication"] = getattr(self, "_synthetic_reader_reauthentication", None)
                     session.info["notification_smtp_policy"] = getattr(self, "notification_smtp_policy", None)
                     yield session
         except MaintenanceModeError as error:

@@ -16,12 +16,13 @@ from nicegui_app.ui.roster_ui_common import (L, original_roster_result_unavailab
 
 class DatedSaveAttempt:
     def __init__(self, workflow, editor, receipt, *, intent, runner, show_receipt,
-                 refresh, review_button, review_saved=None, reader=None):
+                 refresh, review_button, review_saved=None, reader=None, on_denied=None):
         self.workflow, self.editor, self.receipt = workflow, editor, receipt
         self.intent, self.original = deepcopy(intent), editor.snapshot
         self.runner, self.show_receipt, self.refresh = runner, show_receipt, refresh
         self.review_button = review_button
         self.review_saved, self.reader = review_saved, reader
+        self.on_denied = on_denied
         self.state = "ready"
         self.busy = self.denied = self.disposed = False
         self.result = None
@@ -37,14 +38,14 @@ class DatedSaveAttempt:
                 if current is not None:
                     current.dispose()
             ui.context.client.on_delete(dispose_page)
+        self.lookup = None
+        if reader is not None:
+            self.lookup = ui.button(L("核對儲存結果", "Check save result"),
+                on_click=self.check_original).props("data-testid=dated-save-check-original")
+            self.lookup.set_visibility(False)
         self.retry = ui.button(L("重試這次儲存", "Retry this save"),
             on_click=self.retry_original).props("outline data-testid=dated-save-retry")
         self.retry.set_visibility(False)
-        self.lookup = None
-        if reader is not None:
-            self.lookup = ui.button(L("核對原操作結果", "Check original outcome"),
-                on_click=self.check_original).props("outline data-testid=dated-save-check-original")
-            self.lookup.set_visibility(False)
 
     def alive(self):
         return not self.disposed and not self.denied and not self.receipt.is_deleted
@@ -62,9 +63,12 @@ class DatedSaveAttempt:
         self.editor.saving = True
         self.recovery_controls()
         if not self.disposed and not self.receipt.is_deleted:
+            if self.on_denied is not None:
+                self.on_denied()
+                return
             try:
-                self.receipt.set_text(L("權限已失效。剛才的修改仍可能已儲存，請重新登入核對。",
-                    "Access expired. Your changes may have been saved. Sign in again to check."))
+                self.receipt.set_text(L("權限已失效。已送出的修改不會自動取消，請重新登入核對儲存結果。",
+                    "Access is no longer valid. A save already sent is not cancelled automatically. Sign in again to check the result."))
             except Exception:
                 pass
 
@@ -102,11 +106,14 @@ class DatedSaveAttempt:
         elif self.state == "not_committed":
             message = L("這次未能儲存。本頁修改仍在，請先核對最新草稿。",
                 "This draft did not save. Your edits are still here. Review the latest draft first.")
+        elif self.reader is not None:
+            message = L("未能確認是否已儲存。請留在本頁，先核對儲存結果。重試會沿用這次修改，不會重複儲存。",
+                "Save outcome unknown. Stay here and check the result first. Retrying the same changes will not save them twice.")
         else:
-            message = L("未能確認是否已儲存。本頁修改仍在，已暫停編輯。重試會沿用這次修改，完成儲存或顯示原有收據。離開本頁可能無法重試。",
-                "Save outcome unknown. Your edits are still here. Editing is paused. Retrying the same changes may complete the save or show the original receipt. Leaving may prevent a retry.")
+            message = L("未能確認是否已儲存。請留在本頁。重試可完成這次儲存或取回原收據。",
+                "Save outcome unknown. Stay on this page. Retrying can complete the save or retrieve its receipt.")
         try:
-            self.receipt.set_text(message + ("\n" + extra if extra else ""))
+            self.receipt.set_text(extra or message)
             if self.reader is not None and self.state in {"unknown", "committed"}:
                 show_command_reference(self.receipt, command)
         except Exception:

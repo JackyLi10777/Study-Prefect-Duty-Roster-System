@@ -160,6 +160,10 @@
 .p-4{padding:1rem;}
 .p-5{padding:1.25rem;}
 .p-6{padding:1.5rem;}
+.p\[\'end\'\]{padding:'end';}
+.p\[\'revision\'\]{padding:'revision';}
+.p\[\'start\'\]{padding:'start';}
+.p\[\"className\"\]{padding:"className";}
 .p\[\"name\"\]{padding:"name";}
 .p\[\"nameZh\"\]{padding:"nameZh";}
 .p\[\"personId\"\]{padding:"personId";}

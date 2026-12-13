@@ -24,7 +24,7 @@ def render_page_toc(items: Sequence[ReferenceItem], *, translated_labels: bool =
         with ui.element("div").classes("sy-reference-toc-links"):
             for anchor, label_key in items:
                 ui.link(label_key if translated_labels else t(label_key), f"#{anchor}").classes("sy-reference-toc-link").props(
-                    f"data-sy-toc-target={anchor}"
+                    f"data-sy-toc-target={anchor} tabindex=0"
                 )
 
 

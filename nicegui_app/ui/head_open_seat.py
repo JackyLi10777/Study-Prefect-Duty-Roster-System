@@ -21,7 +21,7 @@ def opening_unsettled(receipt):
     return attempt is not None and attempt.state in {"in_flight", "unknown"}
 
 
-async def open_published_seat_dialog(workflow, publication, seat, *, reopen, receipt, on_commit, can_submit, on_close=None):
+async def open_published_seat_dialog(workflow, publication, seat, *, reopen, receipt, on_commit, can_submit, on_close=None, on_denied=None):
     if PublicationDialogAttempt.blocked(receipt, publication):
         return
     row = row_for_seat(publication.plan.schedule, seat)
@@ -63,9 +63,10 @@ async def open_published_seat_dialog(workflow, publication, seat, *, reopen, rec
             attempt = PublicationDialogAttempt(receipt, publication, command=command, operation="corrected",
                 writer=workflow.change_published_open_seat, args=(publication.identity, seat, chosen),
                 kwargs=dict(expected_version=publication.version, command_id=command, confirmed=True, reopen=reopen, reason=note),
-                changes={seat: chosen}, runner=partial(run_roster_action, conflict_receipt=receipt),
+                changes={seat: chosen}, runner=partial(run_roster_action, conflict_receipt=receipt, progress="publish"),
                 show_receipt=show_receipt, after=accepted,
-                close=modal.close, on_not_committed=declined, reader=workflow.publication_command_result)
+                close=modal.close, on_not_committed=declined, reader=workflow.publication_command_result,
+                on_denied=on_denied)
             await attempt.dispatch()
             if not modal.is_deleted:
                 modal.close()
@@ -77,6 +78,8 @@ async def open_published_seat_dialog(workflow, publication, seat, *, reopen, rec
         confirm.disable()
         person.disable()
     def closed():
+        if modal.is_deleted:
+            return
         modal.delete()
         if on_close is not None:
             on_close()
@@ -85,7 +88,12 @@ async def open_published_seat_dialog(workflow, publication, seat, *, reopen, rec
     try:
         review = await run.io_bound(lambda: workflow.published_open_seat_review(
             publication.identity, seat, expected_version=publication.version, reopen=reopen))
-    except (PermissionError, ValueError):
+    except (PermissionError, ValueError) as error:
+        if isinstance(error, PermissionError) and on_denied is not None:
+            if not modal.is_deleted:
+                modal.close()
+            on_denied()
+            return
         if not modal.is_deleted:
             notice.set_text(L("未能核對這項當值。請重新載入更表，並確認當值尚未開始。",
                                "Could not review this duty. Reload the roster and confirm that the duty has yet to start."))

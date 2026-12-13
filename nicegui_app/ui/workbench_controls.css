@@ -208,7 +208,7 @@ body:has(.workbench-controls) .workbench-receipt[data-receipt-state=backup-pendi
 /* Adjacent duty actions are alternatives, with a single aligned list in a narrow column. */
 .workbench-controls .member-live .member-live-duty {container-type:inline-size}
 .workbench-controls .member-live .member-live-duty .member-duty-actions {
-    display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%;gap:8px
+    display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:stretch;width:100%;gap:8px
 }
 .workbench-controls .member-live .member-live-duty .member-duty-actions > a {
     display:flex;justify-content:center;align-items:center;min-height:44px;text-align:center;text-wrap:balance

@@ -20,7 +20,7 @@ class CandidateReview:
     ranking_evidence: tuple[tuple[str, tuple[tuple[str, int | float | None], ...]], ...] = ()
 
 
-def review_candidates(draft, seat, *, people=None, leaves=None, occupied=None, ordinary_history=None):
+def review_candidates(draft, seat, *, people=None, leaves=None, occupied=None, ordinary_history=None, friday_history=None):
     from .dated_draft import _people, _pairs, _commitments, validate_draft, DraftError
     from .cp_draft import CpDraft, validate_cp_draft
     cp = isinstance(draft, CpDraft)
@@ -80,7 +80,7 @@ def review_candidates(draft, seat, *, people=None, leaves=None, occupied=None, o
             allowed.append(person)
     active = {person.id for person in directory}
     excluded.extend(ExcludedCandidate(person, ("inactive",)) for person in draft.people if person.id not in active)
-    ranks = (friday_ranks(rotation, draft.supervisor_history) if rotation is not None
+    ranks = (friday_ranks(rotation, draft.supervisor_history if friday_history is None else friday_history) if rotation is not None
              and seat.business is BusinessId.ASSIST_IN_CHARGE and seat.duty_date.weekday() == 4 else {})
     fixed = {person: index for index, person in enumerate(policy.fixed_candidates(seat))} if policy is not None else {}
     evidence = {}
@@ -101,6 +101,8 @@ def review_candidates(draft, seat, *, people=None, leaves=None, occupied=None, o
                         facts.append((criterion, value))
                     elif criterion == "same_service_experience":
                         facts.append((criterion, -value))
+                    elif criterion == "mentoring_support" and value == 0:
+                        facts.append((criterion, 1))
             evidence[person.id] = tuple(facts)
             return (*preference, *score)
         if ranks:

@@ -20,8 +20,8 @@ def friday_method(priorities):
 
 def friday_criteria(priorities):
     if tuple(priorities) == FRIDAY_LIST_ORDER:
-        return L('由上次星期五當值成員的下一位開始，略過不合資格者。未有紀錄則由首位開始。',
-                 'Continue after the last listed member assigned on a Friday. Skip ineligible members. Start at the top if there is no record.')
+        return L('找出名單中最近獲編星期五的人，從下一位開始。略過不合資格者。沒有紀錄便從首位開始。',
+                 'Start after the person on this list most recently assigned on a Friday. Skip ineligible members. With no record, start at the top.')
     labels = [L(*FRIDAY_LABELS[key]) for key in priorities]
     return ' → '.join(labels + [L('名單次序', 'List order')])
 
@@ -37,8 +37,8 @@ def render_supervisor_summary(plan):
     with ui.expansion(L("星期五輪值依據", "Friday rotation basis")).classes(
             "sy-rotation-basis w-full").props("data-testid=supervisor-ranking"):
         ui.label(friday_criteria(rotation.friday_priorities)).classes('font-medium')
-        ui.label(L("主管次數按生成時的已發布安排及更正計算。最終人選仍視乎當日資格、手動調整和鎖定。",
-                   "Supervisor counts include published duties and corrections at generation. Eligibility, edits and locks can change the final choice.")
+        ui.label(L("這裏保留生成時的次數。另選人或補缺時，按最新發布安排及未當值更正排序。",
+                   "Counts here reflect when the draft was generated. New choices and repairs use current published duties and non-service corrections.")
                  ).classes("text-sm text-[var(--sy-muted)]")
         with ui.element("div").classes("sy-rotation-scroll").props(
                 'tabindex=0 role=region aria-label="' + L("星期五輪值排序", "Friday rotation ranking") + '"'):

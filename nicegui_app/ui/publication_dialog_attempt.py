@@ -26,7 +26,7 @@ class PublicationDialogAttempt:
 
     def __init__(self, receipt, publication, *, command, operation, writer, args, kwargs,
                  runner, show_receipt, after, close, changes=None, retry_slot=None, feedback=None,
-                 on_not_committed=None, reader=None):
+                 on_not_committed=None, reader=None, on_denied=None):
         self.receipt, self.publication = receipt, publication
         self.command, self.operation, self.writer = command, operation, writer
         self.args, self.kwargs = deepcopy(args), deepcopy(kwargs)
@@ -34,6 +34,7 @@ class PublicationDialogAttempt:
         self.runner, self.show_receipt, self.after, self.close = runner, show_receipt, after, close
         self.result = None
         self.feedback, self.on_not_committed, self.reader = feedback, on_not_committed, reader
+        self.on_denied = on_denied
         self.state = "ready"
         self.busy = self.denied = self.disposed = False
         previous = getattr(receipt, "_sy_publication_dialog_attempt", None)
@@ -51,12 +52,12 @@ class PublicationDialogAttempt:
             self.client.on_delete(dispose_page)
         self.lookup = None
         with (retry_slot if retry_slot is not None else receipt.parent_slot):
-            self.retry = ui.button(L("明確重試原指令", "Explicitly retry original command"),
-                on_click=self.retry_original).props("outline data-testid=dated-publication-retry")
             if reader is not None:
                 self.lookup = ui.button(L("核對原操作結果", "Check original outcome"),
-                    on_click=self.check_original).props("outline data-testid=dated-publication-check-original")
+                    on_click=self.check_original).props("data-testid=dated-publication-check-original")
                 self.lookup.set_visibility(False)
+            self.retry = ui.button(L("重試原操作", "Retry original action"),
+                on_click=self.retry_original).props("outline data-testid=dated-publication-retry")
         self.retry.set_visibility(False)
 
     def alive(self):
@@ -77,10 +78,15 @@ class PublicationDialogAttempt:
             if self.reader is None:
                 prefix += f"\n{L('收據', 'Receipt')}: {self.command}"
         else:
-            prefix = L("原指令結果未明；重試只沿用首次提交的內容，可能完成提交或取得收據。離開本頁不保證保留重試指令。",
-                "Original outcome unknown; explicit retry uses the first submitted input and may commit or return its receipt. Recovery is not retained across navigation.")
+            prefix = L("尚未確認結果。請留在本頁。重試可完成原操作或取回收據。",
+                "Original outcome unknown. Stay here. Retrying can complete the original action or retrieve its receipt.")
+            if self.reader is not None:
+                prefix = L("尚未確認結果。請留在本頁，先核對原操作結果。重試只會沿用首次提交的內容。",
+                    "Original outcome unknown. Stay here and check the result first. Retry uses your original choices.")
         try:
-            text = prefix + ("\n" + message if message else "")
+            text = prefix
+            if message:
+                text = prefix + "\n" + message if self.result is not None else message
             self.receipt.set_text(text)
             if self.feedback is not None and not self.feedback.is_deleted:
                 self.feedback.set_text(text)
@@ -98,9 +104,12 @@ class PublicationDialogAttempt:
         except Exception:
             pass
         if not self.disposed and not self.receipt.is_deleted:
+            if self.on_denied is not None:
+                self.on_denied()
+                return
             try:
-                self.receipt.set_text(L("權限已失效；未有取消任何已派發指令。請重新登入並核對結果。",
-                    "Access is no longer valid; dispatched commands were not cancelled. Sign in again and review their outcome."))
+                self.receipt.set_text(L("權限已失效。已送出的操作不會自動取消，請重新登入核對結果。",
+                    "Access is no longer valid. A request already sent is not cancelled automatically. Sign in again to check the result."))
             except Exception:
                 pass
 
@@ -207,8 +216,8 @@ class PublicationDialogAttempt:
         recovering = self.state == "unknown"
         self.busy, self.state = True, "in_flight"
         if self.feedback is not None and not self.feedback.is_deleted:
-            self.feedback.set_text(L("正在核對原發布指令…", "Checking the original publication command…") if recovering
-                else L("正在提交發布指令…", "Submitting the publication command…"))
+            self.feedback.set_text(L("正在重試原操作…", "Retrying the same action…") if recovering
+                else L("正在發布…", "Publishing…"))
         error = [None]
         settled = [False]
         self.recovery_controls()

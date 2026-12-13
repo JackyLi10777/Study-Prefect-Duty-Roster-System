@@ -1,4 +1,5 @@
 """System-Administrator-owned, verified-identity published-roster readers."""
+import json
 from uuid import UUID, uuid4
 from sqlalchemy import select, text
 from nicegui_app.member_identity import normalize_member_email, member_subject
@@ -6,7 +7,7 @@ from nicegui_app.persistence.models import (TeacherReaderRecord, TeacherReaderRe
     MemberAccountRecord, LoginIdentityRecord, MemberEmailRecord)
 from nicegui_app.persistence.teacher_readers import validate_reader_history
 from nicegui_app.teacher_reader_contract import FIELDS, OPERATION, SCHEMA, SCOPE, canonical, digest, checked_text, reader_receipt
-from nicegui_app.services.member_authorization import resolve_actor
+from nicegui_app.services.member_authorization import fresh_login_not_before, resolve_actor
 from nicegui_app.services.workflow_types import WorkflowConflictError
 
 
@@ -19,6 +20,23 @@ def validate(session):
         validate_reader_history(lambda sql: session.execute(text(sql)))
     except (ValueError, KeyError, TypeError, AttributeError, OverflowError) as error:
         raise WorkflowConflictError('Teacher-reader authority needs recovery review.') from error
+
+
+def reader_login_current(session, reader, principal):
+    """Call after validating the revision chain and the current active grant."""
+    if reader.version < 3:
+        return True  # First grant, with or without its initial account activation.
+    revision = session.get(TeacherReaderRevisionRecord, (reader.id, reader.version))
+    before = json.loads(revision.document)["before"]
+    if before["account_id"] is None:
+        return True  # No prior reader session for this account.
+    # A regrant must not reactivate the previous session. A freshly signed
+    # HTTP request does not imply a new login at the identity provider.
+    local_check = session.info.get("synthetic_reader_reauthentication")
+    if local_check is not None:
+        return local_check(session, reader, principal)
+    issued = principal.provider_token_issued_at
+    return issued is not None and issued >= fresh_login_not_before(revision.created_at)
 
 
 def state(row):
@@ -177,8 +195,9 @@ class TeacherReaders:
         actor = resolve_actor(session, principal, require_team=False, allow_reader=True)
         reader = session.scalar(select(TeacherReaderRecord).where(TeacherReaderRecord.account_id == actor.account.id,
             TeacherReaderRecord.active.is_(True)))
-        if reader is None or reader.person_id != actor.person.id:
-            raise PermissionError('An explicit current published-roster reader grant is required.')
+        if (reader is None or reader.person_id != actor.person.id
+                or not reader_login_current(session, reader, principal)):
+            raise PermissionError('An explicit current published-roster reader grant and login are required.')
         return actor, reader
 
     def snapshot(self, *, identity=None):

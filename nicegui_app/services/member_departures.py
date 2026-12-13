@@ -3,7 +3,7 @@
 End-only and end-with-adjustments have deliberately different transaction
 boundaries. Follow-up adjustment failure cannot undo an earlier termination.
 """
-from nicegui_app.services.ordinary_history import ordinary_history_arguments
+from nicegui_app.services.ordinary_history import ordinary_history_arguments, ranking_history_arguments
 from datetime import date
 from nicegui_app.services.dated_document import service_display_fields
 from dataclasses import replace
@@ -154,7 +154,7 @@ class MemberDepartures:
             if value.status != "published" or value.version != publication_version or not plan_in_year(value.plan, member.year_start):
                 raise WorkflowConflictError("Publication changed; review again.")
             people, leaves, occupied = self.workflow._publication_inputs(session, value.plan, exclude=value.identity)
-            history = ordinary_history_arguments(value.plan, self.workflow._current_publications(session),
+            history = ranking_history_arguments(value.plan, self.workflow._current_publications(session),
                 exclude=value.identity, session=session)
             return {cell.key.value: [{"id": person.id, "name": person.name, "className": person.class_name}
                 for person in review_candidates(value.plan, cell.key, people=people, leaves=leaves, occupied=occupied, **history).eligible

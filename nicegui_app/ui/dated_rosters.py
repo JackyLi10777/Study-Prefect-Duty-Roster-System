@@ -117,7 +117,21 @@ def _regular_schedule(workflow, monday, closed):
     return schedule, revision, calendars
 
 
-def _event_summary(events, days, *, schedule=None, service_names=None, activity=False):
+def _calendar_dates(values):
+    """A short date key inside a roster or event whose year is already shown."""
+    days = sorted(values)
+    short = lambda day: f'{day.day}/{day.month}'
+    if len(days) <= 5 and days[0].year == days[-1].year:
+        if len(days) > 1 and (days[-1] - days[0]).days + 1 == len(days):
+            return f'{short(days[0])}–{short(days[-1])}'
+        return L('、', ', ').join(short(day) for day in days)
+    return date_selection_text(days).replace('\n', ' · ')
+
+
+def _event_summary(events, days, *, schedule=None, daily_names=None, activity=False):
+    from nicegui_app.ui.policy_calendar import calendar_service_names
+    names = calendar_service_names((schedule.policy,)) if schedule is not None else {}
+    daily_names = daily_names or {}
     lines = []
     for event in events:
         dates = tuple(day for day in days if event.start <= day <= event.end)
@@ -131,12 +145,18 @@ def _event_summary(events, days, *, schedule=None, service_names=None, activity=
         elif not event.services and event.window is None:
             effect = L('沿用當日規則', 'Uses the day’s rules')
         else:
-            from nicegui_app.ui.policy_calendar import calendar_service_names
-            names = service_names or (calendar_service_names((schedule.policy,)) if schedule is not None else {})
-            scope = L('、', ', ').join(names.get(service.value) or SERVICE_NAMES.get(service) or
-                                       L('當期未列入的服務', 'Service outside current rules')
-                                       for service in event.services) if event.services else L('所有服務', 'All services')
-            timing = L('整日停開', 'Closed all day') if event.window is None else L(
+            def targets(groups):
+                return L('、', ', ').join(label if selected == set(dates) else
+                    f'{_calendar_dates(selected)} {label}' for (_, label), selected in groups.items())
+
+            requested = {}
+            for service in event.services:
+                for day in dates:
+                    label = (daily_names.get(day, names).get(service.value) or SERVICE_NAMES.get(service)
+                             or L('當期未列入的服務', 'Service outside current rules'))
+                    requested.setdefault((service, label), set()).add(day)
+            scope = targets(requested) if requested else L('所有服務', 'All services')
+            timing = L('指定服務停開', 'Services closed') if event.window is None else L(
                 f'{event.window.start}–{event.window.end} 停開', f'Closed for {event.window.start}–{event.window.end}')
             effect = f'{timing} · {scope}'
             if schedule is not None:
@@ -146,17 +166,21 @@ def _event_summary(events, days, *, schedule=None, service_names=None, activity=
                         context = seat.context or row
                         if (seat.key.duty_date in dates and seat.state.value == 'business_closed'
                                 and event.closes_service(row.business, context.service)):
-                            name = names.get(row.business.value, context.business_name)
-                            affected.setdefault(name, set()).add(seat.key.duty_date)
+                            name = daily_names.get(seat.key.duty_date, names).get(row.business.value, context.business_name)
+                            affected.setdefault((row.business, name), set()).add(seat.key.duty_date)
                 if affected:
-                    targets = L('、', ', ').join(name if service_dates == set(dates) else
-                        f'{name} ({date_selection_text(service_dates)})' for name, service_dates in affected.items())
-                    effect = f'{timing} · {targets}'
+                    effect = f'{timing} · {targets(affected)}'
                 else:
                     period = f'{event.window.start}–{event.window.end} · ' if event.window else ''
                     effect = f'{period}{scope} · ' + L('沒有受影響的當值', 'No affected duties')
         lines.append(f'{prefix} · {effect}')
     return '\n'.join(lines)
+
+
+def _plan_event_summary(plan, events, *, activity=False):
+    from nicegui_app.ui.policy_calendar import calendar_service_names
+    daily = {day: calendar_service_names((ref.policy,)) for day, ref in getattr(plan, 'effective_policies', ())}
+    return _event_summary(events, plan.schedule.dates, schedule=plan.schedule, daily_names=daily, activity=activity)
 
 
 def _calendar_summary(calendars, days, *, include_uniform_dates=True, schedule=None):
@@ -171,17 +195,20 @@ def _calendar_summary(calendars, days, *, include_uniform_dates=True, schedule=N
                 grouped.setdefault(reference.revision, []).append(day)
         for version, dates in grouped.items():
             label = L(f'規則 v{version}', f'Rules v{version}')
-            lines.append(label if not include_uniform_dates and len(dates) == len(days) else
-                         f'{label}\n{date_selection_text(dates)}')
+            if not include_uniform_dates:
+                lines.append(label if len(dates) == len(days) else f'{_calendar_dates(dates)} · {label}')
+            else:
+                lines.append(f'{label}\n{date_selection_text(dates)}')
         if snapshot.calendar.events:
             from nicegui_app.ui.policy_calendar import calendar_service_names
-            names = calendar_service_names(tuple(snapshot.calendar.for_date(day).policy for dates in grouped.values() for day in dates))
-            summary = _event_summary(snapshot.calendar.events, days, schedule=schedule, service_names=names)
+            daily = {day: calendar_service_names((snapshot.calendar.for_date(day).policy,))
+                     for dates in grouped.values() for day in dates}
+            summary = _event_summary(snapshot.calendar.events, days, schedule=schedule, daily_names=daily)
         else:
             summary = ''
         if summary:
             lines.append(summary)
-    return '\n\n'.join(lines)
+    return ('\n\n' if include_uniform_dates else '\n').join(lines)
 
 
 def _rotation_days(revision, calendars, days):
@@ -270,7 +297,7 @@ def render_hub(*, history=False, page=1, mode="weekly"):
             policy_opening = [False]
             unresolved_command = [None]
             with ui.expansion(L("停開日與生成選項", "Closures and generation options"),
-                              caption=L("按需要調整停開、請假、助理安排及規則", "Optional closures, leave, Assist assignments and rules")).classes(
+                              caption=L("調整停開、請假、主管人選及規則", "Closures, leave, supervisors and rules")).classes(
                                   "w-full sy-roster-generation-options").props('data-testid=dated-generation-options') as options:
                 option_actions = ui.row().classes("w-full items-start gap-2")
                 container = ui.column().classes("w-full gap-2")
@@ -309,7 +336,7 @@ def render_hub(*, history=False, page=1, mode="weekly"):
                                 choices["closed"].add(day) if event.value else choices["closed"].discard(day)
                                 refresh_planning_context()
                             closed_controls.append(ui.checkbox(name, on_change=changed).props(f'data-testid=dated-closed-{index}'))
-                    ui.label(L("助理編排及公平規則", "Assist assignments and fairness rules")).classes("font-semibold")
+                    ui.label(L("主管輪值及分配規則", "Supervisor rotation and allocation rules")).classes("font-semibold")
                     mode_control[0] = ui.radio({AssistAssignmentMode.LEGACY_FIXED_WEEKDAY.value: L("固定星期", "Fixed weekday"),
                               AssistAssignmentMode.FLEXIBLE_WEEKLY.value: L("每週彈性", "Flexible weekly")},
                              value=choices["mode"], on_change=lambda e: (choices.update(mode=e.value), refresh_planning_context())).props('data-testid=dated-assist-mode')
@@ -504,7 +531,7 @@ def render_hub(*, history=False, page=1, mode="weekly"):
                             assist_mode=AssistAssignmentMode(payload[2]), history_multiplier=payload[3], assist_choices=payload[4],
                             calendar_revisions=payload[5])
                     from nicegui_app.ui.daily_assist import guarded_selection, SelectionRejected
-                    result = await _run(lambda: guarded_selection(work))
+                    result = await _run(lambda: guarded_selection(work), progress="generate")
                     if result is _OPERATION_FAILED and not dispatched[0]:
                         result = SelectionRejected(L("操作未送出；請等候進行中的操作。", "Not submitted; wait for the operation already in progress."))
                     if isinstance(result, SelectionRejected):
@@ -531,7 +558,7 @@ def render_hub(*, history=False, page=1, mode="weekly"):
                             try:
                                 # Reuse the captured policy revision, choices and
                                 # command, never the new visible form values.
-                                repeated = await _run(lambda: guarded_selection(work))
+                                repeated = await _run(lambda: guarded_selection(work), progress="generate")
                                 if (isinstance(getattr(repeated, 'snapshot', None), DatedDraftSnapshot)
                                         and resolved(repeated)):
                                     _show_roster_result(receipt, repeated)
@@ -796,6 +823,11 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
             try:
                 groups = await run.io_bound(lambda: workflow.dated_draft_vacancy_shortages(identity,
                     expected_version=version, changes=changes, locks=locks))
+            except PermissionError:
+                if export_owner:
+                    export_owner.deny()
+                    return
+                groups = None
             except Exception:
                 groups = None
             finally:
@@ -824,11 +856,8 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
 
         def refresh():
             plan = editor.preview if editor else draft
-            from nicegui_app.ui.policy_calendar import calendar_service_names
             events = getattr(plan, 'operational_events', ())
-            policies = tuple(reference.policy for _, reference in getattr(plan, 'effective_policies', ())) or (plan.schedule.policy,)
-            events = _event_summary(events, plan.schedule.dates, schedule=plan.schedule,
-                                    service_names=calendar_service_names(policies), activity=kind != 'weekly') if events else ''
+            events = _plan_event_summary(plan, events, activity=kind != 'weekly') if events else ''
             events_label.set_text(events)
             events_label.set_visibility(bool(events))
             update_vacancies()
@@ -868,6 +897,9 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
                     status_label.set_text(L("此草稿已發布", "This draft has been published"))
                     version.set_text(L(f"發布來源：草稿 v{editor.snapshot.version}", f"Published from draft v{editor.snapshot.version}"))
                     action_dock.set_visibility(False)
+                    draft_tools.set_visibility(False)
+                    official_preview.set_visibility(False)
+                    review_button.set_visibility(False)
                 current = editor.snapshot.draft
                 title_label.set_text(current.custom.title if current.custom else "CP Test Revision" if is_cp else L("常規週表", "Regular weekly roster"))
                 dates_label.set_text(dates_text(current))
@@ -942,7 +974,10 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
                     workspace.settle(sequence, stale)
                     return
                 editor.stage_changes(changes, locks=locks)
-            except (PermissionError, WorkflowMaintenanceError):
+            except (PermissionError, WorkflowMaintenanceError) as error:
+                if export_owner and isinstance(error, PermissionError):
+                    export_owner.deny()
+                    return
                 workspace.settle(sequence, L("目前權限或備份狀態不容許編輯，草稿未改動。",
                                              "Current access or recovery status blocks editing. The draft is unchanged."))
                 return
@@ -1005,6 +1040,7 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
                         reviewed = publication
                         await open_published_seat_dialog(workflow, reviewed, cell.key,
                             reopen=opening == "reopen", receipt=receipt, on_commit=accept_publication,
+                            on_denied=export_owner.deny,
                             can_submit=lambda: (not receipt.is_deleted and publication is reviewed
                                 and not publication_recovery_pending and not opening_unsettled(receipt)),
                             on_close=lambda: workspace.settle(sequence))
@@ -1051,6 +1087,9 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
                     workspace.candidates(sequence, generation, packet["key"], stale=True)
                     return
                 except Exception as error:
+                    if export_owner and isinstance(error, PermissionError):
+                        export_owner.deny()
+                        return
                     import logging
                     logging.getLogger(__name__).warning("Roster candidate lookup failed (%s)", type(error).__name__)
                     workspace.candidates(sequence, generation, packet["key"], error=L(
@@ -1122,32 +1161,33 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
             def compare_proposals():
                 from nicegui_app.ui.roster_repair import open_repair
                 open_repair(workflow, editor, receipt, refresh)
-            ui.button(L("修補／比較方案", "Repair / compare proposals"), icon="tune",
-                      on_click=compare_proposals).props("flat data-testid=dated-repair")
-            if kind == 'weekly' and hasattr(workflow, 'dated_draft_vacancy_shortages'):
-                shortage_button = ui.button(L('核對同日空缺人選', 'Check candidates shared by vacancies'),
-                                            on_click=check_shortages).props('flat type=button')
-                shortage_panel = ui.column().classes('w-full gap-2').props('aria-live=polite')
-            if not is_cp:
-                from nicegui_app.ui.daily_assist import open_daily_editor
-                daily_opening = [False]
-                async def open_daily():
-                    if daily_opening[0]:
-                        return
-                    daily_opening[0] = True
-                    try:
-                        await open_daily_editor(workflow, editor, receipt, refresh)
-                    except Exception:
-                        receipt.set_text(L("未能開啟每日選擇；請核對連線及草稿版本。", "Could not open daily choices; check the connection and draft version."))
-                    finally:
-                        daily_opening[0] = False
-                ui.button(L("選擇每日 Duty Supervisor 人選", "Choose daily Duty Supervisor assignees"),
-                    on_click=open_daily).props("flat data-testid=dated-daily-assist")
-            with ui.expansion(L("規則與重新生成", "Rules and regeneration")).classes("w-full") as rules:
-                rules_body = ui.column().classes("w-full")
-            rules_mounted = [False]
-            ui.button(L("保留鎖定，重排其餘", "Keep locks, regenerate remaining"), icon="refresh",
-                      on_click=lambda: render_regeneration(workflow, editor, receipt, refresh)).props("flat data-testid=dated-regenerate")
+            with ui.column().classes("w-full gap-2") as draft_tools:
+                ui.button(L("修補／比較方案", "Repair / compare proposals"), icon="tune",
+                          on_click=compare_proposals).props("flat data-testid=dated-repair")
+                if kind == 'weekly' and hasattr(workflow, 'dated_draft_vacancy_shortages'):
+                    shortage_button = ui.button(L('核對同日空缺人選', 'Check candidates shared by vacancies'),
+                                                on_click=check_shortages).props('flat type=button')
+                    shortage_panel = ui.column().classes('w-full gap-2').props('aria-live=polite')
+                if not is_cp:
+                    from nicegui_app.ui.daily_assist import open_daily_editor
+                    daily_opening = [False]
+                    async def open_daily():
+                        if daily_opening[0]:
+                            return
+                        daily_opening[0] = True
+                        try:
+                            await open_daily_editor(workflow, editor, receipt, refresh)
+                        except Exception:
+                            receipt.set_text(L("未能開啟每日選擇；請核對連線及草稿版本。", "Could not open daily choices; check the connection and draft version."))
+                        finally:
+                            daily_opening[0] = False
+                    ui.button(L("選擇每日 Duty Supervisor 人選", "Choose daily Duty Supervisor assignees"),
+                        on_click=open_daily).props("flat data-testid=dated-daily-assist")
+                with ui.expansion(L("規則與重新生成", "Rules and regeneration")).classes("w-full") as rules:
+                    rules_body = ui.column().classes("w-full")
+                rules_mounted = [False]
+                ui.button(L("保留鎖定，重排其餘", "Keep locks, regenerate remaining"), icon="refresh",
+                          on_click=lambda: render_regeneration(workflow, editor, receipt, refresh)).props("flat data-testid=dated-regenerate")
             def mount_rules(event):
                 nonlocal policy_label
                 if not event.value or rules_mounted[0]:
@@ -1195,8 +1235,8 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
                 intent = editor.prepare_save()
                 with receipt_actions:
                     attempt = DatedSaveAttempt(workflow, editor, receipt, intent=intent,
-                        runner=partial(_run, conflict_receipt=receipt), show_receipt=_receipt, refresh=refresh,
-                        review_button=review_button,
+                        runner=partial(_run, conflict_receipt=receipt, progress="draft_change"), show_receipt=_receipt, refresh=refresh,
+                        review_button=review_button, on_denied=export_owner.deny if export_owner else None,
                         review_saved=review_publication if then_review else None,
                         reader=workflow.dated_draft_command_result
                         if getattr(workflow, 'access_mode', None) is AccessMode.MEMBER else None)
@@ -1355,7 +1395,7 @@ def render_regeneration(workflow, editor, receipt, refresh):
                         confirm.enable()
                 refresh()
             await _run(lambda: workflow.regenerate_dated_draft(reviewed.schedule_id,
-                expected_version=reviewed.version, command_id=command), on_settled=settled)
+                expected_version=reviewed.version, command_id=command), on_settled=settled, progress="generate")
         confirm = ui.button(L("確認重排其餘安排", "Regenerate remaining assignments"), on_click=submit).props("data-testid=dated-confirm-regenerate")
         ui.button(L("取消", "Cancel"), on_click=modal.close).props("flat")
     modal.on("hide", modal.delete)
@@ -1413,7 +1453,7 @@ def render_exception(workflow, editor, key, receipt, refresh):
                 elif not modal.is_deleted:
                     ready()
             await _run(lambda: workflow.revise_dated_exceptions(reviewed.schedule_id, selected,
-                expected_version=reviewed.version, command_id=selected_command), on_settled=settled)
+                expected_version=reviewed.version, command_id=selected_command), on_settled=settled, progress="draft_change")
         submit_button = ui.button(L("確認重新開放", "Reopen") if reopening else L("確認停開", "Confirm closure"), on_click=submit).props("data-testid=dated-confirm-exception")
         if not reopening:
             reference.on_value_change(lambda _: ready())
@@ -1475,7 +1515,7 @@ async def render_adoption(workflow, editor, receipt, refresh):
         removed = tuple(event for event in reviewed.draft.operational_events if event not in events)
         if removed:
             ui.label(L('將移除的原有日程', 'Events removed from this draft')).classes('font-medium')
-            ui.label(_event_summary(removed, reviewed.draft.schedule.dates)).classes('whitespace-pre-line break-words')
+            ui.label(_plan_event_summary(reviewed.draft, removed)).classes('whitespace-pre-line break-words')
         with ui.column().classes("w-full max-h-64 overflow-y-auto"):
             for days, old, new in groups:
                 ui.label(f'v{old.revision} → v{new.revision}').classes('font-semibold')
@@ -1515,7 +1555,7 @@ async def render_adoption(workflow, editor, receipt, refresh):
                 elif not submit_button.is_deleted:
                     submit_button.enable()
             await _run(lambda: workflow.adopt_dated_draft_policy(reviewed.schedule_id, current.revision,
-                expected_version=reviewed.version, command_id=command, calendar_revisions=calendar_versions), on_settled=settled)
+                expected_version=reviewed.version, command_id=command, calendar_revisions=calendar_versions), on_settled=settled, progress="generate")
         submit_button = ui.button(L("確認重新生成", "Regenerate"), on_click=submit).props("data-testid=dated-confirm-adopt")
         ui.button(L("取消", "Cancel"), on_click=modal.close).props("flat")
     modal.on("hide", modal.delete)
@@ -1556,7 +1596,7 @@ async def render_rebuild(workflow, publication, entry, receipt, *, from_task='',
                 return
             busy[0] = True
             submit_button.disable()
-            result = await _run(work)
+            result = await _run(work, progress="generate")
             if result is not _OPERATION_FAILED:
                 _receipt(receipt, result)
                 modal.close()
@@ -1625,6 +1665,7 @@ def _render_publish_dialog(workflow, editor, entry, receipt, reviewed, generatio
     closure_reason_optional = getattr(workflow, "closure_reason_optional", False)
     unavailable = {item.seat: item.approval_reference for item in reviewed.draft.exceptions.unavailable}
     is_head = getattr(workflow, "access_mode", None) is AccessMode.MEMBER
+    can_recover_publication = is_head and not entry.publication_id
     consequence = L("發布後才會計入已編排服務時數。", "Only published assignments count toward scheduled service time.")
     if is_head:
         consequence = L("發布後，獲編排的風紀可在「我的當值」查看自己的安排。當值會計入已編排服務時數。",
@@ -2051,16 +2092,18 @@ def _render_publish_dialog(workflow, editor, entry, receipt, reviewed, generatio
 
             busy[0] = True
             sync_dialog()
-            if not entry.publication_id and getattr(workflow, "access_mode", None) is AccessMode.MEMBER:
+            if can_recover_publication:
                 attempt = PublicationDialogAttempt(receipt, reviewed, command=command, operation="published",
-                    writer=writer, args=args, kwargs=options, runner=_run, show_receipt=_show_roster_result,
+                    writer=writer, args=args, kwargs=options,
+                    runner=partial(_run, conflict_receipt=recovery_status, progress="publish"), show_receipt=_show_roster_result,
                     after=finish, close=release, retry_slot=recovery, feedback=recovery_status,
-                    on_not_committed=review_after_no_commit, reader=workflow.publication_command_result)
+                    on_not_committed=review_after_no_commit, reader=workflow.publication_command_result,
+                    on_denied=export_owner.deny if export_owner else None)
                 editor.saving = True
                 refresh()
                 await attempt.dispatch()
                 return
-            result = await _run(lambda: writer(*args, **options))
+            result = await _run(lambda: writer(*args, **options), progress="publish")
             if result is not _OPERATION_FAILED:
                 _show_roster_result(receipt, result)
                 finish(result)
@@ -2117,7 +2160,8 @@ def _render_publish_dialog(workflow, editor, entry, receipt, reviewed, generatio
                     field.set_enabled(not busy[0])
             locate.set_visibility(bool(actionable and missing))
             if busy[0]:
-                message = L('正在發布…', 'Publishing…')
+                # The signed-in initial publication owns a single recovery status.
+                message = "" if can_recover_publication else L('正在發布…', 'Publishing…')
             elif source_changed():
                 message = L('草稿狀態已變，請返回草稿重新核對。', 'The draft has changed. Return to it and review again.')
             elif checking:
@@ -2288,7 +2332,7 @@ def render_withdraw(workflow, publication, receipt, *, on_commit=None, receipt_a
             attempt = PublicationDialogAttempt(receipt, publication, command=command, operation="withdrawn",
                 writer=workflow.withdraw_publication, args=(publication.identity,),
                 kwargs=dict(expected_version=publication.version, command_id=command, reason=note),
-                runner=_run, show_receipt=_receipt, after=accepted,
+                runner=partial(_run, progress="withdraw"), show_receipt=_receipt, after=accepted,
                 close=lambda: modal.close() if not modal.is_deleted else None)
             await attempt.dispatch()
         submit_button = ui.button(L("確認撤回", "Withdraw"), on_click=submit).props("data-testid=dated-confirm-withdraw")
@@ -2412,7 +2456,7 @@ def render_adjustment(workflow, publication, key, receipt, *, on_close=None, on_
             attempt = PublicationDialogAttempt(receipt, publication, command=command, operation="corrected",
                 writer=workflow.correct_publication, args=(publication.identity, {key: chosen}),
                 kwargs=dict(expected_version=publication.version, command_id=command, reason=note),
-                runner=_run, show_receipt=_receipt, after=accepted,
+                runner=partial(_run, progress="publish"), show_receipt=_receipt, after=accepted,
                 close=lambda: modal.close() if not modal.is_deleted else None, changes={key: chosen})
             await attempt.dispatch()
         submit_button = ui.button(L("確認調整", "Confirm change"), on_click=submit).props("data-testid=dated-confirm-adjust")

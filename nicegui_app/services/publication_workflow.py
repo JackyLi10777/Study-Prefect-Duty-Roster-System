@@ -35,7 +35,7 @@ from nicegui_app.services.publication_types import (
     publication_identity, record_approvals,
 )
 from nicegui_app.services.workflow_types import WorkflowConflictError, WorkflowError, WorkflowMaintenanceError
-from nicegui_app.services.ordinary_history import ordinary_history_arguments
+from nicegui_app.services.ordinary_history import ordinary_history_arguments, ranking_history_arguments
 
 _LOGGER = logging.getLogger(__name__)
 _OPERATIONS = {"publication_published", "publication_corrected", "publication_restored", "publication_withdrawn", "publication_republished"}
@@ -59,7 +59,7 @@ class PublicationWorkflowMixin:
                 raise WorkflowConflictError("Publication changed; reload before choosing a replacement.")
             people, leaves, occupied = self._publication_inputs(session, current.plan, exclude=identity)
             retained = current_retentions(session, current)
-            history_args = ordinary_history_arguments(current.plan, self._current_publications(session), exclude=identity, session=session)
+            history_args = ranking_history_arguments(current.plan, self._current_publications(session), exclude=identity, seat=seat, session=session)
         return publication_candidate_review(current, seat, people=people, leaves=leaves, occupied=occupied, retained_weekdays=retained, **history_args)
 
     def _published_open_seat(self, current, seat, *, reopen):
@@ -106,7 +106,7 @@ class PublicationWorkflowMixin:
             notify_head = session.info.get("study_work_admin_year") is not None
             people, leaves, occupied = self._publication_inputs(session, current.plan, exclude=identity)
             retained = current_retentions(session, current)
-            history_args = ordinary_history_arguments(current.plan, self._current_publications(session), exclude=identity, session=session)
+            history_args = ranking_history_arguments(current.plan, self._current_publications(session), exclude=identity, seat=seat, session=session)
         review = publication_candidate_review(current, seat, people=people, leaves=leaves,
             occupied=occupied, retained_weekdays=retained, reopen=reopen, **history_args)
         return OpenSeatReview(review.eligible, review.excluded, review.ranking_evidence,

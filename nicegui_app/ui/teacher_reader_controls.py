@@ -5,17 +5,18 @@ from nicegui import run, ui
 from nicegui_app.teacher_reader_contract import change_receipt_matches, digest, SCOPE
 from nicegui_app.ui.account_mutation import AccountMutation
 from nicegui_app.ui.member_surface import L
+from nicegui_app.ui.person_labels import person_options
 
 
 async def reader_controls(service, security, protected, *, section=None):
-    ui.separator()
-    ui.label(L('已發布更表唯讀授權', 'Published-roster reader access')).classes('text-lg font-semibold')
-    ui.label(L('由 System Administrator 授權或撤銷；不建立 prefect 隊籍，也不授予下載、私隱資料或管理權限。新信箱須經可信登入後才會啟用。',
-        'System Administrators grant or revoke this access. It creates no prefect membership, download, private-data or management permissions. A prepared mailbox must complete trusted sign-in before activation.'))
+    ui.label(L('老師只可查看已發布的更表。這項授權不包括下載、查閱私人資料或管理隊伍，也不會加入風紀隊。新帳戶須先以指定電郵登入。',
+        'Teachers can view published rosters only. This access excludes downloads, private records, team management and prefect membership. New readers must sign in with the specified email.'))
     status = ui.label().props('role=status aria-live=polite tabindex=-1 data-testid=reader-command-status')
     state = {'rows': {}, 'generation': 0, 'loading': True, 'busy': False, 'review': None,
              'command': None, 'newId': str(uuid4()), 'account': None}
     controls = []
+    def access_state(record):
+        return L('有效', 'Active') if record['active'] else L('已撤銷', 'Revoked')
     def sync():
         if not mutation.alive():
             return
@@ -24,12 +25,35 @@ async def reader_controls(service, security, protected, *, section=None):
             if not control.is_deleted:
                 control.set_enabled(not locked)
         if controls:
+            record = state['rows'].get(selected.value)
+            if record:
+                selected.props['display-value'] = record['name'] + ' · ' + access_state(record)
+                mailbox.set_text(record['email'])
+            else:
+                selected.props.pop('display-value', None)
+                mailbox.set_text('')
+            mailbox.set_visibility(record is not None)
+            for control in (search, search_button, existing, name, email):
+                control.set_visibility(record is None)
+            # Only the opposite of the current grant is a valid change.
+            action.props[':option-disable'] = ('opt => opt.value !== 1' if record and record['active']
+                                               else 'opt => opt.value !== 0')
             preview_button.set_enabled(not locked and not mutation.blocked())
-            submit.set_enabled(not locked and not mutation.blocked() and state['review'] is not None and consent.value is True)
+            reviewed = not locked and not mutation.blocked() and state['review'] is not None
+            consent.set_enabled(reviewed)
+            submit.set_enabled(reviewed and consent.value is True)
+    def outcome(receipt):
+        message = (L('唯讀授權已保存。', 'Reader access saved.') if receipt['active']
+                   else L('唯讀授權已撤銷。', 'Reader access revoked.'))
+        current = state['rows'].get(receipt['readerId'])
+        if current and current['version'] > receipt['version']:
+            return message + L('這是較早的操作。最新狀態為「', ' This is an earlier change. Current status is ') + access_state(current) + L('」。', '.')
+        if receipt['active'] and receipt['accountId'] and receipt['version'] >= 3:
+            message += L('請老師等一分鐘再重新登入，原有登入不能閱表。',
+                         ' Ask the teacher to sign in again in a minute. The old session cannot view rosters.')
+        return message
     mutation = AccountMutation(protected, status, on_idle=sync, test_id='reader-command', concise=True,
-        validator=change_receipt_matches,
-        describe=lambda receipt: L('唯讀授權已保存。', 'Reader access saved.') if receipt['active'] else L('唯讀授權已撤銷。', 'Reader access revoked.'),
-        describe_details=lambda receipt: f"{receipt['readerId']} · v{receipt['version']} · {receipt['commandId']}")
+        validator=change_receipt_matches, describe=outcome)
     if section is not None:
         from nicegui_app.ui.head_workbench import keep_recovery_visible
         keep_recovery_visible(section, mutation)
@@ -38,6 +62,7 @@ async def reader_controls(service, security, protected, *, section=None):
             return
         state.update(review=None, command=None, generation=state['generation'] + 1)
         consent.set_value(False)
+        mutation.note('')
         sync()
     async def load_rows():
         rows = await run.io_bound(service.directory)
@@ -50,7 +75,7 @@ async def reader_controls(service, security, protected, *, section=None):
         state['loading'] = True
         try:
             selected.set_options({'new': L('準備新的唯讀授權', 'Prepare new reader access'), **{
-                row['id']: row['name'] + ' · ' + row['email'] + ' · ' + (L('有效', 'Active') if row['active'] else L('已撤銷', 'Revoked'))
+                row['id']: row['name'] + ' · ' + row['email'] + ' · ' + access_state(row)
                 for row in rows}}, value=selected.value or 'new')
         finally:
             state['loading'] = False
@@ -84,7 +109,9 @@ async def reader_controls(service, security, protected, *, section=None):
         try:
             accounts = await run.io_bound(lambda: security.accounts(query=term))
             if mutation.alive() and generation == state['generation'] and term == (search.value or ''):
-                existing.set_options({row['id']: row['name'] + ' · ' + row['personId'] for row in accounts}, value=None)
+                options = person_options((row['id'], row['name'], '') for row in accounts)
+                existing.set_options(options, value=None)
+                mutation.note('' if options else L('找不到相符的帳戶。請核對姓名。', 'No accounts found. Check the name.'))
         except PermissionError:
             mutation.deny()
         except Exception:
@@ -123,6 +150,8 @@ async def reader_controls(service, security, protected, *, section=None):
     async def preview():
         if not mutation.alive() or state['busy'] or mutation.blocked():
             return
+        state.update(review=None, command=None)
+        consent.set_value(False)
         generation, captured = state['generation'], deepcopy(intent())
         state['busy'] = True
         sync()
@@ -180,6 +209,7 @@ async def reader_controls(service, security, protected, *, section=None):
                 finally:
                     state['loading'] = False
             mutation.projection_loaded()
+            mutation.note('')
             if not status.is_deleted:
                 await ui.run_javascript(f"document.getElementById('{status.html_id}')?.focus()")
         try:
@@ -190,17 +220,20 @@ async def reader_controls(service, security, protected, *, section=None):
             sync()
     selected = ui.select({'new': L('準備新的唯讀授權', 'Prepare new reader access')}, value='new',
         label=L('授權記錄', 'Reader record'), on_change=selected_changed).classes('w-full').props('data-testid=reader-record')
-    search = ui.input(L('搜尋既有帳戶（確切姓名）', 'Find existing account (exact name)')).classes('w-full')
+    mailbox = ui.label().classes('w-full text-sm').style('overflow-wrap:anywhere').props('data-testid=reader-mailbox')
+    search = ui.input(L('按姓名搜尋已有帳戶', 'Find an account by name')).classes('w-full')
     search_button = ui.button(L('搜尋帳戶', 'Search accounts'), on_click=search_accounts).props('outline data-testid=reader-search')
     existing = ui.select({}, label=L('既有帳戶（沒有帳戶才留空）', 'Existing account (leave empty only for a new account)'),
         on_change=account_changed).classes('w-full').props('data-testid=reader-account')
     name = ui.input(L('姓名', 'Name'), on_change=changed).classes('w-full').props('data-testid=reader-name-input')
     email = ui.input(L('可信登入信箱', 'Trusted sign-in email'), on_change=changed).classes('w-full').props('type=email data-testid=reader-email')
+    ui.label(L('下一項操作', 'Next action')).classes('font-medium')
     action = ui.radio({'grant': L('授權唯讀', 'Grant read-only access'), 'revoke': L('撤銷唯讀授權', 'Revoke reader access')},
         value='grant', on_change=changed).props('data-testid=reader-action')
     reason = ui.textarea(L('原因（必填）', 'Reason (required)'), on_change=changed).classes('w-full').props('data-testid=reader-reason')
-    consent = ui.checkbox(L('我確認以上身份及授權變更', 'I confirm this identity and access change'), on_change=sync).props('data-testid=reader-confirm')
     preview_button = ui.button(L('預覽授權變更', 'Review access change'), on_click=preview).props('outline data-testid=reader-preview')
+    status.move(ui.context.slot.parent)
+    consent = ui.checkbox(L('我確認以上身份及授權變更', 'I confirm this identity and access change'), on_change=sync).props('data-testid=reader-confirm')
     submit = ui.button(L('確認保存', 'Confirm and save'), on_click=apply).props('data-testid=reader-submit')
     controls.extend((selected, search, search_button, existing, name, email, action, reason, consent, preview_button, submit))
     try:

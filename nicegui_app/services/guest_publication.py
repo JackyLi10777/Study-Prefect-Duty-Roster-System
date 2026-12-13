@@ -21,7 +21,7 @@ from nicegui_app.services.publication_types import (
     PublicationCommandResult, approval_payload, leave_days_with_publications, people_with_publication_fairness, publication_identity, record_approvals,
 )
 from nicegui_app.services.workflow_types import WorkflowConflictError, WorkflowError
-from nicegui_app.services.ordinary_history import ordinary_history_arguments
+from nicegui_app.services.ordinary_history import ordinary_history_arguments, ranking_history_arguments
 
 
 def _occupancy_payload(current):
@@ -202,7 +202,7 @@ class GuestPublicationMixin:
             raise WorkflowConflictError("Publication changed; reload before choosing a replacement.")
         people, leaves, occupied = self._guest_publication_inputs(state, current.plan, exclude=identity)
         return publication_candidate_review(current, seat, people=people, leaves=leaves, occupied=occupied,
-            **ordinary_history_arguments(current.plan, self._guest_current_publications(state), exclude=identity))
+            **ranking_history_arguments(current.plan, self._guest_current_publications(state), exclude=identity, seat=seat))
 
     def publication_transfer_review(self, identity, source, target, *, expected_version):
         from nicegui_app.services.publication_transfer import review_transfer

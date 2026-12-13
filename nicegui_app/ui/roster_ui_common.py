@@ -36,23 +36,24 @@ def install_roster_styles():
     """)
 
 
-async def run_roster_action(call, *, on_settled=None, conflict_receipt=None):
+async def run_roster_action(call, *, on_settled=None, conflict_receipt=None, progress="roster"):
     # asyncio callbacks preserve ContextVars, but NiceGUI's slot stack is
     # task-owned. Re-enter the originating slot for labels, locale and JS.
     settlement_slot = context.slot if on_settled is not None else None
     def settle_in_page(result):
         with settlement_slot:
             on_settled(result)
-    def show_conflict(_):
+    def reveal_receipt(_):
         # A captured attempt already explains the result. A second notice
-        # can cover the review controls and outlive the conflict on phones.
+        # can obscure controls or claim a write failed when its outcome is unknown.
         if not conflict_receipt.is_deleted:
             ui.run_javascript(f"document.getElementById('{conflict_receipt.html_id}')?.scrollIntoView({{block:'center'}})")
 
-    result = await _run_with_progress(call, title_key="progress_generate_title",
-        working_key="progress_generate_working", icon="event_available", success_feedback=False,
+    reveal = reveal_receipt if conflict_receipt is not None and on_settled is not None else None
+    result = await _run_with_progress(call, title_key=f"progress_{progress}_title",
+        working_key=f"progress_{progress}_working", icon="event_available", success_feedback=False,
         on_settled=settle_in_page if on_settled is not None else None,
-        on_conflict=show_conflict if conflict_receipt is not None else None)
+        on_conflict=reveal, on_failure=reveal)
     from nicegui_app.services.publication_types import PublicationCommandResult
     if isinstance(result, PublicationCommandResult):
         from nicegui_app.ui.access_control import flush_publication_revocations
@@ -104,8 +105,8 @@ async def read_original_roster_result(reader, command, matches):
 
 
 def original_roster_result_unavailable():
-    return L("未能核實原操作結果。仍未確定是否已提交；可再核對或明確重試原指令。",
-             "The original outcome could not be verified. It remains unknown; check again or explicitly retry the original command.")
+    return L("仍未查到收據。請留在本頁再核對，或重試原操作。重試可完成操作或取回原收據。",
+             "No receipt yet. The outcome remains unknown. Check again here or retry the same action to complete it or retrieve the receipt.")
 
 
 def show_readback_backup_status(label, result):
@@ -113,4 +114,4 @@ def show_readback_backup_status(label, result):
     if result.backup_status == "verified":
         label.set_text(label.text + " · " + L("備份已核實", "Backup verified"))
     elif result.backup_status == "not_required":
-        label.set_text(label.text + " · " + L("此操作毋須獨立備份", "No separate backup required"))
+        label.set_text(label.text + " · " + L("毋須另行備份", "No separate backup required"))

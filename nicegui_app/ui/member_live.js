@@ -92,7 +92,7 @@ export default {
   emits: ["refresh", "calendar", "duty_concern"],
   data() {return {snapshot: this.initial, state: "ok", sequence: 0, inFlight: false,
     dutyView: "list", calendarMonth: null, calendarDate: null, calendarSnapshot: null, calendarState: "idle", calendarSequence: 0, calendarPending: false, calendarQueued: false,
-    notice: this.initialNotice, noticeSeat: null, noticeReading: false, focusCalendar: false,
+    notice: this.initialNotice, noticeSeat: null, noticeReading: false, focusCalendar: false, revealOnLoad: null,
     concern: null, concernSequence: 0, concernReason: 'correction', concernDetail: '', concernFeedback: '', retainedNotes: [],
     queued: false, rosterOpen: false, dutiesOpen: !this.trialNavigation, caption: '', captionNotice: '', checkedAt: new Date().toISOString(), disposed: false, presentationDiscarded: false};},
   mounted() {
@@ -145,6 +145,21 @@ export default {
     },
   },
   methods: {
+    dutyActions(d, compact = false) {
+      if (this.state !== 'ok') return null;
+      const {h} = Vue, l = this.labels;
+      if (d.reservation) return [
+        h('p', {'data-testid': 'member-duty-reserved'}, l.reserved),
+        h('a', {href: '/members/exchanges/' + d.reservation.requestId}, l.reviewRequest),
+      ];
+      if (!d.canSwap) return null;
+      const links = h('div', {class: 'member-live-links member-duty-actions'}, [
+        h('a', {href: this.href(d), 'data-testid': 'member-propose-exchange'}, l.swap),
+        h('a', {href: this.href(d, true), 'data-testid': 'member-propose-cover'}, l.cover),
+        h('a', {href: this.href(d, 'oneway'), 'data-testid': 'member-propose-one-way-cover'}, l.oneWayCover),
+      ]);
+      return compact ? h('details', {class: 'member-calendar-options'}, [h('summary', l.concernExchange), links]) : links;
+    },
     concernButton(d) {
       return Vue.h('button', {type: 'button', class: 'member-duty-help-link', 'data-testid': 'duty-concern-open',
         disabled: this.state !== 'ok', onClick: event => this.openConcern(d, event.currentTarget)}, this.labels.concern);
@@ -273,9 +288,10 @@ export default {
     selectDutyView(view) {
       if (this.dutyView === view) return;
       this.dutyView = view;
+      this.revealOnLoad = null;
       this.focusCalendar = false;
       if (view === 'calendar') {
-        this.calendarMonth ||= this.notice?.duties?.[0]?.date.slice(0, 7) || this.snapshot?.referenceTime?.slice(0, 7) || this.next?.date.slice(0, 7) || null;
+        this.calendarMonth ||= this.notice?.duties?.[0]?.date.slice(0, 7) || this.snapshot?.referenceTime?.slice(0, 7) || this.snapshot?.ownDuties?.[0]?.date.slice(0, 7) || null;
         if (this.calendarMonth) this.refreshCalendar();
       }
     },
@@ -307,13 +323,14 @@ export default {
     chooseMonth(month) {
       if (!/^[0-9]{4}-(0[1-9]|1[0-2])$/.test(month) || month.startsWith('0000-')) return;
       if (month !== this.calendarMonth) {
-        this.calendarMonth = month; this.calendarDate = null; this.calendarSnapshot = null;
+        this.calendarMonth = month; this.calendarDate = null; this.revealOnLoad = null; this.calendarSnapshot = null;
       } else if (this.calendarPending) return;
       this.refreshCalendar();
     },
     invalidateCalendarRead() {
       if (!this.calendarMonth) return;
       clearTimeout(this.calendarWatchdog);
+      this.revealOnLoad = null;
       this.calendarState = 'stale'; this.calendarPending = false; this.calendarQueued = false;
     },
     refreshCalendar() {
@@ -337,6 +354,8 @@ export default {
         if (this.dutyView === 'calendar') this.refreshCalendar();
         return;
       }
+      const reveal = this.revealOnLoad;
+      this.revealOnLoad = null;
       if (this.state !== 'ok' || reply.status !== 'ok' || reply.snapshot?.month !== this.calendarMonth) {
         this.calendarState = 'stale';
         return;
@@ -347,6 +366,7 @@ export default {
         this.calendarDate = today?.startsWith(this.calendarMonth + '-') ? today
           : this.calendarSnapshot.duties[0]?.date || this.calendarMonth + '-01';
       }
+      if (reveal && reveal === this.calendarDate) this.revealCalendarDay(reveal);
       if (this.focusCalendar && this.dutyView === 'calendar') {
         this.focusCalendar = false;
         this.$nextTick(() => this.$el.querySelector(`[data-calendar-date="${this.calendarDate}"]`)?.focus());
@@ -357,13 +377,27 @@ export default {
       this.state = 'denied'; this.snapshot = null; this.caption = ''; this.captionNotice = '';
       this.notice = null; this.calendarSnapshot = null; this.dispose(); this.failPresentation('DENIED');
     },
+    selectCalendarDay(day) {
+      this.calendarDate = day;
+      this.focusCalendar = false;
+      if (this.calendarPending) this.revealOnLoad = day;
+      else this.revealCalendarDay(day);
+    },
+    revealCalendarDay(day) {
+      this.$nextTick(() => {
+        const panel = this.$refs.calendarSelected;
+        if (!panel || this.calendarDate !== day || this.calendarState !== 'ok') return;
+        const first = panel.querySelector('article') || panel;
+        if (first.getBoundingClientRect().bottom > window.innerHeight) first.scrollIntoView({block: 'nearest'});
+      });
+    },
     calendarKey(event, day) {
       const delta = {ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7}[event.key];
       if (!delta || event.isComposing) return;
       const target = Number(day.slice(-2)) + delta;
       const available = this.monthDays().filter(Boolean);
       if (target < 1 || target > available.length) return;
-      event.preventDefault(); this.calendarDate = available[target - 1];
+      event.preventDefault(); this.revealOnLoad = null; this.calendarDate = available[target - 1];
       this.$nextTick(() => this.$el.querySelector(`[data-calendar-date="${this.calendarDate}"]`)?.focus());
     },
     renderCalendar() {
@@ -372,23 +406,25 @@ export default {
       const fresh = this.state === 'ok' && this.calendarState === 'ok' && data?.month === this.calendarMonth;
       const rows = fresh ? data.duties : [];
       const chosen = rows.filter(d => d.date === this.calendarDate);
+      const countText = n => n === 1 ? l.calendarOne : n + ' ' + l.calendarCount;
       const checking = this.calendarPending || (this.inFlight && this.state !== 'ok');
       const tabDate = this.calendarDate || (this.calendarMonth ? this.calendarMonth + '-01' : null);
       return h('section', {class: 'member-calendar', 'data-testid': 'member-calendar', 'aria-label': l.calendarTitle}, [
-        h('h2', l.calendarTitle),
+        h('div', {class: 'member-calendar-heading'}, [
+          h('h2', l.calendarTitle),
+          h('span', {class: 'member-read-status', role: 'status', 'aria-live': 'polite', 'data-testid': 'member-calendar-status'},
+            checking ? l.calendarLoading : fresh ? countText(rows.length)
+              : this.calendarState === 'stale' ? l.calendarStale : !this.calendarMonth ? l.calendarPickMonth : ''),
+        ]),
         h('div', {class: 'member-calendar-toolbar'}, [
-          button(l.calendarPrevious, () => this.moveMonth(-1), {disabled: !this.calendarMonth || this.calendarMonth === '0001-01', 'data-testid': 'member-calendar-previous'}),
-          h('label', [l.calendarMonth, h('input', {type: 'month', min: '0001-01', max: '9999-12', value: this.calendarMonth || '',
+          button('‹', () => this.moveMonth(-1), {class: 'member-calendar-step', 'aria-label': l.calendarPrevious, title: l.calendarPrevious, disabled: !this.calendarMonth || this.calendarMonth === '0001-01', 'data-testid': 'member-calendar-previous'}),
+          h('label', [h('input', {'aria-label': l.calendarMonth, type: 'month', min: '0001-01', max: '9999-12', value: this.calendarMonth || '',
             onChange: e => this.chooseMonth(e.target.value), 'data-testid': 'member-calendar-month'})]),
-          button(l.calendarNext, () => this.moveMonth(1), {disabled: !this.calendarMonth || this.calendarMonth === '9999-12', 'data-testid': 'member-calendar-next'}),
+          button('›', () => this.moveMonth(1), {class: 'member-calendar-step', 'aria-label': l.calendarNext, title: l.calendarNext, disabled: !this.calendarMonth || this.calendarMonth === '9999-12', 'data-testid': 'member-calendar-next'}),
           button(l.calendarToday, () => this.chooseMonth(this.snapshot.referenceTime.slice(0, 7)), {disabled: !this.snapshot.referenceTime, 'data-testid': 'member-calendar-today'}),
           button(l.calendarRetry, () => {if (!checking) this.refreshCalendar();},
             {disabled: !this.calendarMonth, 'aria-disabled': checking ? 'true' : null, 'data-testid': 'member-calendar-refresh'}),
         ]),
-        h('p', {class: 'member-live-muted'}, l.calendarChoose),
-        h('p', {class: 'member-read-status', role: 'status', 'aria-live': 'polite', 'data-testid': 'member-calendar-status'},
-          checking ? l.calendarLoading : fresh ? `${this.calendarMonth} · ${rows.length} ${l.calendarCount}`
-            : this.calendarState === 'stale' ? l.calendarStale : !this.calendarMonth ? l.calendarPickMonth : ''),
         this.calendarMonth ? h('div', {class: 'member-calendar-grid', 'data-testid': 'member-calendar-grid'}, [
           ...['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(name => h('span', {class: 'member-calendar-weekday', 'aria-hidden': 'true'}, l['calendar' + name])),
           ...this.monthDays().map((day, i) => {
@@ -397,25 +433,29 @@ export default {
             return button([
               h('span', {class: 'member-calendar-day-number'}, String(Number(day.slice(-2)))),
               duties.length ? h('span', {class: 'member-calendar-day-count'}, String(duties.length)) : null,
-              h('span', {class: 'member-calendar-day-preview', 'aria-hidden': 'true'}, duties.slice(0, 2).map(d => h('span', `${d.serviceStart} ${serviceLabel(d, data.posts, this.labels.locale)} · ${d.room || '—'}`))),
-            ], () => {this.calendarDate = day;}, {key: day, class: 'member-calendar-day', 'data-calendar-date': day,
-              'aria-label': fresh ? `${day} · ${duties.length} ${l.calendarCount}` : day, 'aria-pressed': this.calendarDate === day,
+              h('span', {class: 'member-calendar-day-preview', 'aria-hidden': 'true'}, duties.slice(0, 2).map(d => h('span', `${d.serviceStart} ${serviceLabel(d, this.snapshot.posts, l.locale)} · ${d.room || '—'}`))),
+            ], () => this.selectCalendarDay(day), {key: day, class: 'member-calendar-day', 'data-calendar-date': day,
+              'aria-label': fresh ? `${dutyDateText(day, l.locale)} · ${countText(duties.length)}` : dutyDateText(day, l.locale), 'aria-pressed': this.calendarDate === day,
               'aria-current': this.snapshot.referenceTime?.slice(0, 10) === day ? 'date' : null,
               tabindex: tabDate === day ? 0 : -1, onKeydown: e => this.calendarKey(e, day)});
           }),
         ]) : null,
         fresh && !rows.length ? h('p', {'data-testid': 'member-calendar-empty-month'}, l.calendarEmptyMonth) : null,
-        h('section', {class: 'member-calendar-selected', 'aria-label': this.calendarDate || l.calendarTitle,
+        h('section', {class: 'member-calendar-selected', ref: 'calendarSelected', 'aria-label': this.calendarDate ? dutyDateText(this.calendarDate, l.locale) : l.calendarTitle,
           'aria-busy': checking, 'data-testid': fresh ? 'member-calendar-selected' : null}, [
-          this.calendarDate ? h('h3', dutyDateText(this.calendarDate, l.locale)) : null,
+          this.calendarDate && fresh && rows.length > 0 ? h('h3', dutyDateText(this.calendarDate, l.locale)) : null,
           ...chosen.map(d => h('article', {key: d.scheduleId + d.seat, class: 'member-live-duty', 'data-testid': 'member-calendar-duty', 'data-publication': d.scheduleId, 'data-seat': d.seat}, [
-            h('strong', `${dutyDateText(d.date, this.labels.locale)} · ${d.serviceStart}–${d.serviceEnd}`),
-            h('p', `${serviceLabel(d, data.posts, this.labels.locale)} · ${l.calendarSeat} ${d.seatIndex} · ${d.room || '—'} · ${l.version} v${d.version}`),
+            h('strong', `${d.serviceStart}–${d.serviceEnd}`),
+            h('p', {class: 'member-duty-place'}, [
+              h('span', `${serviceLabel(d, this.snapshot.posts, l.locale)} · ${l.calendarSeat} ${d.seatIndex} · ${d.room || '—'}`),
+              h('span', {class: 'member-live-muted'}, `${l.version} v${d.version}`),
+            ]),
             d.occupancyException || d.assignmentException ? h('p', l.exception) : null,
             ...externalDutyMessages(d, l, message => h('p', message)),
             this.concernButton(d),
+            this.dutyActions(d, chosen.length > 1),
           ])),
-          fresh && !chosen.length ? h('p', l.calendarEmpty) : null,
+          fresh && rows.length && !chosen.length ? h('p', l.calendarEmpty) : null,
         ]),
         this.noticeRequested ? button(l.returnRosterDuties, this.returnToRoster, {'data-testid': 'notice-calendar-return'}) : null,
       ]);
@@ -609,12 +649,7 @@ export default {
         this.concernButton(d),
         d.occupancyException || d.assignmentException ? p(l.exception, {'data-testid': 'member-duty-exception'}) : null,
         ...externalDutyMessages(d, l, p),
-        d.reservation ? [p(l.reserved, {'data-testid': 'member-duty-reserved'}), a('/members/exchanges/' + d.reservation.requestId, l.reviewRequest)]
-          : d.canSwap && state === 'ok' ? h('div', {class: 'member-live-links member-duty-actions'}, [
-            a(this.href(d), l.swap, {'data-testid': 'member-propose-exchange'}),
-            a(this.href(d, true), l.cover, {'data-testid': 'member-propose-cover'}),
-            a(this.href(d, 'oneway'), l.oneWayCover, {'data-testid': 'member-propose-one-way-cover'}),
-          ]) : null,
+        this.dutyActions(d),
       ])),
       this.dutyView === 'calendar' ? this.renderCalendar() : null,
       s.blockers.some(b => b.code === 'EXCHANGE_POLICY_REQUIRED') ? p(l.policy, {role: 'status'}) : null,

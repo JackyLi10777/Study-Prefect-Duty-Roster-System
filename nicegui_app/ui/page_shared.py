@@ -242,6 +242,7 @@ async def _run_with_progress(
     icon: str,
     wait_kind: str = "operation",
     on_conflict: Callable[[WorkflowConflictError], None] | None = None,
+    on_failure: Callable[[Exception], None] | None = None,
     success_feedback: bool = True,
     feedback: _ExportFeedback | None = None,
     on_settled: Callable[[_OperationResult | object], None] | None = None,
@@ -383,6 +384,10 @@ async def _run_with_progress(
                        "Review Assist. in charge ownership (weekday / seat): ") + fields
             message += ("。每格須明確選擇當日可值班的助理首席；原草稿未覆寫。" if current_locale() != EN else
                         ". Choose an active assistant head available on that weekday for each seat. The saved draft was not overwritten.")
+        elif on_failure is not None:
+            # The retained attempt owns its receipt, including an uncertain commit.
+            on_failure(error)
+            return _OPERATION_FAILED
         else:
             message = _operation_error_message(reference)
         _notify_export(feedback, message, type="negative", timeout=8_000)

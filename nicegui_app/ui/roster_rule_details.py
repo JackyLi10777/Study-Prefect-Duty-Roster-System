@@ -181,7 +181,9 @@ def candidate_metric_text(facts):
     }
     output = []
     for metric, value in facts:
-        if metric == 'fixed_priority':
+        if metric == 'mentoring_support':
+            output.append(L('同崗師徒支援優先', 'Mentoring match at this post'))
+        elif metric == 'fixed_priority':
             output.append(L('固定人選', 'Fixed member') if value == 0 else L(f'第 {value} 位後備', f'Backup {value}'))
         elif metric == 'last_friday':
             if value:

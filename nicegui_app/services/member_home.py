@@ -196,7 +196,7 @@ def read_month(portal, month):
                     if r.person_id == actor.person.id and first <= r.duty_date <= last}
         if expected != {_occupancy_key(r) for r in occupied}:
             raise WorkflowConflictError("The effective duty index needs recovery review.")
-        duties = _duties(publications, occupied)
+        duties = _duties_with_actions(session, actor, temporal, publications, occupied)
         duties.sort(key=lambda d: (d["date"], d["serviceStart"], d["seat"], d["scheduleId"]))
         own_duty_status(session, actor.person.id, duties, now=temporal.utc_now, publications=publications)
         return {"contractVersion": "member-duty-month/1", "month": month,
@@ -204,7 +204,8 @@ def read_month(portal, month):
                 "readVersion": _token({"actor": actor.evidence(), "month": month,
                     "publications": [tuple(row) for row in metadata],
                     "coordination": coordination_revision(session, temporal.utc_now),
-                    "own": sorted(_occupancy_key(row) for row in occupied)}),
+                    "own": sorted(_occupancy_key(row) for row in occupied),
+                    "actions": [(d["canSwap"], d["reservation"]) for d in duties]}),
                 "duties": duties}
 
 def read_duty_concern(portal, identity, seat, version):

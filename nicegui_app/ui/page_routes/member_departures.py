@@ -111,11 +111,12 @@ async def departure_page(identity: str = ""):
                 keep = {key: value for key, value in state["rows"].items() if key == person.value}
                 state["rows"] = {**keep, **{item["membershipId"]: item for item in data["items"]}}
                 state.update(page=data["page"], has_next=data["hasNext"], search_term=term)
+                pager.set_visibility(data["page"] > 1 or data["hasNext"])
                 person.set_options(options())
                 if keep.get(person.value) != state["rows"].get(person.value):
                     selection()
                 if data["items"]:
-                    search_feedback.set_text(L(f"第 {data['page']} 頁", f"Page {data['page']}"))
+                    search_feedback.set_text(L(f"第 {data['page']} 頁", f"Page {data['page']}") if page > 1 or data["hasNext"] else "")
                 elif page > 1:
                     search_feedback.set_text(L("此頁已沒有隊籍，可返回上一頁。", "No memberships remain on this page. Go back a page."))
                 else:
@@ -153,9 +154,10 @@ async def departure_page(identity: str = ""):
         person = ReferenceSearchSelect(options(), label=L("選擇隊籍", "Choose a membership"),
             reference=lambda key: f"{key} {state['rows'][key]['personId']}",
             on_change=lambda _: selection()).classes("w-full").props("data-testid=departure-person data-sy-browse-only")
-        with ui.row():
+        with ui.row() as pager:
             previous = ui.button(L("上一頁", "Previous"), on_click=lambda: search(state["page"]-1)).props("flat")
             following = ui.button(L("下一頁", "Next"), on_click=lambda: search(state["page"]+1)).props("flat")
+        pager.set_visibility(initial["hasNext"])
         previous.disable()
         following.set_enabled(initial["hasNext"])
         authorities = {}
@@ -164,6 +166,7 @@ async def departure_page(identity: str = ""):
         if initial["globalAuthority"]:
             authorities["system_administrator"] = "System Administrator"
         authority = ui.radio(authorities, value=next(iter(authorities)) if len(authorities) == 1 else None, on_change=lambda _: selection()).props("data-testid=departure-authority")
+        authority.set_visibility(len(authorities) > 1)
         end = ui.input(L("隊籍結束日期（不包括當日）", "Membership end date (exclusive)"), on_change=lambda _: changed(impacts=True)).props("type=date data-testid=departure-end").classes("w-full")
         mode = ui.radio({"later":L("先結束隊籍，稍後處理影響", "End membership; handle impacts later"),
             "atomic":L("結束隊籍並一併處理所選影響", "End membership with selected adjustments")}, on_change=lambda _: changed(impacts=True)).props("data-testid=departure-mode")
@@ -206,7 +209,7 @@ async def departure_page(identity: str = ""):
                 + L("隊籍參考編號：", "Membership reference: ") + result["membershipId"]),
             validator=departure_receipt_matches, on_terminal=terminal, on_idle=sync, retry_backup=True)
 
-        confirm = ui.checkbox(L("已核對影響及處理方式；行政豁免不代表對方同意", "I reviewed the impacts and transaction choice; administrative waiver is not counterpart consent")).props("data-testid=departure-confirm")
+        confirm = ui.checkbox(L("我已核對受影響的當值及處理方式", "I reviewed the affected duties and how to handle them")).props("data-testid=departure-confirm")
         def arguments():
             row = state["rows"].get(person.value)
             if not row or not authority.value or not end.value or not mode.value:
@@ -238,7 +241,9 @@ async def departure_page(identity: str = ""):
                 state.update(base=data, choices={}, groups={}, waivers={})
                 details.clear()
                 with details:
-                    ui.label(L("受影響的當值及補當值安排：", "Affected duties / obligations: ")+f"{len(data['affected'])} / {len(data['obligations'])}")
+                    duties, obligations = len(data["affected"]), len(data["obligations"])
+                    ui.label(L(f"受影響的當值 {duties} 項，補當值安排 {obligations} 項",
+                               f"Affected duties · {duties} · Return duties · {obligations}")).classes("font-medium")
                     selected = state["rows"][selected_person]
                     reference_details((L("隊籍參考編號", "Membership reference"), selected["membershipId"]),
                                       (L("人員參考編號", "Person reference"), selected["personId"]))
@@ -255,7 +260,8 @@ async def departure_page(identity: str = ""):
                             grouped.setdefault(item["scheduleId"], []).append(item)
                         requested_rosters = set()
                         for roster, items in grouped.items():
-                            with ui.expansion(f"{date_range_text(items[0]['seat']['date'], items[0]['seat']['date'])} · {len(items)} "+L("項安排", "duties")).classes("w-full").props("data-testid=departure-roster") as expansion:
+                            dates = [item["seat"]["date"] for item in items]
+                            with ui.expansion(f"{date_range_text(min(dates), max(dates))} · {len(items)} "+L("項安排", "duties")).classes("w-full").props("data-testid=departure-roster") as expansion:
                                 include = ui.checkbox(L("本次處理此表的全部受影響崗位", "Resolve all affected seats in this roster now"), on_change=lambda _: changed())
                                 state["groups"][roster] = include
                                 body = ui.column().classes("w-full")
@@ -297,7 +303,8 @@ async def departure_page(identity: str = ""):
                                     guarded_navigation_link(ui.link(L("核對補當值詳情及可用安排", "Review obligation details and available arrangements"),
                                         f"/members/head/reciprocal/{identity}").classes("min-h-11"))
                                 if selected_mode != "later":
-                                    checkbox = ui.checkbox(L("行政豁免此義務（非履行）", "Administratively waive this obligation (not fulfilment)"),
+                                    checkbox = ui.checkbox(L("行政豁免這項補當值（不代表已履行或對方同意）",
+                                        "Waive this return duty. A waiver does not mean it was fulfilled or agreed by the other person."),
                                         on_change=lambda _: changed()).classes("w-full")
                                     state["waivers"][identity] = (obligation, checkbox)
                         if args["authority"] == "system_administrator" and not initial["studyScopeSelected"]:
@@ -326,8 +333,16 @@ async def departure_page(identity: str = ""):
                             continue
                         chosen = [(item, field) for (identity, _), (item, field) in state["choices"].items() if identity == roster]
                         expected = sum(item["scheduleId"] == roster for item in base["affected"])
-                        if len(chosen) != expected or any(field.value is None for _, field in chosen):
-                            raise ValueError("Choose each replacement or explicit vacancy.")
+                        if len(chosen) != expected:
+                            mutation.note(L("請先展開已勾選的更表，待所有崗位載入後再核對。",
+                                            "Open the selected roster and wait for all duties to load before reviewing."))
+                            return
+                        for item, field in chosen:
+                            if field.value is None:
+                                mutation.note(duty_label(item) + L("尚未選擇。請選擇接任人或「明確留空」。",
+                                    " needs a choice. Select a replacement or Explicit vacancy."))
+                                field.run_method("focus")
+                                return
                         adjustments.extend({**item, "personId":None if field.value == "__vacant__" else field.value} for item, field in chosen)
                     waivers = [{"id":item["id"], "version":item["version"]} for item, field in state["waivers"].values() if field.value]
                 args.update(adjustments=adjustments, waivers=waivers)
@@ -396,7 +411,11 @@ async def departure_page(identity: str = ""):
                 sync()
         inspect_button = ui.button(L("載入離隊影響", "Load departure impacts"), on_click=inspect).props("outline data-testid=departure-inspect")
         inspect_button.disable()
+        details.move(ui.context.slot.parent)
         review_button = ui.button(L("核對提交內容", "Review submission"), on_click=review).props("outline data-testid=departure-review")
+        status.move(ui.context.slot.parent)
+        followup.move(ui.context.slot.parent)
+        confirm.move(ui.context.slot.parent)
         submit = ui.button(L("確認所選處理", "Confirm selected handling"), on_click=apply).props("data-testid=departure-submit")
         submit.disable()
         confirm.on_value_change(lambda _: ready())

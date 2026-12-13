@@ -178,7 +178,7 @@ def open_policy_scenarios(workflow, base, proposed, *, run_action, week_start=No
     if (type(week_start) is date and week_start.weekday() == 0
             and first_monday <= week_start <= last_monday):
         initial = week_start
-    with dialog(title=L('比較排班方案', 'Compare scheduling scenarios'),
+    with dialog(title=L('比較排更方案', 'Compare scheduling scenarios'),
                 description=L('A 使用當週生效規則；B 將本頁未保存設定假設套用整週。只作模擬，不儲存或發布。',
                               'A uses the rules effective that week; B applies this form’s unsaved settings to the whole week. Simulation only; nothing is saved or published.'),
                 presentation='sheet', test_id='policy-scenarios-dialog') as modal:
@@ -218,7 +218,7 @@ def open_policy_scenarios(workflow, base, proposed, *, run_action, week_start=No
                     return
                 if modal.is_deleted:
                     return
-                status.set_text(L('正在比較排班方案…', 'Comparing scheduling scenarios…'))
+                status.set_text(L('正在比較排更方案…', 'Comparing scheduling scenarios…'))
                 def calculate():
                     try:
                         return workflow.policy_scenario_preview(base.year_start, proposed, monday,

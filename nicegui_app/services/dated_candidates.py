@@ -14,11 +14,11 @@ class CandidateCache:
         self._generation = 0
         self._lock = Lock()
 
-    def review(self, source, snapshot, seat, people, leaves, occupied, changes, locks, *, ordinary_history=None):
+    def review(self, source, snapshot, seat, people, leaves, occupied, changes, locks, **ranking):
         # Full immutable inputs, not timestamps/TTL, determine equality. A new
         # database file or Guest revision also invalidates the page generation.
         context = (source, snapshot, tuple(people), tuple(leaves), tuple(occupied),
-                   tuple(sorted(changes.items(), key=lambda pair: pair[0].value)), locks, ordinary_history)
+                   tuple(sorted(changes.items(), key=lambda pair: pair[0].value)), locks, ranking)
         with self._lock:
             if context != self._context:
                 self._context = context
@@ -39,8 +39,7 @@ class CandidateCache:
         if not owner:
             return pending.result()  # Never wait while holding the cache lock.
         try:
-            result = candidate_review(snapshot, seat, people, leaves, occupied, changes, locks,
-                **({"ordinary_history": ordinary_history} if ordinary_history is not None else {}))
+            result = candidate_review(snapshot, seat, people, leaves, occupied, changes, locks, **ranking)
         except BaseException as error:
             with self._lock:
                 if self._pending.get(seat) is pending:
@@ -59,10 +58,10 @@ class CandidateCache:
         return result
 
 
-def candidate_review(snapshot, seat, people, leaves, occupied, changes, locks, *, ordinary_history=None):
+def candidate_review(snapshot, seat, people, leaves, occupied, changes, locks, *, ordinary_history=None, friday_history=None):
     args = {"ordinary_history": ordinary_history} if ordinary_history is not None else {}
     preview = edit_draft(snapshot.draft, changes, people=people, leaves=leaves, occupied=occupied, locks=locks, **args) if changes or locks is not None else snapshot.draft
-    return review_candidates(preview, seat, people=people, leaves=leaves, occupied=occupied, **args)
+    return review_candidates(preview, seat, people=people, leaves=leaves, occupied=occupied, friday_history=friday_history, **args)
 
 
 def _contested_groups(options):
@@ -126,10 +125,9 @@ def vacancy_shortages(snapshot, people, leaves, occupied, changes, locks, *, ord
     return tuple(result)
 
 
-def cached_candidate_review(source, snapshot, seat, people, leaves, occupied, changes, locks, cache, *, ordinary_history=None):
+def cached_candidate_review(source, snapshot, seat, people, leaves, occupied, changes, locks, cache, **ranking):
     if cache is None:
-        return candidate_review(snapshot, seat, people, leaves, occupied, changes, locks,
-            **({"ordinary_history": ordinary_history} if ordinary_history is not None else {}))
+        return candidate_review(snapshot, seat, people, leaves, occupied, changes, locks, **ranking)
     if not isinstance(cache, CandidateCache):
         raise ValueError("Use a page-owned candidate cache.")
-    return cache.review(source, snapshot, seat, people, leaves, occupied, changes, locks, ordinary_history=ordinary_history)
+    return cache.review(source, snapshot, seat, people, leaves, occupied, changes, locks, **ranking)

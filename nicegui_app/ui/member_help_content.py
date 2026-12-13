@@ -4,6 +4,38 @@ Each topic keeps prerequisites, exact controls, outcome and recovery together.
 Screenshots supplement these instructions; no live-provider verification implied.
 """
 
+ILLUSTRATIONS = {
+    "quick-start": ("home-help", ("先看下一次當值時間。要跟進申請，選「調更申請與回覆」。", "Check your next duty. Select Duty change requests and replies to follow up on a request.")),
+    "roster": ("home-help", ("核對日期及版本後，按「查看全隊常規更表」。", "Check the dates and version, then select View the team's weekly roster.")),
+    "exchange": ("exchange-start", ("選「對方當值（必選）」並填寫調更原因，再按「核對調更提案」。", "Choose Counterpart duty (required), enter a reason and select Review exchange proposal.")),
+    "respond": ("recipient-help", ("核對安排並勾選確認，再按「同意互調」或「不同意」。圖中尚未勾選。", "Review the proposal and tick the confirmation box before choosing Accept exchange or Decline. The example is unchecked.")),
+    "reminder": ("request-help", ("按「用 WhatsApp 提醒」核對收件人和訊息。也可按「複製訊息」，貼到 WhatsApp 再傳送。", "Select Remind on WhatsApp to review the recipient and message. You can also select Copy message and paste it into WhatsApp.")),
+    "availability": ("availability-help", ("選「請假」，再把「請假範圍」改為「指定時段」。核對哪一更受影響後，按「提交請假申請」。", "Select Request time off and choose Specific time. Review the affected duty, then select Submit time-off request.")),
+    "security": ("security-help", ("在「個人設定與登入安全」核對「目前使用的登入」及其驗證狀態。", "Open Personal settings and sign-in security to check the sign-in you are using and its verification status.")),
+    "recovery": ("exchange-offline", ("斷線期間不能送出。保持本頁開啟，重連後按「重新核對」，再核對安排並勾選同意。", "Submission is paused while offline. Keep this page open. After reconnecting, select Refresh, check both duties and give consent again.")),
+}
+
+
+ILLUSTRATIONS = {key: (value,) for key, value in ILLUSTRATIONS.items()}
+ILLUSTRATIONS.update({
+    "return-cover": (
+        ("cover-bounded-proposal", ("1. 核對補當值日期、崗位和時段，勾選同意後才按「確認並邀請對方」。圖中尚未送出。", "1. Check the return dates, posts and hours. Tick consent before selecting Confirm and invite counterpart. The example has not been submitted.")),
+        ("cover-linked-obligation", ("2. 代崗已生效。替人代崗的一方可按「選一更讓對方接替」，提出補當值日期。", "2. The initial cover has taken effect. Open the same return obligation to see the terms while the return is outstanding.")),
+        ("cover-return-awaiting-publication", ("3. 顯示「已同意補當值，待更表發布後生效」時，原有安排維持不變。", "3. The return is approved. It takes effect when Head reviews and publishes the same roster.")),
+        ("cover-return-effective", ("4. 「已安排補當值」表示這一更已生效。當值時段結束後才會更新完成狀態。", "4. The return has taken effect and awaits settlement. Check the published record on the same obligation.")),
+    ),
+    "head": (
+        ("head-review", ("1. 「決定原因（選填）」可留空。核對提案並勾選確認後，再按「Head 批准」或「Head 拒絕」。", "1. The decision reason is optional. Review the proposal and tick the confirmation box before choosing Head approve or Head reject.")),
+        ("head-approved-pending", ("2. 「已同意，等待套用」表示當值未改變。申請人或對方仍須按「確認更新更表」。", "2. When the status is Agreed, awaiting application, the applicant or counterpart still needs to select Apply to current roster.")),
+        ("head-availability-impact", ("3. 在「整組核對：尚未提交」查看所有受影響的更表，確認無誤後按「確認批准並更新更表」。", "3. Check the replacement and version, then select Approve and update roster.")),
+    ),
+    "system-admin": (
+        ("global-waiver-impact", ("1. 按原代崗日期及姓名選擇補當值安排，再按「核對影響」。核對預覽並勾選確認，才可提交行政豁免。原因可選填。", "1. Select the obligation and choose Review impact. Review the preview and tick the confirmation box before submitting the waiver. The reason is optional.")),
+        ("global-waiver-recorded", ("2. 收據顯示「行政豁免已記錄」及「不另建備份」。已發布的當值維持原狀。", "2. The waiver receipt shows it has been recorded and no separate backup was created. Published duties remain in place.")),
+    ),
+})
+
+
 # Asset, step title, instruction and image alternative, each in zh-HK and English.
 GUIDED_STEPS = {
     "head-calendar": (
@@ -121,24 +153,24 @@ TOPICS = (
 **Availability:** **Applied** sets Regular/Assist. in charge availability. **Head follow-up needed** keeps previous availability; published duties are not changed directly. CP days are selected separately. Applied **No available weekday** prevents Regular, Assist. in charge and CP scheduling.
 
 **Remember:** unsaved input belongs to the current page; recovery after leaving is not guaranteed. Losing access does not mean a submission was cancelled.""")),
-    ("roster", "member", ("自己的當值、整隊週表與最新版本", "Your duty, the team roster and current versions"), (
+    ("roster", "member", ("我的當值與全隊更表", "My duties and the team roster"), (
         """**前提：** 已登入；查看整隊週表須有目前有效的本隊隊籍。
 
-1. 先在「下一次／進行中的當值」核對自己的責任。若提示學校時區未設定，不要猜測哪一班是下一次。
-2. 核對顯示的日期及版本，再按「查看全隊常規更表」。這裏顯示本隊現有最新一份仍有效的常規週表。要找指定週次，先看日期。
-3. 選「重新載入當值」取得目前資料。這頁在前景時每 30 秒檢查更新，返回分頁或重新連線也會檢查。
-4. 若顯示未能取得最新當值，先選「重新載入當值」，取得最新資料後再確認安排。
+1. 「清單」顯示下一次或進行中的當值。要查其他日子，按「月曆」，再選日期。若學校時區未設定，先向 Head 核對。
+2. 要調更，在該次當值下選「申請互調」或所需的代崗方式。同日有多項當值時，先按「申請互調或代崗」。已有申請就按「查看這項調更申請」，更改生效前仍須按原更表當值。
+3. 按「查看全隊常規更表」查閱最新生效的週表，核對日期及版本。
+4. 本頁在前景時每 30 秒核對一次。返回分頁或重新連線時也會核對。若未能更新，按「重新載入當值」，取得最新安排後才確認。
 
 **記住：** PDF／圖片是下載時的快照，網站最新正式安排才是依據。星期六中午十二時只結束 Head 在群組例行更新圖片；全週調更流程及原有審批規則不變。""",
         """**Before you start:** sign in. Full-team roster viewing requires current membership in the authorized team.
 
-1. Read your responsibility under **Next / current duty**. If the school timezone is missing, do not guess which duty comes next.
-2. Check the date range and version, then select **View the team's weekly roster**. This opens the team's latest effective Regular roster. Check the dates if you need a particular week.
-3. Choose **Refresh duties** to read current data. The page also checks every 30 seconds in the foreground, when you return to the tab or when the connection recovers.
-4. If the page could not load current duties, choose **Refresh duties** and check the latest information before confirming an arrangement.
+1. **List** shows your next or current duty. Choose **Calendar** and select a date to check another day. If the school time zone is missing, check with your Head.
+2. Under the duty, select **Request a swap** or either cover option. For multiple duties on one day, open **Request a swap or cover** first. For a pending request, select **View this duty change request**. Your original duty stands until the change takes effect.
+3. Choose **View the team's weekly roster** and check the dates and version of the latest effective roster.
+4. This page checks for updates every 30 seconds while visible, when you return to the tab and after reconnection. If it cannot update, select **Refresh duties** and check the latest arrangement before confirming.
 
 **Remember:** PDF/images are versioned snapshots; current official website duties are authoritative. Saturday noon only ends routine Head image reposting to the group. The same swap workflow and existing approval rules apply all week.""")),
-    ("exchange", "member", ("申請交換自己的當值", "Request a swap from your own duty"), (
+    ("exchange", "member", ("申請互調", "Request a swap from your own duty"), (
         """**前提：** 你有可互調的有效常規當值；對方安排及資格仍有效。此入口不表示 CP／自訂互調已支援。
 
 1. 在自己的當值選「申請互調」。從你想互調的當值開始。
@@ -279,7 +311,7 @@ The recipient must reply on the website. Opening or copying a message does not s
     ("head-calendar", "head", ("Head：規則生效日期", "Head: rule effective dates"), (
         "已有草稿保留原設定。要改用新安排，展開「規則與重新生成」，按「核對並採用目前規則」，核對差異後按「確認重新生成」。儲存生效日期不會改變已發布更表。",
         "Existing drafts retain their saved settings. Open Rules and regeneration, choose Review and adopt current rules, check the differences, then Regenerate. Saving effective dates does not change published rosters.")),
-    ("head-rosters", "head", ("Head：排表、發布與調換", "Head: prepare, publish and adjust rosters"), (
+    ("head-rosters", "head", ("Head：排表、發布與調更", "Head: prepare, publish and adjust rosters"), (
         """**前提：** 目前有效的本隊 Head 權限。從 [完整排表工作區](/members/head/rosters)開始；草稿與已發布安排是兩個不同階段。
 
 ### 已有草稿：直接繼續核對
@@ -311,7 +343,13 @@ The recipient must reply on the website. Opening or copying a message does not s
 
 核對雙方的「目前當值」與「互調後」安排，按「確認互調」發布新版本。「返回調整」會保留所選當值；「撤回修改」會清除本次選擇並返回更表。須先與雙方議定才確認。遇到鎖定、衝突或版本過期，請重新核對最新安排。
 
-**按收據接續：**「草稿已儲存」可繼續編輯或核對發布。「已發布」可查看正式更表及版號。「已提交、備份待修復」請保留操作收據，循原入口核對備份，或交由獲授權維護者修復，勿重送。若只儲存了審核路由，修復後仍須回原草稿重新核對並親自發布。結果未明時留在原頁，用現有的查回或原操作重試；重新整理未必保留原操作。""",
+**按收據接續：**「草稿已儲存」可繼續編輯或核對發布。「已發布」可查看正式更表及版號。「已提交、備份待修復」請保留操作收據，循原入口核對備份，或交由獲授權維護者修復，勿重送。若只儲存了審核路由，修復後仍須回原草稿重新核對並親自發布。
+
+### 儲存或發布時斷線
+
+留在原頁等候重新連線。看到「重新核對權限」時，按一下便可核對登入狀態。儲存時選「核對儲存結果」，首次發布時選「核對原操作結果」。若仍未查到收據，可再核對，或用原頁的重試按鈕繼續同一次操作。看到收據後按版號核對，毋須重送。
+
+若頁面已重載或要求重新登入，先到「草稿與歷史」及「已發布更表」查看最新版本，再決定是否需要繼續。""",
         """**Before you start:** current Head authority for this team. Open the [full roster workspace](/members/head/rosters). A draft and a published roster are different stages.
 
 ### Continue an existing draft
@@ -343,7 +381,13 @@ Agree the arrangement with the affected members first, then select the correct p
 
 Check the **Current** and **After swap** assignees for both duties, then choose **Confirm swap** to publish a new version. **Back to edit** keeps the selected duties. **Discard changes** clears the selection and returns to the roster. Confirm only once both members have agreed. If a duty is locked, there is a conflict, or the version has changed, review the latest roster.
 
-**Follow the receipt:** a saved draft can still be edited or reviewed for publication. A published roster can be opened and checked against its official version. If the action committed and backup repair is pending, keep the receipt and command. Check its backup through the original action or ask an authorised maintainer to repair it. If only the review routing was saved, return to the same draft after repair, review it again and publish yourself. If the outcome is unclear, stay on the original page and use the available lookup or retry for that command. Reloading may lose the original command.""")),
+**Follow the receipt:** a saved draft can still be edited or reviewed for publication. A published roster can be opened and checked against its official version. If the action committed and backup repair is pending, keep the receipt and command. Check its backup through the original action or ask an authorised maintainer to repair it. If only the review routing was saved, return to the same draft after repair, review it again and publish yourself.
+
+### If the connection drops during save or publication
+
+Stay on the page while it reconnects. If prompted, select **Check access again**. Choose **Check save result** for a draft or **Check original outcome** for the first publication. If there is no receipt yet, check again or use the retry button on the same page. Once you see a receipt, check the version without submitting again.
+
+If the page reloads or you need to sign in again, check the latest versions in **Drafts and history** and **Published rosters** before continuing.""")),
     ("head-questionnaire", "head", ("Head：管理學年問卷", "Head: manage annual questionnaires"), (
         """**前提：** 有效的本隊 Head 權限；先核對所選學年的名冊及登入綁定。
 
@@ -394,7 +438,7 @@ Check the **Current** and **After swap** assignees for both duties, then choose 
 Reasons are optional for team management actions. If you submit your own request as a participant, follow that form’s requirements.
 
 **Boundary:** Saturday noon ends routine group-image posting only. Contacts and mailbox bindings do not grant authority. Real configuration and supervised recovery require separate authorization.""")),
-    ("system-admin", "system-admin", ("System Administrator：例外與安全復原", "System Administrator: exceptions and recovery"), (
+    ("system-admin", "system-admin", ("系統管理員：例外及復原", "System Administrator: exceptions and recovery"), (
         """**前提：** 另行授予的有效全域權限；不是技術 ADMIN、登入成功或一般 Head。
 
 1. 開啟「補當值豁免審核」，在「選擇補當值安排」按原代崗日期及雙方姓名找出紀錄。按「核對影響」查看原崗位及受影響的申請。

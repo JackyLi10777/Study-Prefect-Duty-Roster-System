@@ -85,7 +85,7 @@ def open_publication_transfer(workflow, publication, source, receipt, *, on_comm
                 controls.props("inert")
                 ready()
                 result = await run_roster_action(lambda: workflow.correct_publication(publication.identity,
-                    dict(review.changes), expected_version=review.version, command_id=command, reason=note))
+                    dict(review.changes), expected_version=review.version, command_id=command, reason=note), progress="publish")
                 if result is _OPERATION_FAILED:
                     state["busy"] = False
                     if not modal.is_deleted:
@@ -111,7 +111,8 @@ def open_publication_transfer(workflow, publication, source, receipt, *, on_comm
                             undo_button.disable()
                             restored = await run_roster_action(lambda: workflow.correct_publication(publication.identity,
                                 {cell.key: cell.prefect_id for cell in review.before}, expected_version=result.snapshot.version,
-                                command_id=command + ":undo", reason="Operator confirmed undo of the reviewed two-seat change"))
+                                command_id=command + ":undo", reason="Operator confirmed undo of the reviewed two-seat change"),
+                                progress="publish")
                             if restored is _OPERATION_FAILED:
                                 undo_state["busy"] = False
                                 undo_button.enable()

@@ -193,7 +193,8 @@ class OrdinaryEligibility:
 
 def validate_allocation_priorities(priorities):
     values = _items(priorities, "Allocation priorities")
-    supported = {"workload", "duties", "grade_ascending", "grade_descending", "longest_wait", "same_service_experience"}
+    supported = {"workload", "duties", "grade_ascending", "grade_descending", "longest_wait",
+                 "same_service_experience", "mentoring_support"}
     if (not values or any(type(value) is not str or value not in supported for value in values)
             or len(set(values)) != len(values)
             or {"grade_ascending", "grade_descending"} <= set(values)):

@@ -171,6 +171,27 @@ class AllocationContext:
         cursor = members.index(previous[2]) + 1 if previous else 0
         return (members.index(person.id) - cursor) % len(members), person.name, person.id
 
+    def _mentoring_match(self, key, person, assigned, start, past):
+        """Prefer a complementary partner at this location, never reserve a person or seat."""
+        post = next(p for p in self.policy_for_date(key.duty_date).businesses if p.business == key.business)
+        if post.capacity < 2:
+            return False
+        rooms = {index: room for index, _, room in post.seat_display if room}
+        room = rooms.get(key.seat_index, post.room)
+        balance = 0
+        for other, peer in assigned.items():
+            if (other == key or other.duty_date != key.duty_date or other.business != key.business
+                    or rooms.get(other.seat_index, post.room) != room or not self.counts(other, peer.id)):
+                continue
+            if peer.needs_mentoring:
+                balance += 1
+            elif any(fact.seat.business == key.business
+                     for fact in self.facts(peer.id, start, key.duty_date - timedelta(days=1))):
+                balance -= 1
+        if person.needs_mentoring:
+            return balance < 0
+        return balance > 0 and any(fact.seat.business == key.business for fact in past)
+
     def rank(self, key, person, assigned):
         """assigned maps seats to people; includes locked Supervisor duties."""
         rotation = self.rotation(key)
@@ -195,6 +216,8 @@ class AllocationContext:
                   "longest_wait": (not known, (last or start).toordinal())}
         if "same_service_experience" in settings.priorities:
             values["same_service_experience"] = -sum(item.seat.business == key.business for item in past)
+        if "mentoring_support" in settings.priorities:
+            values["mentoring_support"] = 0 if self._mentoring_match(key, person, assigned, start, past) else 1
         return tuple(values[name] for name in settings.priorities) + (person.name, person.id)
 
     def violations(self, key, person_id, assigned):

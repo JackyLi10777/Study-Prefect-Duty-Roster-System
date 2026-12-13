@@ -27,7 +27,7 @@ from nicegui_app.persistence.models import (
     PublicationCurrentRecord, PublicationOccupancyRecord,
 )
 from nicegui_app.services.workflow_types import PrefectInput, WorkflowConflictError
-from nicegui_app.services.member_dated_availability import DatedAvailabilityMixin, restriction_start
+from nicegui_app.services.member_dated_availability import DatedAvailabilityMixin, restriction_release_window
 from nicegui_app.services.head_dated_availability import HeadDatedAvailabilityMixin
 from nicegui_app.services.member_authorization import member_business_time
 
@@ -139,7 +139,7 @@ class MemberAvailability(DatedAvailabilityMixin, HeadDatedAvailabilityMixin):
             clock = member_business_time(session)
             for row in selected:
                 row["restrictionState"] = ("released" if row["id"] in released else
-                                           "active" if restriction_start(row["scope"], clock) else "expired")
+                                           restriction_release_window(row["scope"], clock)[0])
         return rows
 
     def requests(self, *, head=False):

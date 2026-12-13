@@ -94,5 +94,11 @@ class DemoCapacityError(RuntimeError):
     pass
 
 
-class DemoTakeoverRequired(DemoUnavailable):
+class DemoCleanupPending(DemoUnavailable):
     pass
+
+
+class DemoTakeoverRequired(DemoUnavailable):
+    def __init__(self, context_id, generation):
+        super().__init__("Another page owns this context. Explicit takeover is required.")
+        self.expected = (context_id, generation)

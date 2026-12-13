@@ -29,14 +29,17 @@ def request_chrome(root, title):
     ])
 
 
+def no_request_candidates(message, *, test_id):
+    ui.label(message).props("role=status data-testid=duty-request-unavailable")
+    ui.button(L("重新核對人選", "Check again"), on_click=ui.navigate.reload).props(f"outline data-testid={test_id}")
+
+
 def has_cover_candidates(choices):
     if choices["items"]:
         return True
-    from nicegui_app.ui.member_workflow_tour import unavailable_duty
-    unavailable_duty(L("目前沒有可代崗的風紀。可改選申請方式，或稍後再查看。",
-                       "No prefect can cover this duty at present. Change the request method or check again later."),
-                     alert=False)
-    ui.button(L('重新核對人選', 'Check again'), on_click=ui.navigate.reload).props('outline data-testid=cover-recheck')
+    no_request_candidates(L("目前沒有可代崗的風紀。可改選申請方式，或稍後再試。",
+                            "No prefect is available to cover. Try another request method or check again later."),
+                          test_id="cover-recheck")
     return False
 
 

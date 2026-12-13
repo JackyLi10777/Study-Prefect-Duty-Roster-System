@@ -133,41 +133,42 @@ async def new_cover(publication: str = "", date: str = "", post: str = "", index
             unavailable_duty(L("這張更表已更新，請從「我的當值」核對目前安排。",
                                "This roster has changed. Check your current assignment in My duties."))
             return
-        source_view(choices["source"])
-        method_fields = []
-        busy = False
-        request_method_switch(portal, mutation, 'reciprocal', publication, source, lambda: choices['version'],
-                              method_fields, lambda: busy)
-        if ready["reciprocal"]:
-            unavailable_duty(L("Head 尚需設定：", "Head setup required: ") + missing_policy_settings(ready["reciprocal"]))
-            return
-        if not has_cover_candidates(choices):
-            return
-        ui.label(L("選擇代崗人選，再填寫你可以補當值的日期、時段和崗位。代崗生效後，你須替對方當值一次。",
-                   "Choose a prefect and specify the dates, times and posts you can offer. You owe a return duty once cover takes effect."))
-        search = ui.input(L("搜尋當日沒有當值的成員", "Search members without a duty that day")).props("clearable maxlength=100 data-testid=cover-search").classes("w-full")
-        offer_names, clear_suggestions = attach_loaded_suggestions(search)
-        selection = ReferenceSearchSelect(
-            {item["id"]: person_label(item["name"], match_code=item.get("matchCode")) for item in choices["items"]},
-            label=L("代崗成員（必選）", "Covering member (required)"), reference=None, with_input=False).classes("w-full").props("data-testid=cover-recipient")
-        empty = unavailable_duty(L("找不到符合搜尋條件的風紀。請更改或清除搜尋字詞。", "No matching prefects. Change or clear your search."), alert=False)
-        empty.set_visibility(False)
-        candidates = ui.row().classes("w-full")
-        with ui.element("div").classes("w-full grid grid-cols-1 sm:grid-cols-2 gap-3").props("data-testid=cover-return-dates"):
-            start = ui.input(L("最早補當值日期（必填）", "Earliest return date (required)")).props("type=date data-testid=cover-start").classes("w-full min-w-0")
-            end = ui.input(L("最遲補當值日期（必填）", "Latest return date (required)")).props("type=date data-testid=cover-end").classes("w-full min-w-0")
-        ui.label(L("可補當值的崗位（至少一項）", "Acceptable return posts (at least one)"))
-        posts = {}
-        with ui.column().classes("w-full gap-1"):
-            for value in choices["posts"]:
-                posts[value] = ui.checkbox(business_label(parse_business_id(value), choices.get("postLabels", {}).get(value), choices.get("postLabelsZh", {}).get(value)), value=False).classes("min-h-11").props(f"data-testid=cover-post-{value}")
-        with ui.element("div").classes("w-full grid grid-cols-1 sm:grid-cols-2 gap-3"):
-            service_start = ui.input(L("補當值最早開始時間（必填）", "Earliest return start time (required)")).props("type=time data-testid=cover-service-start").classes("w-full min-w-0")
-            service_end = ui.input(L("補當值最遲結束時間（必填）", "Latest return end time (required)")).props("type=time data-testid=cover-service-end").classes("w-full min-w-0")
-        reason = ui.textarea(L("原因（雙方及 Head 可見，必填）", "Reason (visible to both parties and Head; required)")).props("autogrow maxlength=1000 data-testid=cover-reason").classes("w-full")
-        preview = ui.column().classes("w-full gap-2").props("data-testid=cover-preview")
-        consent = ui.checkbox(L("我同意這次代崗及以上補當值條件", "I explicitly consent to the cover and return terms above"), value=False).classes("min-h-11").props("data-testid=cover-consent")
-        consent.set_visibility(False)
+        with ui.column().classes("w-full") as editor:
+            source_view(choices["source"])
+            method_fields = []
+            busy = False
+            request_method_switch(portal, mutation, 'reciprocal', publication, source, lambda: choices['version'],
+                                  method_fields, lambda: busy)
+            if ready["reciprocal"]:
+                unavailable_duty(L("Head 尚需設定：", "Head setup required: ") + missing_policy_settings(ready["reciprocal"]))
+                return
+            if not has_cover_candidates(choices):
+                return
+            ui.label(L("選擇代崗人選，再填寫你可以補當值的日期、時段和崗位。代崗生效後，你須替對方當值一次。",
+                       "Choose a prefect and specify the dates, times and posts you can offer. You owe a return duty once cover takes effect."))
+            search = ui.input(L("搜尋當日沒有當值的成員", "Search members without a duty that day")).props("clearable maxlength=100 data-testid=cover-search").classes("w-full")
+            offer_names, clear_suggestions = attach_loaded_suggestions(search)
+            selection = ReferenceSearchSelect(
+                {item["id"]: person_label(item["name"], match_code=item.get("matchCode")) for item in choices["items"]},
+                label=L("代崗成員（必選）", "Covering member (required)"), reference=None, with_input=False).classes("w-full").props("data-testid=cover-recipient")
+            empty = unavailable_duty(L("找不到符合搜尋條件的風紀。請更改或清除搜尋字詞。", "No matching prefects. Change or clear your search."), alert=False)
+            empty.set_visibility(False)
+            candidates = ui.row().classes("w-full")
+            with ui.element("div").classes("w-full grid grid-cols-1 sm:grid-cols-2 gap-3").props("data-testid=cover-return-dates"):
+                start = ui.input(L("最早補當值日期（必填）", "Earliest return date (required)")).props("type=date data-testid=cover-start").classes("w-full min-w-0")
+                end = ui.input(L("最遲補當值日期（必填）", "Latest return date (required)")).props("type=date data-testid=cover-end").classes("w-full min-w-0")
+            ui.label(L("可補當值的崗位（至少一項）", "Acceptable return posts (at least one)"))
+            posts = {}
+            with ui.column().classes("w-full gap-1"):
+                for value in choices["posts"]:
+                    posts[value] = ui.checkbox(business_label(parse_business_id(value), choices.get("postLabels", {}).get(value), choices.get("postLabelsZh", {}).get(value)), value=False).classes("min-h-11").props(f"data-testid=cover-post-{value}")
+            with ui.element("div").classes("w-full grid grid-cols-1 sm:grid-cols-2 gap-3"):
+                service_start = ui.input(L("補當值最早開始時間（必填）", "Earliest return start time (required)")).props("type=time data-testid=cover-service-start").classes("w-full min-w-0")
+                service_end = ui.input(L("補當值最遲結束時間（必填）", "Latest return end time (required)")).props("type=time data-testid=cover-service-end").classes("w-full min-w-0")
+            reason = ui.textarea(L("原因（雙方及 Head 可見，必填）", "Reason (visible to both parties and Head; required)")).props("autogrow maxlength=1000 data-testid=cover-reason").classes("w-full")
+            preview = ui.column().classes("w-full gap-2").props("data-testid=cover-preview")
+            consent = ui.checkbox(L("我同意這次代崗及以上補當值條件", "I explicitly consent to the cover and return terms above"), value=False).classes("min-h-11").props("data-testid=cover-consent")
+            consent.set_visibility(False)
         pending, generation = None, 0
         proposal_revision = 0
         controls = [selection, start, end, service_start, service_end, reason, consent, search, *posts.values()]
@@ -222,6 +223,10 @@ async def new_cover(publication: str = "", date: str = "", post: str = "", index
                 if turn == generation:
                     clear_suggestions()
                     mutation.note(L("未能更新候選；已填內容保留。", "Candidates could not refresh; your input is retained."))
+        def submitted(result):
+            editor.set_visibility(False)
+            open_exchange_result(result)
+
         async def save():
             nonlocal pending, busy
             if busy or mutation.blocked():
@@ -256,7 +261,7 @@ async def new_cover(publication: str = "", date: str = "", post: str = "", index
                     expected_version=choices["version"], preview_fingerprint=pending[0]["fingerprint"],
                     request_reason=reason.value, confirmed=True, command_id=pending[1]),
                     expected={"kind": "submission", "proposal": pending[0]},
-                    after=open_exchange_result)
+                    after=submitted)
             except PermissionError:
                 mutation.deny()
             except Exception:
@@ -265,7 +270,8 @@ async def new_cover(publication: str = "", date: str = "", post: str = "", index
                 busy = False
                 mutation.controls(controls, submit=controls)
                 update_action()
-        button = ui.button(L("核對代崗與補當值條件", "Review cover and return terms"), on_click=save).classes("min-h-11").props("data-testid=cover-submit")
+        with editor:
+            button = ui.button(L("核對代崗與補當值條件", "Review cover and return terms"), on_click=save).classes("min-h-11").props("data-testid=cover-submit")
         for control in (selection, start, end, service_start, service_end, reason, *posts.values()):
             control.on_value_change(lambda _: invalidate())
         consent.on_value_change(lambda _: update_action())

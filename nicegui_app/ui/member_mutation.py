@@ -7,6 +7,24 @@ from nicegui_app.services.command_outcome import failure_outcome
 from nicegui_app.ui.member_surface import L
 
 
+def remove_protected_content(protected):
+    # This is observed-denial cleanup, never an authority decision or cancellation.
+    try:
+        ui.run_javascript("""if (window.__syDraftBeforeUnloadCleanup) {
+            window.__syDraftBeforeUnloadCleanup();
+            window.__syDraftDirty = false;
+            document.body.dataset.syFormDirty = 'false';
+        }
+        window.SingYinInterfaceSound?.accountExit?.()""")
+    except Exception:
+        pass
+    protected.clear()
+    with protected:
+        ui.label(L("登入或權限已失效，已移除本頁資料。如剛才已提交，請重新登入核對結果。",
+            "Access is no longer valid; protected content removed. Leaving does not cancel an in-flight operation.")).props("role=alert data-testid=member-denied")
+        ui.link(L("重新登入", "Sign in again"), "/auth/member")
+
+
 class MemberMutation:
     def __init__(self, protected, receipt, *, describe, test_id, parent=None, validator=None, on_terminal=None,
             concise=False, describe_details=None, retry_backup=False, receipt_feedback=False):
@@ -102,16 +120,7 @@ class MemberMutation:
                         close()
                 except Exception:
                     pass
-        # This is observed-denial cleanup, never an authority decision or cancellation.
-        try:
-            ui.run_javascript("window.SingYinInterfaceSound?.accountExit?.()")
-        except Exception:
-            pass
-        self.protected.clear()
-        with self.protected:
-            ui.label(L("登入或權限已失效；受保護內容已移除。離開不代表已取消正在處理的操作。",
-                "Access is no longer valid; protected content removed. Leaving does not cancel an in-flight operation.")).props("role=alert data-testid=member-denied")
-            ui.link(L("重新登入", "Sign in again"), "/auth/member")
+        remove_protected_content(self.protected)
 
     def committed_text(self):
         result = self.settled_receipt

@@ -103,7 +103,7 @@ async def open_activity_scenarios(workflow, baseline, proposed, *, run_action,
                     'A keeps the saved arrangements; B reschedules with these form edits. Simulation only; nothing is saved or published.') if source_id else L(
         'A 用初始崗位設定；B 用本頁修改。兩者採用相同的所選日期及個人不可當值記錄，只作模擬。',
         'A uses the initial post settings; B uses these form edits. Both use the same selected dates and personal unavailability. Simulation only.')
-    with dialog(title=L('比較排班方案', 'Compare scheduling scenarios'), description=description,
+    with dialog(title=L('比較排更方案', 'Compare scheduling scenarios'), description=description,
                 presentation='sheet', test_id='activity-scenarios-dialog') as modal:
         install_scenario_styles()
         with ui.column().classes('w-full').style('min-width:0;max-width:100%'):
@@ -118,7 +118,7 @@ async def open_activity_scenarios(workflow, baseline, proposed, *, run_action,
             async def compare():
                 retry.disable()
                 results.clear()
-                status.set_text(L('正在比較排班方案…', 'Comparing scheduling scenarios…'))
+                status.set_text(L('正在比較排更方案…', 'Comparing scheduling scenarios…'))
                 def calculate():
                     try:
                         publication_version = None

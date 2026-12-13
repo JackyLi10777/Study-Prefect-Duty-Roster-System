@@ -446,7 +446,7 @@ def publication_candidates(current, seat, *, people, leaves=(), occupied=(), ord
     return publication_candidate_review(current, seat, people=people, leaves=leaves, occupied=occupied, ordinary_history=ordinary_history).eligible
 
 
-def publication_candidate_review(current, seat, *, people, leaves=(), occupied=(), retained_weekdays=(), reopen=False, ordinary_history=None):
+def publication_candidate_review(current, seat, *, people, leaves=(), occupied=(), retained_weekdays=(), reopen=False, ordinary_history=None, friday_history=None):
     from .candidate_review import CandidateReview, ExcludedCandidate, review_candidates
     validate_publication(current)
     before = next((cell for cell in current.plan.cells if cell.key == seat), None)
@@ -454,7 +454,8 @@ def publication_candidate_review(current, seat, *, people, leaves=(), occupied=(
     if current.status != "published" or before is None or before.state not in eligible_states:
         raise PublicationError("Choose a published seat in the expected state for candidate review.")
     plan = _reopen_plan(current.plan, (seat,)) if reopen else current.plan
-    review = review_candidates(plan, seat, people=people, leaves=leaves, occupied=occupied, ordinary_history=ordinary_history)
+    review = review_candidates(plan, seat, people=people, leaves=leaves, occupied=occupied,
+                               ordinary_history=ordinary_history, friday_history=friday_history)
     candidates, excluded = [], list(review.excluded)
     for person in review.eligible:
         try:

@@ -7,7 +7,7 @@ from nicegui import ui
 from nicegui_app.ui.components import native_dialog
 from nicegui_app.ui.html_safety import attr
 from nicegui_app.ui.i18n import current_locale
-from nicegui_app.ui.member_help_content import GUIDED_STEPS
+from nicegui_app.ui.member_help_content import GUIDED_STEPS, ILLUSTRATIONS, TOPICS
 from nicegui_app.ui.member_surface import L
 
 
@@ -83,6 +83,18 @@ _MARKS = {
 }
 
 
+def illustration(topic, english, *, full_size=True):
+    for name, caption in ILLUSTRATIONS.get(topic, ()):
+        url, item = illustration_source(name, english)
+        text = caption[english]
+        ui.label("Example with sample data" if english else "手機示例（模擬資料）").classes("text-sm")
+        ui.element("img").props(f'src="{url}" alt="{attr(text)}" loading=lazy width={item["width"]} height={item["height"]}').style(
+            "display:block;width:100%;max-width:390px;height:auto;border:1px solid var(--sy-line);border-radius:var(--sy-radius-control)")
+        ui.label(text).classes("text-sm")
+        if full_size:
+            ui.link("Open full-size image" if english else "開啟原尺寸圖片", url, new_tab=True)
+
+
 def render_guided_steps(topic, english, *, only=None, full_size=True):
     ui.add_css(Path(__file__).with_suffix(".css"))
     ui.label(L("試用畫面示例", "Trial screenshots")).classes("help-guide-caption")
@@ -119,18 +131,29 @@ def render_guided_steps(topic, english, *, only=None, full_size=True):
 
 def picture_guide_button(topic, *, only=None):
     """An independent reading overlay within the current page or confirmation."""
+    numbered = topic in GUIDED_STEPS
     label = L("查看圖片指引", "View picture guide")
+    description = (L("按圖中編號核對按鈕。關閉後可在原處繼續。", "Match the numbered boxes to the controls. Close to continue where you left off.")
+                   if numbered else L("關閉後可繼續填寫，已輸入的內容會保留。", "Close the guide to continue with your entries intact."))
     button = ui.button(label, icon="image").classes("min-h-11").props(
         "flat no-caps type=button aria-haspopup=dialog data-testid=picture-guide-open")
     with native_dialog(title=label,
-            description=L("按圖中編號核對按鈕。關閉後可在原處繼續。", "Match the numbered boxes to the controls. Close to continue where you left off."),
+            description=description,
             test_id="picture-guide-dialog") as modal:
         modal.classes("sy-picture-guide")
         close = ui.button(L("關閉指引", "Close guide")).classes("min-h-11 picture-guide-close").props(
             "flat no-caps type=button data-guide-focus data-testid=picture-guide-close")
         with ui.element("div").classes("picture-guide-scroll").props(
                 f'tabindex=0 data-guide-focus aria-label="{attr(L("指引步驟", "Guide steps"))}"'):
-            render_guided_steps(topic, current_locale() == "en", only=only, full_size=False)
+            english = current_locale() == "en"
+            if numbered:
+                render_guided_steps(topic, english, only=only, full_size=False)
+            else:
+                ui.add_css(Path(__file__).with_suffix(".css"))
+                body = next(text for key, _, _, text in TOPICS if key == topic)
+                with ui.column().classes("w-full gap-3 picture-guide-example"):
+                    illustration(topic, english, full_size=False)
+                    ui.markdown(body[english]).classes("w-full guide-body")
     button.props(f'aria-controls=c{modal.id}')
     button.on("click", js_handler=f"""() => {{
         const dialog = document.getElementById('c{modal.id}');

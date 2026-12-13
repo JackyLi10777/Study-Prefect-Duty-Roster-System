@@ -41,6 +41,16 @@ keeps the previous codec and scheduling path; CP rules remain independent.
   within the selected history window. Unpublished choices, other services,
   future duties and recorded non-service are excluded from this criterion.
   It measures documented arrangements. Training, availability and caps still apply.
+- “同崗師徒支援優先” (mentoring support) is optional. Use it for services
+  with several people working in the same place. It favours a partner for a
+  prefect explicitly marked as needing support, based on an earlier published
+  assignment to that service within the selected history window. It also
+  works in reverse when the experienced prefect was assigned first. Each
+  matching partner balances one support need on the same date at the same
+  service and location. Unknown history, a different room or an empty post
+  offers no advantage. Corrections, eligibility, training and limits apply.
+  A new member is not automatically flagged. This preference neither reserves
+  a place nor certifies a mentor.
 - Use the school year or a rolling number of calendar weeks, including the duty
   week. A rolling window can cross the school-year boundary.
 - Ranking uses published assignments before the target duty date and the current

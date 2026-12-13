@@ -189,6 +189,7 @@ body:has(.trial-navigation-enabled) .trial-nav-tooltip {font-family:var(--sy-fon
 .workbench-controls .trial-context-back {font-size:14px;min-height:44px;padding:0 4px;gap:8px;text-decoration:none}
 .workbench-controls .trial-context-back::before {content:'';width:8px;height:8px;border-bottom:2px solid;border-left:2px solid;transform:rotate(45deg)}
 .trial-navigation-enabled a[hidden] {display:none!important}
+.trial-navigation-enabled .sy-page-shortcuts:not(:has(> :not([hidden],.hidden))) {display:none}
 .workbench-controls.trial-navigation-enabled > .trial-page-content {width:100%;max-width:none;margin:0;padding:0;gap:20px;min-width:0;scroll-margin-top:84px}
 .workbench-controls .trial-skip-link {position:fixed;left:16px;top:8px;z-index:100;transform:translateY(-160%);padding:10px 16px;background:var(--sy-surface);color:var(--sy-role-action);border:2px solid var(--sy-focus);border-radius:var(--sy-radius-control)}
 .workbench-controls .trial-skip-link:focus {transform:none}
