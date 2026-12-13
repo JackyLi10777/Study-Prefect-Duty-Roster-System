@@ -1,24 +1,32 @@
-# Service Weave · 服事經緯
+# Service Weave
 
-**Sing Yin Study Prefect Duty Roster System** · [繁體中文](README.md) · [Contributing](CONTRIBUTING.md) · [MIT](LICENSE)
+**Sing Yin Study Prefect Duty Roster System**
 
-The Head Study Prefect uses Service Weave to plan duties around the team's availability. Study Prefects can check their duties, ask a classmate to swap or cover a duty, and arrange a return duty.
+[繁體中文](README.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+
+Service Weave helps the Study Prefect Team plan duties around each member’s availability. Prefects can check their duties, arrange swaps, ask for cover and agree on return duties.
 
 [Try Service Weave locally](#local-practice) while we prepare the school site.
 
 ## From a draft to a duty
 
-| Role | Start with | What to do |
-| --- | --- | --- |
-| Head Study Prefect | **Rosters** | Create or open a draft. Review the assignments, closures and pending return duties, then publish. |
-| Study Prefect | **My duties** | Check when and where to report. Select a duty to request a change. Open **My notifications** to reply to a classmate. |
-| Teacher adviser | **Published rosters** | With viewing access, check the current regular, CP and custom rosters. |
+**Head Study Prefect** — Open or create a draft in **Rosters**. Check assignments, closures and pending return duties before publishing. [See the confirmation screen](nicegui_app/assets/help/guide-head-publish-en.png)
 
-**Need a change?** Contact the Head **before 12:00 noon on the Saturday before your duty week**. After that, arrange a swap by private message with an available Study Prefect and inform the Head. Online requests show their own deadlines. Follow the current roster until the change takes effect.
+**Study Prefect** — Open **My duties** to see when and where to report. Select a duty to request a change. Reply to invitations in **My notifications**. [See a sample invitation](nicegui_app/assets/help/guide-member-inbox-en.png)
 
-**Sharing a roster.** The Head can select **Share roster** after publication, edit the message in English and share the image and text on WhatsApp. Images of saved drafts carry a draft label. After requesting a change, a prefect can send a WhatsApp reminder asking the other person to sign in and reply.
+**Teacher adviser** — With viewing access, open **Published rosters** to check the current regular, CP and custom rosters.
 
-**Team notifications.** Where email is enabled, the Head can send everyone a sign-in link or send each assigned prefect their own duties. The preview shows who needs a separate reminder.
+## If you need a change
+
+Contact the Head **before 12:00 noon on the Saturday before your duty week**. After that, arrange a swap by private message with an available Study Prefect and inform the Head.
+
+Check the deadline on your online request. Once you submit it, you can send a WhatsApp reminder asking the other prefect to sign in and reply. Follow the current roster until the change takes effect.
+
+## Sharing a roster
+
+After publishing, the Head can select **Share roster**, edit the English message and copy it or share it with the image on WhatsApp. Images of saved drafts carry a draft label.
+
+With email enabled, the Head can send each team member a sign-in link or send each assigned prefect their own duties. The preview shows who needs a separate reminder.
 
 ## Common questions
 
