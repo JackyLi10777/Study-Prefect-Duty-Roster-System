@@ -877,7 +877,10 @@ async def request_detail(identity, *, head=False, phase="", group=""):
                 if request["policyRevision"] != request["proposal"]["policyRevision"]:
                     ui.label(L("審核政策已明確遷移至", "Review policy explicitly migrated to")+f' v{request["policyRevision"]} · '+
                         L("政策遷移本身不是 Head 批准；下方保留原始同意內容。", "Migration itself is not Head approval; original consent terms are retained below.")).props("data-testid=exchange-policy-migration")
-                render_workload_summary(request["proposal"].get("workload"), history=request["status"] == "APPLIED")
+                workload = request["proposal"].get("workload")
+                applied = request["status"] == "APPLIED"
+                if active or applied:
+                    render_workload_summary(workload, history=applied)
                 if request["proposal"]["reason"]:
                     with ui.element("details").classes("duty-change-details"):
                         with ui.element("summary"):
@@ -890,11 +893,12 @@ async def request_detail(identity, *, head=False, phase="", group=""):
                 if not head and destination != "/members":
                     all_duties = L("查看全部當值", "View all my duties") if request["status"] == "APPLIED" else L("我的當值", "My duties")
                     guarded_navigation_link(ui.link(all_duties, "/members").classes("min-h-11"))
-                from nicegui_app.ui.lazy_sections import lazy_expansion
-                def comparison():
-                    render_workload(request["proposal"].get("workload"), history=request["status"] == "APPLIED")
-                lazy_expansion(L("次數、分鐘與公平權重詳情", "Duty counts, minutes and fairness details"),
-                    icon="info", test_id="exchange-workload-details", render=comparison)
+                if workload is not None:
+                    from nicegui_app.ui.lazy_sections import lazy_expansion
+                    detail_label = (L("次數、分鐘與公平權重詳情", "Duty counts, minutes and fairness details") if active or applied
+                                    else L("查看原提案試算（未生效）", "View original estimate (not applied)"))
+                    lazy_expansion(detail_label, icon="info", test_id="exchange-workload-details",
+                                   render=lambda: render_workload(workload, history=not active))
                 if request.get("restoration"):
                     restored = request["restoration"]
                     inbox_task_link(inbox, L("後續恢復申請：", "Subsequent restoration: ")+status_label(restored["status"], "REVERSAL"),
