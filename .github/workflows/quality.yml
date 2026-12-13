@@ -30,4 +30,4 @@ jobs:
           deno-version: 2.9.2
       - name: Check school sign-in and gateway behaviour
         working-directory: cloudflare/roster_viewer
-        run: deno test --no-prompt --no-remote --no-config --no-lock worker_gateway_test.js member_gateway_test.js
+        run: deno test --no-prompt --no-remote --no-config --no-lock worker_gateway_test.js member_gateway_test.js turnstile_test.js

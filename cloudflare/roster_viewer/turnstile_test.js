@@ -45,6 +45,12 @@ async function mockVerify(handler, run) {
   };
   try { await run(() => calls); } finally { globalThis.fetch = previous; }
 }
+// These inputs are complete response bodies or policies. In both cases
+// even a single reference to the provider must fail the test.
+function noChallengeReference(text) {
+  const host = new URL(VERIFY).hostname;
+  assert(!text.toLowerCase().includes(host), 'Unexpected Turnstile reference');
+}
 function noCookie(result) { assert(!result.headers.has('Set-Cookie'), 'Refusal changed cookies'); }
 
 Deno.test('Turnstile OFF keeps public HTML and established asset bytes and hashes unchanged', async () => {
@@ -57,7 +63,7 @@ Deno.test('Turnstile OFF keeps public HTML and established asset bytes and hashe
       const left = await off.text(), right = await absent.text();
       // Entry references are intentionally fresh per request.
       equal(left.replace(/GW-[A-Z0-9-]+/g, 'GW-REFERENCE'), right.replace(/GW-[A-Z0-9-]+/g, 'GW-REFERENCE'));
-      assert(!left.includes('challenges.cloudflare.com'));
+      noChallengeReference(left);
       assert(!left.includes('id="humanCheck"'));
     }
     const guest = await worker.fetch(request('/auth/guest/start', {token: null}), environment({TURNSTILE_ENABLED: '0'}), {});
@@ -83,7 +89,7 @@ Deno.test('Turnstile page config and CSP are confined to two anonymous pages', a
   for (const path of ['/', '/view', '/auth/member', '/auth/member/help']) {
     const result = await worker.fetch(request(path, {method: 'GET'}), env, {});
     assert(!(await result.text()).includes('id="humanCheck"'));
-    assert(!result.headers.get('Content-Security-Policy').includes('challenges.cloudflare.com'));
+    noChallengeReference(result.headers.get('Content-Security-Policy'));
   }
   const session = await createGuestSessionToken(env);
   env.ROSTER_ORIGIN = {fetch: async () => new Response('authenticated-support', {headers: {'Content-Security-Policy': "default-src 'self'"}})};
