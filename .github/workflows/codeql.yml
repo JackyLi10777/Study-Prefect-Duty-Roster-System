@@ -1,11 +1,11 @@
 name: Public source analysis
 on:
   push:
-    branches: [main, codex/service-weave-20261212]
+    branches: [main]
   schedule:
     - cron: "23 3 * * 1"
   pull_request:
-    branches: [main, codex/service-weave-20261212]
+    branches: [main]
 
 permissions:
   contents: read

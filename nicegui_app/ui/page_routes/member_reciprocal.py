@@ -17,7 +17,7 @@ from nicegui_app.ui.business_labels import business_label
 from nicegui_app.ui.workflow_navigation import page_shortcuts, render_task_navigation
 from roster_policy.configurable import BusinessId
 from nicegui_app.ui.member_exchange_workbench import (
-    duty_context, exchange_chrome, has_cover_candidates, request_chrome, request_method_switch, source_view,
+    review_problem, review_failure, duty_context, exchange_chrome, has_cover_candidates, request_chrome, request_method_switch, source_view,
 )
 from .member_availability import _pager
 from .member_exchanges import duty_label, proposal_view, status_label
@@ -112,7 +112,7 @@ async def new_cover(publication: str = "", date: str = "", post: str = "", index
     title = t("member_request_cover_with_return")
     with surface(title) as protected:
         receipt = ui.label().props("role=status aria-live=polite tabindex=-1 data-testid=cover-receipt")
-        mutation = MemberMutation(protected, receipt, describe=lambda value: status_label(value["status"], value.get("proposal", {}).get("kind")), test_id="cover", retry_backup=True, receipt_feedback=True)
+        mutation = MemberMutation(protected, receipt, describe=lambda value: status_label(value["status"], value.get("proposal", {}).get("kind")), test_id="cover", concise=True, retry_backup=True, receipt_feedback=True)
         request_chrome(protected, title)
         try:
             portal = get_member_portal()
@@ -127,7 +127,7 @@ async def new_cover(publication: str = "", date: str = "", post: str = "", index
         except Exception:
             if not mutation.alive():
                 return
-            unavailable_duty(L("請從自己的有效當值重新進入。", "Start from your own effective duty."))
+            unavailable_duty(L("請返回「我的當值」，選擇需要代崗的當值。", "Go back to My duties and choose the duty you need covered."))
             return
         if version and version != choices["version"]:
             unavailable_duty(L("這張更表已更新，請從「我的當值」核對目前安排。",
@@ -238,14 +238,34 @@ async def new_cover(publication: str = "", date: str = "", post: str = "", index
             try:
                 terms = {"startDate": start.value or "", "endDate": end.value or "", "posts": [p for p, c in posts.items() if c.value],
                     "serviceStart": service_start.value or "", "serviceEnd": service_end.value or ""}
-                if not selection.value or not (reason.value or "").strip():
-                    receipt.set_text(L("請選擇代崗成員並填寫原因。", "Choose the counterpart and provide a reason."))
+                if not selection.value:
+                    review_problem(mutation, L("請選擇代崗成員。", "Choose a Study Prefect to cover your duty.") if (reason.value or "").strip() else
+                        L("請選擇代崗成員並填寫原因。", "Choose the counterpart and provide a reason."))
+                    return
+                if not (reason.value or "").strip():
+                    review_problem(mutation, L("請填寫原因。", "Enter a reason."))
+                    return
+                if not terms["startDate"] or not terms["endDate"]:
+                    review_problem(mutation, L("請填寫最早和最遲補當值日期。", "Enter both return dates."))
+                    return
+                if terms["startDate"] <= date:
+                    review_problem(mutation, L("最早補當值日期須在代崗日之後。", "Choose a return date after the duty being covered."))
+                    return
+                if terms["endDate"] < terms["startDate"]:
+                    review_problem(mutation, L("最遲補當值日期不可早於開始日期。", "The last return date cannot be before the first."))
+                    return
+                if not terms["posts"]:
+                    review_problem(mutation, L("請選擇至少一個可補當值的崗位。", "Choose at least one post for your return duty."))
+                    return
+                if not terms["serviceStart"] or not terms["serviceEnd"] or terms["serviceStart"] >= terms["serviceEnd"]:
+                    review_problem(mutation, L("請填寫補當值時段，結束時間須遲於開始時間。", "Enter a return time window that ends after it starts."))
                     return
                 if pending is None:
                     revision = proposal_revision
                     result = await run.io_bound(lambda: portal.preview_reciprocal_cover(publication, source, selection.value, terms, expected_version=choices["version"]))
                     if mutation.blocked() or revision != proposal_revision:
                         return
+                    mutation.note('')
                     pending = (result, "cover-submit:"+uuid4().hex)
                     consent.set_value(False)
                     consent.set_visibility(True)
@@ -255,7 +275,7 @@ async def new_cover(publication: str = "", date: str = "", post: str = "", index
                     button.set_text(L("確認並邀請對方", "Confirm and invite counterpart"))
                     return
                 if consent.value is not True:
-                    receipt.set_text(L("請先核對並明確同意。", "Review and explicitly consent first."))
+                    review_problem(mutation, L("請先核對並明確同意。", "Review and explicitly consent first."))
                     return
                 await mutation.submit(portal.submit_reciprocal_cover, (publication, source, selection.value, terms), dict(
                     expected_version=choices["version"], preview_fingerprint=pending[0]["fingerprint"],
@@ -264,8 +284,8 @@ async def new_cover(publication: str = "", date: str = "", post: str = "", index
                     after=submitted)
             except PermissionError:
                 mutation.deny()
-            except Exception:
-                mutation.note(L("未能核對提案；輸入保留，請重新核對。", "The proposal could not be reviewed; input retained. Review again."))
+            except Exception as error:
+                review_problem(mutation, review_failure(error, cover=True))
             finally:
                 busy = False
                 mutation.controls(controls, submit=controls)
@@ -290,7 +310,7 @@ async def obligations(*, head=False, identity=None):
             (L("代崗與補當值說明", "Cover and return guide"), "/members/help#return-cover"),
         ))
         receipt = ui.label().props("role=status aria-live=polite tabindex=-1 data-testid=obligation-head-receipt")
-        mutation = MemberMutation(protected, receipt, describe=lambda value: obligation_status(value["status"]), test_id="obligation-head", retry_backup=True)
+        mutation = MemberMutation(protected, receipt, describe=lambda value: obligation_status(value["status"]), test_id="obligation-head", concise=True, retry_backup=True)
         client = ui.context.client
         if not head and identity is None:
             render_task_navigation((
@@ -418,7 +438,7 @@ async def obligations(*, head=False, identity=None):
                                         inbox_task_link(inbox, L("查看原來的補當值提案及收據", "View this return's proposal and receipt"),
                                             ("/members/head/exchanges/" if head else "/members/exchanges/")+event["returnRequestId"]).classes("min-h-11").props("data-testid=return-history-link")
                 if not data["items"]:
-                    ui.label(L("目前沒有補當值紀錄。", "There are no pending or recorded return duties."))
+                    ui.label(L("目前沒有補當值紀錄。", "There are no pending or recorded return duties.")).props("role=status tabindex=-1 data-testid=reciprocal-list-empty")
                 if not identity:
                     _pager(data, load, prefix="reciprocal-list")
         await load()

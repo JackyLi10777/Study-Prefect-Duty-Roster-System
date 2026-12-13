@@ -598,6 +598,9 @@ export default {
     const a = (href, text, props = {}) => h('a', {href, ...props}, text);
     const button = (text, onClick, props = {}) => h('button', {type: 'button', onClick, ...props}, text);
     const roster = displayedRoster(this);
+    const sameRoster = (d, r) => r && d.scheduleId === r.scheduleId && d.version === r.version;
+    const noticeRoster = this.noticeRequested && state === 'ok' ? this.notice : null;
+    const dutiesIdentifyRoster = roster && this.visibleDuties.length && this.visibleDuties.every(d => sameRoster(d, roster));
     const hasOtherDuties = this.dutyView === 'list' && !this.noticeRequested
       && s?.ownDuties?.length > (this.next ? 1 : 0);
     const noticeChecking = this.noticeReading && (state !== 'ok' || this.notice?.status === 'failed');
@@ -613,7 +616,7 @@ export default {
       state === 'stale' ? p(this.home ? l.homeStale : l.stale, {role: 'status', 'data-testid': 'member-stale'}) : null,
       state === 'denied' ? h('div', {role: 'alert', 'data-testid': 'member-denied'}, [l.denied, ' ', a('/auth/member', l.signIn)]) : null,
     ];
-    if (this.presentation && this.home && s) children.push(
+    if (this.presentation && this.home && s && state === 'ok') children.push(
       h('div', {class: 'member-b-status', role: 'status'}, [
         h('span', {class: 'member-b-reserve', 'aria-hidden': 'true'}, l.presentationPending),
         h('span', l.presentationReady),
@@ -629,13 +632,15 @@ export default {
       h('div', {class: 'member-task-main'}, [
       ...(state === 'ok' ? this.retainedNotes.map(note => this.originalNote(note, true)) : []),
       this.noticeRequested ? h('section', {class: 'trial-notice-context', tabindex: '-1', 'data-testid': 'trial-notice-duty-context'}, [
-        h('h2', l.relatedDuty), p(l.noticeContext),
+        h('h2', l.relatedDuty),
         state === 'ok' && this.notice?.version ? p(`${dutyPeriodText(this.notice.dates, this.labels.locale).replaceAll(' · ', '\n')}\n${l.version} v${this.notice.version}`, {'data-testid': 'notice-duty-version', style: 'white-space: pre-line'}) : null,
         state === 'ok' && this.notice?.status === 'assigned' ? null : p(noticeChecking ? l.checking
           : state !== 'ok' ? l.relatedFailed : ({empty: l.relatedEmpty, withdrawn: l.relatedWithdrawn,
           unavailable: l.relatedUnavailable})[this.notice?.status] || l.relatedFailed, {role: 'status', 'data-testid': 'notice-duty-status'}),
         state !== 'ok' || this.notice?.status === 'failed' ? button(l.noticeRetry, () => this.refresh('notice'), {disabled: this.inFlight, 'data-testid':'notice-duty-retry'}) : null,
-      ]) : this.dutyView === 'calendar' ? null : h('h2', {'data-testid': 'member-next-duty'}, l.next),
+      ]) : this.dutyView === 'calendar' ? null : h('h2', {'data-testid': 'member-next-duty'},
+        hasOtherDuties && this.dutiesOpen ? l.allDutyHeading
+          : this.next && this.next.date + 'T' + this.next.serviceStart <= s.referenceTime.slice(0, 16) ? l.inProgress : l.next),
       this.noticeRequested || this.dutyView === 'calendar' || state !== 'ok' ? null : !s.referenceTime ? p(l.unknownTime, {role: 'status'}) : !this.next ? p(
         s.ownDuties.length ? (this.dutiesOpen || this.dutyView === "calendar" ? l.empty : l.emptyCollapsed)
           : s.latestPublishedRoster ? l.noAssigned : l.noPublished,
@@ -647,13 +652,12 @@ export default {
         ]),
         hasOtherDuties ? button(this.dutiesOpen ? l.nextOnly : l.allDuties, () => {this.dutiesOpen = !this.dutiesOpen;}, {'aria-expanded': this.dutiesOpen, 'data-testid': 'member-all-duties'}) : null,
       ]),
-      hasOtherDuties && this.trialNavigation && this.dutiesOpen ? h('h2', l.allDutyHeading) : null,
       ...this.visibleDuties.map(d => h('article', {key: d.scheduleId + d.seat, 'data-testid': 'member-duty', class: 'member-live-duty',
         'data-seat': d.seat, 'data-publication': d.scheduleId, 'data-notice-match': d.scheduleId === this.noticePublication ? 'true' : null}, [
         h('strong', `${dutyDateText(d.date, this.labels.locale)} · ${d.serviceStart}–${d.serviceEnd}`),
         p([
           h('span', `${serviceLabel(d, s.posts, this.labels.locale)}${this.noticeRequested ? ' · ' + l.calendarSeat + ' ' + d.seatIndex : ''} · ${d.room || '—'}`),
-          h('span', {class: 'member-live-muted'}, `${l.version} v${d.version}`),
+          sameRoster(d, noticeRoster) ? null : h('span', {class: 'member-live-muted'}, `${l.version} v${d.version}`),
         ], {class: 'member-duty-place'}),
         this.noticeRequested ? button(l.viewCalendarDay, () => this.viewDutyDate(d), {'data-testid': 'notice-duty-calendar', 'data-seat': d.seat, 'aria-label': `${l.viewCalendarDay} · ${dutyDateText(d.date, this.labels.locale)} · ${d.serviceStart}`}) : null,
         this.concernButton(d),
@@ -665,7 +669,8 @@ export default {
       s.blockers.some(b => b.code === 'EXCHANGE_POLICY_REQUIRED') ? p(l.policy, {role: 'status'}) : null,
       ]),
       roster ? h('div', {class: 'member-roster-preview', 'data-testid': 'member-latest-roster'}, [
-        p(`${dutyPeriodText(roster.dates, this.labels.locale).replaceAll(' · ', '\n')}\n${l.version} v${roster.version}`,
+        sameRoster(roster, noticeRoster) ? null : p(dutyPeriodText(roster.dates, l.locale).replaceAll(' · ', '\n')
+          + (dutiesIdentifyRoster ? '' : `\n${l.version} v${roster.version}`),
           {class: 'member-live-muted', style: 'white-space: pre-line', 'data-testid': 'member-roster-period'}),
         h('details', {onToggle: event => {this.rosterOpen = event.target.open;}}, [
           h('summary', this.noticeRequested ? l.viewNoticeRoster : l.viewRoster),

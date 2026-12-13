@@ -3,6 +3,7 @@ import logging
 import re
 
 from nicegui import ui, run
+from nicegui.elements.mixins.text_element import TextElement
 from nicegui_app.runtime import get_member_portal
 from nicegui_app.ui.member_surface import surface, L
 from .member_availability import _history_time, _pager
@@ -11,11 +12,9 @@ from .member_availability import _history_time, _pager
 @ui.page("/members/security/delivery")
 async def delivery():
     with surface(L("通知傳送紀錄", "Notification delivery records")) as protected:
-        ui.label(L("通知傳送紀錄", "Notification delivery records")).classes("text-2xl font-semibold")
+        ui.label(L("通知傳送紀錄", "Notification delivery records")).classes("text-2xl font-semibold").props("role=heading aria-level=1")
         if not getattr(protected, '_trial_navigation_enabled', False):
             ui.link(L("系統管理", "System administration"), "/members/security/manage").classes("min-h-11")
-        ui.label(L("本頁按鈕只作合成測試，不發送郵件。SMTP 需獨立設定及授權；接受不代表送達、已讀或同意。結果不明的通知不會重寄。",
-            "This page simulates delivery without sending email. SMTP needs separate configuration and authority. Acceptance is not delivery, acknowledgement or consent. Unknown results are held without resend.")).props("data-testid=delivery-boundary")
         try:
             service = get_member_portal().notification_delivery()
             initial = await run.io_bound(service.page)
@@ -45,7 +44,6 @@ async def delivery():
                     ui.link(L("重新登入", "Sign in again"), "/auth/member")
 
         status = ui.label().props("role=status aria-live=polite tabindex=-1 data-testid=delivery-status").style("overflow-wrap:anywhere")
-        confirm = ui.checkbox(L("我知道這只模擬傳送，不會寄出郵件", "I understand this simulates delivery without sending email")).props("data-testid=delivery-confirm")
         labels = {"pending":L("尚未嘗試", "No attempts yet"), "leased":L("正在嘗試／等待回覆", "Attempt leased / acknowledgement pending"),
             "retry":L("上次未獲接受", "Last attempt not accepted"), "accepted":L("已接受（並非送達）", "Accepted (not delivery)"),
             "unknown":L("結果不明，已停止重寄", "Result unknown; resend held"),
@@ -56,7 +54,7 @@ async def delivery():
             "smtp_rejection_review_required": L("未接受；須先核對設定、身份及傳送紀錄。", "Not accepted; review configuration, identity and attempt evidence."),
             "smtp_configuration_required": L("SMTP 須以獨立設定及授權入口處理；本頁不會外送。", "SMTP requires its separate configured and authorized entrypoint; this page will not send it."),
             "no_authorized_verified_mailbox": L("沒有符合目前授權及驗證紀錄的電郵地址；不會使用其他聯絡電郵代替。", "No mailbox matches current authority and verification; contact addresses are not substituted."),
-            "durably_excluded": L("這項通知已永久停止外送。", "Dispatch is permanently disabled for this notification."),
+            "durably_excluded": L("已停止外送，無法重試。", "Dispatch has stopped. Retry is unavailable."),
             "historical_policy_review_required": L("歷史外送尚待核對；不會嘗試或重試。站內通知保留。", "Historical delivery policy needs review; attempts and retries are blocked. The in-app notice is retained."),
             "no_active_verified_account": L("未有可用的已驗證帳戶；通知保留，不會自動建立帳戶。", "No active verified account; notice retained without creating an account."),
         }
@@ -77,6 +75,8 @@ async def delivery():
                 return
             clear_results()
             state["page"] = 1
+            exact = bool((command_filter.value or "").strip() or (recipient_filter.value or "").strip())
+            advanced.set_text(L("按編號篩選（已填寫）", "Filter by ID (in use)") if exact else L("按編號篩選", "Filter by ID"))
             with body:
                 ui.label(L("按「套用篩選」查看結果。", "Apply the filters to view results."))
 
@@ -136,8 +136,9 @@ async def delivery():
                             ui.label(L("結束 ", "Finished ") + _history_time(item["finishedAt"]))
                         if item["failureCode"]:
                             ui.label(L("失敗代碼 ", "Failure code ") + item["failureCode"]).style("overflow-wrap:anywhere")
-                _pager(history, lambda p: read_attempts(identity, p, box, expansion, list_turn,
-                    through_attempt=history["throughAttempt"]), prefix="delivery-attempts", alive=history_open)
+                if history["pages"] > 1:
+                    _pager(history, lambda p: read_attempts(identity, p, box, expansion, list_turn,
+                        through_attempt=history["throughAttempt"]), prefix="delivery-attempts", alive=history_open)
 
         def toggle_history(event, identity, box, expansion, list_turn):
             if not alive() or list_turn != state["turn"]:
@@ -192,24 +193,51 @@ async def delivery():
             state["page"] = data["page"]
             body.clear()
             with body:
-                ui.label(L(f"共 {data['total']} 項通知", f"{data['total']} notifications"))
                 if not data["items"]:
-                    ui.label(L("沒有符合條件的通知。", "No notifications match these filters."))
-                for row in data["items"]:
-                    with ui.column().classes("w-full gap-1 border-b py-3").props("data-testid=delivery-item"):
+                    ui.label(L("沒有符合條件的通知。", "No notifications match these filters.") if command or recipient_filter.value or selected_status != "all"
+                             else L("暫時沒有通知傳送紀錄。", "There are no delivery records yet.")).props("role=status")
+                    return True
+                if data["pages"] == 1:
+                    _pager(data, load, prefix="delivery-list", alive=current)
+                records = body
+                in_app_only = all(row["blocker"] == "durably_excluded" and not row["attempts"] for row in data["items"])
+                if any(row["status"] == "accepted" for row in data["items"]):
+                    ui.label(L("「已接受」不代表收件人已收到、閱讀或同意。",
+                               "Acceptance does not confirm receipt, reading or consent.")).classes("text-sm")
+                if in_app_only:
+                    count = len(data["items"])
+                    ui.label(L(f"本頁 {count} 項只限站內，不會寄出電郵。",
+                               f"All {count} notices on this page are in-app only. No emails will be sent."
+                               if count > 1 else "This notice is in-app only. No email will be sent.")).props("role=status data-testid=delivery-in-app")
+                    records = ui.element("details").classes("w-full")
+                    with records:
+                        TextElement(tag="summary", text=L("查看個別紀錄", "View individual records")).props("data-testid=delivery-open-records")
+            with records:
+                for index, row in enumerate(data["items"], start=1):
+                    with ui.column().classes("w-full gap-1 border-b py-2").props("data-testid=delivery-item"):
                         label = labels[row["status"]]
                         if row["blocker"] == "durably_excluded":
                             label = (L("只限站內", "In-app only") if not row["attempts"]
                                      else label + L(" · 已停止外送", " · Further dispatch stopped"))
                         elif row["blocker"] == "historical_policy_review_required":
                             label += L(" · 待核對", " · Review required")
-                        ui.label(label).classes("font-semibold").props("data-testid=delivery-state")
-                        with ui.row().classes("items-center gap-2 text-sm"):
-                            ui.label(L("模擬傳送", "Simulation") if row.get("channel", "synthetic") == "synthetic" else L("SMTP 渠道", "SMTP channel"))
-                            ui.label(L(f"嘗試 {row['attempts']} 次", f"{row['attempts']} attempts"))
-                        if row["blocker"]:
-                            ui.label(blockers.get(row["blocker"], L("此項傳送暫不可用；請核對目前紀錄。", "Delivery is unavailable; review the current record.")))
-                        with ui.expansion(L("來源指令及嘗試歷程", "Source command and attempt history")).classes("w-full") as expansion:
+                        channel = L("模擬傳送", "Simulation") if row.get("channel", "synthetic") == "synthetic" else L("SMTP 渠道", "SMTP channel")
+                        attempts = L(f"嘗試 {row['attempts']} 次", f"{row['attempts']} attempts")
+                        if not in_app_only:
+                            with ui.row().classes("items-baseline gap-2"):
+                                ui.label(label).classes("font-semibold").props("data-testid=delivery-state")
+                                ui.label(channel).classes("text-sm")
+                                ui.label(attempts).classes("text-sm")
+                            if row["blocker"] and row["blocker"] != "durably_excluded":
+                                ui.label(blockers.get(row["blocker"], L("暫時無法傳送，請核對紀錄。", "Delivery is unavailable. Check the record.")))
+                        number = (data["page"] - 1) * 20 + index
+                        details = L(f"第 {number} 項通知詳情", f"Notice {number} details")
+                        with ui.expansion(details).classes("w-full") as expansion:
+                            if in_app_only:
+                                ui.label(label).props("data-testid=delivery-state")
+                                ui.label(channel + " · " + attempts)
+                            if row["blocker"] == "durably_excluded":
+                                ui.label(blockers["durably_excluded"])
                             ui.label(L("收件人識別碼 ", "Recipient ID ") + row["personId"]).style("overflow-wrap:anywhere")
                             # Legacy commands accept arbitrary text. The original receipt still
                             # supports exact lookup without echoing it into the page.
@@ -248,7 +276,9 @@ async def delivery():
                                     if alive():
                                         dispatch.set_enabled(bool(confirm.value))
                             ui.button(L("重試此通知", "Retry this notification"), on_click=retry).props("outline data-testid=delivery-retry").classes("min-h-11")
-                _pager(data, load, prefix="delivery-list", alive=current)
+            if data["pages"] > 1:
+                with body:
+                    _pager(data, load, prefix="delivery-list", alive=current)
             return True
 
         async def show_delivery_result(message, turn, *, focus=False):
@@ -301,16 +331,27 @@ async def delivery():
                     confirm.enable()
                     dispatch.disable()
 
-        dispatch = ui.button(L("模擬最多 20 項到期通知（不限本頁篩選）", "Simulate up to 20 due notifications across all filters"), on_click=simulate).classes("min-h-11").props("data-testid=delivery-dispatch")
-        dispatch.disable()
-        confirm.on_value_change(lambda _:dispatch.set_enabled(bool(confirm.value) and not state["busy"]))
-        ui.button(L("重新載入", "Reload"), on_click=lambda:load(state["page"])).props("flat data-testid=delivery-refresh").classes("min-h-11")
-        with ui.row().classes("w-full flex-wrap items-end"):
+        with ui.row().classes("w-full items-center gap-3"):
             state_filter = ui.select({"all": L("全部狀態", "All states"), **labels}, value="all",
-                                     label=L("傳送狀態", "Delivery state")).classes("min-w-48")
-            command_filter = ui.input(L("完整來源指令編號", "Exact source command ID")).props("maxlength=64").classes("grow")
-            recipient_filter = ui.input(L("完整收件人編號", "Exact recipient ID")).props("maxlength=64").classes("grow")
-            ui.button(L("套用篩選", "Apply filters"), on_click=lambda: load()).props("outline")
+                                     label=L("傳送狀態", "Delivery state")).classes("grow min-w-0")
+            ui.button(L("套用篩選", "Apply filters"), on_click=lambda: load()).props("outline data-testid=delivery-filter")
+        with ui.element("details").classes("w-full"):
+            advanced = TextElement(tag="summary", text=L("按編號篩選", "Filter by ID")).props("data-testid=delivery-filter-ids")
+            with ui.row().classes("w-full flex-wrap gap-3 pt-3"):
+                command_filter = ui.input(L("完整來源指令編號", "Exact source command ID")).props("maxlength=64").classes("grow min-w-0")
+                recipient_filter = ui.input(L("完整收件人編號", "Exact recipient ID")).props("maxlength=64").classes("grow min-w-0")
+        with ui.element("details").classes("w-full"):
+            TextElement(tag="summary", text=L("模擬傳送（不寄出電郵）", "Simulate delivery without sending email")).props("data-testid=delivery-simulation")
+            with ui.column().classes("w-full gap-2 pt-2"):
+                ui.label(L("不發送真實郵件。從全部到期通知中模擬傳送最多 20 項，不限於篩選結果。",
+                           "Simulate up to 20 due notices without sending email. The filters do not limit the simulation.")).props("data-testid=delivery-boundary")
+                confirm = ui.checkbox(L("我已核對模擬範圍", "I have checked the scope of the simulation")).props("data-testid=delivery-confirm")
+                dispatch = ui.button(L("模擬傳送最多 20 項", "Simulate up to 20 notices"), on_click=simulate).classes("min-h-11").props("data-testid=delivery-dispatch")
+                dispatch.disable()
+                confirm.on_value_change(lambda _:dispatch.set_enabled(bool(confirm.value) and not state["busy"]))
+        with ui.row().classes("w-full items-center gap-2"):
+            ui.label(L("傳送紀錄", "Records")).classes("font-semibold grow").props("role=heading aria-level=2")
+            ui.button(L("重新載入", "Reload"), on_click=lambda:load(state["page"])).props("flat data-testid=delivery-refresh").classes("min-h-11")
         body = ui.column().classes("w-full gap-2").props("aria-live=polite")
         state_filter.on_value_change(lambda _: filters_changed())
         command_filter.on_value_change(lambda _: filters_changed())

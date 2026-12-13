@@ -235,7 +235,17 @@ Deno.test('member login is default off, rate limited and has a truthful no-send 
   const env = environment();
   const entry = await worker.fetch(request('/auth/member'), env, {});
   const html = await entry.text();
-  assert(html.includes('@syss.edu.hk') && html.includes('@singyin.edu.hk'));
+  assert(html.includes('href="/auth/member/verify?') && html.includes('href="/auth/member/help?'));
+  assert(!html.includes('@syss.edu.hk') && !html.includes('@singyin.edu.hk'));
+  assert(html.includes('href="/"') && !html.includes('Website contact is not configured.'));
+  const internal = {...env, SING_YIN_RELEASE_PROFILE: 'internal', SING_YIN_UNIFIED_GUEST: '0',
+    SING_YIN_PUBLIC_ROSTER_VIEWER_ENABLED: '0'};
+  for (const path of ['/', '/auth/member', '/auth/member/help']) {
+    const page = await worker.fetch(request(path), internal, {});
+    const body = await page.text();
+    assert(page.status === 200 && !body.includes('href="/"'), path);
+    assert(body.includes(path.endsWith('/help') ? 'href="/auth/member?' : 'href="/auth/member/verify?'), path);
+  }
   const disabled = await worker.fetch(request('/auth/member'), {...env, MEMBER_ACCESS_ENABLED: '0'}, {});
   assert(disabled.status === 200 && (await disabled.text()).includes('尚未啟用'));
   env.MEMBER_AUTH_RATE_LIMITER = {limit: async () => ({success: false})};

@@ -1,12 +1,10 @@
-import {STUDENT_DOMAIN, STAFF_DOMAIN} from './member_session.js';
-
 // Public explanation only: no mailbox entry, account lookup, OTP, or enrolment.
 // Narrower than the member route allowlist: no query, credentials or privileged path.
 export function safeMemberReturn(value) {
   return typeof value === 'string' && /^(?:\/members|\/members\/(?:exchanges|availability-collections)(?:\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?)$/.test(value) ? value : null;
 }
 
-export function memberEntryHtml({enabled = false, help = false, failed = false, logout = false, returnTo = '/members'} = {}) {
+export function memberEntryHtml({enabled = false, help = false, failed = false, logout = false, homeIsSignIn = false, returnTo = '/members'} = {}) {
   const suffix = '?returnTo=' + encodeURIComponent(safeMemberReturn(returnTo) || '/members');
   const title = logout ? '確認登出 · Confirm sign-out' : help ? '成員登入協助 · Member sign-in help' : '成員登入 · Member sign-in';
   const message = failed
@@ -15,6 +13,10 @@ export function memberEntryHtml({enabled = false, help = false, failed = false, 
       ? '<p role="status">成員登入尚未啟用。</p><p lang="en">Member sign-in is not yet available.</p>'
       : '';
   const [zh, en] = title.split(' · ');
+  const links = [];
+  if (!help && !logout) links.push(`<a href="/auth/member/help${suffix}">登入協助 <span lang="en">Sign-in help</span></a>`);
+  if (logout) links.push('<a href="/">取消 <span lang="en">Cancel</span></a>');
+  else if (!homeIsSignIn) links.push('<a href="/">返回入口 <span lang="en">Back to home</span></a>');
   return `<!doctype html>
 <html lang="zh-Hant-HK"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -30,22 +32,13 @@ ${logout ? `<p>登出後，已開啟的頁面也會登出。</p>
 <p lang="en">This will sign you out of all open tabs on this browser.</p>
 <button id="member-sign-out" class="member-primary" type="button">確認登出 <span lang="en">Sign out</span></button>
 <p id="member-sign-out-status" role="status" aria-live="polite"></p>`
-: help ? `<p>收不到驗證碼？請核對學校電郵地址，並查看垃圾郵件。</p>
-<p lang="en">No code? Check your school email address and your spam folder.</p>
-<p>已驗證但未能登入？請聯絡網站管理員核對帳戶。</p>
-<p lang="en">If you still can’t sign in after verification, ask the website operator to check your account.</p>
+: help ? `<p>收不到驗證碼？請確認已使用登記的學校電郵，並查看垃圾郵件。</p>
+<p lang="en">No code? Check your registered school email and spam folder.</p>
+<p>驗證後仍未能登入？請聯絡網站管理員。</p>
+<p lang="en">Still unable to sign in? Contact the website operator.</p>
 <a class="member-primary" href="/auth/member${suffix}">返回成員登入 <span lang="en">Member sign-in</span></a>`
-: enabled ? `<p>請使用已登記的學校電郵。</p>
-<p lang="en">Use your registered school email address.</p>
-<dl>
-<dt>學生 <span lang="en">Students</span></dt><dd>@${STUDENT_DOMAIN}</dd>
-<dt>教職員 <span lang="en">Staff</span></dt><dd>@${STAFF_DOMAIN}</dd>
-</dl>
-<a class="member-primary" href="/auth/member/verify${suffix}">驗證學校電郵 <span lang="en">Verify email</span></a>` : ''}
-<nav aria-label="登入選項">
-${help ? '' : `<a href="/auth/member/help${suffix}">登入協助 <span lang="en">Sign-in help</span></a>`}
-<a href="/">返回入口 <span lang="en">Back to home</span></a>
-</nav></main></body></html>`;
+: enabled ? `<a class="member-primary" href="/auth/member/verify${suffix}">驗證學校電郵 <span lang="en">Verify email</span></a>` : ''}
+${links.length ? `<nav aria-label="登入選項">${links.join('')}</nav>` : ''}</main></body></html>`;
 }
 
 export const MEMBER_SIGN_OUT_JS = `document.getElementById('member-sign-out')?.addEventListener('click', async event => {

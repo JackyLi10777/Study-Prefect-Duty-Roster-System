@@ -11,7 +11,7 @@ from nicegui_app.ui.member_workflow_tour import unavailable_duty
 from nicegui_app.ui.member_surface import L, surface
 from nicegui_app.ui.i18n import t
 from nicegui_app.ui.inbox_navigation import open_exchange_result
-from nicegui_app.ui.member_exchange_workbench import request_chrome, has_cover_candidates, source_view, request_method_switch
+from nicegui_app.ui.member_exchange_workbench import review_problem, review_failure, request_chrome, has_cover_candidates, source_view, request_method_switch
 from .member_availability import _pager
 from .member_exchanges import proposal_view, status_label
 
@@ -21,7 +21,7 @@ async def new_one_way_cover(publication: str = "", date: str = "", post: str = "
     title = t("member_request_cover_without_return")
     with surface(title) as protected:
         receipt = ui.label().props("role=status aria-live=polite tabindex=-1 data-testid=cover-receipt")
-        mutation = MemberMutation(protected, receipt, describe=lambda value: status_label(value["status"], value.get("proposal", {}).get("kind")), test_id="cover", retry_backup=True, receipt_feedback=True)
+        mutation = MemberMutation(protected, receipt, describe=lambda value: status_label(value["status"], value.get("proposal", {}).get("kind")), test_id="cover", concise=True, retry_backup=True, receipt_feedback=True)
         request_chrome(protected, title)
         try:
             portal = get_member_portal()
@@ -40,13 +40,13 @@ async def new_one_way_cover(publication: str = "", date: str = "", post: str = "
         except ValueError as error:
             if not mutation.alive():
                 return
-            unavailable_duty(L("請 Head 先啟用新版協作政策，再從自己的有效當值重新進入。", "Ask the Head to enable the new collaboration policy, then start from your own effective duty.")
+            unavailable_duty(L("請聯絡 Head 設定代崗，再從「我的當值」提出申請。", "Ask the Head to set up cover, then start from My duties.")
                 if str(error).startswith("NOT_CONFIGURED:") else L("此當值目前不能提出單向代崗，請核對最新安排。", "One-way cover is not available for this duty; check the current arrangement."))
             return
         except Exception:
             if not mutation.alive():
                 return
-            unavailable_duty(L("請從自己的有效當值重新進入。", "Start from your own effective duty."))
+            unavailable_duty(L("請返回「我的當值」，選擇需要代崗的當值。", "Go back to My duties and choose the duty you need covered."))
             return
         if version and version != choices["version"]:
             unavailable_duty(L("這張更表已更新，請從「我的當值」核對目前安排。",
@@ -63,8 +63,8 @@ async def new_one_way_cover(publication: str = "", date: str = "", post: str = "
                 return
             if not has_cover_candidates(choices):
                 return
-            ui.label(L("選擇代崗人選。發出邀請前可核對安排及回覆期限。這次毋須補當值。",
-                       "Choose a prefect. Review the arrangement and reply deadline before sending. No return duty is owed."))
+            ui.label(L("發出邀請前可先核對安排及回覆期限。",
+                       "You can check the duty and reply deadline before inviting them."))
             search = ui.input(L("搜尋當日沒有當值的成員", "Search members without a duty that day")).props("clearable maxlength=100 data-testid=cover-search").classes("w-full")
             offer_names, clear_suggestions = attach_loaded_suggestions(search)
             selection = ReferenceSearchSelect(
@@ -96,7 +96,7 @@ async def new_one_way_cover(publication: str = "", date: str = "", post: str = "
             consent.set_value(False)
             consent.set_visibility(False)
             preview.clear()
-            button.set_text(L("預覽單向代崗", "Preview one-way cover"))
+            button.set_text(L("核對代崗安排", "Review cover"))
             update_action()
 
         async def load_candidates(page=1):
@@ -144,14 +144,19 @@ async def new_one_way_cover(publication: str = "", date: str = "", post: str = "
             for control in (*controls, button):
                 control.disable()
             try:
-                if not selection.value or not (reason.value or "").strip():
-                    receipt.set_text(L("請選擇代崗成員並填寫原因。", "Choose the counterpart and provide a reason."))
+                if not selection.value:
+                    review_problem(mutation, L("請選擇代崗成員。", "Choose a Study Prefect to cover your duty.") if (reason.value or "").strip() else
+                        L("請選擇代崗成員並填寫原因。", "Choose the counterpart and provide a reason."))
+                    return
+                if not (reason.value or "").strip():
+                    review_problem(mutation, L("請填寫原因。", "Enter a reason."))
                     return
                 if pending is None:
                     revision = proposal_revision
                     result = await run.io_bound(lambda: portal.preview_one_way_cover(publication, source, selection.value, expected_version=choices["version"]))
                     if mutation.blocked() or revision != proposal_revision:
                         return
+                    mutation.note('')
                     pending = (result, "cover-submit:"+uuid4().hex)
                     consent.set_value(False)
                     consent.set_visibility(True)
@@ -161,7 +166,7 @@ async def new_one_way_cover(publication: str = "", date: str = "", post: str = "
                     button.set_text(L("確認並邀請對方", "Confirm and invite counterpart"))
                     return
                 if consent.value is not True:
-                    receipt.set_text(L("請先核對並明確同意。", "Review and explicitly consent first."))
+                    review_problem(mutation, L("請先核對並明確同意。", "Review and explicitly consent first."))
                     return
                 await mutation.submit(portal.submit_one_way_cover, (publication, source, selection.value), dict(
                     expected_version=choices["version"], preview_fingerprint=pending[0]["fingerprint"],
@@ -170,14 +175,14 @@ async def new_one_way_cover(publication: str = "", date: str = "", post: str = "
                     after=submitted)
             except PermissionError:
                 mutation.deny()
-            except Exception:
-                mutation.note(L("未能核對提案；輸入保留，請重新核對。", "The proposal could not be reviewed; input retained. Review again."))
+            except Exception as error:
+                review_problem(mutation, review_failure(error, cover=True))
             finally:
                 busy = False
                 mutation.controls(controls, submit=controls)
                 update_action()
         with editor:
-            button = ui.button(L("預覽單向代崗", "Preview one-way cover"), on_click=save).classes("min-h-11").props("data-testid=cover-submit")
+            button = ui.button(L("核對代崗安排", "Review cover"), on_click=save).classes("min-h-11").props("data-testid=cover-submit")
         for control in (selection, reason):
             control.on_value_change(lambda _: invalidate())
         consent.on_value_change(lambda _: update_action())

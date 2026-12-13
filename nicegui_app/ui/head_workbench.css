@@ -22,7 +22,7 @@
 .head-desk-task-note {font-size:14px;line-height:1.5;font-weight:400}
 .head-desk-task-secondary {color:var(--sy-role-action);padding:12px 0}
 .head-desk-task-secondary .head-desk-task-note {color:var(--sy-muted)}
-.head-desk-settings {width:100%;border-top:1px solid var(--sy-line);padding-top:16px}
+.head-desk-settings {width:100%;min-width:0}
 .head-desk-settings .q-expansion-item__content {padding-top:16px}
 .head-desk-settings .q-expansion-item .q-item {padding-inline:0}
 .head-workbench [data-testid=head-registration],.head-workbench [data-testid=head-roster-panel] {width:100%;min-width:0}
@@ -99,8 +99,6 @@
 }
 .head-desk-task-links > a:focus-visible {outline-offset:-3px;background:var(--sy-role-action-soft)}
 /* Contacts belong to the work canvas; policy is a separate, infrequent disclosure. */
-.head-workbench .head-desk-settings {border-top:1px solid var(--sy-line);padding-top:20px;min-width:0}
-.head-workbench .head-desk-settings > .q-expansion-item__container > .q-item {padding-inline:0;font-size:20px;font-weight:700}
 .head-desk-contact-section {width:100%;min-width:0;gap:12px;padding-bottom:24px}
 .head-desk-contact-section > [data-testid=profile-setting-editor] {max-width:680px}
 .head-desk-policy {width:100%;border-top:1px solid var(--sy-line);padding-top:8px}

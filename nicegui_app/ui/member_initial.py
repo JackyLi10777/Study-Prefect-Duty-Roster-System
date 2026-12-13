@@ -54,11 +54,15 @@ def render(snapshot, wording):
              link('/members/notifications', notification, 'member-notifications'), '</div>']
     if not s["membershipActive"]:
         parts.append(p(l["departed"]))
-    parts += [f'<h2>{text(l["next"])}</h2>']
+    has_more = len(s["ownDuties"]) > (1 if upcoming else 0)
+    current = upcoming and upcoming[0]["date"] + "T" + upcoming[0]["serviceStart"] <= clock
+    heading = l["inProgress"] if current else l["next"]
+    parts += [f'<h2 data-b-duty-heading data-expanded="{attr(l["allDutyHeading"])}" data-collapsed="{attr(heading)}">'
+              f'{text(l["allDutyHeading"] if has_more else heading)}</h2>']
     if not clock or not upcoming:
         parts.append(p(l["unknownTime"] if not clock else l["empty"] if s["ownDuties"]
                        else l["noAssigned"] if s.get("latestPublishedRoster") else l["noPublished"]))
-    if len(s["ownDuties"]) > (1 if upcoming else 0):
+    if has_more:
         parts.append(
             '<button type="button" aria-expanded="true" data-b-action="duties" data-testid="member-all-duties" '
             f'data-b-show-duties="{attr(l["allDuties"])}" data-b-hide-duties="{attr(l["nextOnly"])}">'
@@ -88,9 +92,13 @@ def render(snapshot, wording):
         parts.append(p(l["policy"]))
     roster = s.get("latestPublishedRoster")
     if roster:
+        period = date_selection_text(roster["dates"], language=l["locale"])
+        if not s["ownDuties"] or any(d["scheduleId"] != roster.get("scheduleId") or d["version"] != roster["version"]
+                                      for d in s["ownDuties"]):
+            period += f'\n{l["version"]} v{roster["version"]}'
         parts += ['<div data-testid="member-latest-roster">',
                   '<p class="member-live-muted" style="white-space:pre-line" data-testid="member-roster-period">'
-                  + text(date_selection_text(roster["dates"], language=l["locale"])) + f'\n{text(l["version"])} v{text(roster["version"])}</p>',
+                  + text(period) + '</p>',
                   f'<details data-b-roster><summary>{text(l["viewRoster"])}</summary><p class="member-live-muted">{text(l["distribution"])}</p>',
                   f'<div class="member-live-table" tabindex="0" aria-label="{attr(l["roster"])}"><table>',
                   f'<caption>{text(l["version"])} v{text(roster["version"])}</caption><thead><tr><th scope="col">{text(l["post"])}</th>',
@@ -138,8 +146,8 @@ def install(surface, snapshot):
     """Called after the sole successful initial snapshot, before response build."""
     token = uuid4().hex  # Presentation correlation only: no identity or credentials.
     projected, wording = present(snapshot), labels()
-    wording['presentationPending'] = L('快照已顯示；即時核對尚待完成。', 'Snapshot shown; live verification is pending.')
-    wording['presentationReady'] = L('即時介面已啟用。', 'Live view is enabled.')
+    wording['presentationPending'] = L('正在核對最新安排…', 'Checking the latest duties…')
+    wording['presentationReady'] = L('已連線', 'Connected')
     surface.props(f'data-member-b-live={token} inert')
     ui.add_head_html('''<style data-member-b-style>
       body {display:grid;grid-template-columns:minmax(0,1fr);align-items:start}

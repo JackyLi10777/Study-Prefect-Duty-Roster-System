@@ -147,8 +147,8 @@ def _render_inbox_return(origin, related, next_label, *, available=lambda: True)
                 if button.is_deleted or not available():
                     return
                 if result is None:
-                    status.set_text(L("此檢視從原通知位置起，已無可接續的待辦。",
-                        "There are no more actionable items from the original position in this view."))
+                    status.set_text(L("這則通知之後沒有其他待辦。",
+                        "No further tasks after this notification."))
                     return
                 if not inbox_task_allowed(result["href"]):
                     raise ValueError("This task is not in the inbox navigation allowlist.")
@@ -157,7 +157,7 @@ def _render_inbox_return(origin, related, next_label, *, available=lambda: True)
                 await navigate_with_page_guard(target.task(result["href"]), inbox_next=True)
             except PermissionError:
                 if not status.is_deleted:
-                    status.set_text(L("目前無權讀取此待辦。", "This task cannot be read with the current access."))
+                    status.set_text(L("你目前沒有權限查看這項待辦。", "You no longer have access to this task."))
             except Exception:
                 if not status.is_deleted:
                     status.set_text(L("未能核對下一項；可重試或返回原通知。",

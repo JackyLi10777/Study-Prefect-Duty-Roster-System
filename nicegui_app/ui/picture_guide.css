@@ -15,8 +15,8 @@
 .help-guide-key li + li {margin-top:4px}
 .help-guide-image {position:relative;width:100%}
 .help-guide-mark {
-  position:absolute;pointer-events:none;border:2px solid #a22627;border-radius:6px;
-  box-shadow:0 0 0 1px white;
+  position:absolute;pointer-events:none;outline:2px solid #a22627;border-radius:6px;
+  box-shadow:0 0 0 3px white;
 }
 .help-guide-mark > div {
   position:absolute;top:0;right:0;transform:translate(25%,-58%);
@@ -39,6 +39,7 @@
 }
 .picture-guide-scroll {overflow:auto;overscroll-behavior:contain;min-height:0;padding:4px}
 @media(forced-colors:active) {
-  .help-guide-step + .help-guide-step,.help-guide-figure img,.help-guide-mark {border-color:CanvasText}
+  .help-guide-step + .help-guide-step,.help-guide-figure img {border-color:CanvasText}
+  .help-guide-mark {outline-color:CanvasText}
   .help-guide-mark > div {forced-color-adjust:none;background:CanvasText;color:Canvas;border-color:Canvas}
 }

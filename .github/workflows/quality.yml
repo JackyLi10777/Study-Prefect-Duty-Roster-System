@@ -1,9 +1,9 @@
 name: Public source checks
 on:
   push:
-    branches: [main, codex/service-weave-20261212]
+    branches: [main]
   pull_request:
-    branches: [main, codex/service-weave-20261212]
+    branches: [main]
 
 permissions:
   contents: read

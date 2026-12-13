@@ -269,7 +269,9 @@ function install() {
   const target = origin || config.parent;
   if (target && target !== path) {
     back.href = target;
-    back.classList.toggle('is-parent-return', target === config.parent);
+    // A selected roster still belongs to My duties. Keep its query on Back.
+    const sameParent = target === config.parent || (config.parent === '/members' && pathname(target) === '/members');
+    back.classList.toggle('is-parent-return', sameParent);
     back.textContent = config.back + ' ' + ((origin && remembered?.label) || config.fallbackLabel || name(target));
     back.style.removeProperty('display');
     back.classList.remove('hidden');

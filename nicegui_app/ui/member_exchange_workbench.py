@@ -2,6 +2,7 @@
 from pathlib import Path
 from urllib.parse import urlencode
 from nicegui import run, ui
+from roster_core.publication import PublicationError
 from nicegui_app.services.workflow_types import WorkflowConflictError
 from nicegui_app.ui.components import dialog
 from nicegui_app.ui.navigation import navigate_to
@@ -23,10 +24,42 @@ def exchange_chrome(root, title, links):
 
 
 def request_chrome(root, title):
-    exchange_chrome(root, title, [
-        (L("返回我的當值", "Back to my duties"), "/members"),
-        (L("調更說明", "Exchange guide"), "/members/help#exchange"),
-    ])
+    links = [(L("調更說明", "Exchange guide"), "/members/help#exchange")]
+    if not getattr(root, "_trial_navigation_enabled", False):
+        links.insert(0, (L("返回我的當值", "Back to my duties"), "/members"))
+    exchange_chrome(root, title, links)
+
+
+def review_problem(mutation, message):
+    """Keep feedback within reach when a long request ends below the live status."""
+    if not mutation.alive():
+        return
+    mutation.note(message)
+    mutation.client.run_javascript(f"""requestAnimationFrame(() => {{
+        const status = document.getElementById({mutation.receipt.html_id!r});
+        if (!status?.getClientRects().length || !status.textContent.trim()) return;
+        const top = document.querySelector('.trial-global-bar')?.getBoundingClientRect().bottom || 0;
+        const bounds = status.getBoundingClientRect();
+        if (bounds.top < top || bounds.bottom > innerHeight) {{
+            status.scrollIntoView({{block:'center', behavior:'instant'}});
+            status.focus({{preventScroll:true}});
+        }}
+    }})""")
+
+
+def review_failure(error, *, cover=False):
+    # The roster validator is authoritative. Do not expose another member's
+    # timetable or the original exception text.
+    if isinstance(error, PublicationError) or str(error) == "The chosen counterpart is no longer eligible.":
+        conflict = (L("這樣安排會令同一人同日重複或連日當值。", "This would put someone on duty twice in one day or on consecutive days.")
+                    if "duplicate or consecutive duties" in str(error.__cause__) else
+                    L("這項安排不符合目前的當值要求。", "This arrangement does not meet the current duty requirements."))
+        return conflict + (L("請另選代崗人選。", " Choose another prefect.") if cover else L("請另選一更。", " Choose another duty."))
+    if isinstance(error, WorkflowConflictError):
+        if "cutoff" in str(error):
+            return L("已過申請期限。如仍需調更，請聯絡 Head。", "The request deadline has passed. Contact the Head if you still need a change.")
+        return L("當值安排已更新。請先核對最新安排。", "The duty has changed. Check the latest arrangement before continuing.")
+    return L("暫時未能核對安排。已保留輸入，請稍後再試。", "We couldn’t check the arrangement. Your entries are still here. Try again shortly.")
 
 
 def no_request_candidates(message, *, test_id):

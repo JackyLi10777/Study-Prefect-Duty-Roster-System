@@ -29,10 +29,14 @@ async def system_occupancy(request_id: str = "", version: int = 0, disposition: 
             portal = get_member_portal()
             service = portal.system_occupancy()
             initial = await run.io_bound(lambda: service.page(publication=selected_publication))
+        except PermissionError:
+            if not protected.is_deleted:
+                ui.label(L("只有系統管理員可處理這項例外。", "Only system administrators can handle this exception.")).props("role=alert data-testid=occupancy-denied")
+            return
         except Exception:
-            if protected.is_deleted:
-                return
-            ui.label(L("需要另行授予的系統管理員權限。", "A separate System Administrator grant is required.")).props("role=alert data-testid=occupancy-denied")
+            if not protected.is_deleted:
+                ui.label(L("暫時無法核對當值安排。", "Could not check the duty arrangements.")).props("role=alert")
+                ui.button(L("重新載入", "Reload"), on_click=ui.navigate.reload).props("outline")
             return
         if protected.is_deleted:
             return
@@ -43,8 +47,8 @@ async def system_occupancy(request_id: str = "", version: int = 0, disposition: 
         year = initial["scope"]["yearStart"]
         ui.label(L(f"導學風紀 · {year}–{year + 1} 學年", f"Study Prefects · {year}–{year + 1} school year"))
         if not retiring:
-            ui.label(L("明確接受列出的當值衝突、資格、可當值日或請假例外，不代表無衝突或對方同意。原有安排不會暗中刪除，人員設定不會改寫；身份、會籍與其他未列出規則仍受保護。",
-                "Explicitly accept only the listed duty conflicts, qualification, availability or leave exceptions. This is not conflict-free status or counterpart consent. Existing duties are not silently removed and profiles are unchanged. Identity, membership and unlisted rules remain protected."))
+            ui.label(L("確認只適用於列出的例外，不代表衝突已解除或對方已同意。其他當值、人員設定及隊籍維持不變。",
+                "Approval covers only the listed exceptions. It does not resolve conflicts or imply consent. Other duties, profiles and memberships stay unchanged."))
         state = {"page": initial, "batch": [], "labels": {}, "people": {}, "review": None, "command": None, "busy": False, "generation": 0}
         display_people = {}
         def person_name(identity):
@@ -197,9 +201,14 @@ async def system_occupancy(request_id: str = "", version: int = 0, disposition: 
             cell = next(cell for cell in source["cells"] if cell["key"] == slots.value)
             chosen = None if vacancy.value else person.value
             retaining = chosen is not None and cell["personId"] == chosen and administrative.value
-            if (cell["personId"] == chosen and not retaining) or any(
-                    row["scheduleId"] == source["id"] and row["seat"] == cell["seat"] for row in state["batch"]):
-                mutation.note(L("請更改人選；同一當值安排只能加入一次。", "Choose a different assignee; each duty can be added only once."))
+            if any(row["scheduleId"] == source["id"] and row["seat"] == cell["seat"] for row in state["batch"]):
+                mutation.note(L("這個席位已加入本次修改。請先移除，再改選人員。",
+                    "This seat is already in your changes. Remove it first to choose someone else."))
+                return
+            if cell["personId"] == chosen and not retaining:
+                mutation.note(L("這個席位已留空，請選擇人員。", "This seat is already vacant. Choose an assignee.") if vacancy.value else
+                    L("人選與原來相同。請改選人員。如需核對外隊當值重疊，請勾選「直接作行政安排」。",
+                      "The person is already assigned. Choose someone else, or select Make a direct administrative arrangement to check an overlap with another team."))
                 return
             state["labels"][len(state["batch"])] = f"{slots.options[slots.value]} → {state['people'].get(chosen, L('空缺', 'Vacant'))} · v{source['version']}"
             state["batch"].append({"scheduleId": source["id"], "version": source["version"], "seat": cell["seat"], "personId": chosen})
@@ -412,8 +421,8 @@ async def system_occupancy(request_id: str = "", version: int = 0, disposition: 
         vacancy = ui.checkbox(L("明確留空", "Explicit vacancy"))
         add_button = ui.button(L("加入本次修改", "Stage this change"), on_click=add).props("outline data-testid=occupancy-add")
         staged = ui.column().classes("w-full gap-2")
-        administrative = ui.checkbox(L("直接作行政安排（可選同一人核對新發現的外隊正式重疊）",
-                                          "Make a direct administrative arrangement (keep the same assignee to review a new external hard overlap)"),
+        administrative = ui.checkbox(L("直接作行政安排",
+                                          "Make a direct administrative arrangement"),
                                      on_change=invalidate)
         reason = ui.textarea(L("原因（選填）", "Reason (optional)")).classes("w-full").props("autogrow rows=2 maxlength=2000")
         review_button = ui.button(L("核對整組影響", "Review complete impact"), on_click=review).props("outline data-testid=occupancy-review")

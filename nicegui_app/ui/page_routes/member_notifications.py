@@ -473,8 +473,10 @@ async def notifications():
                         has_action_link = item['needsAction'] and (inbox_task_allowed(action_href) or action_href == '/members/head/availability')
                         if item['needsAction']:
                             with ui.row().classes('items-baseline gap-2'):
-                                ui.label(L('待處理', 'Needs action')).classes('font-semibold').props('data-testid=notification-needs-action')
-                                if view == 'needs_action' and (deadline := item.get('actionDeadline')):
+                                deadline = item.get('actionDeadline') if view == 'needs_action' else None
+                                if not deadline or item['archivedAt'] is not None:
+                                    ui.label(L('待處理', 'Needs action')).classes('font-semibold').props('data-testid=notification-needs-action')
+                                if deadline:
                                     label = L('回覆截止', 'Reply by') if deadline['kind'] == 'reply' else L('處理截止', 'Act by')
                                     from nicegui_app.ui.member_deadline import readable_deadline
                                     local = readable_deadline(deadline['local'], english=L(False, True), zone=deadline['zone'])
@@ -512,8 +514,6 @@ async def notifications():
                         with ui.row().classes('items-center gap-2 text-sm text-[var(--sy-muted)]'):
                             TextElement(tag='time', text=_history_time(item['createdAt'])).props(
                                 'datetime="'+item['createdAt']+'" data-testid=notification-time')
-                            if not publication:
-                                ui.label(f"v{item['version']}").props('data-testid=notification-item-version')
                         with ui.row().classes('w-full gap-2'):
                             for action in (('read' if state['readAt'] is None else 'unread'),
                                     ('archive' if state['archivedAt'] is None else 'restore')):

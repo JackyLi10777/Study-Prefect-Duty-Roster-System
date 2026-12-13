@@ -84,10 +84,7 @@ def head_tour_groups(context, path, query, word):
                  '填寫可核對的批准來源，再確認整份更表。',
                  'Enter the source of the approval before confirming the roster.', continueHere=True),
             reviewed_step, publish_step], host='dated-publish-confirm'),
-        group(modal, [source_step,
-            step('dated-publish-unavailable-count', '核對停開安排', 'Review closures',
-                 '查看有多少項當值停開。', 'Check how many duties are closed.'),
-            reviewed_step, publish_step], host='dated-publish-confirm'),
+        group(modal, [source_step, reviewed_step, publish_step], host='dated-publish-confirm'),
     ]
     if re.fullmatch(r'/members/head/rosters/(?:DRAFT|ROSTER)-[0-9a-f]{32}', path):
         groups += [

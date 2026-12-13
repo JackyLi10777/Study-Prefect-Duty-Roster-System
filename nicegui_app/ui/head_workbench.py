@@ -184,7 +184,6 @@ class HeadDesk:
         self.views['settings'] = section
         self.settings_editor = editor
         section.set_visibility(self.task == 'settings')
-        section.set_value(self.task == 'settings')
 
     async def review_queue(self, portal, mutation):
         from nicegui_app.ui.head_review_workbench import head_exchange_destination, review_groups
@@ -204,13 +203,12 @@ class HeadDesk:
             with ui.element('nav').classes('head-desk-task-links').props(
                     f'aria-label="{attr(L("Head 待處理事項", "Head work queue"))}" data-testid=head-work-queue'):
                 def link(label, route, key, count=None):
-                    text = label if count is None else L(f'{label} · {count} 項', f'{label} · {count}')
+                    text = label if not count else L(f'{label} · {count} 項', f'{label} · {count}')
                     with guarded_navigation_link(ui.link(target=route).props(
                             f'data-testid=head-queue-{key} aria-label="{attr(text)}"')):
                         ui.label(label)
-                        if count is not None:
-                            ui.label(L(f'{count} 項', str(count))).classes(
-                                'head-queue-count' + (' has-work' if count else ''))
+                        if count:
+                            ui.label(L(f'{count} 項', str(count))).classes('head-queue-count has-work')
 
                 if queue is None:
                     ui.label(L('未能更新待辦數目，可直接開啟審核頁。', 'Counts are unavailable. You can open the review pages.')).props('role=status')

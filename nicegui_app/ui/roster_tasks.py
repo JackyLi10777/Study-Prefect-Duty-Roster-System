@@ -46,7 +46,8 @@ def summary_identity(item):
     from nicegui_app.ui.roster_ui_common import status_text
     mode = mode_labels()[item.mode]
     title = item.title or mode
-    context = ' · '.join((date_range_text(item.week_start, item.week_start), *([mode] if mode != title else []), status_text(item.status)))
+    state = L('待核對', 'Review needed') if item.status == 'draft' else status_text(item.status)
+    context = ' · '.join((date_range_text(item.week_start, item.week_start), *([mode] if mode != title else []), state))
     versions = [L(f'草稿 v{item.draft_version}', f'Draft v{item.draft_version}')]
     if item.publication_version is not None:
         published_state = status_text(item.publication_status)
@@ -63,8 +64,10 @@ def render_summary_identity(item):
 
 def dates_text(plan):
     dates = tuple(plan.schedule.dates)
-    count = len(dates)
-    return date_selection_text(dates) + L(f' · {count} 個日期', ' · 1 date' if count == 1 else f' · {count} dates')
+    label = date_selection_text(dates)
+    if len(dates) <= 1 or (max(dates) - min(dates)).days + 1 == len(dates):
+        return label
+    return label + L(f'\n共 {len(dates)} 天', f'\n{len(dates)} days in total')
 
 
 def snapshot_version_text(snapshot):

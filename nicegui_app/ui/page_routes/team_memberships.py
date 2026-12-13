@@ -75,8 +75,8 @@ async def membership_page(person_id: str = '', membership_id: str = ''):
         if protected.is_deleted:
             return
         membership_chrome(protected, roles=roles)
-        ui.label(L("確認新學年隊籍，沿用已確認的恆常可當值日。帳戶、過往隊籍及已發布當值不變。",
-            "Confirm the new-year membership and carry forward confirmed recurring availability. Accounts, past memberships and published duties stay unchanged."))
+        ui.label(L("可選擇是否沿用已確認的恆常可當值日。帳戶、過往隊籍及已發布當值不變。",
+            "Choose whether to carry forward confirmed recurring availability. Accounts, past memberships and published duties stay unchanged."))
         from nicegui_app.ui.member_profile_settings import SettingEditor
         from roster_core.member_profile_settings import CLASSIFICATION_OPERATION
         classification_service = portal.profile_settings()

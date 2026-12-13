@@ -662,7 +662,7 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
                 title_label = ui.label(draft.custom.title if draft.custom else "CP Test Revision" if is_cp else L("常規週表", "Regular weekly roster")).classes("text-2xl font-semibold").props("role=heading aria-level=1")
                 dates_label = ui.label(dates_text(draft)).classes("text-sm text-[var(--sy-muted)]").style('white-space: pre-line; overflow-wrap: normal')
             with ui.column().classes("items-end gap-1 text-right text-sm"):
-                status_label = ui.label(status_text(status)).classes("text-sm")
+                status_label = ui.label(L("待核對", "Review needed") if editor else status_text(status)).classes("text-sm")
                 version = ui.label(snapshot_version_text(snapshot)).classes("text-sm").props('data-testid=roster-source-version')
         events_label = ui.label().classes('w-full text-sm break-words whitespace-pre-line').props(
             'data-testid=dated-operational-events')
@@ -1668,8 +1668,8 @@ def _render_publish_dialog(workflow, editor, entry, receipt, reviewed, generatio
     can_recover_publication = is_head and not entry.publication_id
     consequence = L("發布後才會計入已編排服務時數。", "Only published assignments count toward scheduled service time.")
     if is_head:
-        consequence = L("發布後，獲編排的風紀可在「我的當值」查看自己的安排。當值會計入已編排服務時數。",
-                        "After publication, assigned members can see their own duties in My duties. These assignments count toward scheduled service time.")
+        consequence = L("發布後，獲編排的風紀可在「我的當值」查看安排。這些當值會計入已編排服務時數。",
+                        "Once published, assignments appear in My duties for the Study Prefects on duty and count towards their scheduled service hours.")
     with dialog(title=L("確認發布", "Confirm publication"), description=consequence,
                 presentation="alert", test_id="dated-publish-confirm") as modal:
         request = ui.context.client.request
@@ -1810,8 +1810,7 @@ def _render_publish_dialog(workflow, editor, entry, receipt, reviewed, generatio
                 outcome = ui.label().props("role=status aria-live=polite tabindex=-1 data-testid=inline-return-receipt")
                 owner = InlineDecision(panel, outcome,
                     describe=lambda result: status_label(result["status"], "DRAFT_RECIPROCAL_RETURN"),
-                    describe_details=lambda result: f"{result['commandId']} · v{result['version']}",
-                    test_id="inline-return", retry_backup=True, receipt_feedback=True,
+                    test_id="inline-return", concise=True, retry_backup=True, receipt_feedback=True,
                     on_terminal=lambda: require_refresh() if owner.denied and not modal.is_deleted else None)
                 owners.append(owner)
                 active_owner = owner
@@ -1930,8 +1929,8 @@ def _render_publish_dialog(workflow, editor, entry, receipt, reviewed, generatio
                     review_error = message
                 sync_dialog()
 
-        ui.label(L(f"需核對的停開安排：{len(exceptional)} 項", f"Closures to review: {len(exceptional)}")).props('data-testid=dated-publish-unavailable-count')
         if exceptional:
+            ui.label(L(f"需核對的停開安排：{len(exceptional)} 項", f"Closures to review: {len(exceptional)}")).props('data-testid=dated-publish-unavailable-count')
             with ui.scroll_area().classes("w-full").style(f"height:{min(144, len(exceptional) * 48)}px"):
                 weekly = draft_kind(reviewed.draft) == "weekly"
                 for cell in exceptional:
@@ -2033,7 +2032,9 @@ def _render_publish_dialog(workflow, editor, entry, receipt, reviewed, generatio
             submit_button.set_text(L("以行政例外發布", "Publish with administrative exceptions") if override is not None
                 else L("確認發布", "Publish"))
 
-        confirmed = ui.checkbox(L("我已核對安排及上述例外", "I have reviewed the assignments and exceptions")).classes("w-full").props('data-testid=dated-publish-reviewed')
+        review_label = (L("我已核對整份更表及停開安排", "I have checked the whole roster and the closures") if exceptional
+                        else L("我已核對整份更表", "I have checked the whole roster"))
+        confirmed = ui.checkbox(review_label).classes("w-full").props('data-testid=dated-publish-reviewed')
         busy = [False]
 
         async def submit():
@@ -2158,7 +2159,8 @@ def _render_publish_dialog(workflow, editor, entry, receipt, reviewed, generatio
             for field in fields:
                 if field is not None and not field.is_deleted:
                     field.set_enabled(not busy[0])
-            locate.set_visibility(bool(actionable and missing))
+            earlier_fields = any(field is not confirmed for field, _ in missing)
+            locate.set_visibility(actionable and earlier_fields)
             if busy[0]:
                 # The signed-in initial publication owns a single recovery status.
                 message = "" if can_recover_publication else L('正在發布…', 'Publishing…')
@@ -2170,8 +2172,8 @@ def _render_publish_dialog(workflow, editor, entry, receipt, reviewed, generatio
                 message = L("請先修復補當值審核的備份，再發布更表。",
                             "Publication is on hold pending backup repair for the return-cover decision.")
             elif refresh_needed:
-                message = review_error or L("請重新核對此草稿的發布；已填內容保留。",
-                                           "Review publication for this draft again. Your input is retained.")
+                message = review_error or L("已保留輸入，請按「重新核對草稿」。",
+                                           "Your entries have been kept. Select Review draft again.")
             elif routing_pending or not return_review["ready"] or hard_blockers:
                 reasons = []
                 if routing_pending:
@@ -2192,6 +2194,8 @@ def _render_publish_dialog(workflow, editor, entry, receipt, reviewed, generatio
                     reasons.append(L("上方所列的其他要求須處理", "other requirements listed above need attention"))
                 message = L("發布暫停：", "Publication is on hold: ") + L("、", ", ").join(reasons)
             elif blocked:
+                message = ''
+            elif missing and not earlier_fields:
                 message = ''
             elif missing:
                 message = L('尚欠：', 'Still needed: ') + L('、', ', ').join(label for _, label in missing)
@@ -2214,14 +2218,14 @@ def _render_publish_dialog(workflow, editor, entry, receipt, reviewed, generatio
                 field.on_value_change(lambda _: ready())
         with ui.column().classes("w-full gap-2") as recovery:
             recovery_status = ui.label().props("role=status aria-live=polite data-testid=dated-publish-recovery")
-        recheck_button = ui.button(L("重新核對此草稿的發布", "Review publication for this draft again"),
-            on_click=lambda: recheck()).props("outline type=button")
-
         def cancel_review():
             if not busy[0] and not decision_locked():
                 modal.close()
 
-        cancel = ui.button(L("取消", "Cancel"), on_click=cancel_review).props("flat data-testid=dated-cancel-publish")
+        with ui.row().classes("w-full items-center gap-2"):
+            recheck_button = ui.button(L("重新核對草稿", "Review draft again"),
+                on_click=lambda: recheck()).props("outline type=button")
+            cancel = ui.button(L("取消", "Cancel"), on_click=cancel_review).props("flat data-testid=dated-cancel-publish")
         draw_requirements()
         sync_dialog()
 

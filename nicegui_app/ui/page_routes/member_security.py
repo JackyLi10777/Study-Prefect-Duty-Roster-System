@@ -38,15 +38,20 @@ async def member_security():
         with ui.column().classes("sy-settings-panel w-full gap-3").props("data-testid=personal-sign-in-status"):
             ui.label(L("我的登入帳戶", "My sign-in account")).classes("text-lg font-semibold")
             ui.label(data["name"]).classes("font-semibold")
-            ui.label(L("本站使用已驗證的電郵或登入服務，不另設密碼。更改密碼或驗證方式，請到原有登入服務。",
-                "This site uses verified email or a sign-in provider, with no separate site password. Manage passwords and verification with your sign-in provider.")).classes("text-sm")
+            ui.label(L("更改密碼或驗證方式，請到原有登入服務。", "Manage your password and verification method with your sign-in provider.")).classes("text-sm")
             for login in data["logins"]:
                 with ui.column().classes("w-full gap-1 py-2 border-b"):
                     ui.label(login["email"]).style("overflow-wrap:anywhere")
-                    ui.label((L("目前使用的登入", "Current sign-in") if login["current"] else L("其他登入記錄", "Other sign-in record"))
-                        + " · " + (L("已驗證", "Verified") if login["verified"] else L("待驗證", "Verification pending"))
-                        + " · " + (L("已綁定", "Bound") if login["bound"] else L("已解除綁定", "Unbound"))
-                        + " · " + (L("可登入", "Enabled") if login["enabled"] else L("已停用", "Disabled")))
+                    states = [L("目前使用的登入", "Current sign-in") if login["current"] else L("其他登入記錄", "Other sign-in record")]
+                    if not login["verified"]:
+                        states.append(L("待驗證", "Verification pending"))
+                    if not login["bound"]:
+                        states.append(L("已解除綁定", "Unbound"))
+                    if not login["enabled"]:
+                        states.append(L("已停用", "Disabled"))
+                    if len(states) == 1 and not login["current"]:
+                        states.append(L("可登入", "Enabled"))
+                    ui.label(" · ".join(states)).classes("text-sm")
             if data["identityCorrectionVersion"]:
                 ui.label(L("身份更正已記錄；登入仍受原帳戶授權限制。", "Identity correction is recorded; sign-in retains its original account authority.")).props(
                     "data-testid=security-canonical-person")
@@ -60,11 +65,10 @@ async def member_security():
         with ui.column().classes("sy-settings-panel w-full gap-3").props("data-testid=personal-preferences"):
             ui.label(L("顯示與聲音偏好", "Display and sound preferences")).classes("text-lg font-semibold")
             if shared_controls:
-                ui.label(L("頁首可切換語言與深淺色。按調色盤圖示可設定全站配色和各頁背景。外觀及音樂偏好保存在此瀏覽器。",
-                    "Use the header to change language or light and dark mode. The palette icon opens site colors and page backgrounds. Appearance and music preferences stay in this browser.")).classes("text-sm")
+                ui.label(L("外觀及音樂偏好只保存在此瀏覽器，音效按帳戶分開保存。",
+                    "This browser saves appearance and music preferences and keeps sound settings separate for each account.")).classes("text-sm")
             else:
-                ui.label(L("音樂偏好保存在此瀏覽器。", "Music preferences stay in this browser.")).classes("text-sm")
-            ui.label(L("音效偏好按已驗證帳戶保存於此瀏覽器。", "Sound preferences in this browser are scoped to the verified account.")).classes("text-sm")
+                ui.label(L("音樂偏好只保存在此瀏覽器，音效按帳戶分開保存。", "This browser saves music preferences and keeps sound settings separate for each account.")).classes("text-sm")
             from nicegui_app.ui.music import render_personal_music_preferences
             from nicegui_app.ui.sound import render_sound_preferences
             render_personal_music_preferences()
@@ -75,8 +79,6 @@ async def member_security():
             if not shared_controls:
                 from nicegui_app.ui.shell import _sign_out
                 ui.button(L("登出目前帳戶", "Sign out"), on_click=_sign_out).props("outline data-testid=personal-sign-out")
-        ui.label(L("使用頁首的「登出」結束目前登入。", "Use Sign out in the header to end this session.") if shared_controls
-            else L("登出會結束目前登入。", "Signing out ends this session.")).classes("text-sm")
         if data["teamHead"]:
             render_page_shortcuts((
                 (L("學年隊籍與交接", "Membership and handover"), "/members/head/memberships"),
@@ -199,11 +201,11 @@ async def member_security_manage(task: str = ""):
             if selected == "accounts":
                 ui.label(L("停用登入不會解除信箱綁定；暫停帳戶不會取消隊籍或當值。",
                     "Disabling login retains its email binding. Suspending an account does not cancel memberships or duties.")).classes("text-sm")
-                with ui.expansion(L('管理帳戶登入及權限', 'Manage account sign-in and access'), value=True).classes('w-full').props('data-testid=trial-admin-account-panel') as account_panel:
+                with ui.expansion(L('選擇帳戶及操作', 'Choose an account and action'), value=True).classes('w-full').props('data-testid=trial-admin-account-panel') as account_panel:
                     owner = await account_controls(security, protected=protected, section=account_panel)
             else:
                 from nicegui_app.ui.teacher_reader_controls import reader_controls
-                with ui.expansion(L('管理老師閱表權', 'Manage teacher reader access'), value=True).classes('w-full').props('data-testid=trial-admin-reader-panel') as reader_panel:
+                with ui.expansion(L('選擇帳戶及授權方式', 'Choose an account and access option'), value=True).classes('w-full').props('data-testid=trial-admin-reader-panel') as reader_panel:
                     owner = await reader_controls(portal.teacher_readers(), security, protected, section=reader_panel)
             async def leave_task():
                 def blocked():

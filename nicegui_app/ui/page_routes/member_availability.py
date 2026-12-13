@@ -31,7 +31,7 @@ def _status(value):
         "withdrawn": L("申請已撤回；已生效的可當值日不變。", "Request withdrawn. Availability already in effect is unchanged.")}[value]
 
 
-def _pager(snapshot, navigate, *, prefix, alive=lambda: True):
+def _pager(snapshot, navigate, *, prefix, alive=lambda: True, empty=None):
     client = ui.context.client
     async def go(page):
         if not alive():
@@ -39,7 +39,11 @@ def _pager(snapshot, navigate, *, prefix, alive=lambda: True):
         await navigate(page)
         if not alive():
             return
-        await client.run_javascript(f"document.querySelector('[data-testid=\"{prefix}-page\"]')?.focus({{preventScroll:true}});")
+        await client.run_javascript(f"document.querySelector('[data-testid=\"{prefix}-page\"], [data-testid=\"{prefix}-empty\"]')?.focus({{preventScroll:true}});")
+    if not snapshot["total"]:
+        if empty:
+            ui.label(empty).props(f"role=status tabindex=-1 data-testid={prefix}-empty")
+        return
     if snapshot["pages"] <= 1:
         ui.label(L(f"共 {snapshot['total']} 項", f"{snapshot['total']} items")).props(
             f"role=status tabindex=-1 data-testid={prefix}-page")
@@ -336,9 +340,8 @@ async def availability_page():
                                     dialog.on("hide", closed)
                                     dialog.open()
                                 ui.button(L("撤回申請", "Withdraw request"), on_click=confirmation).props("flat")
-                    if not snapshot["items"]:
-                        ui.label(L("尚無紀錄。", "No records yet."))
-                    _pager(snapshot, refresh_history, prefix="availability-history", alive=lifetime.alive)
+                    _pager(snapshot, refresh_history, prefix="availability-history", alive=lifetime.alive,
+                           empty=L("尚無紀錄。", "No records yet."))
             except PermissionError:
                 lifetime.deny()
             except Exception:
@@ -691,7 +694,8 @@ async def _render_head_availability(*, request_id=None):
                 if not result["items"]:
                     ui.label(L('目前沒有待審核申請。可切換「全部紀錄」查看已處理的申請。', 'No pending requests. Select All records to view handled requests.') if status == 'pending' else
                         L('目前沒有可查看的紀錄。', 'No records are available to view.') if status == 'all' else
-                        L('沒有符合此狀態的紀錄；可切換其他狀態。', 'No records match this status. Select another status.'))
+                        L('沒有符合此狀態的紀錄；可切換其他狀態。', 'No records match this status. Select another status.')).props(
+                            "role=status tabindex=-1 data-testid=head-availability-history-empty")
                 _pager(result, show_queue, prefix="head-availability-history", alive=mutation.alive)
         filters.on_value_change(lambda _: show_queue(1))
         await show_queue(snapshot=initial)
@@ -769,9 +773,8 @@ async def head_availability_directory():
                 for person in data["items"]:
                     label = person_label(person["name"], person["className"], match_code=person.get("matchCode"))
                     ui.link(label, f"/members/head/availability/manage/{person['id']}").classes("min-h-11 flex items-center head-review-person-link")
-                if not data["items"]:
-                    ui.label(L("沒有符合的人員。", "No matching people."))
-                _pager(data, load, prefix="head-availability-people", alive=lifetime.alive)
+                _pager(data, load, prefix="head-availability-people", alive=lifetime.alive,
+                       empty=L("找不到符合的人員，請試用其他姓名。", "No one matches. Try another name."))
         search.on("clear", lambda: load())
         await load(snapshot=initial)
 

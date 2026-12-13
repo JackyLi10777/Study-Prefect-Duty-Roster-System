@@ -365,31 +365,26 @@ const VIEWER_HTML = `<!doctype html>
   </header>
 
   <main id="mainContent" class="page-shell" tabindex="-1">
-    <section id="guestState" class="access-portal" aria-labelledby="guestTitle" aria-describedby="guestDescription guestDescriptionEn">
+    <section id="guestState" class="access-portal" aria-labelledby="guestTitle">
       <div class="portal-story">
         <div id="portalStoryMedia" class="portal-story-media" aria-hidden="true">
           <img class="portal-story-image portal-story-image--light" data-theme-image="light" data-src="/assets/entrance-operations-light-v1.webp" alt="" width="1760" height="941" fetchpriority="high" decoding="async">
           <img class="portal-story-image portal-story-image--dark" data-theme-image="dark" data-src="/assets/entrance-operations-dark-v1.webp" alt="" width="1760" height="941" fetchpriority="high" decoding="async">
           <span class="portal-story-veil"></span>
         </div>
-        <h1 id="guestTitle">本週值班，清楚安排</h1>
-        <p id="guestDescription" class="portal-lead">登入後可生成、核對、發布與處理請假；分享連結則可直接查看已發布週表。</p>
-        <p id="guestDescriptionEn" class="portal-lead portal-lead--en" lang="en">Sign in to prepare, review, publish and adjust the weekly roster. A share link opens a published roster directly.</p>
-
-        <nav class="mobile-entry-actions" aria-label="立即進入 · Continue to the workbench">
-          <span class="mobile-entry-label">立即進入 · CONTINUE</span>
+        <h1 id="guestTitle">服事經緯 <span lang="en">Service Weave</span></h1>
+        <nav class="mobile-entry-actions" aria-label="登入與試用 · Sign in or try the demo">
           <a id="mobileAdminLogin" class="mobile-entry-action mobile-entry-action--admin" data-entry-role="admin" data-entry-state="idle" href="/auth/login">
-            <span><strong>管理員登入</strong><small>Cloudflare 單次驗證 · <span lang="en">One-time code</span></small></span>
+            <span><strong>管理員登入</strong><small lang="en">Administrator sign in</small></span>
             <span class="entry-indicator" aria-hidden="true"><span class="entry-arrow">→</span><span class="entry-spinner"></span></span>
           </a>
           <a id="mobileGuestEnter" class="mobile-entry-action mobile-entry-action--guest" data-entry-role="guest" data-entry-state="idle" href="/guest">
-            <span><strong>進入訪客示範</strong><small>虛構資料、不保存 · <span lang="en">Fictional, not saved</span></small></span>
+            <span><strong>進入訪客示範</strong><small>虛構資料、不保存 · <span lang="en">Demo · No data saved</span></small></span>
             <span class="entry-indicator" aria-hidden="true"><span class="entry-arrow">→</span><span class="entry-spinner"></span></span>
           </a>
           <p id="mobileEntryStatus" class="mobile-entry-status" aria-live="polite"></p>
         </nav>
 
-        <p id="loginAssurance" class="login-assurance" aria-live="polite"><span>管理員驗證登入；訪客使用不保存的虛構資料。<br><span lang="en">Verified admin access. Fictional, unsaved Guest workspace.</span></span></p>
       </div>
       <details id="publicExtras" class="public-extras">
         <summary><span id="publicExtrasLabel">音樂、靈修與幫助 <span lang="en">· Music, reflection &amp; help</span></span></summary>
@@ -461,8 +456,8 @@ const VIEWER_HTML = `<!doctype html>
         <details id="loginHelp" class="login-help">
           <summary>收不到驗證碼？ <span lang="en">· Trouble signing in?</span></summary>
           <div class="login-help-body">
-            <p>請使用已獲授權的管理員電郵，並檢查垃圾郵件及短暫延遲。平台沒有自製密碼，也不會在此顯示電郵是否獲授權。</p>
-            <p lang="en">Use an approved administrator email, then check spam and allow for a short delay. The platform stores no password and does not reveal whether an address is approved.</p>
+            <p>Cloudflare 會把一次性驗證碼寄到已獲授權的管理員電郵。請稍候並查看垃圾郵件。</p>
+            <p lang="en">Cloudflare sends a one-time code to your approved administrator email. Allow a moment and check your spam folder.</p>
             <div class="login-help-actions">
               <a href="/auth/login">重新開始安全登入 <span lang="en">· Restart secure sign-in</span></a>
               <a href="/support#public">報告登入問題 <span lang="en">· Report a sign-in problem</span></a>
@@ -835,6 +830,7 @@ form.addEventListener('submit', async event => {
     emailLink.href = 'mailto:' + email + '?subject=' + encodeURIComponent('Service Weave support ' + preparedReport.incident_id);
   } else {
     emailLink.removeAttribute('href');
+    emailLink.hidden = true;
   }
   resultTitle.textContent = persisted ? '報告已保存 · Report saved' : failureTitle;
   resultGuidance.textContent = persisted
@@ -1091,9 +1087,7 @@ button, input, select, textarea { font: inherit; }
 }
 
 .portal-story > :not(.portal-story-media) { position: relative; z-index: 1; }
-.portal-story > h1, .portal-story > .portal-lead { grid-column: 1; }
-.portal-story > .mobile-entry-actions { grid-column: 2; grid-row: 1 / span 3; align-self: center; }
-.portal-story > .login-assurance { grid-column: 1 / -1; margin-bottom: 0; color: var(--portal-story-muted); }
+.portal-story > .mobile-entry-actions { align-self: center; }
 .public-extras { padding: 0 28px; border-top: 1px solid var(--line); }
 .public-extras > summary { min-height: 56px; padding: 16px 0; cursor: pointer; color: var(--ink); font-size: .85rem; font-weight: 700; }
 .public-extras > summary:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
@@ -1153,24 +1147,14 @@ button, input, select, textarea { font: inherit; }
 .portal-story::after { width: 310px; height: 310px; top: -192px; right: -110px; }
 
 .portal-story > h1 {
-  max-width: 670px;
-  margin: 25px 0 16px;
-  font-size: clamp(2rem, 3.4vw, 3rem);
-  font-weight: 700;
-  letter-spacing: -0.045em;
-  line-height: 1.08;
+  margin: 0;
+  align-self: center;
+  line-height: 1.25;
+  letter-spacing: .06em;
+  font-size: clamp(2rem, 4vw, 3rem);
   text-wrap: balance;
 }
-
-.portal-lead {
-  max-width: 610px;
-  margin: 0;
-  color: var(--portal-story-muted);
-  font-size: 0.98rem;
-  line-height: 1.72;
-}
-
-.portal-lead--en { margin-top: 5px; font-size: 0.84rem; line-height: 1.6; }
+.portal-story > h1 span { display: block; margin-top: .35rem; font-size: .55em; letter-spacing: .01em; color: var(--portal-story-muted); }
 
 .portal-workflow {
   display: grid;
@@ -1214,14 +1198,7 @@ button, input, select, textarea { font: inherit; }
   line-height: 1.35;
 }
 
-.mobile-entry-actions { display: grid; gap: 8px; margin-top: 20px; }
-
-.mobile-entry-label {
-  color: var(--portal-story-muted);
-  font-size: 0.62rem;
-  font-weight: 700;
-  letter-spacing: 0.12em;
-}
+.mobile-entry-actions { display: grid; gap: 10px; }
 
 .mobile-entry-action {
   position: relative;
@@ -1242,13 +1219,16 @@ button, input, select, textarea { font: inherit; }
 }
 
 .mobile-entry-action > span:first-child { display: grid; gap: 1px; }
-.mobile-entry-action strong { font-size: 0.8rem; }
-.mobile-entry-action small { color: inherit; font-size: 0.64rem; font-weight: 700; opacity: 0.76; }
-.mobile-entry-action--admin { border-color: var(--action); background: var(--action); color: var(--action-ink); }
-.mobile-entry-action--guest { background: color-mix(in srgb, var(--surface) 78%, transparent); }
+.mobile-entry-action strong { font-size: 1rem; }
+.mobile-entry-action small { color: inherit; font-size: .875rem; font-weight: 450; }
+.mobile-entry-action:first-of-type { border-color: var(--action); background: var(--action); color: var(--action-ink); }
+.mobile-entry-action:not(:first-of-type) { background: color-mix(in srgb, var(--surface) 88%, transparent); }
+.mobile-entry-action:hover { border-color: currentColor; }
+.mobile-entry-action:first-of-type:hover { background: var(--action-hover); }
 .mobile-entry-action:active { transform: scale(0.985); }
 .mobile-entry-action:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 3px; }
-.mobile-entry-status { min-height: 1.35em; margin: 0; color: var(--portal-story-muted); font-size: 0.68rem; line-height: 1.4; }
+.mobile-entry-status { margin: 0; color: var(--portal-story-muted); font-size: .9rem; line-height: 1.45; }
+.mobile-entry-status:empty { position: absolute; }
 
 .devotional-prompt {
   margin-top: 28px;
@@ -1343,8 +1323,7 @@ button, input, select, textarea { font: inherit; }
 }
 
 .access-panel-icon svg,
-.guest-help-icon svg,
-.login-assurance svg { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.7; }
+.guest-help-icon svg { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.7; }
 .access-panel-icon svg { transition: transform 220ms var(--ease-standard); }
 .access-panel h2 { margin: 7px 0 8px; font-size: clamp(1.65rem, 2.6vw, 2rem); letter-spacing: -0.035em; line-height: 1.12; }
 .access-copy { margin: 0; color: var(--ink-muted); font-size: 0.87rem; line-height: 1.62; }
@@ -1464,7 +1443,6 @@ button, input, select, textarea { font: inherit; }
 [data-entry-role="admin"][data-entry-state="slow"] { background: var(--action); color: var(--action-ink); }
 [data-entry-state="error"] { border-color: var(--danger) !important; }
 
-.login-assurance { display: flex; align-items: center; justify-content: center; gap: 6px; margin: 10px 0 0; color: var(--ink-muted); font-size: 0.66rem; line-height: 1.4; }
 .login-help { margin-top: 10px; border-top: 1px solid var(--line); color: var(--ink-muted); }
 .login-help summary { min-height: 44px; padding: 12px 2px 8px; color: var(--ink); font-size: 0.72rem; font-weight: 700; cursor: pointer; }
 .login-help summary:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; border-radius: 8px; }
@@ -1699,19 +1677,7 @@ button, input, select, textarea { font: inherit; }
 .member-gate p[lang] { font-size: .94rem; color: var(--ink-muted); }
 .member-gate p[lang] + p { margin-top: 1.1rem; }
 .member-status { border-left: 3px solid var(--brand); padding-left: .85rem; margin-block: 1.25rem; }
-.member-gate dl {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
-  align-items: center;
-  gap: .86rem .6rem;
-  padding-block: 1rem;
-  margin-block: 1.3rem 0;
-  border-block: 1px solid var(--line);
-}
-.member-gate dt, .member-gate dd { font-weight: 700; }
-.member-gate dt span, .member-gate nav span { font-weight: 400; font-size: .88rem; display: block; }
-.member-gate dt span { color: var(--ink-muted); }
-.member-gate dd { margin: 0; text-align: right; color: var(--action); }
+.member-gate nav span { font-weight: 400; font-size: .88rem; display: block; }
 .member-gate a { text-decoration: none; }
 .member-gate .member-primary {
   width: 100%;
@@ -1737,7 +1703,8 @@ button, input, select, textarea { font: inherit; }
 .member-gate nav a + a { text-align: right; }
 .member-gate nav a:hover { text-decoration: underline; text-underline-offset: .24em; }
 .member-gate :focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 3px; }
-.member-entry > [data-testid="public-operator-contact"] {
+#supportEmail[hidden] { display: none; }
+[data-testid="public-operator-contact"] {
   padding: .8rem 1.2rem 1.2rem;
   text-align: center;
   color: var(--ink-muted);
@@ -1745,15 +1712,8 @@ button, input, select, textarea { font: inherit; }
   overflow-wrap: anywhere;
   line-height: 1.6;
 }
-.member-entry > [data-testid="public-operator-contact"] p { margin: 0; }
-.member-entry > [data-testid="public-operator-contact"] a { color: var(--action); }
-@media (max-width: 20em) {
-  .member-gate dl { grid-template-columns: 1fr; gap: .1rem; }
-  .member-gate dd { text-align: left; }
-  .member-gate dd + dt { margin-top: .75rem; }
-  .member-gate dt span { display: inline; padding-left: .35rem; }
-}
-
+[data-testid="public-operator-contact"] p { margin: 0; }
+[data-testid="public-operator-contact"] a { color: var(--action); }
 
 .roster-card { overflow: hidden; }
 
@@ -1995,7 +1955,7 @@ tbody td {
   font-size: 0.72rem;
 }
 .site-footer-principle { display: grid; gap: 3px; min-width: 0; }
-.optional-reading { min-height: 44px; display: inline-flex; align-items: center; }
+.optional-reading { min-height: 44px; display: inline-flex; flex-wrap: wrap; align-items: center; color: var(--action); text-underline-offset: .25em; }
 .site-footer-principle span { overflow-wrap: anywhere; }
 .site-footer-copyright { align-self: end; white-space: normal; overflow-wrap: anywhere; min-width: 0; font-weight: 700; }
 
@@ -2113,6 +2073,7 @@ tbody td {
 @media (max-width: 940px) {
   .access-portal { grid-template-columns: 1fr; }
   .portal-story { display: block; padding: 32px; }
+  .mobile-entry-actions { margin-top: 1.5rem; }
   .access-panel { margin: 24px; }
 }
 
@@ -2126,7 +2087,6 @@ tbody td {
   .site-header { padding-top: 18px; }
   .page-shell { padding-top: 8px; }
   .portal-story { padding: 36px 24px 31px; }
-  .portal-story > h1 { margin-top: 21px; font-size: clamp(2rem, 11vw, 3rem); }
   .access-panel { margin: 14px; padding: 30px 24px 27px; }
   .trust-item { padding-inline: 18px; }
   .roster-heading { display: grid; grid-template-columns: minmax(0, 1fr); padding: 26px 22px 22px; }
@@ -2138,11 +2098,12 @@ tbody td {
 }
 
 @media (max-width: 560px) {
-  .site-header { align-items: flex-start; flex-wrap: wrap; gap: 12px; }
+  .site-header { align-items: center; gap: 12px; }
+  .brand-lockup { gap: .55rem; }
+  .brand-lockup .eyebrow { display: none; }
   .brand-mark { width: 44px; height: 44px; }
-  .theme-toggle { margin-left: auto; padding-inline: 11px; }
-  .theme-toggle-label { min-width: 0; }
-  .mobile-entry-actions { margin-top: 18px; }
+  .theme-toggle { flex: none; width: 44px; padding: 0; }
+  .theme-toggle-label { display: none; }
   .portal-workflow { display: none; }
   .access-panel > [data-entry-role="admin"],
   .access-panel > [data-entry-role="guest"] { display: none; }
@@ -2158,8 +2119,7 @@ tbody td {
     box-shadow: none;
   }
   .access-panel > .access-panel-icon,
-  .access-panel > .access-copy,
-  .access-panel > .login-assurance { display: none; }
+  .access-panel > .access-copy { display: none; }
   .access-panel > .access-panel-title {
     position: absolute;
     width: 1px;
@@ -2191,14 +2151,10 @@ tbody td {
   .roster-selected-day, .roster-day-position, .roster-day-assignment { padding: 14px 12px; }
   .brand-subtitle { display: none; }
   .portal-story { padding: 29px 18px 25px; }
-  .portal-story > h1 { margin-top: 18px; font-size: 2rem; }
-  .portal-lead { font-size: .9rem; line-height: 1.58; }
-  .portal-lead--en { font-size: .76rem; line-height: 1.5; }
   .access-panel { padding-inline: 18px; }
   .welcome-audio-main { grid-template-columns: auto minmax(0, 1fr); }
   .welcome-audio-actions { grid-column: 2; justify-content: flex-end; }
   .welcome-audio-copy strong { white-space: normal; }
-  .mobile-entry-actions { margin-top: 18px; padding: 9px; }
   .devotional-prompt-heading { align-items: center; }
   .verse-refresh span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
   .verse-refresh { width: 44px; padding-inline: 0; }
@@ -2283,8 +2239,7 @@ tbody td {
 /* One readable small-text size reduces cold font-size instances without
    changing the CJK family, weights, content, or roster/print geometry. */
 @media screen and (max-width:900px) {
-  .eyebrow, .theme-toggle, .portal-lead--en, .mobile-entry-label,
-  .mobile-entry-action small, .login-assurance, .public-extras > summary,
+  .eyebrow, .theme-toggle, .public-extras > summary,
   .optional-reading, .site-footer-copyright {font-size:.875rem;}
 }
 `;
@@ -2322,8 +2277,6 @@ let rosterReader = null;
 const themeToggle = document.getElementById('themeToggle');
 const themeToggleLabel = document.getElementById('themeToggleLabel');
 const entryButtons = Array.from(document.querySelectorAll('[data-entry-role]'));
-const loginAssurance = document.getElementById('loginAssurance');
-const loginAssuranceCopy = loginAssurance?.querySelector('span');
 const mobileEntryStatus = document.getElementById('mobileEntryStatus');
 const portalStory = document.querySelector('.portal-story');
 const portalStoryMedia = document.getElementById('portalStoryMedia');
@@ -2880,7 +2833,7 @@ async function shareEntrance() {
 
 const ENTRY_COPY = Object.freeze({
   admin: Object.freeze({
-    idleZh: '安全登入',
+    idleZh: '管理員登入',
     idleEn: 'Administrator sign in',
     busyZh: '正在連接安全登入…',
     busyEn: 'Connecting securely…',
@@ -2891,7 +2844,7 @@ const ENTRY_COPY = Object.freeze({
   }),
   guest: Object.freeze({
     idleZh: '進入訪客示範',
-    idleEn: 'Try the fictional demo',
+    idleEn: 'Demo · No data saved',
     busyZh: '正在建立私人示範工作區…',
     busyEn: 'Preparing your private demo workspace…',
     slowZh: '建立示範工作區需時較長，請重試',
@@ -2916,9 +2869,6 @@ const setEntryStatus = (role, state) => {
     message = role === 'admin'
       ? '未能開始安全登入。請重試或查看登入協助。 · Secure sign-in could not start. Retry or view sign-in help.'
       : '未能建立示範工作區。請重試。 · The demo workspace could not start. Please retry.';
-  }
-  if (loginAssuranceCopy) {
-    loginAssuranceCopy.textContent = message || '管理員驗證登入 · 訪客使用虛構資料 / Verified admin · Fictional Guest workspace';
   }
   if (mobileEntryStatus) mobileEntryStatus.textContent = message;
 };
@@ -3322,17 +3272,18 @@ async function contentAddressedHtml(html) {
   return html;
 }
 
-function publicOperatorHtml(html, env) {
+function publicOperatorHtml(html, env, {support = false} = {}) {
   // These are the complete public fields. No private phone or Head settings.
   const name = typeof env.OPERATOR_NAME === 'string' ? env.OPERATOR_NAME.trim() : '';
   const email = typeof env.OPERATOR_EMAIL === 'string' ? env.OPERATOR_EMAIL.trim() : '';
   const valid = name.length > 0 && name.length <= 120 && !/[\u0000-\u001f\u007f-\u009f]/.test(name)
     && email.length <= 254 && /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+$/.test(email);
   const escape = value => value.replace(/[&<>"']/g, character => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[character]));
+  if (!valid && !support) return html;
   const section = valid
     ? '<section data-testid="public-operator-contact"><p>網站營運／Website operator: ' + escape(name)
       + '</p><a href="' + escape('mailto:' + email) + '">' + escape(email) + '</a></section>'
-    : '<section data-testid="public-operator-contact">網站聯絡資料待設定／Website contact is not configured.</section>';
+    : '<section data-testid="public-operator-contact">未設定聯絡電郵，請保留報告。 / Website contact is not configured. Keep a copy of your report.</section>';
   if (valid) html = html.replace('href="#" data-email=""', 'href="' + escape('mailto:' + email) + '" data-email="' + escape(email) + '"');
   return html.replace('</body>', section + '</body>');
 }
@@ -4289,6 +4240,7 @@ async function revokePreviousGatewaySession(request, env) {
 
 async function memberEntryResponse(request, env, {help = false, failed = false, logout = false, status = 200} = {}) {
   const html = memberEntryHtml({enabled: env.MEMBER_ACCESS_ENABLED === '1', help, failed, logout,
+    homeIsSignIn: env.SING_YIN_RELEASE_PROFILE === 'internal',
     returnTo: safeMemberReturn(new URL(request.url).searchParams.get('returnTo')) || '/members'});
   return staticResponse(request, await contentAddressedHtml(publicOperatorHtml(html, env)), status, {
     'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
@@ -5294,7 +5246,7 @@ async function route(request, env, context) {
       if (!['GET', 'HEAD'].includes(request.method)) return methodNotAllowed('GET, HEAD');
       if (internalRelease) return memberEntryResponse(request, env, {help: true});
       const page = turnstilePage(PUBLIC_SUPPORT_HTML, env, 'public_support', request);
-      return staticResponse(request, await contentAddressedHtml(publicOperatorHtml(page.html, env)), 200, {
+      return staticResponse(request, await contentAddressedHtml(publicOperatorHtml(page.html, env, {support: true})), 200, {
         'Content-Type': 'text/html; charset=utf-8',
         'Cache-Control': 'no-store',
         ...page.headers,

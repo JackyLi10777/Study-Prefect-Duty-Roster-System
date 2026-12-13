@@ -6,7 +6,7 @@ from nicegui_app.runtime import get_member_portal
 from nicegui_app.ui.member_mutation import MemberMutation
 from nicegui_app.ui.inbox_navigation import InboxOrigin, inbox_task_link, inbox_submission_options, render_empty_return_inbox
 from nicegui_app.ui.member_surface import L, surface
-from nicegui_app.ui.member_exchange_workbench import duty_change, duty_context, proposal_people
+from nicegui_app.ui.member_exchange_workbench import review_problem, review_failure, duty_change, duty_context, proposal_people
 from nicegui_app.ui.member_workload import render_workload, render_workload_summary
 from nicegui_app.ui.components import dialog
 from .member_exchanges import duty_label, proposal_view, status_label
@@ -19,12 +19,10 @@ async def propose_return(identity: str):
     with surface(title) as protected:
         inbox = InboxOrigin.from_task()
         receipt = ui.label().props("role=status aria-live=polite data-testid=return-receipt")
-        mutation = MemberMutation(protected, receipt, describe=lambda value: status_label(value["status"], value.get("proposal", {}).get("kind")), test_id="return", retry_backup=True, receipt_feedback=True)
+        mutation = MemberMutation(protected, receipt, describe=lambda value: status_label(value["status"], value.get("proposal", {}).get("kind")), test_id="return", concise=True, retry_backup=True, receipt_feedback=True)
         inbox_task_link(inbox, L("返回補當值詳情", "Back to return duty details"), "/members/reciprocal/"+identity)
         result_options = inbox_submission_options(inbox, mutation)
         ui.label(title).classes("text-2xl font-semibold").props("role=heading aria-level=1")
-        ui.label(L("請從你已發布的當值中選一更讓對方接替。如要選擇草稿中的一更，請到「在草稿安排補當值」。",
-            "Choose one of your upcoming published duties for the other prefect to take as their return duty. For unpublished duties, use Draft return planning."))
         try:
             portal = get_member_portal()
             initial = await run.io_bound(lambda: portal.return_candidates(identity))
@@ -44,6 +42,13 @@ async def propose_return(identity: str):
         if initial.get("supersedesReturn"):
             ui.label(L("新安排會取代先前已失效的補當值安排，毋須多補一更。舊紀錄會保留，雙方須再次確認。",
                 "This replaces a no-longer-effective return within the same obligation. History remains; both parties must freshly consent to the exact arrangement.")).props("data-testid=return-reproposal-context")
+        if not initial["items"] and initial["pages"] == 1:
+            ui.label(L("目前沒有可選的常規當值。這次補當值仍待安排，可聯絡 Head 協調。",
+                       "No weekly duties are available. The return duty is still owed. Contact the Head to arrange it.")).props("role=status")
+            render_empty_return_inbox(inbox, initial, available=lambda: not mutation.blocked())
+            return
+        ui.label(L("選一更已發布的當值讓對方接替。未發布的當值請到「在草稿安排補當值」選擇。",
+                   "Choose one of your published duties for the other prefect to take. For unpublished duties, use Draft return planning."))
         pending, busy, selected = None, False, None
         loading = False
         candidates = ui.column().classes("w-full gap-2").props("data-testid=return-candidates")
@@ -93,7 +98,7 @@ async def propose_return(identity: str):
                         ui.label(L("符合原先約定的補當值條件", "Matches the agreed return terms") if item["withinBounds"] else L("超出原先約定的條件，須重新取得同意", "Outside the agreed return terms. Fresh consent is required"))
                         ui.button(L("選擇這一更", "Choose this duty"), on_click=lambda _, item=item, version=data["obligationVersion"]: choose(item, version)).props("flat data-testid=return-select").classes("min-h-11")
                 if not data["items"]:
-                    ui.label(L("目前沒有可選的常規當值。這次補當值仍待安排，可聯絡 Head 協調。", "There are no weekly duties to choose from on this page. The return duty is still owed. Contact the Head for help arranging it."))
+                    ui.label(L("這一頁暫時沒有可選的當值。", "No duties are available on this page.")).props("role=status")
                 _pager(data, load, prefix="return-duty-list")
             with inbox_actions:
                 render_empty_return_inbox(inbox, data, available=lambda: not (busy or loading or mutation.blocked()))
@@ -105,8 +110,12 @@ async def propose_return(identity: str):
             for control in (button, note, confirm):
                 control.disable()
             try:
-                if not selected or not (note.value or "").strip():
-                    receipt.set_text(L("請選擇當值並填寫原因。", "Choose a duty and provide a reason."))
+                if not selected:
+                    review_problem(mutation, L("請選擇用來補當值的一更。", "Choose a duty for the other prefect to take.") if (note.value or "").strip() else
+                        L("請選擇當值並填寫原因。", "Choose a duty and provide a reason."))
+                    return
+                if not (note.value or "").strip():
+                    review_problem(mutation, L("請填寫原因。", "Enter a reason."))
                     return
                 item, version = selected
                 source = {name: item[name] for name in ("date", "post", "seatIndex")}
@@ -115,6 +124,7 @@ async def propose_return(identity: str):
                         expected_obligation_version=version, expected_publication_version=item["version"]))
                     if not mutation.alive():
                         return
+                    mutation.note('')
                     pending = (result, "return-submit:"+uuid4().hex)
                     confirm.set_value(False)
                     with preview:
@@ -123,7 +133,7 @@ async def propose_return(identity: str):
                     button.set_text(L("確認並提交補當值提案", "Confirm and submit return proposal"))
                     return
                 if not confirm.value:
-                    receipt.set_text(L("請先明確同意。", "Explicit consent is required."))
+                    review_problem(mutation, L("請先明確同意。", "Explicit consent is required."))
                     return
                 await mutation.submit(portal.submit_return, (identity, item["scheduleId"], source), dict(
                     expected_obligation_version=version, expected_publication_version=item["version"],
@@ -132,8 +142,8 @@ async def propose_return(identity: str):
                     **result_options)
             except PermissionError:
                 mutation.deny()
-            except Exception:
-                mutation.note(L("未能核對提案；輸入保留，請重新核對。", "The proposal could not be reviewed; input retained. Review again."))
+            except Exception as error:
+                review_problem(mutation, review_failure(error))
             finally:
                 busy = False
                 mutation.controls((button, note, confirm), submit=(button, confirm))
@@ -147,7 +157,7 @@ async def confirm_existing_return(identity: str):
     with surface(L("重新核對補當值安排", "Review the existing return")) as protected:
         inbox = InboxOrigin.from_task()
         receipt = ui.label().props("role=status aria-live=polite tabindex=-1 data-testid=return-confirm-receipt")
-        mutation = MemberMutation(protected, receipt, describe=lambda value: status_label(value["status"], value.get("proposal", {}).get("kind")), test_id="return-confirm", retry_backup=True, receipt_feedback=True)
+        mutation = MemberMutation(protected, receipt, describe=lambda value: status_label(value["status"], value.get("proposal", {}).get("kind")), test_id="return-confirm", concise=True, retry_backup=True, receipt_feedback=True)
         client = ui.context.client
         inbox_task_link(inbox, L("返回補當值詳情", "Back to return duty details"), "/members/reciprocal/"+identity)
         result_options = inbox_submission_options(inbox, mutation)
@@ -261,7 +271,7 @@ def _draft_return_dialog_body(portal, identity, item, obligation_version, source
         note = ui.textarea(L("原因（雙方及 Head 可見，必填）", "Reason (both parties and Head; required)")).classes("w-full").props("rows=3 maxlength=1000 data-testid=draft-return-reason")
         consent = ui.checkbox(L("我同意以上安排，並按原有條件邀請補當值的成員確認", "I consent to this exact proposal under the original return terms"), value=False).classes("min-h-11").props("data-testid=draft-return-consent")
         receipt = ui.label().props("role=status aria-live=polite data-testid=draft-return-submit-status")
-        mutation = MemberMutation(modal, receipt, describe=lambda value: status_label(value["status"], value["proposal"].get("kind")), test_id="draft-return", parent=owner, retry_backup=True, receipt_feedback=True)
+        mutation = MemberMutation(modal, receipt, describe=lambda value: status_label(value["status"], value["proposal"].get("kind")), test_id="draft-return", parent=owner, concise=True, retry_backup=True, receipt_feedback=True)
         result_options = inbox_submission_options(inbox, mutation)
         present_result = result_options["after"]
 
@@ -328,7 +338,7 @@ async def return_planning(identity: str, *, head=False):
         ui.label(L("代崗的風紀從草稿選出自己的一更，讓對方補當值。雙方同意並發布更表後才生效。",
             "The covering prefect offers one of their draft duties. The change takes effect once both agree and the roster is published."))
         receipt = ui.label().props("role=status aria-live=polite data-testid=return-planning-status")
-        mutation = MemberMutation(protected, receipt, describe=lambda value: status_label(value["status"], value.get("proposal", {}).get("kind")), test_id="return-planning")
+        mutation = MemberMutation(protected, receipt, describe=lambda value: status_label(value["status"], value.get("proposal", {}).get("kind")), test_id="return-planning", concise=True)
         current_page, generation = 1, 0
         opening_proposal, loading = False, False
         proposal_buttons = []

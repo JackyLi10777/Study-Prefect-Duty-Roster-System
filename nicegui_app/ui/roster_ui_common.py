@@ -20,6 +20,11 @@ def install_roster_styles():
     .sy-dated-work .q-field__native,.sy-dated-work .q-field__input {font-size:16px}
     .sy-dated-work .q-btn {min-height:44px;white-space:normal}
     .sy-dated-work .q-radio,.sy-dated-work .q-checkbox {min-height:44px}
+    [data-testid="dated-publish-confirm"] .sy-dialog--alert > .sy-dialog-content {display:flex;flex-direction:column;gap:12px}
+    [data-testid="dated-publish-confirm"] .sy-dialog-content > .nicegui-column:empty,
+    [data-testid="dated-publish-confirm"] .sy-dialog-content > :has(> [data-testid="dated-publish-recovery"]:only-child:empty) {display:none}
+    [data-testid="dated-publish-confirm"] .sy-dialog--alert :is(.q-btn,.q-checkbox) {min-height:44px;white-space:normal}
+    [data-testid="dated-confirm-publish"]:disabled::before {box-shadow:none}
     .sy-dated-days {position:sticky;top:var(--sy-header-height,64px);z-index:3;background:var(--sy-surface,#fff);padding:.4rem 0}
     .sy-dated-days .q-btn {flex:1;min-width:0;padding:4px;font-size:13px}
     .sy-dated-days.sy-cp-days {overflow-x:auto;max-width:100%}

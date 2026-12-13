@@ -1,6 +1,7 @@
 """Grant-bound, policy-explicit record-only exceptions on current publications."""
 import os
 from sqlalchemy import select, text as sql_text
+from roster_policy.configurable import row_for_seat
 from nicegui_app.attendance_contract import (CAPABILITY, WRITE_OPERATIONS, SCHEMA, POLICY_OPERATION,
     GRANT_OPERATION, REVIEW_OPERATION, canonical, decode, digest, exception_id, integer,
     policy_document, runtime_policy, text)
@@ -137,6 +138,28 @@ def history(session, identity):
     return result
 
 
+def display_history(session, rows, policies):
+    """Show the label in force when each record was made. Leave audit documents intact."""
+    result = []
+    for row in rows:
+        revision = row['policyRevision']
+        if revision not in policies:
+            saved = session.get(Policy, revision)
+            if saved is None:
+                raise WorkflowConflictError('Attendance policy history unavailable.')
+            policies[revision] = policy_document(decode(saved.document))
+        policy = policies[revision]
+        if digest(policy) != row['policyDigest']:
+            raise WorkflowConflictError('Attendance policy revision does not match the record.')
+        result.append({**row, 'stateLabel': policy['states'][row['state']]})
+    return result
+
+
+def may_correct(rows, policy, account_id):
+    return (not rows or policy['correctionAuthority'] != 'recording_teacher'
+            or rows[0]['recordedBy'] == account_id)
+
+
 def read_version(session, authority, revision, policy, publications):
     pointers = list(session.execute(select(Current.exception_id, Current.version)
         .order_by(Current.exception_id)).tuples())
@@ -148,6 +171,17 @@ def read_version(session, authority, revision, policy, publications):
 class AttendanceExceptions:
     def __init__(self, portal):
         self.portal, self.workflow = portal, portal._workflow
+
+    def can_record(self):
+        """Use the same live access check as the record form, without loading duties."""
+        principal = self.portal._guard()
+        with self.workflow._session() as session:
+            self.workflow._begin_consistent_read(session)
+            try:
+                authorize_reader(session, principal)
+            except PermissionError:
+                return False
+            return True
 
     def revision(self, *, reviewer=False):
         if type(reviewer) is not bool:
@@ -182,6 +216,7 @@ class AttendanceExceptions:
                 authority = {'actor': actor.evidence(), 'readerId': reader.id,
                     'readerVersion': reader.version, 'grantVersion': grant.version}
             result, total = [], 0
+            policies = {revision: policy}
             publications = current_publications(self.workflow, session)
             for publication in publications:
                 if publication.status != 'published':
@@ -200,7 +235,12 @@ class AttendanceExceptions:
                         select(Revision.exception_id, Revision.publication_version).where(
                             Revision.publication_id == publication.identity.value, Revision.cell == cell.key.value)
                         .distinct().order_by(Revision.publication_version)).tuples()]
-                    result.append({'target': target, 'exceptionId': identity, 'history': history(session, identity),
+                    duty = row_for_seat(publication.plan.schedule, cell.key)
+                    records = history(session, identity)
+                    result.append({'target': target, 'exceptionId': identity,
+                        'history': display_history(session, records, policies),
+                        'canCorrect': not reviewer and may_correct(records, policy, actor.account.id),
+                        'room': duty.room, 'serviceStart': duty.service.start, 'serviceEnd': duty.service.end,
                         'name': person.name, 'date': cell.key.duty_date.isoformat(), 'auditHistories': audits,
                         'post': cell.key.business.value, 'seatIndex': cell.key.seat_index,
                         **service_display_fields(publication.plan, cell.key)})
@@ -342,7 +382,7 @@ class AttendanceExceptions:
             values = current_publications(self.workflow, session)
             if not any(value.identity.value == target and value.status == 'published' for value in values):
                 raise PermissionError('This publication is no longer available to attendance readers.')
-            return rows
+            return display_history(session, rows, {})
 
     def record(self, publication_id, publication_version, cell, *, expected_version, policy_revision,
                state, reason, confirmed, command_id):
@@ -365,7 +405,7 @@ class AttendanceExceptions:
                 raise WorkflowConflictError('Attendance exception changed; review it again.')
             if state not in policy['states']:
                 raise ValueError('Choose an exact state in the current attendance policy.')
-            if rows and policy['correctionAuthority'] == 'recording_teacher' and rows[0]['recordedBy'] != actor.account.id:
+            if not may_correct(rows, policy, actor.account.id):
                 raise PermissionError('Only the recording teacher may correct this exception under this policy.')
             document = {'schema': SCHEMA, 'exceptionId': identity, 'version': expected_version + 1,
                 'target': target, 'policyRevision': revision, 'policyDigest': digest(policy),

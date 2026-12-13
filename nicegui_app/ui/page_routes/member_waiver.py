@@ -13,7 +13,7 @@ async def waiver(identity: str):
     with surface(L("商議豁免補當值", "Propose a return-cover waiver")) as protected:
         inbox = InboxOrigin.from_task()
         receipt = ui.label().props("role=status aria-live=polite data-testid=waiver-receipt")
-        mutation = MemberMutation(protected, receipt, describe=lambda value: status_label(value["status"], value.get("proposal", {}).get("kind")), test_id="waiver", retry_backup=True, receipt_feedback=True)
+        mutation = MemberMutation(protected, receipt, describe=lambda value: status_label(value["status"], value.get("proposal", {}).get("kind")), test_id="waiver", concise=True, retry_backup=True, receipt_feedback=True)
         result_options = inbox_submission_options(inbox, mutation)
         inbox_task_link(inbox, L("返回補當值紀錄", "Back to obligation"), "/members/reciprocal/"+identity)
         ui.label(L("商議豁免補當值", "Propose a return-cover waiver")).classes("text-2xl font-semibold").props("role=heading aria-level=1")

@@ -97,8 +97,8 @@ async def panel(portal,parent, *, workbench=False, initial_identity=''):
             receipt_comparison=ui.button(L('比較這次登記前後','Compare this recorded change'),
                 on_click=compare_receipt).props('outline data-testid=head-registration-receipt-compare')
             receipt_comparison.set_visibility(False)
-            receipt_notice = ui.label(L('網站更表已更新。先前下載的檔案保留原版本。',
-                'The online roster has been updated. Previously downloaded files keep their original version.')).props(
+            receipt_notice = ui.label(L('先前下載的檔案保留原版本。',
+                'Previously downloaded files keep their original version.')).props(
                     'data-testid=head-registration-copy-notice')
             receipt_notice.set_visibility(False)
             requested_identity = [initial_identity]

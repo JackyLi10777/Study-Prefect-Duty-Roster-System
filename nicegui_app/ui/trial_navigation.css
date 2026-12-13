@@ -178,6 +178,10 @@ body:has(.trial-navigation-enabled[data-drawer-mode=mobile]) .trial-nav-tooltip 
 body:has(.trial-navigation-enabled) .trial-nav-tooltip {font-family:var(--sy-font-ui);font-size:14px;line-height:1.5;padding:8px 12px;border-radius:8px;background:var(--sy-ink);color:var(--sy-surface)}
 .trial-page-trail {width:100%;display:flex;align-items:center;justify-content:space-between;gap:0 16px;flex-wrap:wrap;margin-block:-8px}
 .trial-page-trail:has(ol>li:only-child):has(.trial-context-back:is([hidden],.hidden)) {display:none}
+/* The adjacent task navigation already contains the exact parent destination.
+   Keep more specific return links, including origins with filters or a publication. */
+.trial-navigation-enabled:has([data-testid="head-view-overview"]) .trial-page-trail:has(.trial-context-back[href="/members/head"]),
+.trial-navigation-enabled:has([data-availability-task="requests"]) .trial-page-trail:has(.trial-context-back[href="/members/head/availability"]) {display:none}
 .trial-breadcrumbs {min-width:0;font-size:14px;color:var(--sy-muted)}
 .trial-breadcrumbs:has(ol>li:only-child),
 .trial-page-trail:has(.is-parent-return:not([hidden],.hidden)) .trial-breadcrumbs:has(li:nth-child(2):last-child) {display:none}
