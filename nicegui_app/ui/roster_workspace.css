@@ -116,10 +116,11 @@
 .sy-workspace-heading p {margin:6px 0 0;font-size:14px;color:var(--sy-muted)}
 .sy-dated-work:has(.weave-workspace) {gap:10px}
 .weave-edit-tools {display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin-bottom:10px}
+.workbench-controls .weave-edit-tools .weave-view-switch button {padding-inline:var(--sy-space-2)}
 .weave-edit-tools .weave-view-filters:not([open]) {padding:0 10px}
 .workbench-controls .weave-edit-tools .weave-view-filters {padding:0;border:0}
 .weave-edit-tools .weave-view-filters summary {min-height:44px;line-height:24px;padding:10px 0}
-.weave-edit-tools .weave-view-filters[open],.weave-edit-tools>.weave-note {flex-basis:100%}
+.weave-edit-tools .weave-view-filters[open] {flex-basis:100%}
 .weave-edit-tools>.weave-note {order:1;margin:0}
 .weave-edit-tools .weave-range-tools {padding:0}
 .weave-edit-tools .weave-range-actions {margin:0}
@@ -172,4 +173,19 @@
  .weave-seat .weave-cell.is-range-seat,.weave-seat .weave-cell.is-range-anchor,.weave-seat .weave-cell.is-paste-target {border-color:Highlight}
  .weave-range-actions button[aria-pressed=true] {border:2px solid Highlight}
  .weave-view-switch button[aria-pressed=true],.weave-datebar button[aria-pressed=true] {border:2px solid Highlight}
+}
+
+@media (max-width: 380px) {
+  .sy-roster-links:has([data-testid=picture-guide-open]) {
+    display:grid;grid-template-columns:minmax(0, 2fr) minmax(0, 3fr)
+  }
+  .sy-dated-work .sy-roster-links .q-btn {padding-inline:2px}
+  .sy-roster-links .q-btn__content {flex-wrap:nowrap}
+  .sy-roster-links .q-icon {margin-inline-end:6px}
+  .sy-roster-links ~ .sy-workspace-heading {
+    display:grid!important;grid-template-columns:minmax(0, 1fr) auto;gap:4px 8px
+  }
+  .sy-roster-links ~ .sy-workspace-heading > div:first-child {display:contents}
+  .sy-roster-links ~ .sy-workspace-heading [role=heading] {grid-column:1 / -1;overflow-wrap:anywhere}
+  .sy-dated-work .weave-edit-tools .weave-view-filters:not([open]) {flex:1 1 9rem;min-width:0}
 }

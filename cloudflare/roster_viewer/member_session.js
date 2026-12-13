@@ -72,7 +72,7 @@ export async function createMemberSession(verifiedClaims, env, options = {}) {
   if (!Number.isSafeInteger(now) || !Number.isSafeInteger(exp) || exp <= now
       || !Number.isSafeInteger(verifiedClaims.iat) || verifiedClaims.iat < 0 || verifiedClaims.iat > now + 60
       || verifiedClaims.iat >= verifiedClaims.exp) throw new MemberAccessError();
-  const payload = {v: 3, mode: 'member', aud: audience, iss: env.ACCESS_TEAM_DOMAIN,
+  const payload = {v: 4, mode: 'member', aud: audience, iss: env.ACCESS_TEAM_DOMAIN,
     subject: 'member:' + Array.from(identityHash, b => b.toString(16).padStart(2, '0')).join(''),
     login: {issuer: verifiedClaims.iss, subject: verifiedClaims.sub, issuedAt: verifiedClaims.iat,
       mailbox: 'member:' + Array.from(hashed, b => b.toString(16).padStart(2, '0')).join('')},
@@ -97,7 +97,7 @@ export async function validateMemberSession(token, env, options = {}) {
   const shape = payload && typeof payload === 'object' ? Object.keys(payload).sort().join(',') : '';
   const now = Math.floor((options.nowMillis ?? Date.now()) / 1000);
   if (!['aud,epoch,exp,iat,iss,login,mode,sid,subject,v', 'aud,epoch,exp,iat,iss,login,mode,sid,subject,theme,v'].includes(shape)
-      || payload.v !== 3 || payload.mode !== 'member' || payload.aud !== audience || payload.iss !== env.ACCESS_TEAM_DOMAIN
+      || payload.v !== 4 || payload.mode !== 'member' || payload.aud !== audience || payload.iss !== env.ACCESS_TEAM_DOMAIN
       || typeof payload.subject !== 'string' || !/^member:[a-f0-9]{64}$/.test(payload.subject)
       || typeof payload.sid !== 'string' || !/^[A-Za-z0-9_-]{22}$/.test(payload.sid)
       || !Number.isSafeInteger(payload.iat) || !Number.isSafeInteger(payload.exp)

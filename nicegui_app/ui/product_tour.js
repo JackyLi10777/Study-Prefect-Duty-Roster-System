@@ -36,8 +36,8 @@ function viewport() {
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(v, hi));
 
 export default {
-  props: ['scope','steps','groups','labels','automatic'],
-  data() { return {index: 0, routeSteps: [], hasPageGroup: false, availableHint: ''}; },
+  props: ['scope','steps','groups','labels','offer'],
+  data() { return {index: 0, routeSteps: [], hasPageGroup: false, suggested: false, availableHint: ''}; },
   computed: {
     current() { return this.routeSteps[this.index]; },
     storageKey() { return 'service-weave.tour.v1.' + this.scope; },
@@ -49,9 +49,6 @@ export default {
     this.pageUrl = this.routeIdentity();
     this.lifetime = new AbortController();
     const options = {signal: this.lifetime.signal};
-    this.cancelAuto = () => {clearTimeout(this.autoTimer); this.autoPending = false;};
-    for (const event of ['pointerdown','keydown','input','compositionstart','wheel','touchstart'])
-      document.addEventListener(event, this.cancelAuto, {...options, capture:true, passive:true});
     for (const event of ['pagehide','popstate','hashchange','offline'])
       window.addEventListener(event, this.interrupt, options);
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.interrupt(); }, options);
@@ -64,7 +61,7 @@ export default {
         const name = trigger.dataset.workflowTourOpen;
         if (!this.groups.some(group => group.host === name)) return;
         const host = trigger.closest('[data-testid="' + CSS.escape(name) + '"]');
-        if (host && rendered(host)) this.start(true, host, trigger);
+        if (host && rendered(host)) this.start(host, trigger);
       }, options);
       const update = () => {
         this.groupFrame = 0;
@@ -79,19 +76,11 @@ export default {
       this.groupObserver.observe(document.body,{subtree:true,childList:true,attributes:true,characterData:true});
       update();
     }
-    this.autoPending = this.automatic && this.scope && !location.hash && shouldOffer(this.storageKey);
-    // Let the shared shell and its socket settle. User interaction always wins.
+    this.suggested = !!(this.offer && this.scope && !location.hash && shouldOffer(this.storageKey));
     this.bindSocket = () => {
       this.socket = window.socket;
       if (!this.socket) {this.bindTimer = setTimeout(this.bindSocket, 150); return;}
       this.socket.on('disconnect', this.interrupt);
-      const offer = () => {
-        if (!this.autoPending) return;
-        if (!window.did_handshake || !this.socket.connected) {
-          this.autoTimer = setTimeout(offer, 250);
-        } else this.start(false);
-      };
-      if (this.autoPending) this.autoTimer = setTimeout(offer, 1150);
     };
     this.bindSocket();
   },
@@ -113,7 +102,7 @@ export default {
       return location.pathname === '/members/head' && location.search === '?task=overview'
         ? location.origin + location.pathname + location.hash : location.href;
     },
-    interrupt() { this.cancelAuto(); this.end(null, false); },
+    interrupt() { this.end(null, false); },
     groupFor(host) {
       const root = host || document;
       return this.groups?.find(group =>
@@ -129,16 +118,12 @@ export default {
       const conflicts = document.querySelectorAll('dialog[open],[role="dialog"],[role="alertdialog"],.q-menu,:popover-open,[aria-busy="true"]');
       return [...conflicts].some(n => n !== host && n !== this.$refs.dialog && !this.$refs.dialog.contains(n) && rendered(n));
     },
-    start(manual, host = null, trigger = this.$refs.trigger) {
+    start(host = null, trigger = this.$refs.trigger) {
       const dialog = this.$refs.dialog;
       if (dialog.open) return;
       // In-page controls can change the task/query without remounting the bar.
-      if (manual && this.groups?.length) this.pageUrl = this.routeIdentity();
+      if (this.groups?.length) this.pageUrl = this.routeIdentity();
       if (this.blocked(host)) return;
-      if (!manual && (!this.autoPending || document.body.dataset.syFormDirty === 'true' ||
-        document.body.dataset.syFormComposing === 'true' || window.__syDraftDirty || window.__syMemberAvailabilityDirty ||
-        document.activeElement?.matches('input,textarea,select,[contenteditable=true]'))) return;
-      this.cancelAuto();
       this.availableHint = '';
       const used = new Set(), selected = [];
       const group = this.groupFor(host);
@@ -148,8 +133,9 @@ export default {
           rendered(n) && (step.allowDisabled || !n.matches(':disabled,[aria-disabled=true]')) && !used.has(n));
         if (node) {selected.push({...step, node}); used.add(node);}
       }
-      if (!selected.length) {if (manual) this.availableHint = this.labels.unavailable; return;}
-      this.returnTo = manual ? trigger : document.activeElement;
+      if (!selected.length) {this.availableHint = this.labels.unavailable; return;}
+      this.suggested = false;
+      this.returnTo = trigger;
       this.host = host;
       this.activeGroup = group;
       this.scrollOrigin = {left:window.scrollX, top:window.scrollY};
@@ -338,7 +324,7 @@ export default {
   template:`
     <div class="trial-tour">
       <button v-show="!groups?.length || hasPageGroup" ref="trigger" type="button" class="trial-search-trigger" data-testid="product-tour-open"
-        aria-haspopup="dialog" :aria-label="labels.replay" :title="labels.replay" @click="start(true)">
+        aria-haspopup="dialog" :aria-label="labels.replay" :title="labels.replay" :class="{'tour-suggested': suggested}" @click="start()">
         <i class="q-icon material-icons" aria-hidden="true">explore</i><span>{{labels.replay}}</span>
       </button>
       <span v-if="availableHint" role="status">{{availableHint}}</span>

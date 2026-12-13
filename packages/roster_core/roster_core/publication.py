@@ -648,6 +648,11 @@ def encode_publication(value):
 
 
 def decode_publication(document):
+    return decode_publication_with_canonical(document)[0]
+
+
+def decode_publication_with_canonical(document):
+    """Return the verified revision and its canonical JSON for exact storage checks."""
     def unique(pairs):
         result = {}
         for key, value in pairs:
@@ -676,8 +681,9 @@ def decode_publication(document):
                                      tuple(DraftReturnTransfer(DraftSource(*item[0]), *item[1:5], key(item[5]), *item[6:])
                                            for item in raw.get("draftReturns", [])))
         validate_publication(value)
-        if _json(_payload(value)) != _json(raw):
+        canonical = _json(_payload(value))
+        if canonical != _json(raw):
             raise PublicationError("Publication contains noncanonical or unknown fields.")
-        return value
+        return value, canonical
     except (ValueError, TypeError, KeyError, IndexError, AttributeError, OverflowError, RecursionError) as error:
         raise PublicationError("The saved publication is invalid; it cannot be replaced with defaults.") from error

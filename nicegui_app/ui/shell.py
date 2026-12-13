@@ -10,7 +10,7 @@ from typing import Any
 
 from nicegui import events, ui
 
-from nicegui_app.access_context import AccessMode
+from nicegui_app.access_context import AccessMode, Principal, session_view_scope
 from nicegui_app.application_mode import current_application_mode
 from nicegui_app.runtime import current_page_context, get_workflow
 from nicegui_app.ui.brand import render_service_weave_mark
@@ -82,54 +82,16 @@ def _page_slug(active_path: str) -> str:
 
 
 def _sign_out() -> None:
-    ui.run_javascript(
-        """
+    """The handler is bound to the authenticated page, never to a later login."""
+    ui.run_javascript("""
         (() => {
-          try { window.SingYinInterfaceSound?.accountExit(); } catch {}
-          try { window.__syMemberPresentation?.invalidate('LOGOUT'); }
-          catch { console.error('Member presentation: logout cleanup failed'); }
-          if (typeof window.__syInvalidateAuthSession === 'function') {
-            window.__syInvalidateAuthSession();
-            return;
-          }
-          try { sessionStorage.clear(); } catch {}
-          try {
-            const channel = new BroadcastChannel('sing-yin-guest-session-v1');
-            channel.postMessage({type: 'session-ended'});
-            channel.close();
-          } catch {}
-          document.querySelectorAll('audio, video').forEach(media => {
-            try { media.pause(); } catch {}
-          });
-          (async () => {
-            try {
-              await fetch('/api/guest/downloads/cleanup', {
-                method: 'POST',
-                credentials: 'same-origin',
-                cache: 'no-store',
-                keepalive: true,
-                headers: {'Accept': 'application/json'},
-              });
-            } catch {}
-            try {
-              const response = await fetch('/auth/logout', {
-                method: 'POST',
-                credentials: 'same-origin',
-                cache: 'no-store',
-                keepalive: true,
-                headers: {'Accept': 'application/json'},
-              });
-              if (!response.ok) throw new Error(`logout ${response.status}`);
-            } catch {
-              document.body.dataset.syLogout = 'retry-required';
-              window.alert('未能安全完成登出，請稍後再試。\\nSecure sign-out could not be completed. Please retry.');
-              return;
-            }
-            window.location.replace('/');
-          })();
+          if (document.getElementById('sy-auth-exit-state')) return;
+          if (window.__syInvalidateAuthSession) window.__syInvalidateAuthSession();
+          else window.alert(document.documentElement.lang === 'en'
+            ? 'Reload the page to confirm your sign-in before signing out.'
+            : '請重新載入確認登入狀態，再按登出。');
         })();
-        """
-    )
+    """)
 
 
 def _install_guest_snapshot_bridge(access_mode: AccessMode) -> None:
@@ -140,6 +102,7 @@ def _install_guest_snapshot_bridge(access_mode: AccessMode) -> None:
     ui.run_javascript(
         r"""
         (() => {
+          if (document.getElementById('sy-auth-exit-state')) return;
           const STORAGE_KEY = 'sing-yin-guest-workspace-snapshot-v1';
           const MAX_TOKEN_CHARS = 262144;
           window.__syGuestSnapshotBridge?.destroy?.();
@@ -225,6 +188,7 @@ def _install_guest_snapshot_bridge(access_mode: AccessMode) -> None:
               if (generation !== restoreGeneration || active !== binding) return;
               if (!response.ok) throw new Error(`snapshot restore ${response.status}`);
               const result = await response.json();
+              if (generation !== restoreGeneration || active !== binding) return;
               if (
                 result?.workspaceId !== binding.workspaceId ||
                 result?.tabId !== binding.tabId
@@ -251,6 +215,7 @@ def _install_guest_snapshot_bridge(access_mode: AccessMode) -> None:
           };
 
           const bind = payload => {
+            if (controller.signal.aborted) return;
             if (
               !validText(payload?.workspaceId) ||
               !validText(payload?.tabId) ||
@@ -265,6 +230,7 @@ def _install_guest_snapshot_bridge(access_mode: AccessMode) -> None:
           };
 
           const destroy = () => {
+            ++restoreGeneration;
             clearTimeout(retryTimer);
             controller.abort();
             active = null;
@@ -282,23 +248,25 @@ def _install_guest_snapshot_bridge(access_mode: AccessMode) -> None:
     )
 
 
-def _install_auth_status_monitor(access_mode: AccessMode, expires_at) -> None:  # type: ignore[no-untyped-def]
-    """Revalidate long-lived pages and remove temporary browser state on revocation."""
-
-    if access_mode not in {AccessMode.ADMIN, AccessMode.GUEST}:
+def _install_auth_status_monitor(principal: Principal) -> None:
+    """Use only the verified original page identity to close matching views."""
+    scope = session_view_scope(principal)
+    if not scope:
         return
+    access_mode, expires_at = principal.mode, principal.expires_at
     expiry_epoch = int(expires_at.timestamp()) if expires_at is not None else None
     script = r"""
         (() => {
+          if (document.getElementById('sy-auth-exit-state')) return;
+          const scope = __EXIT_SCOPE__;
+          const headers = {'Accept': 'application/json', 'X-Sing-Yin-View-Scope': scope};
           const expectedMode = __EXPECTED_MODE__;
           const principalExpiresAt = __EXPIRES_AT__;
           window.__syAuthStatusCleanup?.();
 
           const controller = new AbortController();
-          const tabId = globalThis.crypto?.randomUUID?.() || Math.random().toString(36).slice(2);
-          const channel = 'BroadcastChannel' in window
-            ? new BroadcastChannel('sing-yin-guest-session-v1')
-            : null;
+          let channel;
+          try { channel = new BroadcastChannel('sing-yin-guest-session-v1'); } catch {}
           let pollTimer = 0;
           let initialTimer = 0;
           let expiryTimer = 0;
@@ -314,7 +282,7 @@ def _install_auth_status_monitor(access_mode: AccessMode, expires_at) -> None:  
           const schedulePoll = () => {
             clearTimeout(pollTimer);
             if (!stopped && !invalidating && document.visibilityState === 'visible') {
-              pollTimer = window.setTimeout(check, 45_000);
+              if (expectedMode !== 'member') pollTimer = window.setTimeout(check, 45_000);
             }
           };
 
@@ -326,6 +294,7 @@ def _install_auth_status_monitor(access_mode: AccessMode, expires_at) -> None:  
             document.removeEventListener('visibilitychange', onVisibility);
             window.removeEventListener('focus', check);
             window.removeEventListener('pageshow', onPageShow);
+            window.removeEventListener('pagehide', onPageHide);
             channel?.close();
             if (window.__syAuthStatusCleanup === stop) {
               window.__syAuthStatusCleanup = null;
@@ -335,102 +304,137 @@ def _install_auth_status_monitor(access_mode: AccessMode, expires_at) -> None:  
             }
           };
 
-          const clearTemporaryState = (broadcast = true) => {
-            try { window.SingYinInterfaceSound?.accountExit(); } catch {}
-            try { sessionStorage.clear(); } catch {}
+          const closeView = (active = false) => {
+            if (invalidating || stopped) return;
+            invalidating = true;
+            if (active) {
+              try { window.SingYinInterfaceSound?.accountExit(); } catch {}
+              // Lock matching views immediately. This is not a revocation receipt.
+              try { channel?.postMessage({type: 'close-session-view', scope}); } catch {}
+            }
+            stop();
+            try { window.__syMemberPresentation?.invalidate(active ? 'LOGOUT' : 'SESSION_ENDED'); } catch {}
+            try { window.dispatchEvent(new Event('sy-member-session-invalidated')); } catch {}
+            window.__syGuestSnapshotBridge?.destroy?.();
+            try { window.SingYinInterfaceSound?.dispose(); } catch {}
             document.querySelectorAll('audio, video').forEach(media => {
               try {
                 media.pause();
                 media.removeAttribute('src');
+                media.removeAttribute('data-sy-track-src');
                 media.load();
               } catch {}
             });
-            if (broadcast) {
-              try { channel?.postMessage({type: 'session-ended', source: tabId}); } catch {}
-            }
-          };
-
-          const showLogoutRetry = () => {
-            document.body.dataset.syLogout = 'retry-required';
-            const main = document.getElementById('main-content');
-            if (main) {
-              main.setAttribute('inert', '');
-              main.setAttribute('aria-hidden', 'true');
-            }
-            let state = document.getElementById('sy-auth-exit-state');
-            if (!state) {
-              state = document.createElement('section');
-              state.id = 'sy-auth-exit-state';
-              state.setAttribute('role', 'alert');
-              state.setAttribute('aria-live', 'assertive');
-              state.innerHTML = `
-                <div class="sy-guest-capacity-card">
-                  <span class="sy-guest-capacity-mark" aria-hidden="true">安</span>
-                  <p class="sy-guest-capacity-kicker">SECURE SIGN-OUT · 安全登出</p>
-                  <h1>登出尚未安全完成</h1>
-                  <p>系統未能確認伺服器已撤銷這個工作階段，因此沒有假裝完成登出。請保持此頁開啟並重新嘗試。</p>
-                  <p lang="en">The server could not confirm that this session was revoked, so sign-out was not falsely reported as complete. Keep this page open and retry.</p>
-                  <div class="sy-guest-capacity-actions">
-                    <button id="sy-auth-exit-retry" type="button">重新登出 · Retry sign-out</button>
-                  </div>
-                </div>`;
-              document.body.appendChild(state);
-            }
-            document.getElementById('sy-auth-exit-retry')?.addEventListener(
-              'click',
-              () => {
-                state.remove();
-                if (main) {
-                  main.removeAttribute('inert');
-                  main.removeAttribute('aria-hidden');
-                }
-                invalidating = false;
-                invalidate({broadcast: false});
-              },
-              {once: true},
-            );
-            document.getElementById('sy-auth-exit-retry')?.focus();
-          };
-
-          const invalidate = async ({broadcast = true} = {}) => {
-            if (invalidating) return;
-            invalidating = true;
-            clearTemporaryState(broadcast);
-            stop();
-            if (expectedMode === 'guest') {
-              try {
-                await fetch('/api/guest/downloads/cleanup', {
-                  method: 'POST',
-                  credentials: 'same-origin',
-                  cache: 'no-store',
-                  keepalive: true,
-                  headers: {'Accept': 'application/json'},
-                });
-              } catch {}
-            }
+            try { sessionStorage.clear(); } catch {}
+            // Quasar must unmount its anchors while their targets still exist.
             try {
+              window.socket?.off?.('disconnect');
+              window.socket?.disconnect?.();
+              if (typeof app !== 'undefined') app?.unmount?.();
+            } catch (error) {
+              console.error('Could not fully disconnect the closing view', error);
+            }
+            document.title = 'Service Weave';
+            document.body.hidden = false;
+            if (active) signOut();
+            else showExit('closed');
+          };
+
+          const showExit = phase => {
+            document.body.dataset.syLogout = phase;
+            document.body.dataset.syAuthStatus = 'closed';
+            const state = document.createElement('section');
+            state.id = 'sy-auth-exit-state';
+            state.setAttribute('role', 'alert');
+            state.setAttribute('tabindex', '-1');
+            const retry = phase === 'retry-required';
+            const en = document.documentElement?.lang === 'en';
+            const message = retry
+              ? (en ? '<h1>Sign-out was not confirmed</h1><p>Retry before handing over this device.</p>'
+                    : '<h1>登出尚未安全完成</h1><p>請重試，確認登出後才交出裝置。</p>')
+              : phase === 'pending'
+                ? (en ? '<h1>Confirming sign-out…</h1>' : '<h1>正在確認登出…</h1>')
+                : (en ? '<h1>This page is closed</h1><p>Check that you have signed out before sharing this device.</p>'
+                      : '<h1>此頁已關閉</h1><p>交出裝置前，請先確認已登出。</p>');
+            const action = expectedMode === 'member' ? 'member-sign-out' : 'retry-sign-out';
+            state.innerHTML = '<div class="sy-guest-capacity-card">' + message + (retry
+              ? '<div class="sy-guest-capacity-actions"><button id="sy-auth-exit-retry" type="button" data-testid="' +
+                action + '">' + (en ? 'Retry sign-out' : '重試登出') + '</button></div>' : '') + '</div>';
+            // Remove headers, dialogs and portals too. Retry must never restore them.
+            document.body.replaceChildren(state);
+            const button = retry ? document.getElementById('sy-auth-exit-retry') : null;
+            button?.addEventListener('click', () => signOut(true), {once: true});
+            (button || state).focus();
+          };
+
+          const signOut = async (retry = false) => {
+            showExit('pending');
+            let destination = '/';
+            const attempt = new AbortController();
+            const timeout = window.setTimeout(() => attempt.abort(), 15_000);
+            try {
+              if (retry && expectedMode !== 'member') {
+                // A changed mode or expiry rules out a retry. A match alone
+                // cannot prove identity or protect a concurrent cookie change.
+                const current = await fetch('/auth/status', {
+                  credentials: 'same-origin', cache: 'no-store', redirect: 'error',
+                  headers, signal: attempt.signal,
+                });
+                if ([403, 409].includes(current.status)) return showExit('closed');
+                if (current.status === 401) {
+                  // The matching session may already be revoked with cookie cleanup still pending.
+                  const state = await current.json().catch(() => null);
+                  if (state?.error !== 'session_revoked' || state.authenticated !== false) return showExit('closed');
+                } else {
+                  if (!current.ok) throw new Error('Status unavailable');
+                  const status = await current.json();
+                  if (status?.authenticated === false) return showExit('closed');
+                  if (status?.authenticated !== true || !Number.isFinite(status.expiresAt)) {
+                    throw new Error('Invalid status');
+                  }
+                  if (status.mode !== expectedMode || status.expiresAt !== principalExpiresAt) {
+                    return showExit('closed');
+                  }
+                }
+              }
+              if (Number.isFinite(principalExpiresAt) && principalExpiresAt * 1000 <= Date.now()) {
+                return showExit('closed');
+              }
               const response = await fetch('/auth/logout', {
                 method: 'POST',
                 credentials: 'same-origin',
                 cache: 'no-store',
+                redirect: 'error',
                 keepalive: true,
-                headers: {'Accept': 'application/json'},
+                headers, signal: attempt.signal,
               });
-              if (!response.ok) throw new Error(`logout ${response.status}`);
+              if (response.status === 409) return showExit('closed');
+              const result = response.ok ? await response.json() : null;
+              if (result?.authenticated !== false) {
+                throw new Error('Sign-out not confirmed');
+              }
+              if (result.redirect !== undefined && result.redirect !== '/') {
+                if (!['/local/signed-out', '/auth/signed-out'].includes(result.redirect)) return showExit('closed');
+                destination = result.redirect;
+              }
             } catch {
-              showLogoutRetry();
+              showExit('retry-required');
               return;
+            } finally {
+              clearTimeout(timeout);
             }
-            window.location.replace('/');
+            window.location.replace(destination);
           };
 
+          const invalidate = () => closeView(true);
+
           const scheduleExpiry = expiresAt => {
-            clearTimeout(expiryTimer);
             if (!Number.isFinite(expiresAt)) return;
-            // Start cleanup just before the gateway principal expires so the
-            // authenticated origin can still erase the in-memory workspace.
-            const delay = Math.max(0, (expiresAt * 1000) - Date.now() - 250);
-            expiryTimer = window.setTimeout(() => invalidate(), delay);
+            clearTimeout(expiryTimer);
+            // A different login's status cannot extend this page's lifetime.
+            const deadline = Number.isFinite(principalExpiresAt)
+              ? Math.min(expiresAt, principalExpiresAt) : expiresAt;
+            expiryTimer = window.setTimeout(() => closeView(), Math.max(0, deadline * 1000 - Date.now()));
           };
 
           async function check() {
@@ -442,12 +446,12 @@ def _install_auth_status_monitor(access_mode: AccessMode, expires_at) -> None:  
                 method: 'GET',
                 credentials: 'same-origin',
                 cache: 'no-store',
-                headers: {'Accept': 'application/json'},
+                headers, redirect: 'error',
                 signal: controller.signal,
               });
               if (stopped || invalidating) return;
-              if (response.status === 401 || response.status === 403) {
-                await invalidate();
+              if ([401, 403, 409].includes(response.status)) {
+                closeView();
                 return;
               }
               let status = null;
@@ -457,7 +461,7 @@ def _install_auth_status_monitor(access_mode: AccessMode, expires_at) -> None:  
               const expiresAt = Number(status.expiresAt);
               const expired = Number.isFinite(expiresAt) && expiresAt <= Math.floor(Date.now() / 1000);
               if (status.authenticated !== true || status.mode !== expectedMode || expired) {
-                await invalidate();
+                closeView();
                 return;
               }
               scheduleExpiry(expiresAt);
@@ -482,26 +486,37 @@ def _install_auth_status_monitor(access_mode: AccessMode, expires_at) -> None:  
             }
           }
 
+          // A cached document may have missed a sign-out or a change of user.
+          function onPageHide(event) {
+            if (event.persisted) document.body.hidden = true;
+          }
           function onPageShow(event) {
-            if (event.persisted) check();
+            if (!event.persisted) return;
+            if (document.body.hidden) window.location.reload();
+            else check();
           }
 
           channel?.addEventListener('message', event => {
-            if (event.data?.type === 'session-ended' && event.data?.source !== tabId) {
-              invalidate({broadcast: false});
+            if (event.data?.type === 'close-session-view' && event.data.scope === scope) {
+              closeView();
+            } else if (event.data?.type === 'session-ended') {
+              // Legacy senders lack a binding. Only recheck our own status.
+              check();
             }
           });
           document.addEventListener('visibilitychange', onVisibility);
           window.addEventListener('focus', check);
+          window.addEventListener('pagehide', onPageHide);
           window.addEventListener('pageshow', onPageShow);
           if (document.visibilityState === 'visible') {
-            initialTimer = window.setTimeout(check, 1_200);
+            if (expectedMode !== 'member') initialTimer = window.setTimeout(check, 1_200);
           }
           scheduleExpiry(principalExpiresAt);
           window.__syAuthStatusCleanup = stop;
           window.__syInvalidateAuthSession = invalidate;
         })();
     """
+    script = script.replace("__EXIT_SCOPE__", json.dumps(scope))
     script = script.replace("__EXPECTED_MODE__", json.dumps(access_mode.value))
     script = script.replace("__EXPIRES_AT__", json.dumps(expiry_epoch))
     ui.run_javascript(script)
@@ -1624,7 +1639,7 @@ def page_shell(active_path: str, *, compact: bool = True, workspace: bool = True
     resolved_music_context = active_page.music_context
     page_slug = _page_slug(active_path)
     _install_guest_snapshot_bridge(access_mode)
-    _install_auth_status_monitor(access_mode, page_context.principal.expires_at)
+    _install_auth_status_monitor(page_context.principal)
     # The explicit local synthetic operator uses the same role-page shell.
     # Route/capability checks above and the original guarded workflow remain
     # authoritative; this branch changes presentation, never the access mode.

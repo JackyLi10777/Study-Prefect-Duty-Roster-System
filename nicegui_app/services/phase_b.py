@@ -116,11 +116,12 @@ def own_duty_status(session, person_id, duties, *, now, publications=()):
         return duties
     from collections import defaultdict
     from datetime import date
-    from nicegui_app.services.member_portal import MemberPortal
-    revision, policy = MemberPortal._policy(session)
+    from nicegui_app.services.member_authorization import member_business_time
+    clock = member_business_time(session)
+    revision, policy = clock.policy_revision, clock.policy
     sources = session.scalars(select(CoordinationSourceRecord).order_by(CoordinationSourceRecord.namespace)).all()
     states = tuple(read_state(session, row) for row in sources)
-    mappings = mappings_for(session, [row.namespace for row in sources])
+    mappings = mappings_for(session, [row.namespace for row in sources]) if sources else ()
     lookup = {(row.namespace, row.source_key): row.person_id for row in mappings}
     fingerprint = (source_fingerprint(states, mappings, revision, policy.timezone) if states and policy.timezone
                    and all(state.coverage.timezone == policy.timezone for state in states) else None)

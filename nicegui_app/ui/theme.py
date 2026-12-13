@@ -17,7 +17,7 @@ from nicegui_app.ui.motion import MOTION_HEAD_HTML
 ATMOSPHERE_THEME_PAIRS = {
     "sidebar": ("sidebar-stewardship-light-v1.webp", "sidebar-stewardship-dark-v1.webp"),
     "weekly-pulse": ("weekly-pulse-light-v1.webp", "weekly-pulse-dark-v1.webp"),
-    "devotional": ("devotional-sacred-light-v3.webp", "devotional-sacred-dark-v3.webp"),
+    "devotional": ("devotional-sacred-light-v4.webp", "devotional-sacred-dark-v4.webp"),
     "weekly-operations": ("weekly-operations-light-v1.webp", "weekly-operations-dark-v1.webp"),
     "people-fairness": ("people-fairness-light-v1.webp", "people-fairness-dark-v1.webp"),
     "administration-recovery": (

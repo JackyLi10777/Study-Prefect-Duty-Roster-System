@@ -411,6 +411,7 @@
   line-height: 1.65;
 }
 
+#sy-auth-exit-state,
 #sy-guest-capacity-state {
   position: fixed;
   z-index: 10000;
@@ -431,6 +432,25 @@
   color: var(--sy-ink);
   box-shadow: var(--sy-hover-shadow);
 }
+
+#sy-auth-exit-state {
+  place-items: safe center;
+  background: var(--sy-ground);
+  overscroll-behavior: contain;
+}
+#sy-auth-exit-state .sy-guest-capacity-card {
+  max-width: 32rem;
+  box-shadow: none;
+  border-radius: 12px;
+}
+#sy-auth-exit-state h1 {
+  font-family: var(--sy-font-ui);
+  font-weight: 650;
+  letter-spacing: normal;
+  font-size: clamp(1.25rem, 1.15rem + 0.6vw, 1.65rem);
+  text-wrap: balance;
+}
+#sy-auth-exit-state :is(h1,p):last-child {margin-bottom:0}
 
 .sy-guest-capacity-mark {
   display: inline-grid;

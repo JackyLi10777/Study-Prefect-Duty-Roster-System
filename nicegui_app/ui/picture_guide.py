@@ -66,8 +66,8 @@ _MARKS = {
         (("下載此版本", "Download this version"), (192, 639, 156, 88), (247, 635, 297, 88)),
     ),
     "guide-member-inbox": (
-        (("待處理", "Needs action"), (366, 16, 172, 88), (366, 17, 172, 102)),
-        (("回覆代崗與補當值條件", "Respond to cover and return terms"), (40, 739, 368, 88), (40, 962, 564, 88)),
+        (("待處理", "Needs action"), (366, 16, 172, 88), (366, 16, 172, 102)),
+        (("回覆代崗與補當值條件", "Respond to cover and return terms"), (6, 653, 368, 88), (6, 935, 564, 88)),
     ),
     "guide-member-review": (
         (("核對申請的勾選框", "Request confirmation checkbox"), (6, 47, 80, 80), (6, 50, 80, 80)),
@@ -95,8 +95,9 @@ def illustration(topic, english, *, full_size=True):
 
 def render_guided_steps(topic, english, *, only=None, full_size=True):
     ui.add_css(Path(__file__).with_suffix(".css"))
-    ui.label(L("試用畫面示例", "Trial screenshots")).classes("help-guide-caption")
-    with ui.element("ol").classes("help-guide-steps"):
+    if full_size:
+        ui.label(L("試用畫面示例", "Trial screenshots")).classes("help-guide-caption")
+    with ui.element("ol").classes("help-guide-steps").props("role=list"):
         for name, title, instruction, description in GUIDED_STEPS[topic]:
             if only is not None and name != only:
                 continue
@@ -105,13 +106,7 @@ def render_guided_steps(topic, english, *, only=None, full_size=True):
             marks = _MARKS[name]
             with ui.element("li").classes("help-guide-step").props(f'data-guide-step={name}'):
                 with ui.element("div").classes("help-guide-content"):
-                    with ui.element("div"):
-                        ui.label(title[english]).classes("help-guide-title").props("role=heading aria-level=3")
-                        ui.label(instruction[english])
-                        with ui.element("ol").classes("help-guide-key"):
-                            for label, _, _ in marks:
-                                with ui.element("li"):
-                                    ui.label(label[english])
+                    ui.label(title[english]).classes("help-guide-title").props("role=heading aria-level=3")
                     with ui.element("figure").classes("help-guide-figure"):
                         with ui.element("div").classes("help-guide-image"):
                             ui.element("img").props(
@@ -125,22 +120,29 @@ def render_guided_steps(topic, english, *, only=None, full_size=True):
                         if full_size:
                             zoom = L("開啟原尺寸圖片", "Open full-size image")
                             ui.link(zoom, url, new_tab=True).props(f'aria-label="{attr(zoom + " · " + title[english])}"')
+                    with ui.element("div").classes("help-guide-copy"):
+                        with ui.element("ol").classes("help-guide-key"):
+                            for label, _, _ in marks:
+                                with ui.element("li"):
+                                    ui.label(label[english])
+                        ui.label(instruction[english])
 
 
 def picture_guide_button(topic, *, only=None):
     """An independent reading overlay within the current page or confirmation."""
     numbered = topic in GUIDED_STEPS
     label = L("查看圖片指引", "View picture guide")
-    description = (L("按圖中編號核對按鈕。關閉後可在原處繼續。", "Match the numbered boxes to the controls. Close to continue where you left off.")
-                   if numbered else L("關閉後可繼續填寫，已輸入的內容會保留。", "Close the guide to continue with your entries intact."))
+    title = L("圖片指引（示例）", "Picture guide · Example") if numbered else label
+    description = "" if numbered else L("關閉後可繼續填寫，已輸入的內容會保留。", "Close the guide to continue with your entries intact.")
     button = ui.button(label, icon="image").classes("min-h-11").props(
         "flat no-caps type=button aria-haspopup=dialog data-testid=picture-guide-open")
-    with native_dialog(title=label,
+    with native_dialog(title=title,
             description=description,
             test_id="picture-guide-dialog") as modal:
         modal.classes("sy-picture-guide")
-        close = ui.button(L("關閉指引", "Close guide")).classes("min-h-11 picture-guide-close").props(
-            "flat no-caps type=button data-guide-focus data-testid=picture-guide-close")
+        close_label = L("關閉指引", "Close guide")
+        close = ui.button(icon="close").classes("picture-guide-close").props(
+            f'flat round type=button aria-label="{attr(close_label)}" title="{attr(close_label)}" data-guide-focus data-testid=picture-guide-close')
         with ui.element("div").classes("picture-guide-scroll").props(
                 f'tabindex=0 data-guide-focus aria-label="{attr(L("指引步驟", "Guide steps"))}"'):
             english = current_locale() == "en"

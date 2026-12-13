@@ -32,8 +32,9 @@ from nicegui_app.observability import (
     current_request_reference,
 )
 from nicegui_app.process_lock import acquire_origin_process_lock
-from nicegui_app.gateway_identity import OriginPrincipalError, principal_from_request
+from nicegui_app.gateway_identity import ORIGIN_PRINCIPAL_HEADER, OriginPrincipalError, principal_from_request
 from nicegui_app.runtime import (
+    SessionRevoked,
     cleanup_guest_session,
     get_admin_workflow,
     require_runtime_principal_active,
@@ -337,11 +338,11 @@ def _consume_generated_download(
             headers={"Cache-Control": "no-store, max-age=0"},
         )
     extension = payload.filename.rsplit(".", 1)[-1].lower()
-    fallback = (
-        f"{'SYSS_Roster' if principal.mode is AccessMode.MEMBER else 'SYSS_DEMO'}_download.{extension}"
-        if re.fullmatch(r"[a-z0-9]{1,8}", extension)
-        else "SYSS_DEMO_download"
-    )
+    # Keep the ASCII fallback aligned with the download's source.
+    prefix = "SYSS_DEMO" if principal.mode is AccessMode.GUEST else "SYSS_Roster"
+    fallback = f"{prefix}_download"
+    if re.fullmatch(r"[a-z0-9]{1,8}", extension):
+        fallback += f".{extension}"
     return Response(
         content=payload.content,
         media_type=payload.media_type,
@@ -377,6 +378,24 @@ def cleanup_guest_downloads(request: Request) -> Response:
         status_code=204,
         headers={"Cache-Control": "no-store, max-age=0"},
     )
+
+
+@app.get("/api/auth/session/status", include_in_schema=False)
+def origin_session_status(request: Request) -> Response:
+    """Only a signed, active session may receive the liveness result."""
+    headers = {"Cache-Control": "no-store"}
+    if not request.headers.get(ORIGIN_PRINCIPAL_HEADER):
+        return Response(status_code=404, headers=headers)
+    try:
+        principal = principal_from_request(request)
+        if principal.mode not in {AccessMode.ADMIN, AccessMode.MEMBER, AccessMode.GUEST}:
+            return Response(status_code=404, headers=headers)
+        require_runtime_principal_active(principal)
+    except SessionRevoked:
+        return Response(status_code=401, headers=headers)
+    except PermissionError:
+        return Response(status_code=503, headers=headers)
+    return healthz()
 
 
 @app.post("/api/auth/session/revoke", include_in_schema=False)

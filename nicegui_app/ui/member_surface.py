@@ -77,7 +77,16 @@ def workbench_theme():
 
 def surface(title, *, home=False, on_language_toggle=None):
     from nicegui_app.ui.trial_navigation import navigation_context, render as render_role_navigation
+    from nicegui_app.runtime import current_page_context
+    from nicegui_app.ui.shell import _install_auth_status_monitor
     role_navigation = navigation_context()
+    try:
+        principal = current_page_context().principal
+    except PermissionError:
+        # The route renders its own denial. Do not reuse a previously resolved menu.
+        role_navigation = None
+    else:
+        _install_auth_status_monitor(principal)
     ui.add_css(Path(__file__).with_name('workbench_controls.css').read_text(encoding='utf8'))
     if home or role_navigation is not None:
         # Authenticated role pages share one workbench foundation.

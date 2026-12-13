@@ -225,6 +225,8 @@ function installSiteSettings(root) {
   };
   // On compact screens the settings panel floats over the first task.
   const dismissOutside = event => {
+    // WebKit can focus the outer layout between a press on a toolbar icon and its click.
+    if (event.type === 'focusin' && settings.matches(':active')) return;
     if (!mobile.matches || !settings.open || settings.contains(event.target)
         || document.querySelector('dialog[open],.q-dialog')) return;
     settings.open = false;

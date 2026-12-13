@@ -14,7 +14,7 @@ from typing import Any
 from nicegui import ui
 from sqlalchemy.exc import SQLAlchemyError
 
-from nicegui_app.access_context import AccessMode, PageContext
+from nicegui_app.access_context import AccessMode, PageContext, session_view_scope
 from nicegui_app.application_mode import current_application_mode
 from nicegui_app.config import PREFECT_SEED_PATH
 from nicegui_app.gateway_identity import (
@@ -158,6 +158,10 @@ def revoke_authenticated_session(context_or_principal: PageContext | Any) -> Non
             raise MemberSessionStoreUnavailable("Session revocation is temporarily unavailable.") from error
 
 
+class SessionRevoked(OriginPrincipalError):
+    """An explicit denial, distinct from an unavailable revocation store."""
+
+
 def require_runtime_principal_active(principal: Any) -> None:
     """Reject expiry/rotation and revocation, including durable Admin/Member denial."""
 
@@ -169,21 +173,21 @@ def require_runtime_principal_active(principal: Any) -> None:
     principal.require_active()
     if principal.mode in {AccessMode.ADMIN, AccessMode.GUEST, AccessMode.MEMBER}:
         if principal.auth_epoch != configured_auth_epoch(os.environ):
-            raise OriginPrincipalError("the authenticated session has been revoked")
+            raise SessionRevoked("the authenticated session has been revoked")
         if principal.key_id != configured_key_id(os.environ):
             raise OriginPrincipalError("the authenticated key has been rotated")
         now = datetime.now(timezone.utc)
         with _runtime_lock:
             _purge_revoked_sessions_locked(now)
             if (principal.mode, principal.session_id) in _revoked_sessions:
-                raise OriginPrincipalError("the authenticated session has been revoked")
+                raise SessionRevoked("the authenticated session has been revoked")
         if principal.mode in {AccessMode.ADMIN, AccessMode.MEMBER}:
             try:
                 revoked = persistent_session_is_revoked(get_admin_workflow(), principal)
             except (SQLAlchemyError, OSError, RuntimeError) as error:
                 raise OriginPrincipalError("session security status is unavailable") from error
             if revoked:
-                raise OriginPrincipalError("the authenticated session has been revoked")
+                raise SessionRevoked("the authenticated session has been revoked")
 
 
 def _cached_context_is_active(context: PageContext) -> bool:
@@ -212,7 +216,7 @@ class _RuntimeGuardedAdapter:
         return invoke
 
 
-def _guest_capacity_script() -> str:
+def _guest_capacity_script(view_scope: str | None) -> str:
     """Render an accessible bilingual terminal state for a bounded guest."""
 
     return r"""
@@ -257,16 +261,19 @@ def _guest_capacity_script() -> str:
           exit.dataset.syLogoutBound = 'true';
           let inFlight = false;
           let completed = false;
+          let destination = '/';
           const leave = () => {
-            try { window.location.replace('/'); }
+            try { window.location.replace(destination); }
             catch {
-              if (message) message.textContent = '已登出，請再按「離開示範」返回首頁。 · Signed out. Choose Exit demo to return home.';
+              if (message) message.textContent = '已登出，請關閉此頁。 · Signed out. Please close this tab.';
             }
           };
           exit.addEventListener('click', async () => {
             if (inFlight) return;
             if (completed) { leave(); return; }
             inFlight = true;
+            const reload = document.getElementById('sy-guest-capacity-retry');
+            if (reload) reload.disabled = true;
             exit.disabled = true;
             state.dataset.logout = 'pending';
             if (message) message.textContent = '正在安全登出… · Signing out…';
@@ -275,21 +282,29 @@ def _guest_capacity_script() -> str:
                 method: 'POST',
                 credentials: 'same-origin',
                 cache: 'no-store',
-                headers: {'Accept': 'application/json'},
+                headers: {'Accept': 'application/json', 'X-Sing-Yin-View-Scope': __EXIT_SCOPE__},
               });
-              if (!response.ok) throw new Error(`logout ${response.status}`);
+              if (response.status === 409) {
+                state.dataset.logout = 'changed';
+                if (message) message.textContent = '登入狀態已變更，請關閉此頁。 · Your sign-in has changed. Close this tab.';
+                return;
+              }
+              if (!response.ok) throw new Error('Sign-out not confirmed');
+              const result = await response.json();
+              if (result?.authenticated !== false) throw new Error('Sign-out not confirmed');
+              if (result.redirect === '/auth/signed-out') destination = '/auth/signed-out';
             } catch {
               state.dataset.logout = 'retry';
               if (message) message.textContent = '登出尚未完成，請再按「離開示範」重試。 · Sign-out is not complete. Choose Exit demo to retry.';
               return;
             } finally {
               inFlight = false;
-              exit.disabled = false;
+              exit.disabled = state.dataset.logout === 'changed';
               if (state.dataset.logout === 'retry' && exit.isConnected) exit.focus();
             }
             completed = true;
             state.dataset.logout = 'complete';
-            if (message) message.textContent = '已安全登出，正在返回首頁… · Signed out. Returning home…';
+            if (message) message.textContent = '已安全登出，正在離開此頁… · Signed out. Leaving this page…';
             leave();
           });
         }
@@ -301,7 +316,7 @@ def _guest_capacity_script() -> str:
         show();
       }
     })();
-    """
+    """.replace("__EXIT_SCOPE__", json.dumps(view_scope))
 
 
 def _cancel_guest_cleanup(key: tuple[str, str]) -> None:
@@ -459,7 +474,7 @@ def _bind_guest_client(client_id: str, client: Any) -> None:
                     "binding": "capacity-denied",
                 },
             )
-            ui.run_javascript(_guest_capacity_script())
+            ui.run_javascript(_guest_capacity_script(session_view_scope(context.principal)))
             return
         previous_workspace_id = context.metadata.get("workspaceId", "")
         _guest_adapters.pop((session_id, previous_workspace_id), None)

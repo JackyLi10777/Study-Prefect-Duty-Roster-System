@@ -1,3 +1,4 @@
+import {fixtureSession, issuedSession} from './session_contract.js';
 import worker, {validateMemberAccessJwt, createAdminSessionToken} from './worker.js';
 import {createMemberSession, validateMemberSession, normalizeMemberEmail, normalizeSchoolMemberEmail, MEMBER_COOKIE, memberPathAllowed} from './member_session.js';
 import {safeMemberReturn} from './member_entry.js';
@@ -6,7 +7,7 @@ Deno.test('Head roster download GET forwards only the signed Member transport an
   const env=environment(), created=await session(env), seen=[];
   env.ROSTER_ORIGIN={fetch:async req=>{seen.push(req);return new Response('synthetic file',{
     headers:{'Content-Type':'image/jpeg','Cache-Control':'no-store'}});}};
-  const headers={Cookie:`${MEMBER_COOKIE}=${created.token}`,'X-Sing-Yin-Access-Mode':'admin'};
+  const headers={Cookie:await fixtureSession(MEMBER_COOKIE, created.token),'X-Sing-Yin-Access-Mode':'admin'};
   const path='/api/generated-download/'+'a'.repeat(43);
   const response=await worker.fetch(request(path,{headers}),env,{});
   assert(response.status===200 && response.headers.get('Cache-Control').includes('no-store'));
@@ -173,7 +174,7 @@ Deno.test('member cookie contains no email and rejects tampering, expiry, epoch 
   const created = await session(env);
   const payload = await validateMemberSession(created.token, env);
   assert(payload.mode === 'member' && /^member:[a-f0-9]{64}$/.test(payload.subject));
-  assert(payload.v === 3 && payload.login.issuer === env.ACCESS_TEAM_DOMAIN && payload.login.subject === claims(env).sub);
+  assert(payload.v === 4 && payload.login.issuer === env.ACCESS_TEAM_DOMAIN && payload.login.subject === claims(env).sub);
   assert(payload.login.issuedAt === claims(env).iat);
   for (const iat of [undefined, -1, true, claims(env).iat+120]) {
     await rejects(() => createMemberSession(claims(env, {iat}), env));
@@ -192,7 +193,7 @@ Deno.test('member cookie contains no email and rejects tampering, expiry, epoch 
 Deno.test('member gateway signs only a private principal and blocks admin, download and cross-origin paths', async () => {
   const env = environment(), created = await session(env), seen = [];
   env.ROSTER_ORIGIN = {fetch: async req => { seen.push(req); return new Response('private'); }};
-  const headers = {Cookie: `${MEMBER_COOKIE}=${created.token}; unrelated=ok`, 'X-Sing-Yin-Access-Mode': 'admin'};
+  const headers = {Cookie: await fixtureSession(MEMBER_COOKIE, created.token) + '; unrelated=ok', 'X-Sing-Yin-Access-Mode': 'admin'};
   const result = await worker.fetch(request('/members', {headers}), env, {});
   assert(result.status === 200);
   const principal = decode(seen[0].headers.get('X-Sing-Yin-Origin-Principal'));
@@ -221,7 +222,7 @@ Deno.test('login establishes only member session after genuine-signature validat
     assert(result.status === 303);
     assert(new URL(result.headers.get('Location')).pathname === '/members');
     const cookies = result.headers.getSetCookie();
-    assert(cookies.some(c => c.startsWith(MEMBER_COOKIE+'=') && c.includes('HttpOnly') && c.includes('Secure') && c.includes('SameSite=Lax')));
+    await issuedSession(result, MEMBER_COOKIE);
     assert(cookies.some(c => c.startsWith('__Host-SingYinAdminSession=;')));
     assert(result.headers.get('Cache-Control').includes('no-store'));
     const forged = await worker.fetch(request('/auth/member/verify?member_id=1', {headers: {'Cf-Access-Jwt-Assertion': token}}), env, {});
@@ -256,9 +257,36 @@ Deno.test('member login is default off, rate limited and has a truthful no-send 
   assert(help.status === 200 && !(await help.text()).includes('驗證碼已寄出'));
 });
 
+Deno.test('a stale member view cannot sign out a later member session', async () => {
+  const env = environment(), first = await session(env), second = await session(env), seen = [];
+  env.ROSTER_ORIGIN = {fetch: async req => {seen.push(req); return new Response(null, {status: 204});}};
+  const input = new TextEncoder().encode(['sy-view-v1', 'member', first.payload.sid].join('\x00'));
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', input));
+  const scope = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
+  const logout = async created => worker.fetch(request('/auth/logout', {method: 'POST', headers: {
+    Cookie: await fixtureSession(MEMBER_COOKIE, created.token), Origin: 'https://roster.example.test',
+    Accept: 'application/json', 'X-Sing-Yin-View-Scope': scope,
+  }}), env, {});
+  const confirmation = await worker.fetch(request('/logout', {
+    headers: {Cookie: await fixtureSession(MEMBER_COOKIE, first.token)},
+  }), env, {});
+  const html = await confirmation.text();
+  assert(html.includes('data-view-scope="' + scope + '"') && !html.includes(first.payload.sid));
+  const changed = await logout(second);
+  assert(changed.status === 409 && !changed.headers.has('Set-Cookie') && seen.length === 0);
+  const final = await logout(first);
+  assert(final.status === 200 && seen.length === 1);
+  const updates = final.headers.getSetCookie().map(value => value.split('=')[0]);
+  const replacement = await fixtureSession(MEMBER_COOKIE, second.token);
+  assert(updates.includes((await fixtureSession(MEMBER_COOKIE, first.token)).split('=')[0]));
+  assert(replacement.split('; ').every(pair => !updates.includes(pair.split('=')[0])));
+  assert(!seen[0].headers.has('X-Sing-Yin-View-Scope'));
+  assert(decode(seen[0].headers.get('X-Sing-Yin-Origin-Principal')).sid === first.payload.sid);
+});
+
 Deno.test('member logout waits for origin revocation and preserves cookie on failure', async () => {
   const env = environment(), created = await session(env), seen = [];
-  const headers = {Cookie: `${MEMBER_COOKIE}=${created.token}`, Origin: 'https://roster.example.test'};
+  const headers = {Cookie: await fixtureSession(MEMBER_COOKIE, created.token), Origin: 'https://roster.example.test'};
   const legacy = await worker.fetch(request('/logout', {headers}), env, {});
   assert(legacy.status === 200 && !legacy.headers.has('Set-Cookie') && (await legacy.text()).includes('id="member-sign-out"'));
   env.ROSTER_ORIGIN = {fetch: async req => {seen.push(req); return new Response(null, {status: 503});}};
@@ -277,7 +305,7 @@ Deno.test('member logout waits for origin revocation and preserves cookie on fai
 Deno.test('member login revokes the prior admin session before changing cookies; failure is recoverable', async () => {
   const env = environment(), token = await jwt(claims(env));
   const admin = await createAdminSessionToken('operator@example.test', claims(env).exp, env);
-  const headers = {'Cf-Access-Jwt-Assertion': token, Cookie: `__Host-SingYinAdminSession=${admin.token}`};
+  const headers = {'Cf-Access-Jwt-Assertion': token, Cookie: await fixtureSession('__Host-SingYinAdminSession',admin.token)};
   let calls = 0;
   env.ROSTER_ORIGIN = {fetch: async req => {calls++; assert(decode(req.headers.get('X-Sing-Yin-Origin-Principal')).mode === 'admin');
     return new Response(null, {status: 503});}};
@@ -295,13 +323,14 @@ Deno.test('member login revokes the prior admin session before changing cookies;
 Deno.test('stale member cookie never falls back to admin; disabled member access still permits sign-out', async () => {
   const env = environment(), member = await session(env);
   const admin = await createAdminSessionToken('operator@example.test', claims(env).exp, env);
-  const Cookie = `${MEMBER_COOKIE}=${member.token}broken; __Host-SingYinAdminSession=${admin.token}`;
+  const Cookie = await fixtureSession(MEMBER_COOKIE,member.token+'broken')+'; '+
+    (await fixtureSession('__Host-SingYinAdminSession',admin.token)).split(';')[0];
   let proxied = false;
   env.ROSTER_ORIGIN = {fetch: async () => {proxied = true; return new Response('admin');}};
   assert((await worker.fetch(request('/rosters', {headers: {Cookie}}), env, {})).status === 403);
   assert(!proxied);
   const disabled = await worker.fetch(request('/auth/logout', {method: 'POST', headers: {
-    Cookie: `${MEMBER_COOKIE}=${member.token}`, Origin: 'https://roster.example.test'}}), {...env, MEMBER_ACCESS_ENABLED: '0'}, {});
+    Cookie: await fixtureSession(MEMBER_COOKIE,member.token), Origin: 'https://roster.example.test'}}), {...env, MEMBER_ACCESS_ENABLED: '0'}, {});
   assert(disabled.status === 303 && !proxied);
 });
 // The form's one public NiceGUI dependency is not a general library grant.
@@ -312,4 +341,29 @@ Deno.test('availability validator library is an exact read-only Member asset', (
     if (memberPathAllowed(path,'GET')) throw new Error('Unrelated library admitted');
   }
   if (memberPathAllowed(asset,'POST')) throw new Error('Asset write admitted');
+});
+
+Deno.test('member revocation precedes residual admin cleanup, and failure cannot claim sign-out', async () => {
+  const env = environment(), member = await session(env);
+  const admin = await createAdminSessionToken('operator@example.test', claims(env).exp, env);
+  const prior = await fixtureSession('__Host-SingYinAdminSession', admin.token);
+  const selected = await fixtureSession(MEMBER_COOKIE, member.token);
+  const headers = {Origin: 'https://roster.example.test', Accept: 'application/json',
+    Cookie: prior.split(';')[0] + '; ' + selected};
+  const calls = [];
+  env.ROSTER_ORIGIN = {fetch(req) {
+    calls.push(decode(req.headers.get('X-Sing-Yin-Origin-Principal')).mode);
+    return new Response(null, {status: calls.length === 2 ? 503 : 204});
+  }};
+  const logout = () => worker.fetch(request('/auth/logout', {method: 'POST', headers}), env, {});
+  const first = await logout();
+  assert(first.status === 503 && !first.headers.has('Set-Cookie') && !first.headers.has('Location'));
+  assert((await first.json()).authenticated !== false && calls.join() === 'member,admin');
+  const retry = await logout();
+  assert(retry.status === 200 && calls.join() === 'member,admin,member,admin');
+  const receipt = await retry.json();
+  assert(receipt.authenticated === false && receipt.redirect === '/auth/signed-out');
+  for (const pair of [prior, selected]) {
+    assert(retry.headers.getSetCookie().some(line => line.startsWith(pair.split('=')[0] + '=;') && line.includes('Max-Age=0;')));
+  }
 });

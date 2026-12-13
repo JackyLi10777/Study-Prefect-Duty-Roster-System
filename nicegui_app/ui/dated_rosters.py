@@ -619,7 +619,7 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
         render_locale(current_locale()),
         ui.column().classes("sy-dated-work") as work_area,
     ):
-        with ui.row().classes("w-full items-center justify-between gap-1") as editor_links:
+        with ui.row().classes("sy-roster-links w-full items-center justify-between gap-1") as editor_links:
             back = ui.button(L("返回草稿與歷史", "Back to drafts and history") if from_task else L("返回更表", "Back to rosters")).props("flat data-testid=roster-back-to-list")
         try:
             snapshot = workflow.publication_snapshot(PublicationId(identity)) if identity.startswith("ROSTER-") else workflow.dated_draft_snapshot(identity)
@@ -1045,8 +1045,8 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
                                 and not publication_recovery_pending and not opening_unsettled(receipt)),
                             on_close=lambda: workspace.settle(sequence))
                         return
-                    workspace.settle(sequence, L('已發布安排請沿用「登記已議定安排」核對雙方同意與時限。',
-                        'Use the agreed-change registration to verify consent and deadlines for published duties.'))
+                    workspace.settle(sequence, L('在「已發布更表」點選當值，在展開的「登記已議定調更」內核對雙方同意與時限。',
+                        'Select a duty in Published rosters. Check consent and deadlines in the form that opens.'))
                     return
                 if kind == "adjust" and publication.status == "published" and cell.state in {"assigned", "vacant"}:
                     render_adjustment(workflow, publication, cell.key, receipt,
@@ -1672,6 +1672,7 @@ def _render_publish_dialog(workflow, editor, entry, receipt, reviewed, generatio
                         "Once published, assignments appear in My duties for the Study Prefects on duty and count towards their scheduled service hours.")
     with dialog(title=L("確認發布", "Confirm publication"), description=consequence,
                 presentation="alert", test_id="dated-publish-confirm") as modal:
+        render_snapshot_identity(reviewed, test_id='roster-publication-source')
         request = ui.context.client.request
         if is_head and request is not None and request.url.path.startswith('/members/head/rosters/'):
             from nicegui_app.ui.picture_guide import picture_guide_button
@@ -1679,7 +1680,6 @@ def _render_publish_dialog(workflow, editor, entry, receipt, reviewed, generatio
                 ui.button(L('發布操作導覽', 'Publication tour')).props(
                     'flat type=button data-workflow-tour-open=dated-publish-confirm data-testid=publish-tour-open')
                 picture_guide_button("head-rosters", only="guide-head-publish")
-        render_snapshot_identity(reviewed, test_id='roster-publication-source')
         requirements = ui.column().classes("w-full gap-2")
         decisions = ui.column().classes("w-full gap-2")
         owners = []

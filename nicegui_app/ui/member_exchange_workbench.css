@@ -2,6 +2,10 @@
 .exchange-workbench .exchange-source {width:100%;max-width:78ch;padding:12px 16px;border-inline-start:3px solid var(--sy-role-action);background:var(--sy-role-action-soft)}
 .exchange-workbench .exchange-source [role=heading] {font-size:var(--sy-text-small);font-weight:600;color:var(--sy-role-action);margin-bottom:4px}
 .exchange-workbench [role=status]:empty,.exchange-workbench .exchange-inbox-return:empty {display:none}
+@media (max-width:600px) {
+  .exchange-inbox-return>[data-inbox-receipt-next]:not([hidden]) {display:contents}
+  .exchange-inbox-return>[data-inbox-receipt-next]>[role=status] {flex-basis:100%}
+}
 .exchange-workbench .workbench-receipt {text-wrap:balance}
 .exchange-workbench .exchange-source+.q-btn {align-self:flex-start}
 .exchange-workbench .exchange-person {font-size:18px;font-weight:700;line-height:1.5}

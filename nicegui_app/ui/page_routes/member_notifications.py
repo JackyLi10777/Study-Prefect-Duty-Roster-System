@@ -167,6 +167,23 @@ def notification_presentation(item):
         return presentation(item['kind'])
     if item['scope'] == 'reciprocal':
         return obligation_status(item['kind']), None
+    # Keep the event in its original place. Only an authorised, newer status can retire a prompt.
+    if item.get('actionStatus') and item['actionStatus'] != item['kind']:
+        if item['kind'] == 'WAITING_RECIPIENT':
+            return L(*{
+                'DIRECT': ('互調邀請已發出', 'Exchange invitation sent'),
+                'ONE_WAY_COVER': ('代崗邀請已發出', 'Cover invitation sent'),
+                'RECIPROCAL_COVER': ('代崗及補當值邀請已發出', 'Cover and return invitation sent'),
+                'RECIPROCAL_RETURN': ('已提出補當值安排', 'Return duty proposed'),
+                'DRAFT_RECIPROCAL_RETURN': ('已在草稿提出補當值安排', 'Return duty proposed in a draft'),
+                'RECIPROCAL_RECONFIRM': ('已要求重新確認補當值', 'Reconfirmation requested for a return duty'),
+                'RECIPROCAL_WAIVER': ('已申請豁免補當值', 'Waiver requested for a return duty'),
+                'REVERSAL': ('已提出恢復原有安排', 'Restoration of original duties proposed'),
+            }.get(item.get('proposalKind'), ('調更邀請已發出', 'Duty change invitation sent'))), None
+        if item['kind'] == 'WAITING_HEAD':
+            return L('雙方已同意並交由 Head 審核', 'Both agreed and the request went to Head for review'), None
+        if item['kind'] == 'AWAITING_PUBLICATION':
+            return L('調更安排已獲同意', 'Duty change agreed'), None
     return status_label(item['kind'], item['proposalKind'], awaiting_your_reply=item['needsAction']
                         and item.get('needsActionReason') == 'exchange_response_required'), None
 
@@ -227,12 +244,6 @@ async def notifications():
                               '/members/head/exchanges?view=review'))
         if shortcuts:
             render_page_shortcuts(shortcuts, label=L('通知相關入口', 'Notification shortcuts'))
-        explanation = ui.expansion(L('已讀、封存與待處理有甚麼分別？', 'What do Read, Archived and Needs action mean?')) if trial else ui.column()
-        with explanation.classes('member-notification-explanation'):
-            ui.label(L('已讀和封存只改變通知清單。要回覆申請或查看最新安排，請開啟相應通知內的連結。',
-                'Marking a notice read or archiving it only changes the inbox. Use the link in the notice to reply or check the latest arrangements.'))
-            ui.label(L('封存後，通知的已讀狀態會保留，未完成的工作仍可在「待處理」找到。',
-                'Archiving keeps the notice’s read status. Unfinished tasks stay in Needs action.'))
         receipt = ui.label().props('role=status aria-live=polite tabindex=-1 data-testid=notification-receipt')
         generation = 0
         displayed = None
@@ -272,9 +283,18 @@ async def notifications():
         with ui.column().classes('w-full member-inbox-results'):
             reminders = ui.column().classes('w-full gap-1 border-b pb-3').props('data-testid=notification-duty-reminders')
             reminders.set_visibility(False)
-            summary = ui.label().props('tabindex=-1 data-testid=notification-summary')
+            with ui.element('div').classes('member-inbox-count'):
+                summary = ui.label().props('tabindex=-1 data-testid=notification-summary')
+                page_actions = ui.element('div')
             read_status = ui.label().classes('member-read-status').props('role=status aria-live=polite')
             body = ui.column().classes('w-full member-notification-list')
+
+        explanation = ui.expansion(L('已讀、封存與待處理有甚麼分別？', 'What do Read, Archived and Needs action mean?'))
+        with explanation.classes('member-notification-explanation'):
+            ui.label(L('已讀和封存只改變通知清單。要回覆申請或查看最新安排，請開啟相應通知內的連結。',
+                'Marking a notice read or archiving it only changes the inbox. Use the link in the notice to reply or check the latest arrangements.'))
+            ui.label(L('封存後，通知的已讀狀態會保留，未完成的工作仍可在「待處理」找到。',
+                'Archiving keeps the notice’s read status. Unfinished tasks stay in Needs action.'))
 
         def sync_controls():
             if not mutation.alive():
@@ -332,6 +352,7 @@ async def notifications():
             # old empty placeholder while a fresh result is still unknown.
             showing_previous = same_view and displayed[3]
             body.set_visibility(showing_previous)
+            page_actions.set_visibility(showing_previous)
             body.props('aria-busy=true')
             reminders.set_visibility(False)
             summary.set_text(displayed[2] if showing_previous else '')
@@ -399,11 +420,9 @@ async def notifications():
                 summary.set_text(summary.text + L(' · 未能確認截止時間的項目排在最後', ' · Items without a verified deadline appear last'))
             action_controls.clear()
             body.clear()
-            with body:
-                if trial and data['publicationDuties'] is None:
-                    ui.label(L('未能讀取更表的現行當值安排。', 'Current duties could not be loaded.')).props('role=status')
-                    ui.button(L('重新載入更表當值', 'Reload roster duties'), on_click=lambda: load(data['page']))\
-                        .props('outline data-testid=notification-publication-retry')
+            page_actions.clear()
+            page_actions.set_visibility(True)
+            with page_actions:
                 keys = tuple(item for item in states if item['readAt'] is None)
                 async def mark():
                     await change(keys, 'read', turn, data['page'], portal)
@@ -411,6 +430,11 @@ async def notifications():
                     .props('flat no-caps data-testid=notification-mark-page')
                 button.set_visibility(bool(keys))
                 action_controls.append((button, bool(keys), turn))
+            with body:
+                if trial and data['publicationDuties'] is None:
+                    ui.label(L('未能讀取更表的現行當值安排。', 'Current duties could not be loaded.')).props('role=status')
+                    ui.button(L('重新載入更表當值', 'Reload roster duties'), on_click=lambda: load(data['page']))\
+                        .props('outline data-testid=notification-publication-retry')
                 for position, (item, state) in enumerate(zip(data['items'], states)):
                     with ui.column().classes('w-full gap-1 border-b py-3').props('data-testid=notification-item') as card:
                         reciprocal = item['scope'] == 'reciprocal'
@@ -511,10 +535,9 @@ async def notifications():
                                 detail_path).classes('min-h-11' if has_action_link else 'min-h-11 font-semibold').props(
                                     f'data-testid=notification-open-request data-inbox-focus={detail_focus}')
                             guarded_navigation_link(detail_link)
-                        with ui.row().classes('items-center gap-2 text-sm text-[var(--sy-muted)]'):
+                        with ui.element('div').classes('member-notice-footer'):
                             TextElement(tag='time', text=_history_time(item['createdAt'])).props(
                                 'datetime="'+item['createdAt']+'" data-testid=notification-time')
-                        with ui.row().classes('w-full gap-2'):
                             for action in (('read' if state['readAt'] is None else 'unread'),
                                     ('archive' if state['archivedAt'] is None else 'restore')):
                                 caption = {'read': ('標記已讀', 'Mark read'), 'unread': ('標記未讀', 'Mark unread'),

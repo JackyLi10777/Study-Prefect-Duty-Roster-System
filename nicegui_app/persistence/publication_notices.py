@@ -6,7 +6,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from roster_core.collaboration_policy import decode_policy
-from roster_core.publication import decode_publication, encode_publication
+from roster_core.publication import decode_publication_with_canonical
 from roster_core.publication_notice import NOTICE_KINDS, UNCHANGED, notice_change, notice_recipients
 from roster_core.schedule_draft import draft_kind
 
@@ -143,10 +143,10 @@ def validate_history(execute, *, include_template_text=False):
 
     publications, previous = {}, {}
     for schedule, version, document, command, created, operation, status, receipt in execute(PUBLICATION_QUERY):
-        value = decode_publication(document)
+        value, canonical = decode_publication_with_canonical(document)
         result = _json(receipt)
         if (value.identity.value != schedule or value.version != version or value.command_id != command
-                or encode_publication(value) != document or operation != 'publication_' + value.operation
+                or canonical != document or operation != 'publication_' + value.operation
                 or status != 'committed' or not created or type(result) is not dict
                 or not _positive(result.get('version'))
                 or result != dict(scheduleId=schedule, version=version,

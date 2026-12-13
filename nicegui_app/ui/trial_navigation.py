@@ -845,7 +845,10 @@ def render(root, title, *, dark_mode, context=None, on_language_toggle=None):
                         guarded_navigation_link(ui.link(_word('登入協助', 'Sign-in help'), '/auth/member/help').props('data-testid=trial-sign-in-help'))
                         # Clear sensitive browser-owned editors even if the socket has already dropped.
                         ui.button(_word('登出', 'Sign out')).props('flat data-testid=member-sign-out').on(
-                            'click', _sign_out, js_handler="() => {window.dispatchEvent(new Event('sy-member-session-invalidated')); emit();}")
+                            'click', _sign_out, js_handler="""() => {
+                                if (window.__syInvalidateAuthSession) window.__syInvalidateAuthSession();
+                                else emit();
+                            }""")
         with ui.element('header').classes('trial-site-header').props('data-testid=trial-site-header'):
             with ui.row().classes('trial-site-identity'):
                 with ui.element('button').classes('trial-navigation-toggle').props(

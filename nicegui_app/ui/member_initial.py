@@ -10,7 +10,7 @@ from nicegui import ui
 from nicegui_app.config import member_home_renderer
 
 from nicegui_app.ui.html_safety import attr
-from nicegui_app.ui.date_display import date_range_text, date_selection_text, history_time_text
+from nicegui_app.ui.date_display import date_selection_text, history_time_text
 from nicegui_app.ui.member_live import labels, present
 from nicegui_app.ui.member_surface import L
 
@@ -68,9 +68,17 @@ def render(snapshot, wording):
             f'data-b-show-duties="{attr(l["allDuties"])}" data-b-hide-duties="{attr(l["nextOnly"])}">'
             f'{text(l["nextOnly"])}</button>'
         )
+    today = date.fromisoformat(clock[:10]) if clock else None
     for d in s["ownDuties"]:
+        day = date.fromisoformat(d["date"])
+        date_text, weekday = date_selection_text([day], language=l["locale"]).splitlines()
+        if today and (day - today).days in (0, 1):
+            names = ("Today", "Tomorrow") if l["locale"] == "en" else ("今天", "明天")
+            weekday = names[(day - today).days] + " · " + weekday
         parts += [f'<article class="member-live-duty" data-testid="member-duty" data-b-next="{str(duty_key(d) == next_key).lower()}">',
-                  f'<strong>{text(date_range_text(d["date"], d["date"], language=l["locale"]))} · {text(d["serviceStart"])}–{text(d["serviceEnd"])}</strong>',
+                  f'<div class="member-duty-when"><time datetime="{day.isoformat()}">{text(weekday)}</time>'
+                  f'<strong><span>{text(date_text)}</span> · <span class="member-duty-hours">'
+                  f'{text(d["serviceStart"])}–{text(d["serviceEnd"])}</span></strong></div>',
                   '<p class="member-duty-place"><span>'
                   + text((d.get("postLabelZh") if l["locale"] != "en" else None) or d.get("postLabel") or s["posts"][d["post"]])
                   + f' · {text(d.get("room") or "—")}</span>'
@@ -103,14 +111,15 @@ def render(snapshot, wording):
                   f'<div class="member-live-table" tabindex="0" aria-label="{attr(l["roster"])}"><table>',
                   f'<caption>{text(l["version"])} v{text(roster["version"])}</caption><thead><tr><th scope="col">{text(l["post"])}</th>',
                   *[f'<th scope="col">{text(roster_day(value))}</th>' for value in roster["dates"]], '</tr></thead><tbody>']
+        by_seat = {(c["date"], c["post"], c["seatIndex"]): c for c in roster["cells"]}
         for row in roster["rows"]:
             room = text(row["room"]) + '<br>' if row.get("room") else ''
             heading = f'{text(row.get("postLabel") or s["posts"][row["post"]])} {text(row["seatIndex"])}'
             if not row.get('variableContext'):
                 heading += f'<br>{room}{text(row["serviceStart"])}–{text(row["serviceEnd"])}'
             parts.append(f'<tr><th scope="row">{heading}</th>')
-            for date in roster["dates"]:
-                cell = next((c for c in roster["cells"] if c["date"] == date and c["post"] == row["post"] and c["seatIndex"] == row["seatIndex"]), None)
+            for day_key in roster["dates"]:
+                cell = by_seat.get((day_key, row["post"], row["seatIndex"]))
                 value = (cell["name"] + (' · ' + cell["className"] if cell.get("className") else '') + (' *' if cell.get("exception") else '')) if cell and cell["state"] == "assigned" else l["vacant"] if cell and cell["state"] == "vacant" else l["closed"]
                 if cell and cell['state'] == 'not_applicable':
                     value = ''

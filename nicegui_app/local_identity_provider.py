@@ -24,6 +24,7 @@ from threading import RLock
 import time
 from urllib.parse import parse_qsl
 
+from nicegui_app.access_context import session_view_scope
 from nicegui_app.gateway_identity import ORIGIN_PRINCIPAL_VERSION, origin_request_binding, verify_origin_principal
 
 ROLES = {
@@ -120,6 +121,10 @@ class Session:
     expires: int
     boot: str
     ended: bool = False
+
+
+class _SessionChanged(Exception):
+    """The view cannot be matched to the request cookie."""
 
 
 class LocalIdentityProvider:
@@ -248,13 +253,16 @@ class LocalIdentityProvider:
         row = matches[0]
         self._authorize(row, self.principal(row))
 
-    def end(self, cookie):
+    def end(self, cookie, *, view_scope=None):
         digest, row = self._known(cookie)
+        now = int(time.time())
+        if view_scope is not None and (row is None or row.expires <= now):
+            raise _SessionChanged
         if row is None:
             if cookie:
                 raise PermissionError("The issued local session cannot be established; sign-out is not acknowledged.")
             return
-        if row.expires > int(time.time()):
+        if row.expires > now:
             # Commit the existing durable denial before cookie removal. A known
             # sealed operator can be retired after its composition was disabled;
             # that proof is never returned as current request authority.
@@ -265,6 +273,8 @@ class LocalIdentityProvider:
                     environment=self.environment)
             else:
                 principal = self.principal(row)
+            if view_scope is not None and view_scope != session_view_scope(principal):
+                raise _SessionChanged
             self.revoke(principal)
         # Never hold the provider lock while stopping owner-bound Demo work.
         # Retain the issued SID if cleanup fails, so explicit retry can finish it.
@@ -401,9 +411,12 @@ class LocalIdentityMiddleware:
             cookies = _cookies(headers)
             current = cookies.get(COOKIE, "")
             target = scope.get("path", "/") + ("?" + scope["query_string"].decode("ascii") if scope.get("query_string") else "")
-            if not websocket and scope.get("path") == "/auth/member/help" and method == "GET":
+            if not websocket and scope.get("path") in {"/auth/member/help", "/local/signed-out"} and method == "GET":
                 from nicegui_app.login_presentation import trial_sign_in_document
-                return await _reply(send, 200, trial_sign_in_document(self.provider.roles, help=True),
+                # Never issue a challenge on a late logout. Another tab may be signing in.
+                page = trial_sign_in_document(self.provider.roles, help=scope["path"] == "/auth/member/help",
+                    signed_out=scope["path"] == "/local/signed-out")
+                return await _reply(send, 200, page,
                     content_type="text/html; charset=utf-8", headers=[(b"content-security-policy",
                         b"default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")])
             if not websocket and scope.get("path") == "/auth/member":
@@ -418,7 +431,15 @@ class LocalIdentityMiddleware:
             if not websocket and scope.get("path") == "/local" and method == "GET":
                 challenge, nonce = self.provider.challenge(current, previous_challenge=cookies.get(CHALLENGE))
                 from nicegui_app.login_presentation import trial_sign_in_document
-                page = trial_sign_in_document(self.provider.roles, nonce, demo_enabled=self.demo_enabled)
+                show_demo = False
+                if self.demo_enabled and current:
+                    try:
+                        await asyncio.to_thread(self.provider.active, current)
+                    except PermissionError:
+                        pass  # An expired session may still choose a new trial role.
+                    else:
+                        show_demo = True
+                page = trial_sign_in_document(self.provider.roles, nonce, demo_enabled=show_demo)
                 return await _reply(send, 200, page, content_type="text/html; charset=utf-8",
                     headers=[_cookie(CHALLENGE, challenge), (b"content-security-policy", b"default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")])
             if not websocket and scope.get("path") == "/local/login" and method == "POST":
@@ -442,8 +463,15 @@ class LocalIdentityMiddleware:
                 cookie, row = await asyncio.to_thread(self.provider.login, fields["role"], current)
                 return await _reply(send, 303, "", headers=[(b"location", self.provider.roles[row.role][1].encode("ascii")),
                     _cookie(COOKIE, cookie), _cookie(CHALLENGE, "", clear=True)])
+            view_scope = headers.get("x-sing-yin-view-scope")
+            if view_scope is not None and not websocket and scope.get("path") in {"/auth/logout", "/auth/status"}:
+                if not _HEX.fullmatch(view_scope) or sum(key == "x-sing-yin-view-scope" for key, _ in pairs) != 1:
+                    raise _SessionChanged
             if not websocket and scope.get("path") == "/auth/logout" and method == "POST":
-                await asyncio.to_thread(self.provider.end, current)
+                await asyncio.to_thread(self.provider.end, current, view_scope=view_scope)
+                # The sealed row is already ended. A late response must not delete a newer login.
+                if view_scope is not None:
+                    return await _reply(send, 200, {"authenticated": False, "redirect": "/local/signed-out"})
                 return await _reply(send, 200, {"authenticated": False}, headers=[_cookie(COOKIE, "", clear=True)])
             try:
                 row = await asyncio.to_thread(self.provider.active, current)
@@ -454,8 +482,11 @@ class LocalIdentityMiddleware:
                     return await _reply(send, 401, {"authenticated": False})
                 return await _reply(send, 303, "", headers=[(b"location", b"/local")])
             if not websocket and scope.get("path") == "/auth/status":
+                principal = self.provider.principal(row)
+                if view_scope is not None and view_scope != session_view_scope(principal):
+                    raise _SessionChanged
                 return await _reply(send, 200, {"authenticated": True,
-                    "mode": self.provider.principal(row).mode.value, "expiresAt": row.expires})
+                    "mode": principal.mode.value, "expiresAt": row.expires})
             if not websocket:
                 from nicegui_app.ui.page_catalog import PAGE_DEFINITIONS
                 path = scope.get("path", "/")
@@ -519,6 +550,8 @@ class LocalIdentityMiddleware:
                 await send(message)
             dispatched = True
             return await self.app(inner, receive, guarded_http_send)
+        except _SessionChanged:
+            return await _reply(send, 409, {"error": "session_changed"})
         except LocalChallengeCapacityError as error:
             if dispatched:
                 raise

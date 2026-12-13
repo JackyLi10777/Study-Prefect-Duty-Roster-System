@@ -15,6 +15,7 @@ from roster_core.service_minutes import scheduled_service_minutes
 from roster_policy.policy_codec import encode_weekly_policy
 from roster_core.publication import (
     DraftSource, PublicationError, PublicationId, correct_publication, decode_publication,
+    decode_publication_with_canonical,
     effective_occupancy, encode_publication, ordinary_contributions, publication_candidate_review, publish_draft,
     RebuildSource, republish_draft, restore_slot, validate_transition, withdraw_publication,
 )
@@ -190,12 +191,12 @@ class PublicationWorkflowMixin:
         for row in session.execute(text(query), params).mappings():
             if row["document"] is None:
                 raise WorkflowError("Publication current pointer or revision is missing.")
-            value = decode_publication(row["document"])
+            value, canonical = decode_publication_with_canonical(row["document"])
             source = decode_draft(row["draft_document"])
             if (value.identity.value != row["schedule_id"] or value.version != row["version"]
                     or value.command_id != row["command_id"] or value.source.identity != row["source_draft_id"]
                     or value.source.identity != row["revision_draft"] or value.source.version != row["source_draft_version"]
-                    or encode_publication(value) != row["document"] or row["command_status"] != "committed"
+                    or canonical != row["document"] or row["command_status"] != "committed"
                     or row["operation_type"] != "publication_" + value.operation
                     or source.policy_ref.year_start != row["year_start"] or source.policy_ref.revision != row["policy_revision"]
                     or source.schedule.dates[0].isoformat() != row["week_start"]

@@ -45,7 +45,7 @@ def render_product_tour(context, path, query, home):
             step('member-empty', '我的當值', 'My duties',
                 '有下一次當值時，這裏會列出日期及時段；暫無安排時會顯示提示。',
                 'Check the date and time of your next duty here. A message appears when none is scheduled.')
-            steps[-1]['selector'] += ', [data-testid="member-duty"] > strong'
+            steps[-1]['selector'] += ', [data-testid="member-duty"] .member-duty-when'
         step('member-duty-calendar-view', '個人月曆', 'Duty calendar',
             '選「月曆」，再選日期，即可查看當天所有當值。', 'Choose Calendar, then a date to see all your duties that day.')
         step('member-notifications', '我的通知', 'My notifications',
@@ -53,12 +53,12 @@ def render_product_tour(context, path, query, home):
         step('feature-search-open', '找功能', 'Find a feature',
             '輸入「代崗」或「使用說明」，尋找你可用的入口。', 'Search for “cover” or “help” to find the tools available to you.')
     elif has_study_work_access(context) and path == '/members/head':
-        step('head-desk-published', '核對本週更表', 'Check this week’s roster',
-            '開啟已發布更表，按日期找出要核對的一週。', 'Open published rosters and select the week you want to check.')
         step('head-desk-generate', '排表與草稿', 'Prepare a draft',
-            '在這裏建立或繼續草稿，核對各席人選及空缺。', 'Start or continue a draft here to review assignments and vacancies.')
-        step('head-desk-register', '調更後核對版本', 'Review changes after a swap',
-            '雙方議定調更後可在這裏登記，再從收據比較前後兩版。', 'Record an agreed change here, then use its receipt to compare the two versions.')
+            '在這裏建立或繼續草稿，核對人選及空缺。', 'Start or continue a draft and check assignments and vacancies.')
+        step('head-desk-published', '已發布更表及調更', 'Published rosters and changes',
+            '選擇當值週，再點選當值就可登記已議定的調更。', 'Choose a week, then a duty to record an agreed change.')
+        step('head-work-queue', '待處理申請', 'Requests to handle',
+            '選擇申請類別，直接查看仍需處理的項目。', 'Select a category to see requests that still need attention.')
     elif path == '/members/rosters' and context.get('readerOnly'):
         step('reader-empty', '暫無已發布更表', 'No published rosters yet',
             '目前沒有可供閱覽的更表。更表發布後，回到這一頁即可按週次查看。',
@@ -96,11 +96,11 @@ def render_product_tour(context, path, query, home):
     # change gets a separate tour; session IDs, mailboxes and names stay out.
     owner = sound_scope()
     scope = hashlib.sha256(f'tour/1:{owner}:{role}:{context["teamHead"]}:{context["systemAdministrator"]}'.encode()).hexdigest() if owner else ''
-    automatic = (path == home or context['systemAdministrator'] and path == '/members/security/manage') and (
+    offer = (path == home or context['systemAdministrator'] and path == '/members/security/manage') and (
         not query or path == '/members/head' and list(query.multi_items()) == [('task', 'overview')])
     ui.add_css(Path(__file__).with_suffix('.css').read_text(encoding='utf8'))
     tour = ProductTour()
-    tour._props.update(steps=steps, groups=groups, scope=scope, automatic=automatic and not groups, labels={
+    tour._props.update(steps=steps, groups=groups, scope=scope, offer=offer and not groups, labels={
         'region': word('操作導覽', 'Product tour'), 'replay': word('操作導覽', 'Take a tour'),
         'skip': word('略過教學', 'Skip tour'), 'previous': word('上一步', 'Previous'),
         'next': word('下一步', 'Next'), 'finish': word('完成', 'Finish'),

@@ -7,16 +7,16 @@
       "locale": "en",
       "theme": "light",
       "width": 728,
-      "height": 1058,
-      "sha256": "ffa605e30604d2275cccd9afb723c6a07135a5ee13c131f8a76c4838ed6a5f36"
+      "height": 1032,
+      "sha256": "1833b2303c2ddf014f5e95964be66de5523d3ea046bfea11ef667a772043451f"
     },
     {
       "file": "guide-member-inbox-zh.png",
       "locale": "zh",
       "theme": "light",
       "width": 728,
-      "height": 836,
-      "sha256": "e9e5059040981aecc6e2f1feee8a393649394403438513c4152daac208f94988"
+      "height": 750,
+      "sha256": "0bfae47a607f0d62c314cbc9ef63cf6945ae72d1f80d25ca7c687833d6457c8d"
     },
     {
       "file": "guide-member-receipt-en.png",
