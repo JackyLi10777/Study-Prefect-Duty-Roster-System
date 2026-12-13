@@ -10,6 +10,7 @@ from datetime import date
 import hashlib
 
 from roster_policy.configurable import BusinessId, SeatState, SeatKey, rows_by_seat
+from . import assignment_exception, occupancy_exception
 from .assist_seats import friday_ranks, plan_policy, plan_rotation, supervisor_thursday_friday, supervisor_substitute_rank
 from .cp_draft import CpDraft, _history
 from .dated_draft import (
@@ -48,6 +49,23 @@ class RepairResult:
     work: int
 
 
+def _retained_evidence(source, cells, people):
+    """Match both the partial search and each proposal to the original approvals."""
+    evidence = {}
+    if source.assignment_exceptions:
+        evidence["assignment_exceptions"] = assignment_exception.retained(source, cells, people=people)
+    if source.occupancy_exceptions:
+        evidence["occupancy_exceptions"] = occupancy_exception.retained(source, cells)
+    if source.retained_weekdays or (isinstance(source, WeeklyDraft) and source.weekday_consents):
+        assigned = {(c.key, c.prefect_id) for c in cells if c.state == "assigned"}
+        evidence["retained_weekdays"] = tuple(item for item in source.retained_weekdays
+                                               if (item.seat, item.person_id) in assigned)
+        if isinstance(source, WeeklyDraft):
+            evidence["weekday_consents"] = tuple(item for item in source.weekday_consents
+                                                  if (item.seat, item.person_id) in assigned)
+    return evidence
+
+
 def repair_draft(draft, *, people=None, leaves=None, occupied=None, history=None, exclusions=(), editable_keys=None, work_limit=WORK_LIMIT, ordinary_history=None, friday_history=None):
     validate_draft(draft)
     if type(work_limit) is not int or not 0 <= work_limit <= WORK_LIMIT:
@@ -75,7 +93,8 @@ def repair_draft(draft, *, people=None, leaves=None, occupied=None, history=None
     original = {cell.key: cell for cell in draft.cells}
     # Unselected vacancies keep their original reason and remain vacancies.
     cells = tuple(original[cell.key] if cell.key not in editable and cell.state != "assigned" else cell for cell in cells)
-    seed = replace(draft, people=directory, leaves=combined, occupied=occupied, cells=cells, locks=locks)
+    seed = replace(draft, people=directory, leaves=combined, occupied=occupied, cells=cells, locks=locks,
+                   **_retained_evidence(draft, cells, directory))
     from .ordinary_allocation import context_for_plan
     allocation = None if cp else context_for_plan(draft, ordinary_history)
     if allocation is not None:
@@ -176,7 +195,7 @@ def repair_draft(draft, *, people=None, leaves=None, occupied=None, history=None
             final = tuple(DraftCell(cell.key,"assigned",assigned[cell.key].id,assigned[cell.key].name)
                           if cell.key in assigned else cell for cell in seed.cells)
             # Scope preservation is local to this comparison, not a new saved lock.
-            value = replace(seed,cells=final,locks=draft.locks)
+            value = replace(seed, cells=final, locks=draft.locks, **_retained_evidence(draft, final, directory))
             validate_draft(value)
             signature = tuple(cell.prefect_id for cell in final)
             if signature in seen:
