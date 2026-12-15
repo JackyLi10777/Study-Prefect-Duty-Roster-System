@@ -27,7 +27,7 @@ from nicegui_app.ui.dated_save_attempt import DatedSaveAttempt
 from nicegui_app.ui.roster_context import navigate_to
 from nicegui_app.ui.html_safety import attr
 from nicegui_app.ui.page_shared import _OPERATION_FAILED, _next_monday, _open_roster_export_dialog
-from nicegui_app.ui.business_labels import business_label, display_business_name
+from nicegui_app.ui.business_labels import business_label
 from nicegui_app.ui.reference_details import reference_details
 from nicegui_app.ui.roster_context import roster_shell as page_shell
 from nicegui_app.ui.roster_ui_common import (
@@ -2347,26 +2347,14 @@ def render_withdraw(workflow, publication, receipt, *, on_commit=None, receipt_a
     modal.open()
 
 
-def _restore_adjustment(workflow, publication, key, *, expected_version, command_id):
-    original = next(cell for cell in publication.plan.cells if cell.key == key)
-    if original.state == "vacant":
-        return workflow.correct_publication(publication.identity, {key: None},
-            expected_version=expected_version, command_id=command_id,
-            reason="Operator confirmed recovery of the previous reviewed vacancy")
-    return workflow.restore_published_slot(publication.identity, key,
-        from_version=publication.version, expected_version=expected_version, command_id=command_id,
-        reason="Operator confirmed recovery of the previous reviewed assignment")
-
-
 def render_adjustment(workflow, publication, key, receipt, *, on_close=None, on_commit=None, receipt_actions=None, return_focus=None, from_task='', page=1):
+    from nicegui_app.ui.publication_transfer import adjustment_label, adjustment_request, confirm_restore
     if PublicationDialogAttempt.blocked(receipt, publication):
         return
     before = next(cell for cell in publication.plan.cells if cell.key == key)
     if before.state not in {"assigned", "vacant"}:
         return
-    row = row_for_seat(publication.plan.schedule, key)
-    seat_label = " · ".join(str(value) for value in (date_range_text(key.duty_date, key.duty_date), display_business_name(row.business, row.business_name, custom_display=row.custom_display), row.room,
-        L(f"第 {key.seat_index} 項", f"Duty {key.seat_index}")) if value)
+    seat_label = adjustment_label(publication.plan.schedule, key)
     next_panel = [None]
     with dialog(title=L("調整這項當值", "Adjust this duty"), description=L("主動選擇替補或空缺，核對摘要後提交。", "Choose a replacement or vacancy, then review the change."),
                 presentation="sheet", test_id="dated-adjustment") as modal:
@@ -2408,42 +2396,13 @@ def render_adjustment(workflow, publication, key, receipt, *, on_close=None, on_
                 with receipt.parent_slot:
                     ui.button(L("查看新版本／重新下載", "View new version / download"), on_click=lambda: navigate_to(detail_destination(publication.identity.value, from_task=from_task, page=page)))
             def restore():
-                recovery_completed = [False]
-                with dialog(title=L("確認恢復原安排", "Confirm previous assignment"),
-                            description=L("恢復會建立新版本；原版本仍保留作核對。", "Restoring creates a new revision and preserves the previous history."),
-                            presentation="alert", test_id="dated-restore-confirm") as confirmation:
-                    ui.label(seat_label)
-                    ui.label(f"{candidates.get(chosen, L('空缺', 'Vacant'))} → {before.prefect_name or L('空缺', 'Vacant')}")
-                    restoring = [False]
-                    async def confirm_restore():
-                        if restoring[0]:
-                            return
-                        restoring[0] = True
-                        restore_button.disable()
-                        restored = await _run(lambda: _restore_adjustment(workflow, publication, key,
-                            expected_version=result.snapshot.version, command_id=command + ":restore"))
-                        if restored is not _OPERATION_FAILED:
-                            _receipt(receipt, restored)
-                            if on_commit is not None:
-                                on_commit(restored)
-                            recovery_completed[0] = True
-                            confirmation.close()
-                        else:
-                            restoring[0] = False
-                            restore_button.enable()
-                    restore_button = ui.button(L("確認恢復", "Restore"), on_click=confirm_restore).props("data-testid=dated-confirm-restore")
-                    ui.button(L("取消", "Cancel"), on_click=confirmation.close).props("flat")
-                def recovery_closed():
-                    # Keep the triggering button until QDialog has restored focus.
-                    if not confirmation.is_deleted:
-                        confirmation.delete()
-                    if recovery_completed[0]:
-                        if receipt_actions is not None:
-                            receipt_actions.clear()
-                        if return_focus is not None:
-                            return_focus()
-                confirmation.on("hide", recovery_closed)
-                confirmation.open()
+                vacant = before.state == "vacant"
+                request = adjustment_request(workflow, result.snapshot, {key: before.prefect_id},
+                    command=command + ":restore", restore_from=None if vacant else publication.version,
+                    reason="Operator confirmed recovery of the previous reviewed " + ("vacancy" if vacant else "assignment"))
+                labels = [f"{seat_label} · {candidates.get(chosen, L('空缺', 'Vacant'))} → {before.prefect_name or L('空缺', 'Vacant')}"]
+                confirm_restore(workflow, result.snapshot, receipt, request, labels,
+                                on_commit=on_commit, receipt_actions=receipt_actions, return_focus=return_focus)
             with receipt_actions if receipt_actions is not None else receipt.parent_slot:
                 restore_label = L("恢復原空缺", "Restore previous vacancy") if before.state == "vacant" else L("恢復原安排", "Restore previous assignment")
                 restore_action = ui.button(restore_label, on_click=restore).props("outline")

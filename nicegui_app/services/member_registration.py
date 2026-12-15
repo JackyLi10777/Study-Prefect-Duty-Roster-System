@@ -96,6 +96,7 @@ class ListPreview:
     effects: tuple[str, ...]
     fingerprint: str
     corrections: tuple[tuple[int, str], ...]
+    same_name_rows: tuple[int, ...] = ()
 
     @property
     def count(self):
@@ -158,7 +159,11 @@ class StudyRegistration:
         merged = set(session.scalars(select(PersonMergeRecord.source_id).where(
             PersonMergeRecord.source_id.in_(people), PersonMergeRecord.active.is_(True))))
         current, previous, candidates = {}, {}, defaultdict(list)
+        last_year = set()
         for item in session.scalars(select(m).where(m.person_id.in_(people), m.team_id == 'study_prefects')):
+            # Promoting a member ends their old term, but later batches should still see the name warning.
+            if item.year_start == year - 1 and item.person_id not in merged:
+                last_year.add(people[item.person_id].name_zh)
             if item.year_start == year:
                 current[item.person_id] = item
                 candidates[people[item.person_id].name_zh, item.class_name].append(item.person_id)
@@ -238,10 +243,14 @@ class StudyRegistration:
             return _Decision(effect, person_id, person.version, appointment.membership_id, appointment.membership_version)
 
         plan = tuple(decide(r) for r in rows)
+        # A new address and class cannot establish continuity by name alone.
+        same_names = tuple(r.number for r, d in zip(rows, plan, strict=True)
+                           if d.effect == 'new' and r.name in last_year)
         fingerprint = digest({'collection': context.to_transport(), 'actor': actor.evidence(),
-                              'input': values, 'decisions': [asdict(d) for d in plan]})
+                              'input': values, 'decisions': [asdict(d) for d in plan],
+                              'sameNames': same_names})
         corrections = tuple((r.number, d.previous_email) for r, d in zip(rows, plan, strict=True) if d.previous_email)
-        return ListPreview(tuple(d.effect for d in plan), fingerprint, corrections), plan, year
+        return ListPreview(tuple(d.effect for d in plan), fingerprint, corrections, same_names), plan, year
 
     def preview(self, rows):
         with self.workflow._session() as session:

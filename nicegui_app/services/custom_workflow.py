@@ -91,6 +91,37 @@ class CustomCalculation:
         return draft, {}
 
 
+def saved_custom_policy(storage, year, *, guest):
+    # Custom forms choose their own hours and posts. Training proof still
+    # comes from the school's saved directory, not the request or a template.
+    if guest:
+        from nicegui_app.services.guest_policy import validate_policy_state
+        stored = validate_policy_state(storage)["years"].get(str(year))
+        document = stored["revisions"][-1] if stored else None
+    else:
+        from nicegui_app.services.sqlite_policy_repository import _read_policy_revision
+        saved = _read_policy_revision(storage.connection(), year, None)
+        document = saved.document if saved else None
+    from roster_policy.policy_codec import decode_weekly_policy
+    return decode_weekly_policy(document) if document else None
+
+
+def bind_custom_reference(reference, active, saved_policy):
+    from roster_core.policy_settings import validate_service_eligibility_people, validate_service_assignment_people
+    validate_service_eligibility_people(reference.policy, active)
+    validate_service_assignment_people(reference.policy, active, saved_policy)
+    saved_posts = {post.business: post for post in saved_policy.businesses} if saved_policy else {}
+    posts = []
+    for post in reference.policy.businesses:
+        saved_post = saved_posts.get(post.business)
+        if saved_post is None:
+            posts.append(replace(post, training_records=()) if post.training_records else post)
+        else:
+            posts.append(replace(post, training_required=post.training_required or saved_post.training_required,
+                                 training_records=saved_post.training_records))
+    return replace(reference, policy=replace(reference.policy, businesses=tuple(posts)))
+
+
 def prepare_custom(owner, storage, identity, expected, reference, custom, leaves, exceptions,
                    assist_mode, multiplier, *, guest=False, old=None, rebuild=None, assist_choices=None, generation_seed=None,
                    calendar_revisions=None):
@@ -103,31 +134,8 @@ def prepare_custom(owner, storage, identity, expected, reference, custom, leaves
         history = ()
     active = {person.id for person in people}
     if isinstance(reference, PolicyRevision):
-        from roster_core.policy_settings import validate_service_eligibility_people, validate_service_assignment_people
-        validate_service_eligibility_people(reference.policy, active)
-        # Custom forms choose their own hours and posts. Training proof still
-        # comes from the school's saved directory, not the request or a template.
-        if guest:
-            from nicegui_app.services.guest_policy import validate_policy_state
-            stored = validate_policy_state(storage)["years"].get(str(reference.year_start))
-            document = stored["revisions"][-1] if stored else None
-        else:
-            from nicegui_app.services.sqlite_policy_repository import _read_policy_revision
-            saved = _read_policy_revision(storage.connection(), reference.year_start, None)
-            document = saved.document if saved else None
-        from roster_policy.policy_codec import decode_weekly_policy
-        saved_policy = decode_weekly_policy(document) if document else None
-        validate_service_assignment_people(reference.policy, active, saved_policy)
-        saved_posts = {post.business: post for post in saved_policy.businesses} if saved_policy else {}
-        posts = []
-        for post in reference.policy.businesses:
-            saved_post = saved_posts.get(post.business)
-            if saved_post is None:
-                posts.append(replace(post, training_records=()) if post.training_records else post)
-            else:
-                posts.append(replace(post, training_required=post.training_required or saved_post.training_required,
-                                     training_records=saved_post.training_records))
-        reference = replace(reference, policy=replace(reference.policy, businesses=tuple(posts)))
+        saved = saved_custom_policy(storage, reference.year_start, guest=guest)
+        reference = bind_custom_reference(reference, active, saved)
     if any(person not in active for person, _ in leaves):
         raise WorkflowError("Custom unavailability must identify an active person.")
     if old is not None and (old.custom is None or type(old.policy_ref) is not type(reference)

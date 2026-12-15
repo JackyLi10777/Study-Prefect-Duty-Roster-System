@@ -21,7 +21,7 @@ async def reader_controls(service, security, protected, *, section=None):
     def sync():
         if not mutation.alive():
             return
-        locked = state['loading'] or state['busy'] or mutation.busy or mutation.unresolved()
+        locked = state['loading'] or state['busy'] or mutation.navigation_locked()
         for control in controls:
             if not control.is_deleted:
                 control.set_enabled(not locked)
@@ -53,7 +53,7 @@ async def reader_controls(service, security, protected, *, section=None):
             message += L('請老師等一分鐘再重新登入，原有登入不能閱表。',
                          ' Ask the teacher to sign in again in a minute. The old session cannot view rosters.')
         return message
-    mutation = AccountMutation(protected, status, on_idle=sync, test_id='reader-command', concise=True,
+    mutation = AccountMutation(protected, status, on_idle=sync, test_id='reader-command', concise=True, retry_backup=True,
         validator=change_receipt_matches, describe=outcome)
     if section is not None:
         from nicegui_app.ui.head_workbench import keep_recovery_visible

@@ -36,11 +36,15 @@ _HEADERS = {
 }
 
 
-def _heading(value):
+def _heading(value, *, current_only=False):
     text = _normalize_header(unicodedata.normalize('NFKC', value))
     text = re.sub(r'(?:必填|必須填寫|required)$', '', text)
-    current = r'(?:本學年|今學年|現時|現有|現用|最新|新|current|new)'
-    text = re.sub(rf'^{current}|{current}$', '', text)
+    current = (r'(?:(?:本|今|新)(?:學年|年度?|屆)|現屆|現時|現有|現用|最新|新|'
+               r'(?:current|this|new)(?:school|academic)?year|current|new)')
+    label = re.sub(rf'^{current}|{current}$', '', text)
+    if current_only and label == text:
+        return None
+    text = label
     parts = re.findall(r'[a-z0-9]+|[^a-z0-9]+', text)
     for field, labels in _HEADERS.items():
         if text in labels or (len(parts) == 2 and all(part in labels for part in parts)):
@@ -54,8 +58,10 @@ def _other_column(label):
     if (text.startswith(('前', '原', 'old')) or text.endswith(('原', 'old'))
             or re.search(r'(?i)\bold\b', label)):
         return True
-    return any(word in text for word in ('舊', '失效', '過期', '已停用', '上學年', '上年度', '去年', '曾用',
-                                          'previous', 'former', 'expired', 'inactive', 'lastyear',
+    if re.search(r'(?:上個?|前一個?|去)(?:學年|年|屆)|last(?:school|academic)?year', text):
+        return True
+    return any(word in text for word in ('舊', '失效', '過期', '已停用', '曾用',
+                                          'previous', 'former', 'prior', 'expired', 'inactive',
                                           '父親', '母親', '家長', '監護人', '聯絡', '聯繫', '老師', '家人',
                                           '班主任', '教師', '教職員', '備用電郵', '備用信箱',
                                           'parent', 'guardian', 'father', 'mother', 'teacher', 'emergency',
@@ -169,9 +175,25 @@ def _detect(rows, sheets, selected):
     # Restrict reordering to three student fields. A contact or notes column
     # never supplies a missing student value, even if it looks like one.
     possible = [i for i, label in enumerate(headings) if _heading(label) or not _other_column(label)]
+    named_fields = {i: field for i, field in enumerate(labels) if field} if header else {}
+    # A column marked "current" still takes priority if every value is missing.
+    # Exclude its alternatives from row matching as well as column detection.
+    for field in FIELDS:
+        named = [i for i, kind in named_fields.items() if kind == field]
+        if len(named) > 1:
+            current = [i for i in named if _heading(headings[i], current_only=True)]
+            if len(current) == 1:
+                for i in named:
+                    if i != current[0]:
+                        possible.remove(i)
+                        del named_fields[i]
     columns = {}
     for field in FIELDS:
-        named = [i for i, name in enumerate(headings) if _heading(name) == field]
+        named = [i for i, kind in named_fields.items() if kind == field]
+        if field == 'email' and len(named) > 1 and any(
+                not any(k[i] == 'email' for k in kinds) for i in named):
+            # One full column and one blank column do not identify the right mailbox.
+            continue
         candidates = []
         for i in possible:
             matches = sum(k[i] == field for k in kinds)
@@ -191,7 +213,6 @@ def _detect(rows, sheets, selected):
             columns[field] = named[0]
         elif len(candidates) == 1 and (not named or candidates[0] in named):
             columns[field] = candidates[0]
-    named_fields = {i: field for i, field in enumerate(labels) if field} if header else {}
     if len(named_fields) == 3 and set(named_fields.values()) == set(FIELDS):
         columns = {field: i for i, field in named_fields.items()}
     elif len(columns) != 3 and len(set(named_fields.values())) == len(named_fields):

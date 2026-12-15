@@ -139,14 +139,15 @@ def registration_panel(root, service, identifier, *, progress, switches, refresh
         flagged = {r.number for r, effect in zip(rows, preview.effects, strict=True)
                    if effect not in CHANGES + UNCHANGED}
         issues = len(flagged)
-        message = L(f'名單預覽 · {total} 人', f'Preview · {total} students')
-        uniform = len(set(preview.effects)) == 1 and not issues
+        message = L(f'名單預覽 · {total} 人', 'Preview · 1 student' if total == 1 else f'Preview · {total} students')
+        same_names = set(preview.same_name_rows)
+        uniform = len(set(preview.effects)) == 1 and not issues and not same_names
         if issues:
             message = L(f'未匯入 · {total} 人', f'Not imported · {total} students')
         elif uniform:
             effect = preview.effects[0]
-            message = L(f'{_outcome(effect)} · {total} 人', f'{_outcome(effect)} · {total} students')
-        elif preview.count:
+            message = L(f'{_outcome(effect)} · {total} 人', f'{_outcome(effect)} · 1 student' if total == 1 else f'{_outcome(effect)} · {total} students')
+        elif 0 < preview.count < total:
             message += L(f'　將匯入 {preview.count} 人', f'   {preview.count} to import')
         if unchanged and not uniform and not issues:
             message += L(f'　{unchanged} 人毋須更改', f'   {unchanged} unchanged')
@@ -169,6 +170,8 @@ def registration_panel(root, service, identifier, *, progress, switches, refresh
             items = []
             for r, effect in zip(rows, preview.effects, strict=True):
                 note = '' if uniform else _outcome(effect)
+                if r.number in same_names:
+                    note = L('新增 · 上學年有同名隊員', 'New · Same name last year')
                 if not r.name:
                     note = L('欠中文姓名', 'Missing Chinese name')
                 elif not r.class_name:
@@ -195,6 +198,13 @@ def registration_panel(root, service, identifier, *, progress, switches, refresh
         if not preview.count or issues:
             return
         with actions:
+            if same_names:
+                numbers = sorted(same_names)
+                line = L('、', ', ').join(map(str, numbers[:3])) + ('…' if len(numbers) > 3 else '')
+                label = 'Row' if len(numbers) == 1 else 'Rows'
+                ui.label(L(f'第 {line} 行如屬續任，請先核對原有帳戶的電郵。',
+                           f'{label} {line} · For returning members, check the original email first.'
+                           )).classes('w-full').props('data-testid=registration-similar-name')
             ui.label(L('只限名單上的普通風紀首次登記。原有帳戶及已匯入的名單會保留。',
                        'Only listed prefects can sign up. Existing accounts and earlier imports are kept.')).classes('registration-policy')
             if 'match' in preview.effects or preview.corrections:
@@ -234,7 +244,7 @@ def registration_panel(root, service, identifier, *, progress, switches, refresh
                                     ui.button(L('重新核對名單', 'Review list again'),
                                               on_click=lambda: recheck(columns)).props('outline')
 
-            submit = ui.button(L(f'確認匯入 {preview.count} 人', f'Import {preview.count} students'),
+            submit = ui.button(L(f'確認匯入 {preview.count} 人', 'Import 1 student' if preview.count == 1 else f'Import {preview.count} students'),
                                on_click=save).props('data-testid=registration-confirm')
             submit.set_enabled(confirm is None)
 
@@ -353,8 +363,8 @@ def registration_panel(root, service, identifier, *, progress, switches, refresh
         sheet_picker.on('update:model-value', lambda: read(None))
         switches.move(toolbar)
     receipt = ui.label().props('role=status aria-live=polite data-testid=registration-receipt')
-    owner = MemberMutation(root, receipt, test_id='registration', validator=_matches, concise=True,
-        describe=lambda r: L(f"已匯入 {r['added']} 人。", f"Imported {r['added']} students."), on_terminal=invalidate)
+    owner = MemberMutation(root, receipt, test_id='registration', validator=_matches, concise=True, retry_backup=True,
+        describe=lambda r: L(f"已匯入 {r['added']} 人。", "Imported 1 student." if r['added'] == 1 else f"Imported {r['added']} students."), on_terminal=invalidate)
     with ui.column().classes('w-full registration-panel') as section:
         with ui.column().classes('w-full') as picker:
             ui.label(L('中文姓名、班別、校內電郵，欄位次序不限。', 'Chinese name, class and school email in any order.'))

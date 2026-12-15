@@ -5,7 +5,7 @@ from copy import deepcopy
 from uuid import uuid4
 from nicegui import run, ui
 
-from nicegui_app.services.member_dated_availability import DAY_CODES
+from nicegui_app.services.member_dated_availability import DAY_CODES, TimeOffPeriodError
 from nicegui_app.services.command_outcome import failure_outcome
 from nicegui_app.ui.member_surface import L
 from nicegui_app.ui.date_display import applicable_weekdays
@@ -180,6 +180,10 @@ class DatedAvailabilityEditor:
             self.confirm.enable()
         except PermissionError:
             self.deny()
+        except TimeOffPeriodError:
+            if self.alive():
+                self.feedback.set_text(L("請選擇本學年的日期。跨學年的假期請分開申請。",
+                                         "Choose dates in this school year. Request time off for each school year separately."))
         except (ValueError, TypeError):
             if not self.alive():
                 return

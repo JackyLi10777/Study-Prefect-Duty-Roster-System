@@ -340,8 +340,11 @@ class MemberMutation:
                 except PermissionError:
                     self.deny()
                 except Exception:
-                    self.note(L("已提交，但畫面未能更新；請按「查看已提交結果」，毋須重新提交。",
-                        "Submitted, but the view could not refresh. Select View submitted result; do not submit again."))
+                    if attempt["result_path"] is None or self.pending_backup():
+                        self.note(L("畫面未能更新，請稍後重新查看。", "Could not refresh the view. Check again later."))
+                    else:
+                        self.note(L("已提交，但畫面未能更新；請按「查看已提交結果」，毋須重新提交。",
+                            "Submitted, but the view could not refresh. Select View submitted result; do not submit again."))
             elif attempt["state"] == "not_committed":
                 self.note(L("已確認此次未提交；輸入保留，請重新核對。",
                     "This attempt did not commit; input retained. Review again."))

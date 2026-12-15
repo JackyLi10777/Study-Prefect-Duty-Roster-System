@@ -132,6 +132,17 @@ async def attendance_page(*, reviewer, page=1):
     with surface(L('出席例外紀錄', 'Attendance exception records')) as protected:
         signals = {'stale': False, 'denied': False}
         owners = []
+
+        def denied():
+            signals['denied'] = True
+            for owner in owners:
+                owner.denied = True
+            if not protected.is_deleted:
+                protected.clear()
+                with protected:
+                    ui.label(L('登入或權限已失效，請重新登入。', 'Your access has expired. Sign in again.')).props('role=alert')
+                    ui.link(L('重新登入', 'Sign in again'), '/auth/member').classes('min-h-11')
+
         ui.label(L('出席例外紀錄', 'Attendance exception records')).classes('text-2xl font-semibold').props('role=heading aria-level=1')
         ui.label(L('記錄出席例外不會改動更表、已編排時數、公平排序或補當值紀錄。',
             'Recording an exception leaves the roster, scheduled hours, fairness ranking and make-up duties unchanged.'))
@@ -182,29 +193,35 @@ async def attendance_page(*, reviewer, page=1):
                 return
             try:
                 grants = await run.io_bound(service.grant_directory)
+            except PermissionError:
+                denied()
+                return
             except Exception:
                 if not protected.is_deleted:
                     ui.label(L('無法核對獨立權限。', 'Separate capabilities could not be verified.')).props('role=alert')
                 return
             if protected.is_deleted:
                 return
-            with ui.expansion(L('管理老師的出席紀錄權限', 'Teacher attendance access')).classes('w-full'):
-                for row in grants['items']:
-                    owners.append(grant_form(service, protected, row, grants['policyRevision'], signals))
         try:
             data = await run.io_bound(lambda: service.choices(reviewer=reviewer, page=page))
         except PermissionError:
-            if not protected.is_deleted:
-                if not reviewer:
-                    protected.clear()
+            if reviewer:
+                # An inactive attendance policy can deny records while the Head can still edit the policy.
+                try:
+                    current = await run.io_bound(service.policy)
+                except Exception:
+                    current = None
+                if current != policy_data:
+                    denied()
+                elif not protected.is_deleted:
+                    ui.label(L('請核對出席例外規則，暫時無法開啟紀錄。',
+                               'Check the attendance policy. Records are unavailable.')).props('role=alert')
+            elif not protected.is_deleted:
+                protected.clear()
                 with protected:
-                    if reviewer:
-                        ui.label(L('未能開啟紀錄，請核對管理權限及出席例外規則。',
-                            'Check your Head access and the attendance policy.')).props('role=alert')
-                    else:
-                        ui.label(L('暫時無法記錄出席例外。請聯絡 Head 核對閱表及出席紀錄權限。',
-                            'Attendance recording is unavailable. Ask a Head to check your roster and attendance access.')).props('role=alert')
-                        attendance_back(False)
+                    ui.label(L('暫時無法記錄出席例外。請聯絡 Head 核對閱表及出席紀錄權限。',
+                               'Attendance recording is unavailable. Ask a Head to check your roster and attendance access.')).props('role=alert')
+                    attendance_back(False)
             return
         except Exception:
             if not protected.is_deleted:
@@ -212,6 +229,10 @@ async def attendance_page(*, reviewer, page=1):
             return
         if protected.is_deleted:
             return
+        if reviewer:
+            with ui.expansion(L('管理老師的出席紀錄權限', 'Teacher attendance access')).classes('w-full'):
+                for row in grants['items']:
+                    owners.append(grant_form(service, protected, row, grants['policyRevision'], signals))
         if data['policy']['context'] == 'local_synthetic':
             ui.label(L('模擬資料，不能用作出席證明。', 'Sample data only. These are not school attendance records.')).props('role=note')
         if reviewer:
@@ -241,15 +262,6 @@ async def attendance_page(*, reviewer, page=1):
             if not protected.is_deleted and not signals['denied']:
                 stale_status.set_text(L('資料或連線有變。請先複製需要保留的內容，再重新載入。重試只會提交原來的內容。',
                     'Data or connection changed. Copy any edits you want to keep before reloading. Retry uses the original details.'))
-        def denied():
-            signals['denied'] = True
-            for owner in owners:
-                owner.denied = True
-            if not protected.is_deleted:
-                protected.clear()
-                with protected:
-                    ui.label(L('登入或權限已失效，請重新登入。', 'Your access has expired. Sign in again.')).props('role=alert')
-                    ui.link(L('重新登入', 'Sign in again'), '/auth/member').classes('min-h-11')
         async def changed(_revision):
             stale()
         try:

@@ -728,11 +728,10 @@ class SupportInbox:
             if member_report:
                 # This lock also covers publication: an uncertain caller can
                 # read/retry its captured intent without creating another INC.
-                for receipt in self.member_receipts(owner_account_digest):
-                    if receipt.submission_id == submission_id:
-                        if receipt.submission_digest != submission_digest:
-                            raise IncidentValidationError("submission identity was reused for different text")
-                        return receipt
+                for receipt in self.member_receipts(owner_account_digest, submission_id=submission_id):
+                    if receipt.submission_digest != submission_digest:
+                        raise IncidentValidationError("submission identity was reused for different text")
+                    return receipt
             self._preflight(estimated_bytes=estimated_size, now=created_at)
             staging = self.root / "staging" / f".{incident_id}-{uuid4().hex}"
             destination = self.inbox / incident_id
@@ -778,6 +777,10 @@ class SupportInbox:
         raise IncidentNotFoundError("incident was not found")
 
     def _validate_bundle_path(self, bundle: Path, *, expected_incident_id: str | None = None) -> IncidentBundleSummary:
+        manifest = self._read_manifest(bundle, expected_incident_id=expected_incident_id)
+        return self._validate_evidence(bundle, manifest)
+
+    def _read_manifest(self, bundle: Path, *, expected_incident_id: str | None) -> dict[str, Any]:
         _assert_plain_directory(bundle)
         manifest_path = bundle / "manifest.json"
         if not manifest_path.is_file() or _is_reparse_point(manifest_path):
@@ -833,10 +836,15 @@ class SupportInbox:
                 raise IncidentValidationError(f"incident {field_name} is invalid")
             if any(not isinstance(value, str) or not pattern.fullmatch(value) for value in references):
                 raise IncidentValidationError(f"incident {field_name} is invalid")
+        return manifest
+
+    def _validate_evidence(self, bundle: Path, manifest: dict[str, Any]) -> IncidentBundleSummary:
+        incident_id = manifest["incident_id"]
+        member_report = manifest["schema_version"] == MEMBER_INCIDENT_SCHEMA_VERSION
         hashes = manifest.get("integrity_hashes")
         if not isinstance(hashes, dict) or len(hashes) > 16:
             raise IncidentValidationError("incident integrity index is invalid")
-        total_size = manifest_path.stat().st_size
+        total_size = (bundle / "manifest.json").stat().st_size
         for relative, expected_hash in hashes.items():
             if not isinstance(relative, str) or not re.fullmatch(r"[a-f0-9]{64}", str(expected_hash)):
                 raise IncidentValidationError("incident integrity entry is invalid")
@@ -948,15 +956,27 @@ class SupportInbox:
             raise IncidentNotFoundError("incident was not found")
         return receipt
 
-    def member_receipts(self, owner_account_digest: str) -> tuple[IncidentBundleSummary, ...]:
+    def member_receipts(self, owner_account_digest: str, *, submission_id: str | None = None) -> tuple[MemberIncidentReceipt, ...]:
         if not isinstance(owner_account_digest, str) or not re.fullmatch(r"[a-f0-9]{64}", owner_account_digest):
             raise IncidentValidationError("member receipt owner is invalid")
         self.initialize()
         receipts = []
         for bundle in self._incident_directories(include_quarantined=True):
-            receipt = self._validate_bundle_path(bundle, expected_incident_id=bundle.name)
-            if isinstance(receipt, MemberIncidentReceipt) and receipt.owner_account_digest == owner_account_digest:
-                receipts.append(receipt)
+            # Inspect ownership before opening any report content. An unrelated
+            # quarantined file must not block a student's own receipt or submission.
+            manifest = self._read_manifest(bundle, expected_incident_id=bundle.name)
+            if manifest.get("owner_account_digest") != owner_account_digest:
+                continue
+            if submission_id is not None and manifest["submission_id"] != submission_id:
+                continue
+            try:
+                receipt = self._validate_evidence(bundle, manifest)
+            except IncidentValidationError:
+                if bundle.parent.name == "quarantined" and submission_id is None:
+                    continue
+                # Do not re-create a matching submission whose receipt is damaged.
+                raise
+            receipts.append(receipt)
         return tuple(sorted(receipts, key=lambda row: (row.created_at_utc, row.incident_id), reverse=True))
 
     def _read_lifecycle_status(self, bundle: Path, *, default: str) -> str:

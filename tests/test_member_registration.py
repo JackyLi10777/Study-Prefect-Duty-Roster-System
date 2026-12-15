@@ -264,8 +264,13 @@ def test_renewal_uses_same_person_and_verified_login_with_fresh_availability(set
         session.commit()
     registry = prepare(head_collection)
     promoted = replace(ALPHA, class_name='5C')
-    assert registry.preview((promoted,)).effects == ('renew',)
+    changed = registry.preview((replace(promoted, email='example.after@syss.edu.hk'),))
+    assert changed.same_name_rows == (promoted.number,) and changed.effects == ('new',)
+    original = registry.preview((promoted,))
+    assert original.effects == ('renew',) and not original.same_name_rows
     save(registry, promoted)
+    later = registry.preview((replace(ALPHA, class_name='5D', email='example.after@syss.edu.hk'),))
+    assert later.effects == ('new',) and later.same_name_rows == (ALPHA.number,)
     assert student.status()['status'] == 'active'
     with workflow._session() as session:
         assert session.get(LoginIdentityRecord, old_login).subject == member_subject(ALPHA.email)

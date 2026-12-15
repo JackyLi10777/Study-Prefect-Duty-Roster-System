@@ -760,12 +760,8 @@ def _render_inline_prefect_directory(
             retain_result(result)
 
     async def flush_pending_prefect_rows() -> bool:
-        # An active IME/form must finalize through the browser snapshot channel.
-        if not editor_state.closed or page_state["saving"] or page_state['save_intent'] is not None:
-            return False
-        if edit_session.dirty:
-            await save_pending_prefect_rows()
-        return not edit_session.dirty
+        # Import can be cancelled after preview. Never save directory edits on its behalf.
+        return require_clean_directory()
 
     def require_clean_directory() -> bool:
         # Opening or cancelling another action must never save buffered edits.

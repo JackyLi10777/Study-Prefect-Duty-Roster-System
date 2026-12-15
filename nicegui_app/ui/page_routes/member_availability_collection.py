@@ -561,9 +561,15 @@ async def head_collection_page(identifier: str):
                     and receipt.get('responseRevision') == intent['responseRevision']
                     and receipt_backup_valid(receipt)):
                 state['applicationOutcome'] = 'committed'
-                status.set_text(_application_text(receipt.get('application')) + ' ' +
-                    backup_label(receipt, L('備份已核實。', 'Backup verified.'), L('已提交，備份待處理；保留收據，不要重做。', 'Committed; backup repair pending. Keep the receipt; do not repeat.')))
-                details.clear()
+                message = _application_text(receipt.get('application')) + ' ' + backup_label(receipt,
+                    L('備份已核實。', 'Backup verified.'),
+                    L('已提交，備份待處理，請保留收據。', 'Saved. Keep the receipt until the backup is ready.'))
+                status.set_text(message)
+                state['contextFresh'] = False
+                refreshed = await refresh(preserve_result=True)
+                if not refreshed and not state['denied'] and not state['contextFresh'] and state['applicationIntent'] is intent:
+                    status.set_text(message + ' ' + L('名單未更新，請按「搜尋／核對」。',
+                        'Select Search / refresh to update the list.'))
             elif result['outcome'] in ('not_committed', 'invalid'):
                 state['applicationOutcome'] = 'not_committed'
                 status.set_text(L('此次套用未提交。請重新核對目前回覆及安排，再決定下一步。',
