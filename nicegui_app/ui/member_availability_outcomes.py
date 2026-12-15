@@ -98,9 +98,9 @@ def availability_receipt_matches(result, attempt):
 def availability_receipt_text(result):
     labels = {'restriction_released': L('已解除這項限制', 'Restriction lifted'),
         'saved': L('可當值日已儲存', 'Availability saved'), 'unchanged': L('可當值日沒有變更', 'Availability unchanged'),
-        'pending_head': L('新增已儲存；減少申請待 Head 批准', 'Additions saved; reductions await Head approval'),
-        'approved': L('已批准減少', 'Reduction approved'), 'rejected': L('未批准；新增日保留', 'Declined; additions retained'),
-        'withdrawn': L('申請已撤回；新增日保留', 'Request withdrawn; additions retained')}
+        'pending_head': L('已提交更改可當值日的申請，等候 Head 批准', 'Additions saved; reductions await Head approval'),
+        'approved': L('已批准更改可當值日', 'Reduction approved'), 'rejected': L('申請未獲批准，新增的可當值日維持不變', 'Declined; additions retained'),
+        'withdrawn': L('已撤回申請，新增的可當值日維持不變', 'Request withdrawn; additions retained')}
     text = labels[result['status']] + f" · v{result.get('requestVersion', result['version'])}"
     if 'publications' in result:
         text += L(f"；已同步調整 {len(result['publications'])} 份週表", f"; updated {len(result['publications'])} rosters")
@@ -116,10 +116,10 @@ def availability_receipt_summary(result):
             'Restriction lifted. Other restrictions and published duties remain unchanged.'),
         'saved': L('可當值日已儲存。', 'Availability saved.'),
         'unchanged': L('可當值日沒有變更。', 'Availability unchanged.'),
-        'pending_head': L('變更已儲存；減少申請待 Head 批准。',
+        'pending_head': L('申請已提交，等候 Head 批准。',
             'Changes saved. Requested reductions await Head approval.'),
-        'approved': L('減少申請已批准。', 'Reduction request approved.'),
-        'rejected': L('減少申請未獲批准；已生效的可當值日不變。',
+        'approved': L('已批准更改可當值日的申請。', 'Reduction request approved.'),
+        'rejected': L('申請未獲批准，原有的可當值日維持不變。',
             'Reduction request declined. Availability already in effect is unchanged.'),
         'withdrawn': L('申請已撤回；已生效的可當值日不變。',
             'Request withdrawn. Availability already in effect is unchanged.'),
@@ -127,10 +127,10 @@ def availability_receipt_summary(result):
     text = labels[result['status']]
     if result['status'] == 'pending_head' and result.get('pendingRemovals'):
         days = days_label(result['pendingRemovals'])
-        text = L(f'減少申請待 Head 批准：{days}。', f'Requested reductions await Head approval: {days}.')
+        text = L(f'已申請將{days}改為不可當值，等候 Head 批准。', f'Requested reductions await Head approval: {days}.')
         if result.get('added'):
             new_days = days_label(result['added'])
-            text = L(f'{new_days}已生效。', f'{new_days} now available. ') + text
+            text = L(f'已新增{new_days}為可當值日。', f'{new_days} now available. ') + text
     if 'publications' in result:
         text += L(f" 已同步調整 {len(result['publications'])} 份週表。",
             f" Updated {len(result['publications'])} rosters.")

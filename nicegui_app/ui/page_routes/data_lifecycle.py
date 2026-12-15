@@ -55,7 +55,7 @@ async def lifecycle_page(page:int=1):
         ui.label(L('資料保留及問卷原文處置','Data retention and questionnaire-content disposal')).classes('text-2xl font-semibold').props('role=heading aria-level=1')
         if not getattr(protected, '_trial_navigation_enabled', False):
             ui.link(L('系統管理','System administration'),'/members/security/manage').classes('min-h-11')
-        ui.label(L('問卷保留三個學年；每年實際學年末須有核准設定。隊籍、有效可用日及最少命令證據另行保留。',
+        ui.label(L('問卷保留三個學年。每個學年的結束日期須經確認。隊籍、已生效的可當值日及必要的操作紀錄會另行保留。',
             'Questionnaires retain three academic years; each exact year endpoint needs approved configuration. Membership, effective availability and minimum command proof are retained separately.'))
         ui.label(L('本功能不刪除外部備份、日誌或支援檔。副本、來源不明或目錄核對不完整時維持 HOLD；原文邏輯處置不代表所有副本或儲存殘留已清除。',
             'This feature does not delete external backup, log or support files. Copies, unknown owners and incomplete inventory stay on HOLD. Logical content disposal does not mean all copies or storage remnants were purged.'))
@@ -121,7 +121,7 @@ async def lifecycle_page(page:int=1):
                                     'owner_inventory_unavailable_or_incomplete':L('目錄身份或副本清單未能完整核對','Directory identity or copy inventory could not be fully verified'),
                                     'active_file_log_owner':L('檔案日誌仍在運作，副本來源尚未關閉','A file-log writer remains active and has not been quiesced'),
                                     'browser_capture_owner_active':L('仍有其他瀏覽器頁面可能持有問卷原文','Another browser page may retain questionnaire content'),
-                                    'unresolved_application':L('尚有未完成的可用日申請','An availability application remains unresolved'),
+                                    'unresolved_application':L('尚有待處理的可當值日申請','An availability application remains unresolved'),
                                     'already_logically_erased':L('這組問卷原文已完成邏輯處置','This content cohort was already logically disposed'),
                                 }
                                 ui.label(L('維持保留：','Held: ')+labels.get(blocker,L('需要核對資料或副本來源','Data or copy ownership needs review')))

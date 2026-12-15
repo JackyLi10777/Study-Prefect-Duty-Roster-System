@@ -50,7 +50,7 @@ async def departure_page(identity: str = ""):
             return
         if identity and not initial["items"]:
             ui.label(L("未能查閱指定隊籍。可搜尋目前有權查看的隊籍。", "This membership is unavailable. You can search memberships currently in scope.")).props("role=status")
-        ui.label(L("由離隊日期起不再屬於本隊。人員資料和帳戶會保留，已排的當值和補當值仍須處理。",
+        ui.label(L("由離隊生效當日起，成員不再屬於本隊。人員資料和帳戶會保留，已排的當值和補當值仍須處理。",
             "Membership ends on the date you choose. The profile and account stay in place. Review any duties and return duties."))
         state = {"rows": {item["membershipId"]: item for item in initial["items"]}, "page":1,
             "has_next":initial["hasNext"], "search_term":"", "search_turn":0, "searching":False, "review":None,
@@ -160,7 +160,7 @@ async def departure_page(identity: str = ""):
         pager.set_visibility(initial["hasNext"])
         previous.disable()
         following.set_enabled(initial["hasNext"])
-        end = ui.input(L("隊籍結束日期（不包括當日）", "Membership end date (exclusive)"), on_change=lambda _: changed(impacts=True)).props("type=date data-testid=departure-end").classes("w-full")
+        end = ui.input(L("離隊生效日期", "Membership end date (exclusive)"), on_change=lambda _: changed(impacts=True)).props("type=date data-testid=departure-end").classes("w-full")
         mode = ui.radio({"later":L("先結束隊籍，稍後處理影響", "End membership; handle impacts later"),
             "atomic":L("結束隊籍並一併處理所選影響", "End membership with selected adjustments")}, on_change=lambda _: changed(impacts=True)).props("data-testid=departure-mode")
         reason = ui.textarea(L("原因（選填）", "Reason (optional)"), on_change=lambda _: changed()).props("autogrow rows=2 maxlength=2000 data-testid=departure-reason").classes("w-full")
@@ -246,7 +246,7 @@ async def departure_page(identity: str = ""):
             if not mutation.alive() or mutation.navigation_locked() or state["busy"]:
                 return
             if not person.value or not end.value or not mode.value:
-                mutation.note(L("請選擇隊籍、結束日期及處理方式。", "Choose a membership, an end date and how to handle the change."))
+                mutation.note(L("請選擇隊籍、離隊生效日期及處理方式。", "Choose a membership, an end date and how to handle the change."))
                 return
             changed(impacts=True)
             generation = state["generation"]
@@ -344,7 +344,7 @@ async def departure_page(identity: str = ""):
                 mutation.deny()
             except Exception:
                 if mutation.alive() and generation == state["generation"]:
-                    mutation.note(L("請核對結束日期並重新載入隊籍。最後一位 Head 離隊前，請先完成交接。",
+                    mutation.note(L("請核對離隊生效日期，然後重新載入隊籍。最後一位 Head 離隊前，請先完成交接。",
                         "Check the end date and reload the membership. Complete the handover before the last Head leaves."))
         async def review():
             if not mutation.alive() or mutation.navigation_locked() or state["busy"] or state["base"] is None:

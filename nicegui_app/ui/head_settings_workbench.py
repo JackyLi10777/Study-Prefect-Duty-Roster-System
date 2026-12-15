@@ -20,21 +20,22 @@ class MembershipDesk:
         self.feedback = ui.column().classes('w-full gap-2')
         with ui.element('div').classes('head-membership-grid'):
             with ui.element('section').classes('head-membership-person').props('aria-label="'+L('選取人員與既有隊籍', 'Person and existing memberships')+'"'):
-                review_heading(L('選取現有人員', 'Select an existing person'))
+                review_heading(L('選擇人員', 'Select an existing person'))
                 self.search = ui.column().classes('w-full gap-3')
                 self.history = ui.column().classes('w-full gap-3')
                 self.classification = ui.column().classes('w-full gap-3')
-            with ui.element('section').classes('head-membership-enrol').props('aria-label="'+L('建立新學年隊籍', 'Create a school-year membership')+'"'):
+            with ui.element('section').classes('head-membership-enrol').props('aria-label="'+L('建立新學年隊籍', 'Create a school-year membership')+'"') as self.enrol:
                 review_heading(L('建立新學年隊籍', 'Create a school-year membership'))
-                ui.label(L('選擇人員後，核對學年、有效日期及設定。確認後才會建立隊籍。',
-                    'Choose a person, then review the year, dates and profile. Preview does not save; confirmation creates the membership.')).classes('head-membership-note')
+                self.enrol.set_visibility(False)
                 self.year = ui.column().classes('w-full gap-3')
                 self.dates = ui.element('div').classes('head-membership-fields')
+                ui.label(L('如隊籍有效期至 8 月 31 日，請填寫 9 月 1 日為失效日期。',
+                    'For a membership ending on 31 August, enter 1 September as the date it stops applying.')).classes('head-membership-note')
                 self.profile = ui.element('div').classes('head-membership-fields')
                 review_heading(L('本學年可當值日', 'Availability for this school year'), level=3)
                 self.availability = ui.column().classes('w-full gap-3')
                 self.options = ui.column().classes('w-full gap-3')
-                review_heading(L('核對並確認', 'Review and confirm'), level=3)
+                review_heading(L('核對資料', 'Review and confirm'), level=3)
                 self.confirmation = ui.column().classes('w-full gap-3')
 
     def arrange(self, *, search, history, classification, year, dates, profile, availability, options, confirmation, status):

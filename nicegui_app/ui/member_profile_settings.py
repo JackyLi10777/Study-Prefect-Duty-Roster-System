@@ -62,11 +62,11 @@ class SettingEditor:
             with ui.row().classes('w-full items-center gap-2'):
                 review = L('核對聯絡資料', 'Review contact details') if contact else L('核對分類', 'Review classification')
                 self.review_button = ui.button(review, on_click=self.preview).props('data-testid=profile-setting-preview')
-                save_label = L('確認保存聯絡資料', 'Confirm and save contact details') if contact else L('確認保存分類', 'Confirm and save classification')
+                save_label = L('確認儲存聯絡資料', 'Confirm and save contact details') if contact else L('確認儲存分類', 'Confirm and save classification')
                 self.save_button = ui.button(save_label, on_click=self.save).props('data-testid=profile-setting-save')
                 self.undo_button = ui.button(L('還原變更', 'Undo changes'), on_click=self.restore).props('flat data-testid=profile-setting-undo')
             self.status = ui.label().props('role=status aria-live=polite tabindex=-1 data-testid=profile-setting-status').style('overflow-wrap:anywhere')
-            self.retry_button = ui.button(L('重試上次保存', 'Retry last save'), on_click=self.retry).props('outline data-testid=profile-setting-retry')
+            self.retry_button = ui.button(L('重新儲存', 'Retry last save'), on_click=self.retry).props('outline data-testid=profile-setting-retry')
             self.retry_button.set_visibility(False)
             self.save_button.disable()
             self.render_current(snapshot)
@@ -118,7 +118,7 @@ class SettingEditor:
             values = snapshot['values']
             self.contact_link.set_visibility(bool(values['email']))
             self.current.set_text(
-                L('已保存的聯絡方式 · ', 'Saved contact details · ') + ' · '.join(filter(None, (values['email'], values['phone'])))
+                L('已儲存的聯絡資料 · ', 'Saved contact details · ') + ' · '.join(filter(None, (values['email'], values['phone'])))
                 if values['email'] else L('尚未設定成員聯絡方式', 'Member contact details have not been set'))
         else:
             self.automatic.set_visibility(snapshot['manual'])
@@ -144,7 +144,7 @@ class SettingEditor:
         if not self.root.is_deleted:
             self.root.clear()
             with self.root:
-                ui.label(L('權限已失效；請重新登入。原指令結果不能因此視為取消。',
+                ui.label(L('權限已失效，請重新登入並核對上次的更改。',
                     'Access changed; sign in again. This does not cancel the original command.')).props('role=alert')
 
     def show_review(self, visible):
@@ -188,7 +188,7 @@ class SettingEditor:
         if not self.alive() or self.busy or self.editor_values() == self.saved_values:
             return
         if self.attempt and self.attempt.outcome == 'unknown':
-            self.status.set_text(L('先核對上次保存的結果。新輸入會保留。', 'Check the last save first. Your new input will be kept.'))
+            self.status.set_text(L('請先核對上次是否已儲存。新填寫的資料會保留。', 'Check the last save first. Your new input will be kept.'))
             return
         generation = self.generation
         self.busy = True
@@ -279,7 +279,7 @@ class SettingEditor:
             if attempt.outcome == 'committed':
                 self.saved_values = dict(getattr(self, 'reviewed_values', attempt.review['values']))
                 self.review_area.clear()
-                saved = L('聯絡資料已保存。', 'Contact details saved.') if self.operation == CONTACT_OPERATION else L('設定已保存。', 'Setting saved.')
+                saved = L('聯絡資料已儲存。', 'Contact details saved.') if self.operation == CONTACT_OPERATION else L('分類已儲存。', 'Setting saved.')
                 message = (saved + ' ' +
                     (backup_label(attempt.receipt, L('備份已核對。', 'Backup verified.'), L('備份待修復。', 'Backup repair pending.'))))
                 self.status.set_text(message)
@@ -300,10 +300,10 @@ class SettingEditor:
                     if self.alive():
                         self.status.set_text(message + ' ' + L('目前畫面未能更新。', 'Current view could not refresh.'))
             elif attempt.outcome == 'not_committed':
-                self.status.set_text(L('已確認此次未保存；請重新核對。', 'This attempt did not commit; review again.'))
+                self.status.set_text(L('未能儲存，請重新核對。', 'This attempt did not commit; review again.'))
                 play_interface_sound('error', event_id=attempt.command_id)
             else:
-                self.status.set_text(L('上次保存結果未明。請留在此頁重試，只會提交上次核對的內容。',
+                self.status.set_text(L('暫時未能確定是否已儲存。請在本頁重試，系統只會處理上次核對的內容。',
                     'The last save could not be confirmed. Retry here using the details you reviewed.'))
                 self.retry_button.set_visibility(True)
         finally:
@@ -311,7 +311,7 @@ class SettingEditor:
             if attempt.outcome == 'in_flight':
                 attempt.outcome = 'unknown'
                 if self.alive() and self.attempt is attempt:
-                    self.status.set_text(L('未能確認上次保存的結果，請重試。',
+                    self.status.set_text(L('未能確認上次是否已儲存，請重試。',
                         'The original outcome is unknown; explicitly retry the original command.'))
                     self.retry_button.set_visibility(True)
             if self.alive() and self.attempt is attempt:
