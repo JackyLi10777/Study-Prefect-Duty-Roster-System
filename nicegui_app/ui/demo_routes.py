@@ -95,7 +95,7 @@ def _result_text(result):
         return L("可當值日已儲存。", "Availability saved.")
     if op == "head.availability.decide":
         if result["status"] == "approved":
-            return L("已批准減少可當值日。已發布的安排不變。", "Reduction approved. Published duties are unchanged.")
+            return L("已批准更改可當值日的申請。已發布的當值安排維持不變。", "Reduction approved. Published duties are unchanged.")
         return L("已拒絕申請。原有可當值日不變。", "Request declined. Availability is unchanged.")
     if op.startswith("member.exchange.") or op.startswith("member.cover."):
         from nicegui_app.ui.page_routes.member_exchanges import status_label
@@ -566,7 +566,7 @@ class _DemoPage:
                 if review["added"]:
                     parts.append(L("新增 · ", "Added · ") + weekday_selection_text(review["added"]))
                 if review["removals"]:
-                    parts.append(L("申請減少 · ", "Requested reduction · ") + weekday_selection_text(review["removals"]))
+                    parts.append(L("申請改為不可當值 · ", "Requested reduction · ") + weekday_selection_text(review["removals"]))
                 preview_label.set_text(" / ".join(parts))
                 consent.set_visibility(True)
                 button.set_text(L("確認儲存", "Confirm and save"))

@@ -26,8 +26,8 @@ from nicegui_app.ui.member_availability_outcomes import (
 
 
 def _status(value):
-    return {"pending": L("待 Head 審核，原有資格保留", "Awaiting Head; existing eligibility retained"),
-        "approved": L("已批准減少", "Reduction approved"), "rejected": L("減少申請未獲批准；已生效的可當值日不變。", "Reduction request declined. Availability already in effect is unchanged."),
+    return {"pending": L("等候 Head 批准，原有安排維持不變", "Awaiting Head; existing eligibility retained"),
+        "approved": L("已批准更改可當值日", "Reduction approved"), "rejected": L("申請未獲批准，原有的可當值日維持不變。", "Reduction request declined. Availability already in effect is unchanged."),
         "withdrawn": L("申請已撤回；已生效的可當值日不變。", "Request withdrawn. Availability already in effect is unchanged.")}[value]
 
 
@@ -86,7 +86,7 @@ def _record_details(record):
         ui.label(restriction_label(record) if scope.get("restriction") else L("整日", "Whole day")).classes(
             "font-semibold whitespace-pre-line").props("data-testid=availability-request-scope")
     else:
-        ui.label(L("申請減少：", "Requested reduction: ") + days_label(record["removals"]))
+        ui.label(L("申請改為不可當值：", "Requested reduction: ") + days_label(record["removals"]))
     if record["reason"]:
         ui.label(record["reason"]).style("overflow-wrap:anywhere")
     with ui.row().classes("items-center gap-3 text-sm").props("data-testid=availability-history-details"):
@@ -189,10 +189,10 @@ async def availability_page():
                     ui.label(L('原撤回結果未明。', 'Original withdrawal outcome unknown.'))
                     if original.get("createdAt"):
                         ui.label(_history_time(original["createdAt"]))
-                    ui.button(L('核對並重試原撤回指令', 'Review and retry original withdrawal'),
+                    ui.button(L('核對並重試撤回申請', 'Review and retry original withdrawal'),
                         on_click=original['reopen']).classes('min-h-11').props('data-testid=availability-withdrawal-retry')
-                    ui.label(L('歷史更新不會確認原指令。此入口只保留於本頁；重試可能完成撤回或取得收據。',
-                        'Updated history does not settle the original command. This page-owned retry may complete withdrawal or return its receipt.'))
+                    ui.label(L('暫時未能確定申請是否已撤回。請留在本頁重試。如申請已撤回，系統會顯示上次的結果。',
+                        'Stay on this page and retry. If the withdrawal went through, you will see the original receipt.'))
 
         dated_editor = None
 
@@ -240,7 +240,7 @@ async def availability_page():
                                     client = ui.context.client
                                     presentation = {'hidden': False, 'settled': False, 'started': False}
                                     with ui.dialog().props("role=alertdialog") as dialog, ui.card().classes("w-full max-w-sm"):
-                                        ui.label(L("撤回這份減少申請？已儲存的新增日不受影響。", "Withdraw this reduction request? Saved additions remain available."))
+                                        ui.label(L("確定撤回申請？已新增的可當值日會保留。", "Withdraw this reduction request? Saved additions remain available."))
                                         feedback = ui.label().props("role=status")
                                         # An unresolved original intent survives this dialog's closure on this page.
                                         intent = withdrawals.get(record['id']) or {
@@ -261,7 +261,7 @@ async def availability_page():
                                             except PermissionError:
                                                 lifetime.deny()
                                             except Exception:
-                                                lifetime.note(L('撤回已提交，但畫面更新失敗；請重新讀取，勿重做。',
+                                                lifetime.note(L('已撤回申請，畫面未能更新。請重新載入，毋須再次撤回。',
                                                     'Withdrawal committed, but presentation refresh failed. Reload; do not repeat the action.'))
                                             if lifetime.alive() and not receipt.is_deleted:
                                                 try:
@@ -270,7 +270,7 @@ async def availability_page():
                                                 except PermissionError:
                                                     lifetime.deny()
                                                 except Exception:
-                                                    lifetime.note(L('撤回已提交，但畫面更新失敗；請重新讀取，勿重做。',
+                                                    lifetime.note(L('已撤回申請，畫面未能更新。請重新載入，毋須再次撤回。',
                                                         'Withdrawal committed, but presentation refresh failed. Reload; do not repeat the action.'))
                                         async def withdraw():
                                             if not lifetime.alive() or intent['busy'] or intent.get('receipt') is not None:
@@ -313,7 +313,7 @@ async def availability_page():
                                                 if not lifetime.alive():
                                                     return
                                                 if committed is not None:
-                                                    lifetime.note(L('撤回已提交，但畫面更新失敗；請重新讀取，勿重做。',
+                                                    lifetime.note(L('已撤回申請，畫面未能更新。請重新載入，毋須再次撤回。',
                                                         'Withdrawal committed, but presentation refresh failed. Reload; do not repeat the action.'))
                                             finally:
                                                 intent['busy'] = False
@@ -324,16 +324,16 @@ async def availability_page():
                                                     withdrawals.pop(intent['requestId'])
                                                 if lifetime.alive() and not confirm.is_deleted and committed is None:
                                                     if not feedback.is_deleted:
-                                                        feedback.set_text(L('已確認此次未撤回；申請保留。請重新核對後再確認。',
+                                                        feedback.set_text(L('未能撤回申請。請核對資料後再試。',
                                                             'This attempt did not withdraw the request. Review again before confirming.')
-                                                            if intent['state'] == 'not_committed' else L('尚未確認結果；重試沿用原指令。',
+                                                            if intent['state'] == 'not_committed' else L('暫時未能確定申請是否已撤回，請在本頁重試。',
                                                                 'Result unconfirmed; retry uses the original command.'))
                                                     confirm.enable()
                                                 if lifetime.alive():
                                                     try:
                                                         refresh_recovery()
                                                     except Exception:
-                                                        lifetime.note(L('復原控制未能更新；請保留本頁及原指令。',
+                                                        lifetime.note(L('未能更新撤回結果，請保留此頁以便核對。',
                                                             'Recovery controls could not update; keep this page and the original command.'))
                                         ui.button(L("返回", "Back"), on_click=dialog.close).props("flat")
                                         confirm = ui.button(L("確認撤回申請", "Confirm withdrawal"), on_click=withdraw)
@@ -456,7 +456,7 @@ async def _render_head_availability(*, request_id=None):
                 state["newer_version"] = record["version"]
                 if state["update_button"] is not None:
                     state["update_button"]()
-                mutation.note(L("這份申請已有新版。原輸入保留，請重新核對現行紀錄。",
+                mutation.note(L("申請已更新。請重新核對，已填寫的資料會保留。",
                     "This request has a newer version. Your input is retained. Review the current record again."))
 
         def focus_review():
@@ -474,12 +474,12 @@ async def _render_head_availability(*, request_id=None):
             same_request = state["selected"] == record["id"]
             same_version = same_request and state["selected_version"] == record["version"]
             if same_request and record["version"] < (state["newer_version"] or state["selected_version"]):
-                mutation.note(L("請從列表刷新或重新核對影響，讀取這項申請的現行版本。",
+                mutation.note(L("請更新申請列表，或按「重新核對影響」查看最新資料。",
                     "Refresh the list or review impacts again to read the current request version."))
                 return
             if not same_version and ((state["reason"] is not None and state["reason"].value)
                     or (state["coordination"] and state["coordination"].dirty())):
-                mutation.note(L("原原因及協調選擇已保留。請先核對或清空舊輸入，再開啟另一份申請或版本。",
+                mutation.note(L("已保留你填寫的原因及所選安排。請先核對或清除這些資料，再開啟另一份申請。",
                     "The previous reason and coordination choices are retained. Review or clear that input before opening another request or version."))
                 return
             state["opening"] += 1
@@ -491,7 +491,7 @@ async def _render_head_availability(*, request_id=None):
                 return
             except Exception:
                 if mutation.alive() and opening == state["opening"]:
-                    mutation.note(L("無法核對。申請或權限可能已改變；請刷新列表。", "Review unavailable: the request or authorization may have changed. Refresh the list."))
+                    mutation.note(L("申請或權限可能已有更改，請更新申請列表後再試。", "Review unavailable: the request or authorization may have changed. Refresh the list."))
                 return
             if state["saving"] or mutation.blocked() or opening != state["opening"]:
                 return
@@ -597,7 +597,7 @@ async def _render_head_availability(*, request_id=None):
                     except PermissionError:
                         mutation.deny()
                     except Exception:
-                        mutation.note(L("未能更新核對；原因保留。請刷新列表查看是否已處理。", "Refresh unavailable; reason retained. Refresh the list to check for a prior decision."))
+                        mutation.note(L("未能重新核對，已保留你填寫的原因。請更新列表，查看申請是否已處理。", "Refresh unavailable; reason retained. Refresh the list to check for a prior decision."))
                     finally:
                         state["saving"] = False
                         update_button()
@@ -668,7 +668,7 @@ async def _render_head_availability(*, request_id=None):
                 choice.on_value_change(lambda _: mode_changed())
                 reason.on_value_change(lambda _: reason_changed())
                 update_button()
-                ui.button(L("重新核對影響，保留原因", "Refresh impact, retain reason"), on_click=refresh_preview).props("flat data-testid=head-availability-refresh-preview")
+                ui.button(L("重新核對影響", "Refresh impact, retain reason"), on_click=refresh_preview).props("flat data-testid=head-availability-refresh-preview")
 
         async def show_queue(page=1, snapshot=None):
             if not mutation.alive() or mutation.unresolved():
@@ -683,7 +683,7 @@ async def _render_head_availability(*, request_id=None):
                 return
             except Exception:
                 if mutation.alive() and sequence == state["sequence"]:
-                    mutation.note(L("列表未能更新；目前輸入保留。", "List refresh failed; current input retained."))
+                    mutation.note(L("未能更新列表，已保留你填寫的資料。", "List refresh failed; current input retained."))
                 return
             if not mutation.alive() or sequence != state["sequence"]:
                 return
@@ -716,7 +716,7 @@ async def _render_head_availability(*, request_id=None):
                 mutation.deny()
             except ValueError:
                 if mutation.alive() and view == (state["sequence"], state["opening"]):
-                    mutation.note(L("指定申請編號無效。你可從列表選擇申請。",
+                    mutation.note(L("未能開啟這份申請，請從列表選擇。",
                         "The request ID is invalid. Choose an application from the list."))
             except Exception:
                 if mutation.alive() and view == (state["sequence"], state["opening"]):

@@ -89,13 +89,13 @@ def _collection_backup_text(receipt):
 
 def _application_text(application):
     if application and application.get('status') == 'pending':
-        return L('可用日待處理；原設定及已公布當值保留，暫不參與新自動排班。',
+        return L('可當值日有待 Head 跟進。原有設定及已發布的當值安排維持不變，系統暫時不會自動安排新的當值。',
             'Availability pending; previous availability settings and published duties are retained; new automatic scheduling is blocked.')
     if application and application.get('status') == 'applied' and isinstance(application.get('afterDays'), list):
-        return (L('常規／Assist. in charge 可用日已生效；CP 另選日子。', 'Regular/Assist. in charge availability applied; CP days are selected separately.')
-            if application['afterDays'] else L('暫無可當值日已生效；常規、Assist. in charge 及 CP 均不能排班。',
-                'No availability applied; Regular, Assist. in charge and CP cannot be scheduled.'))
-    return L('可用日狀態須重新核對。', 'Availability status needs a current check.')
+        return (L('常規及 Duty Supervisor 的可當值日已生效；CP 另選日子。', 'Regular and Duty Supervisor availability applied; CP days are selected separately.')
+            if application['afterDays'] else L('「暫無可當值日」已生效，不能安排常規、Duty Supervisor 或 CP 當值。',
+                'No availability applied; Regular, Duty Supervisor and CP cannot be scheduled.'))
+    return L('請重新核對可當值日。', 'Availability status needs a current check.')
 
 
 def _form_style():
@@ -219,7 +219,7 @@ async def availability_collection_page(identifier: str):
             status = ui.label().props('role=status aria-live=polite data-testid=collection-activation-status')
             mutation = MemberMutation(protected, status,
                 describe=lambda _: L('帳戶已啟用。', 'Account activated.'),
-                validator=_activation_receipt_matches, test_id='collection-activation')
+                validator=_activation_receipt_matches, test_id='collection-activation', concise=True)
             destination = ui.link(L('開啟問卷', 'Open questionnaire'), INDEX + '/' + identifier).props(
                 'data-testid=collection-open-form')
             destination.set_visibility(False)
@@ -244,7 +244,7 @@ async def availability_collection_page(identifier: str):
             button = ui.button(L('確認啟用', 'Confirm activation'), on_click=activate).props('data-testid=collection-activate')
             return
         if (view.get('response') or {}).get('contentDisposition')=='LOGICALLY_ERASED':
-            ui.label(L('問卷原文已按核准保留政策處置；有效可用日、隊籍及最少證據另行保留。',
+            ui.label(L('問卷原文已按資料保留政策移除。已生效的可當值日、隊籍及必要紀錄會另行保留。',
                 'Original questionnaire content was disposed under its approved retention policy. Effective availability, membership and minimum proof are retained separately.')).props('data-testid=collection-content-disposed')
             _contact_link()
             return
@@ -411,7 +411,7 @@ async def head_collection_page(identifier: str):
         ui.label(f"{initial['collection']['yearStart']}/{initial['collection']['yearStart']+1} · " + L('問卷進度', 'Collection progress')).classes('text-2xl font-semibold').props('role=heading aria-level=1')
         _render_language_control(main)
         ui.link(L('成員填寫連結', 'Member form link'), INDEX + '/' + identifier).props('data-testid=head-member-form-link')
-        ui.label(L('暫停收集會停止新提交及修改，保留所有回覆。待處理的可用日須先核對，再明確套用；不會直接改動已公布當值。',
+        ui.label(L('暫停收集後，成員不能再提交或修改回覆。你仍可核對及套用已收到的回覆，已發布的當值安排維持不變。',
             'Closing pauses submissions and corrections, retaining responses. Review pending availability before explicitly applying it; published duties are not changed directly.')).classes('text-sm')
         status = ui.label().props('role=status aria-live=polite data-testid=head-collection-result')
         summary = ui.label().props('data-testid=head-collection-counts')
@@ -528,7 +528,7 @@ async def head_collection_page(identifier: str):
                 return
             except Exception:
                 if not state['denied'] and generation == state['generation']:
-                    status.set_text(L('未能核對待處理可用日；沒有套用變更。', 'Could not review pending availability; no change was applied.'))
+                    status.set_text(L('未能核對可當值日，尚未套用這份回覆。', 'Could not review pending availability; no change was applied.'))
                 return
             finally:
                 state['busy'] = False
@@ -537,15 +537,15 @@ async def head_collection_page(identifier: str):
             from nicegui_app.ui.i18n import day_label
             with ui.dialog().props('role=alertdialog').on('keydown', js_handler=_DIALOG_TAB_CYCLE) as dialog, ui.card().classes('w-full max-w-xl'):
                 state['applicationDialog'] = dialog
-                title = ui.label(L('核對待處理可用日', 'Review pending availability')).classes('font-semibold')
+                title = ui.label(L('核對可當值日', 'Review pending availability')).classes('font-semibold')
                 ui.label(person_label)
                 ui.label(f"v{preview['responseRevision']} · " + L('隊籍版本 ', 'Membership version ') + str(preview['membershipVersion']))
                 for label, days in ((L('目前：', 'Current: '), preview['currentDays']),
                                     (L('回覆要求：', 'Requested: '), preview['desiredDays'])):
                     ui.label(label + (' · '.join(day_label(day) for day in days) or L('暫無可當值日', 'No available weekday')))
-                names = {'fixed_assist_day': L('固定 Assist. in charge 日子', 'Fixed Assist. in charge day'),
-                         'published_assignment': L('已公布當值', 'Published assignment'),
-                         'pending_reduction': L('另一項待審可用日減少申請', 'Another pending availability reduction')}
+                names = {'fixed_assist_day': L('Assist. in charge 固定當值日', 'Fixed Assist. in charge day'),
+                         'published_assignment': L('已發布的當值安排', 'Published assignment'),
+                         'pending_reduction': L('另有更改可當值日的申請待批', 'Another pending availability reduction')}
                 for conflict in preview['conflicts']:
                     ui.label(names.get(conflict.get('kind'), L('安排須重新核對', 'Arrangement needs review')))
                     if conflict.get('kind') == 'fixed_assist_day':
@@ -556,7 +556,7 @@ async def head_collection_page(identifier: str):
                     elif conflict.get('kind') == 'pending_reduction':
                         ui.label(f"v{conflict['requestVersion']}").classes('text-sm')
                         reference_details((L('申請參考編號', 'Request reference'), conflict['requestId']))
-                        ui.link(L('開啟既有可用日審核', 'Open existing availability reviews'),
+                        ui.link(L('審核更改可當值日的申請', 'Open existing availability reviews'),
                             '/members/head/availability')
                 if preview['canApply']:
                     description = ui.label(L('核對日子及版本後再套用；結果以處理狀態為準。',
@@ -617,7 +617,7 @@ async def head_collection_page(identifier: str):
                         ui.label(response['receivedAt']).classes('text-sm')
                         ui.label(_application_text(response.get('application'))).props('data-testid=head-response-application')
                         if (response.get('application') or {}).get('status') == 'pending':
-                            ui.button(L('重新核對待處理可用日', 'Review pending availability'),
+                            ui.button(L('重新核對可當值日', 'Review pending availability'),
                                 on_click=lambda: review_application(person_id,
                                     f"{response['displayName']} · {response['className']}")).props('outline data-testid=head-application-review')
             except PermissionError:
@@ -650,18 +650,18 @@ async def head_collection_page(identifier: str):
                         ui.link(L('核對／調整分類', 'Review / adjust classification'),
                             '/members/head/memberships?' + urlencode({'person_id': item['personId'], 'membership_id': item['membershipId']})).classes('min-h-11')
                         availability = {'awaiting_response': L('等待回覆', 'Awaiting response'),
-                            'content_disposed': L('問卷原文已處置；有效可用日另行保留', 'Original content disposed; effective availability retained separately'),
-                            'none_available': L('暫無可當值日已生效', 'No availability applied'),
-                            'application_pending': L('可用日待處理', 'Availability pending'),
-                            'applied': L('常規／Assist. in charge 可用日已生效', 'Regular/Assist. in charge availability applied')}
-                        ui.label(availability.get(item.get('availabilityStatus'), L('可用日狀態須核對', 'Availability status needs checking'))).props('data-testid=head-availability-status')
+                            'content_disposed': L('問卷原文已移除，已生效的可當值日另行保留', 'Original content disposed; effective availability retained separately'),
+                            'none_available': L('「暫無可當值日」已生效', 'No availability applied'),
+                            'application_pending': L('可當值日待處理', 'Availability pending'),
+                            'applied': L('常規及 Duty Supervisor 的可當值日已生效', 'Regular and Duty Supervisor availability applied')}
+                        ui.label(availability.get(item.get('availabilityStatus'), L('請核對可當值日', 'Availability status needs checking'))).props('data-testid=head-availability-status')
                         binding = {'unmapped': L('未設定信箱', 'Mailbox not prepared'), 'mapped': L('已有綁定', 'Binding prepared')}
                         access = {'not_activated': L('尚未啟用', 'Not activated'), 'active': L('登入可用', 'Access active'), 'unavailable': L('登入不可用', 'Access unavailable')}
                         ui.label(binding[item['binding']] + ' · ' + access[item['access']]).classes('text-sm')
                         if item['revision']:
                             ui.button(L('查看回覆', 'View response'), on_click=lambda _, pid=item['personId']: show(pid)).props('outline data-testid=head-view-response')
                         if item['pendingReduction']:
-                            ui.link(L('另有可用日減少申請', 'Separate availability reduction request'), '/members/head/availability')
+                            ui.link(L('查看另一份更改可當值日的申請', 'Separate availability reduction request'), '/members/head/availability')
                             reference_details((L('申請參考編號', 'Request reference'), item['pendingReduction']['id']))
             pager.clear()
             with pager:
@@ -712,7 +712,7 @@ async def head_collection_page(identifier: str):
                 return
             state.update(busy=True, changeOutcome='submitting')
             change_recovery.clear()
-            status.set_text(L('正在保存收集狀態，請等候結果。', 'Saving the collection state; wait for the result.'))
+            status.set_text(L('正在更新問卷收集狀態…', 'Saving the collection state; wait for the result.'))
             toggle.disable()
             try:
                 receipt = await run.io_bound(service.set_collection_open, intent.identifier,
@@ -735,7 +735,7 @@ async def head_collection_page(identifier: str):
                 return
             if result['outcome'] == 'committed':
                 receipt = result['receipt']
-                message = (L('原先的收集狀態變更已保存。', 'The original collection state change was saved.') + ' ' +
+                message = (L('已儲存上次更改的問卷收集狀態。', 'The original collection state change was saved.') + ' ' +
                     _collection_backup_text(receipt))
                 status.set_text(message)
                 # A replayed receipt is historical evidence, not the current

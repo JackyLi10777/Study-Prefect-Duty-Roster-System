@@ -27,13 +27,13 @@ def _person_options(rows):
 
 def blocker_label(code):
     return {
-        "merged_person_requires_correction": L("此身份已合併，請先核對身份更正。", "This identity is merged; resolve the correction first."),
+        "merged_person_requires_correction": L("此人的資料已合併，請先核對更正紀錄。", "This identity is merged; resolve the correction first."),
         "membership_year_already_exists": L("該學年已有隊籍，不能重複建立。", "A membership already exists for that school year."),
-        "membership_dates_overlap": L("隊籍日期重疊，請修正日期。", "Membership dates overlap; correct the dates."),
+        "membership_dates_overlap": L("新舊隊籍的有效期有重疊，請修改日期。", "Membership dates overlap; correct the dates."),
         "head_membership_requires_system_administrator": L("請由現任 Head 處理新任 Head 的隊籍。", "A current Head must confirm the new Head’s membership."),
-        "assist_weekday_already_owned": L("該學年的 Assist. in charge 固定星期已有負責人。", "That year's fixed Assist. in charge weekday already has an owner."),
-        "confirmed_availability_required": L("未找到可沿用的已確認可當值日。請核對成員資料後另行確認。", "No confirmed recurring availability was found. Review the member's information before confirming new values."),
-    }.get(code, code)
+        "assist_weekday_already_owned": L("該學年已有其他人固定在這一天擔任 Assist. in charge。", "That year's fixed Assist. in charge weekday already has an owner."),
+        "confirmed_availability_required": L("沒有可沿用的紀錄。請取消勾選「沿用上次已確認的可當值日」，再選擇可當值的日子。", "No confirmed days are available. Untick ‘Carry forward availability’ and choose the weekdays."),
+    }.get(code, L("未能建立隊籍，請核對成員資料及日期。", "Check the member’s details and dates before creating the membership."))
 
 
 def _enrolment_receipt_matches(result, attempt):
@@ -77,8 +77,6 @@ async def membership_page(person_id: str = '', membership_id: str = ''):
         if protected.is_deleted:
             return
         membership_chrome(protected, roles=roles)
-        ui.label(L("可選擇是否沿用已確認的恆常可當值日。帳戶、過往隊籍及已發布當值不變。",
-            "Choose whether to carry forward confirmed recurring availability. Accounts, past memberships and published duties stay unchanged."))
         from nicegui_app.ui.member_profile_settings import SettingEditor
         from roster_core.member_profile_settings import CLASSIFICATION_OPERATION
         classification_service = portal.profile_settings()
@@ -98,8 +96,9 @@ async def membership_page(person_id: str = '', membership_id: str = ''):
             if classification_editor[0] is not None:
                 classification_editor[0].dispose()
         mutation = MemberMutation(protected, status,
-            describe=lambda r: L('隊籍已建立，通知已記錄', 'Membership created; notification recorded') + f" · {r['yearStart']}",
-            validator=_enrolment_receipt_matches, test_id='membership', on_terminal=dispose_children)
+            describe=lambda r: L(f"已建立 {r['yearStart']}–{r['yearStart']+1} 學年隊籍，並已發出站內通知。",
+                f"Membership created; notification recorded · {r['yearStart']}–{r['yearStart']+1}"),
+            validator=_enrolment_receipt_matches, test_id='membership', concise=True, on_terminal=dispose_children)
         def classification_busy():
             editor = classification_editor[0]
             return bool(editor and (editor.busy or editor.attempt and editor.attempt.outcome in {'unknown', 'in_flight'}))
@@ -123,8 +122,8 @@ async def membership_page(person_id: str = '', membership_id: str = ''):
             if classification_busy() or mutation.busy or mutation.unresolved():
                 restore_classification_scope()
                 if editor is not None:
-                    editor.status.set_text(L('先處理原分類指令，再更換人員或隊籍。',
-                        'Resolve the original classification command before changing person or membership.'))
+                    editor.status.set_text(L('請先核對上次更改分類的結果，再選擇其他人員或隊籍。',
+                        'Check the previous classification change before changing person or membership.'))
                 return False
             if editor is None:
                 return True
@@ -138,15 +137,15 @@ async def membership_page(person_id: str = '', membership_id: str = ''):
                         or classification_busy() or mutation.busy or mutation.unresolved()):
                     return False
                 if dirty is None:
-                    editor.status.set_text(L('請先完成輸入法文字或目前操作；分類輸入仍保留。',
+                    editor.status.set_text(L('請先完成輸入或目前的操作。已填寫的分類資料會保留。',
                         'Finish composing text or the current operation first. Classification input is retained.'))
                     return False
                 if not dirty:
                     return True
                 with ui.element('div').classes('hidden') as dialog_owner, dialog(
                         title=L('放棄未儲存的分類調整？', 'Discard unsaved classification changes?'),
-                        description=L('只放棄目前分類的選擇、原因及未提交核對；右方新學年隊籍表單保持不變。',
-                            'Discard only this classification choice, reason and unsubmitted review. The new-year enrolment form stays unchanged.'),
+                        description=L('如放棄更改，已選的分類及填寫的原因會一併清除。新學年隊籍的資料會保留。',
+                            'This clears the selected classification and reason. The new-year enrolment form stays unchanged.'),
                         presentation='alert', test_id='classification-discard-confirm') as modal:
                     ui.button(L('保留並返回', 'Keep editing'), on_click=lambda: modal.submit(False)).props('flat data-testid=classification-keep-editing')
                     ui.button(L('放棄並切換', 'Discard and switch'), on_click=lambda: modal.submit(True)).props('data-testid=classification-discard-switch')
@@ -209,10 +208,14 @@ async def membership_page(person_id: str = '', membership_id: str = ''):
         def changed():
             if not mutation.alive():
                 return
+            if state["review"] is not None and not mutation.blocked():
+                mutation.note("")
             state.update(review=None, command=None)
             state["generation"] += 1
             confirmation.set_value(False)
+            confirmation.set_visibility(False)
             submit.disable()
+            submit.set_visibility(False)
             evidence.clear()
             if mutation.unresolved():
                 mutation.note('')
@@ -244,7 +247,7 @@ async def membership_page(person_id: str = '', membership_id: str = ''):
                 return False
             except Exception:
                 if mutation.alive() and generation == state['searchGeneration']:
-                    mutation.note(L('搜尋失敗，輸入已保留。請重新搜尋以核對目前版本。',
+                    mutation.note(L('未能搜尋人員，請再試一次。已填寫的資料會保留。',
                         'Search failed; input is retained. Search again to verify current versions.'))
                 return False
 
@@ -268,34 +271,39 @@ async def membership_page(person_id: str = '', membership_id: str = ''):
                 classification_editor[0] = None
             classification_root.clear()
             changed()
-            person_generation, identity = state["personGeneration"], person.value
+            desk.enrol.set_visibility(bool(person.value))
+            await refresh_history(person.value)
+
+        async def refresh_history(identity):
+            person_generation = state.get("personGeneration", 0)
             history.clear()
             classification_selector[0] = None
-            if not person.value:
+            if not identity:
                 return
             try:
                 rows = await run.io_bound(lambda: service.profiles(identity))
-                if not mutation.alive() or person_generation != state["personGeneration"] or person.value != identity:
+                if not mutation.alive() or person_generation != state.get("personGeneration", 0) or person.value != identity:
                     return
                 with history:
                     if rows:
                         ui.label(L('隊籍紀錄', 'Membership history')).classes('font-semibold').props(
                             'role=heading aria-level=2 data-testid=membership-history-heading')
                     for row in rows:
-                        ui.label(f"{row['year_start']}–{row['year_start']+1} · {row['class_name']} · {row['starts_on']} → {row['ends_before']}")
+                        period = date_range_text(row["starts_on"], date.fromisoformat(row["ends_before"]) - timedelta(days=1))
+                        ui.label(f"{row['year_start']}–{row['year_start']+1} · {row['class_name']}\n{period}").classes("head-membership-period")
                     async def membership_selected(event):
                         if (mutation.alive() and classification_selector[0] is selector
                                 and not selector.is_deleted and person.value == identity):
                             await show_classification(event.value)
                     selector = ui.select({row['membership_id']: f"{row['year_start']}–{row['year_start']+1}" for row in rows},
-                        label=L('調整既有隊籍分類', 'Classify existing membership'),
+                        value=state.get('selectedMembership'), label=L('更改隊籍分類', 'Classify existing membership'),
                         on_change=membership_selected).props('data-testid=classification-membership data-sy-browse-only').classes('w-full')
                     classification_selector[0] = selector
             except PermissionError:
                 mutation.deny()
             except Exception:
-                if mutation.alive() and person_generation == state['personGeneration']:
-                    mutation.note(L("未能讀取隊籍，請重試。", "Could not read memberships; retry."))
+                if mutation.alive() and person_generation == state.get('personGeneration', 0):
+                    mutation.note(L("未能載入隊籍紀錄，請重新整理頁面。", "Reload the page to see the membership history."))
 
         def year_changed():
             if not mutation.alive():
@@ -311,11 +319,12 @@ async def membership_page(person_id: str = '', membership_id: str = ''):
             return {"yearStart": int(year.value), "startsOn": start.value, "endsBefore": end.value,
                 "form": form.value, "className": class_name.value, "roleCode": role.value,
                 "availableDays": None if carry.value else list(days.value or []), "needsMentoring": mentoring.value,
-                "fixedGeneralDuty": fixed.value, "selectDirectory": directory.value}
+                "fixedGeneralDuty": fixed.value if role.value == "assistant_head" else "NONE", "selectDirectory": directory.value}
 
         async def preview():
             if mutation.blocked() or classification_busy() or state["busy"] or person.value not in state["people"]:
                 return
+            changed()
             state["busy"] = True
             generation = state["generation"]
             try:
@@ -329,7 +338,6 @@ async def membership_page(person_id: str = '', membership_id: str = ''):
                         or result['values'] != proposed or type(result['systemAdministrator']) is not bool):
                     raise ValueError('The preview does not match the selected person and school-year profile')
                 confirmation.set_value(False)
-                state.update(review=result, command="membership:"+uuid4().hex)
                 evidence.clear()
                 with evidence:
                     person_text = _person_label({**option, "name": result["name"]})
@@ -344,22 +352,27 @@ async def membership_page(person_id: str = '', membership_id: str = ''):
                             "role=status data-testid=membership-head-overlap")
                     source = result.get('recurringAvailabilitySource')
                     if source:
-                        ui.label(L(f"沿用 {source['yearStart']}–{source['yearStart']+1} 已確認的恆常可當值日。",
+                        ui.label(L(f"沿用 {source['yearStart']}–{source['yearStart']+1} 學年已確認的可當值日。",
                             f"Carry forward confirmed recurring availability from {source['yearStart']}–{source['yearStart']+1}."))
                     weekdays = L("、", ", ").join(day_names[day] for day in result["effectiveAvailableDays"])
                     ui.label(L("可當值日 · ", "Available · ") + weekdays if weekdays else
                              L("沒有恆常可當值日", "No recurring availability"))
-                    ui.label(L("手動起始分為零，保留過往當值紀錄。", "Manual starting points are zero. Previous duty records are kept."))
+                    ui.label(L("新學年的起始分數為零。過往的當值紀錄會保留。", "Manual starting points are zero. Previous duty records are kept."))
                     if proposed["selectDirectory"]:
                         ui.label(L("名冊會顯示這學年的資料。", "The directory will show this year's profile."))
                     for code in result["blockers"]:
                         ui.label(blocker_label(code)).props("role=alert")
-                status.set_text(L("已核對，尚未儲存。", "Reviewed; not saved."))
+                if result["blockers"]:
+                    return
+                state.update(review=result, command="membership:"+uuid4().hex)
+                confirmation.set_visibility(True)
+                submit.set_visibility(True)
+                mutation.note(L("已核對，尚未建立隊籍。", "Reviewed. Membership not yet created."))
             except PermissionError:
                 mutation.deny()
             except Exception:
                 if mutation.alive() and generation == state['generation']:
-                    mutation.note(L("請檢查學年、日期及必要欄位；身份版本變更時重新搜尋。", "Check year, dates and required fields; search again if the person version changed."))
+                    mutation.note(L("請核對學年、日期、班別及職務。如成員資料已更改，請重新搜尋。", "Check the school year, dates, class and role. Search again if the person’s details have changed."))
             finally:
                 state["busy"] = False
 
@@ -383,12 +396,16 @@ async def membership_page(person_id: str = '', membership_id: str = ''):
                 if state['command'] == command:
                     state.update(review=None, command=None)
                     confirmation.set_value(False)
+                    confirmation.set_visibility(False)
+                    submit.set_visibility(False)
                     evidence.clear()
                 # A receipt never overwrites a newer person projection, especially on replay.
                 if not await search(pager.page):
                     if mutation.alive():
                         raise OSError('Current person projection could not refresh')
                     return
+                if mutation.alive() and person.value == captured['personId']:
+                    await refresh_history(person.value)
                 if mutation.alive():
                     await ui.run_javascript("document.querySelector('[data-testid=membership-status]')?.focus()")
             try:
@@ -419,31 +436,40 @@ async def membership_page(person_id: str = '', membership_id: str = ''):
         person = ReferenceSearchSelect(_person_options(state["people"]), reference=None,
             label=L("現有人員", "Existing person")).classes("w-full").props("data-testid=membership-person data-sy-browse-only")
         history = ui.column().classes("w-full gap-1")
-        year = ui.number(L("學年開始年份", "School year starts in"), min=1, max=9998, step=1, on_change=year_changed).classes("w-full").props("data-testid=membership-year")
-        start = ui.input(L("隊籍開始日（包括）", "Membership starts (inclusive)"), on_change=changed).props("type=date").classes("w-full")
-        end = ui.input(L("隊籍結束日（不包括）", "Membership ends (exclusive)"), on_change=changed).props("type=date").classes("w-full")
+        year = ui.number(L("學年（起始年份）", "School year starts in"), min=1, max=9998, step=1, on_change=year_changed).classes("w-full").props("data-testid=membership-year")
+        start = ui.input(L("隊籍生效日期", "Membership starts (inclusive)"), on_change=changed).props("type=date").classes("w-full")
+        end = ui.input(L("隊籍失效日期", "Membership ends (exclusive)"), on_change=changed).props("type=date").classes("w-full")
         form = ui.select(["F.3", "F.4", "F.5", "F.6"], label=L("年級", "Form"), on_change=changed).classes("w-full").props("data-testid=membership-form")
         class_name = ui.input(L("班別", "Class"), on_change=changed).classes("w-full").props("data-testid=membership-class")
+        def role_changed():
+            changed()
+            fixed.set_visibility(role.value == "assistant_head")
+
         role = ui.select({code: role_label(code) for code in ("study_prefect", "assistant_head", "head")},
-            label=L("本學年職務", "Role for this year"), on_change=changed).classes("w-full").props("data-testid=membership-role")
+            label=L("本學年職務", "Role for this year"), on_change=role_changed).classes("w-full").props("data-testid=membership-role")
         day_names = {"MONDAY": L("星期一", "Monday"), "TUESDAY": L("星期二", "Tuesday"), "WEDNESDAY": L("星期三", "Wednesday"),
             "THURSDAY": L("星期四", "Thursday"), "FRIDAY": L("星期五", "Friday")}
         days = ui.select(day_names, multiple=True, label=L("恆常可當值日", "Recurring available weekdays"), on_change=changed).classes("w-full").props("data-testid=membership-days")
         def carry_changed():
             changed()
+            days.set_visibility(not carry.value)
             days.set_enabled(not carry.value and not mutation.blocked())
-        carry = ui.checkbox(L('沿用上一個學年已確認的恆常可當值日', 'Carry forward the last confirmed recurring availability'),
+        carry = ui.checkbox(L('沿用上次已確認的可當值日', 'Carry forward availability'),
             value=True, on_change=carry_changed).props('data-testid=membership-carry-availability')
         days.disable()
-        fixed = ui.select({"NONE": L("沒有固定星期", "No fixed weekday"), **day_names}, value="NONE", label=L("Assist. in charge 固定星期", "Fixed Assist. in charge weekday"), on_change=changed).classes("w-full")
-        mentoring = ui.checkbox(L("需要師徒支援", "Needs mentoring support"), on_change=changed)
-        directory = ui.checkbox(L("在名冊管理顯示本學年設定（不改變日期資格）", "Show this year's profile in directory management (eligibility stays date-based)"), on_change=changed)
+        days.set_visibility(False)
+        fixed = ui.select({"NONE": L("不設固定當值日", "No fixed weekday"), **day_names}, value="NONE", label=L("固定當值日（舊制 Assist. in charge）", "Fixed Assist. in charge weekday (legacy mode)"), on_change=changed).classes("w-full")
+        fixed.set_visibility(False)
+        mentoring = ui.checkbox(L("需要安排師徒支援", "Needs mentoring support"), on_change=changed)
+        directory = ui.checkbox(L("在名冊顯示本學年的資料", "Use this year's details in the directory"), on_change=changed)
         reason = ui.textarea(L("原因（選填）", "Reason (optional)")).classes("w-full").props("autogrow rows=2 maxlength=1000")
         preview_button = ui.button(L("核對隊籍", "Review membership"), on_click=preview).props("outline data-testid=membership-review")
         evidence = ui.column().classes("w-full gap-2")
-        confirmation = ui.checkbox(L("我已確認身份、日期及新學年設定", "I confirm the person, dates and new-year profile"), on_change=lambda: submit.set_enabled(bool(not mutation.blocked() and state["review"] and not state["review"]["blockers"] and confirmation.value)) if mutation.alive() else None).props("data-testid=membership-confirm")
+        confirmation = ui.checkbox(L("我已核對成員資料、隊籍有效期及當值安排", "I confirm the person, dates and new-year profile"), on_change=lambda: submit.set_enabled(bool(not mutation.blocked() and state["review"] and not state["review"]["blockers"] and confirmation.value)) if mutation.alive() else None).props("data-testid=membership-confirm")
         submit = ui.button(L("建立隊籍", "Create membership"), on_click=apply).props("data-testid=membership-submit")
+        confirmation.set_visibility(False)
         submit.disable()
+        submit.set_visibility(False)
         scope_year = roles.get("studyWorkYear") if roles.get("systemAdministrator") else roles.get("headMembershipYear")
         if scope_year is not None:
             year.props("readonly")
@@ -465,7 +491,7 @@ async def membership_page(person_id: str = '', membership_id: str = ''):
             if not mutation.alive():
                 return False
             if locked():
-                mutation.note(L('請先核對原隊籍或分類操作及待處理復原結果。',
+                mutation.note(L('請先核對上次更改隊籍或分類的結果。',
                     'Reconcile the membership or classification operation and pending recovery first.'))
                 return False
             return await confirm_native_page_leave() and mutation.alive() and not locked()
@@ -478,12 +504,12 @@ async def membership_page(person_id: str = '', membership_id: str = ''):
                 mutation.deny()
                 return
             except Exception:
-                mutation.note(L('未能核對人員／隊籍連結。', 'Could not verify the person/membership link.'))
+                mutation.note(L('未能核對此人的隊籍。', 'Could not verify the person/membership link.'))
                 return
             if not mutation.alive():
                 return
             if membership_id not in {row['membership_id'] for row in profiles}:
-                ui.label(L('人員／隊籍連結不符。', 'Person/membership link does not match.')).props('role=alert')
+                ui.label(L('所選隊籍不屬於此人。', 'Person/membership link does not match.')).props('role=alert')
             elif not has_study_work_access(roles):
                 mutation.note(L('如要調整分類，請先選擇本學年的隊伍工作範圍；亦可搜尋人員處理隊籍。',
                     'Choose the current team work scope to adjust classification, or search for a person to manage membership.'))
@@ -502,7 +528,7 @@ async def membership_page(person_id: str = '', membership_id: str = ''):
                         return
                     if (current['scope']['personId'] != person_id or current['scope']['membershipId'] != membership_id
                             or direct['id'] != person_id or direct['version'] != current['personVersion']):
-                        mutation.note(L('人員／隊籍連結或版本已變更。請重新搜尋核對。',
+                        mutation.note(L('成員資料或隊籍已有更改，請重新搜尋。',
                                         'The person/membership link or version changed. Search again to verify.'))
                         return
                     state['people'][person_id] = direct

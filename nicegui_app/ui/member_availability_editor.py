@@ -126,7 +126,7 @@ class AvailabilityEditor:
                     ui.label(L("週" + name[-1], name[:3])).classes("weekday-short")
                 self.checks[day.name] = control
         self.reason = ui.textarea(L("更改原因（選填）", "Reason for change (optional)") if self.head else
-            L("申請減少的原因（必填）", "Reason for reducing availability (required)")).classes("w-full").props(f"autogrow maxlength=1000 data-testid={self.prefix}-reason")
+            L("申請原因（必填）", "Reason for reducing availability (required)")).classes("w-full").props(f"autogrow maxlength=1000 data-testid={self.prefix}-reason")
         self.preview = ui.column().classes("w-full gap-2").props(f"data-testid={self.prefix}-preview")
         self.keep = ui.checkbox(L("保留已發布的當值安排", "Keep published duties unchanged"), value=False).classes("min-h-11") if self.head else None
         self.coordinate_button = ui.button(L("逐項處理受影響當值", "Review affected duties individually"),
@@ -219,7 +219,7 @@ class AvailabilityEditor:
 
     def pending_days(self, days):
         self.waiting = tuple(days)
-        self.waiting_label.set_text(L("已申請減少，待 Head 批准：", "Pending Head approval to remove: ") + days_label(days) if days else "")
+        self.waiting_label.set_text(L("已申請改為不可當值（等候 Head 批准）：", "Pending Head approval to remove: ") + days_label(days) if days else "")
         self.show_result(self.remote is None and self.desired() == tuple(self.base["days"]))
 
     def show_result(self, unchanged):
@@ -302,7 +302,7 @@ class AvailabilityEditor:
         except Exception as error:
             if fresh():
                 self.edit_status.set_text(L("未能核對，請檢查固定當值日或聯絡 Head。", "Check your fixed duty day or contact the Head.")
-                    if isinstance(error, ValueError) else L("未能核對，修改仍在這裏。", "Could not check your changes. Your edits are here."))
+                    if isinstance(error, ValueError) else L("未能核對，已保留你的修改。", "Could not check your changes. Your edits are here."))
                 self.reconcile_button.set_visibility(True)
             return
         if not fresh() or (desired, version) != (self.desired(), self.base["version"]):
@@ -313,15 +313,15 @@ class AvailabilityEditor:
         self.preview.clear()
         with self.preview:
             if added:
-                ui.label(L("儲存後新增：", "Available after saving: ") + days_label(added))
+                ui.label(L("新增可當值日：", "Available after saving: ") + days_label(added))
             if self.head:
                 if removed:
-                    ui.label(L("儲存後減少：", "Removed after saving: ") + days_label(removed))
+                    ui.label(L("改為不可當值：", "Removed after saving: ") + days_label(removed))
                 ui.label(L("儲存後可當值：", "Available after saving: ") + days_label(result["after"]))
                 render_affected(result["affected"], passive=False)
             elif removed:
-                ui.label(L("申請減少：", "Request to remove: ") + days_label(removed))
-                ui.label(L("Head 批准前，這些日子仍可安排當值。",
+                ui.label(L("申請改為不可當值：", "Request to remove: ") + days_label(removed))
+                ui.label(L("Head 批准前，原有的可當值日仍然有效。",
                            "These days stay available until the Head approves.")).classes("text-sm")
                 if result["affected"]:
                     render_affected(result["affected"])
@@ -340,7 +340,7 @@ class AvailabilityEditor:
                 self.coordination_holder.set_visibility(self.coordinating)
         else:
             self.save_button.set_text(L("儲存並提交申請", "Save and submit") if added and removed else
-                L("提交減少申請", "Request reduction") if removed else L("確認儲存", "Confirm and save"))
+                L("提交申請", "Request reduction") if removed else L("確認儲存", "Confirm and save"))
         self.update_dirty()
 
     async def retry_review(self):
@@ -500,7 +500,7 @@ class AvailabilityEditor:
             self.edit_status.set_text(L("無法核對 · 尚未提交", "Could not check · Not submitted"))
             self.reconcile_button.set_visibility(True)
             self.receipt.set_visibility(True)
-            self.mutation.note(L("無法取得新版；沒有替換任何輸入。請檢查身份或連線後重試。", "Latest version unavailable. No input was replaced; check identity or connection and retry."))
+            self.mutation.note(L("未能載入最新資料，已保留你的修改。請檢查登入狀態及網絡連線後再試。", "Latest version unavailable. No input was replaced; check identity or connection and retry."))
         finally:
             self.set_busy(False)
 
@@ -579,7 +579,7 @@ class AvailabilityEditor:
         except PermissionError:
             self.mutation.deny()
         except Exception:
-            self.mutation.note(L("未能完成核對；輸入保留，請重新讀取。", "Review unavailable; input retained. Read the latest state."))
+            self.mutation.note(L("未能完成核對，已保留你的修改。請重新載入。", "Review unavailable; input retained. Read the latest state."))
         finally:
             self.set_busy(False)
         if self.alive() and self.mutation.attempt and self.mutation.attempt["state"] == "not_committed":

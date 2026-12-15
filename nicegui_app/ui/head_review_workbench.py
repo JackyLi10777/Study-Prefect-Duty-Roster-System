@@ -65,5 +65,5 @@ def request_context(record, days_label):
         if not scope.get("restriction"):
             ui.label(L("整日", "Whole day"))
     else:
-        ui.label(L('申請減少：', 'Requested reduction: ') + days_label(record['removals']))
+        ui.label(L('申請改為不可當值：', 'Requested reduction: ') + days_label(record['removals']))
         ui.label(L('恆常可當值日', 'Recurring available weekdays')).classes('head-review-meta')

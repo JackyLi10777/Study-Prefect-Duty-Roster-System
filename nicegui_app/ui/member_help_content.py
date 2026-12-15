@@ -136,7 +136,7 @@ TOPICS = (
 - **未儲存**　修正標示的項目。如有其他更新，先核對已儲存的回覆。如連線中斷，恢復後可按「重新讀取回覆」。
 - **暫時未能確認：** 留在本頁用「查閱提交結果」核對原提交，不要另送一筆。重新查看最新回覆不能單獨證明原提交的結果。
 
-**可用日：**「已生效」用於常規／Assist. in charge 排班；「待 Head 跟進」保留原可用日，不會直接更改已公布當值。CP 另選日子；若「暫無可當值日」已生效，常規、Assist. in charge 及 CP 均不能排班。
+**可當值日**　「已生效」適用於常規及 Duty Supervisor 當值，CP 須另選日子。如須等候 Head 跟進，原有設定及已發布的當值安排維持不變。「暫無可當值日」生效後，不能安排常規、Duty Supervisor 或 CP 當值。
 
 **注意：** 未儲存輸入只保留在目前頁面，不保證離開後可找回。權限失效不表示原提交已取消。""",
         """1. From **My duties**, open **Annual availability questionnaires** and select the academic year. Check your name, class and verified membership for that year. Ask Head about incorrect details or a missing questionnaire; a school mailbox does not grant membership.
@@ -150,7 +150,7 @@ TOPICS = (
 - **Not saved**　Correct the marked fields. Check any newer response before saving. After a disconnection, select **Refresh response** when back online.
 - **Cannot yet confirm:** stay on this page and **Check submission result** for the original command; do not send another submission. Reading the latest response alone does not establish that command's outcome.
 
-**Availability:** **Applied** sets Regular/Assist. in charge availability. **Head follow-up needed** keeps previous availability; published duties are not changed directly. CP days are selected separately. Applied **No available weekday** prevents Regular, Assist. in charge and CP scheduling.
+**Availability:** **Applied** sets Regular and Duty Supervisor availability. **Head follow-up needed** keeps previous availability; published duties are not changed directly. CP days are selected separately. Applied **No available weekday** prevents Regular, Duty Supervisor and CP scheduling.
 
 **Remember:** unsaved input belongs to the current page; recovery after leaving is not guaranteed. Losing access does not mean a submission was cancelled.""")),
     ("roster", "member", ("我的當值與全隊更表", "My duties and the team roster"), (
@@ -266,7 +266,7 @@ The recipient must reply on the website. Opening or copying a message does not s
 
 **Changed arrangements:** inspect the same obligation and its history, then review current posts. Do not create duplicate debt or assume an old promise can still be applied directly.""")),
     ("availability", "member", ("恆常可當值日與指定日期變更", "Recurring availability and date-specific changes"), (
-        """1. 在「我的可當值日」勾選每週可當值的日子。核對畫面列出的變更，再確認儲存或提交減少申請。只改一日或幾日，展開「指定日期請假／新增可當值日」。
+        """1. 在「我的可當值日」勾選每週可當值的日子。新增的日子在儲存後生效。如要將某天改為不可當值，請填寫原因並提交申請，等候 Head 批准。只更改個別日期，可展開「指定日期請假／新增可當值日」。
 2. 選「請假」或「新增可當值日」，再選常規週表或 CP。只改一日填「日期」即可。多日才填結束日期及勾選適用星期。
 3. 如要請假，選整日、指定時段、指定崗位或兩者，填寫原因。選「查看日期及變更預覽」，核對受影響的當值，再提交。
 4. 新增可當值日儲存後即時生效。請假須等候 Head 批准。已發布的當值由 Head 保留或另行安排，請核對最新更表。
@@ -393,9 +393,9 @@ If the page reloads or you need to sign in again, check the latest versions in *
 
 1. 開啟[學年問卷管理](/members/head/availability-collections)，在「學年起始年份」填 2026，建立 2026/27 問卷。「建立問卷（先暫停收集）」不會立即開放。
 2. 進入問卷，核對學年，再按「開放收集」並確認。使用頁面的「成員填寫連結」。
-3. 查看「應填／已收到／待核對／名冊外歷史」，用姓名或班別「搜尋／核對」，再「查看回覆」。分清尚未提交、暫無可當值日已生效、可用日待處理及常規／Assist. in charge 可用日已生效；收到回覆不等於已套用。
-4. 對待處理回覆按「重新核對待處理可用日」，比較目前及要求日子。須先按既有流程處理列出的安排；只有核對通過才可「確認套用這份回覆」。這不會取消安排、代替批准或直接修改已公布當值。
-5. 收集完成後按「暫停收集」並確認；停止新提交及修改，保留所有回覆。已儲存回覆仍可重新核對待處理可用日。
+3. 按姓名或班別搜尋，再按「查看回覆」。留意可當值日是否已生效，或仍有待跟進。
+4. 按「重新核對可當值日」，比較現時的安排和成員選擇的日子。如有衝突，請先處理。核對無誤後，按「確認套用這份回覆」。此操作不會代為批准申請或更改已發布的當值安排。
+5. 收集完成後，按「暫停收集」並確認。成員不能再提交或修改回覆，Head 仍可核對已收到的回覆。
 
 **未能確認建立或開關結果：** 先重新核對列表或狀態；問卷已存在或已達到所需狀態，就不要再建立或切換。只可在原頁仍保留原操作時重試同一未改動的意圖；重新載入或離開頁面不會保留原操作。已儲存但備份待處理時保留畫面的結果訊息，交由維護者處理，不要重做已確認的操作；此管理頁沒有成員表單的「查閱提交結果」功能。
 
@@ -406,7 +406,7 @@ If the page reloads or you need to sign in again, check the latest versions in *
 
 1. Open [annual collection management](/members/head/availability-collections). Enter 2026 under **Academic year starting in** for 2026/27, then **Create closed collection**. Creation does not open submissions.
 2. Open the collection, check the year, then **Open collection** and confirm. Use its **Member form link**.
-3. Review expected, received, clarification and historical counts. **Search / refresh** by name or class, then **View response**. Distinguish awaiting response, no availability applied, availability pending and Regular/Assist. in charge availability applied. A received response is not necessarily applied.
+3. Review expected, received, clarification and historical counts. **Search / refresh** by name or class, then **View response**. Distinguish awaiting response, no availability applied, availability pending and Regular and Duty Supervisor availability applied. A received response is not necessarily applied.
 4. **Review pending availability**, comparing current and requested days. Resolve the listed arrangements through existing workflows first. Only a successful review enables **Apply this reviewed response**. This does not cancel assignments, replace approval or directly change published duties.
 5. When finished, **Close collection** and confirm. New submissions and corrections stop; existing responses remain. Pending availability can still be reviewed for a saved response.
 

@@ -486,8 +486,8 @@ async def member_home():
                   "Your verified identity matches the authorized directory. Activate your own access without individual approval."))
             receipt = ui.label().props("role=status aria-live=polite data-testid=member-activation-status")
             mutation = MemberMutation(surface, receipt,
-                describe=lambda _: L("帳戶已啟用", "Account activated"),
-                validator=_activation_receipt_matches, test_id="member-activation")
+                describe=lambda _: L("帳戶已啟用。", "Account activated."),
+                validator=_activation_receipt_matches, test_id="member-activation", concise=True)
             if status.get('readerPreparation'):
                 title, target = L('查看已發布更表', 'View published rosters'), '/members/rosters'
             elif initial:
