@@ -232,6 +232,19 @@ Deno.test('login establishes only member session after genuine-signature validat
   } finally { globalThis.fetch = previousFetch; }
 });
 
+Deno.test('school entry shows one sign-in and reserves administrator sign-in for the maintenance-only entry', async () => {
+  const env = environment();
+  for (const path of ['/', '/view', '/?guest=1']) {
+    const html = await (await worker.fetch(request(path), env, {})).text();
+    const entry = html.match(/<nav class="mobile-entry-actions"[^>]*>([\s\S]*?)<\/nav>/)?.[1];
+    assert(entry && (entry.match(/href="\/auth\/member\/verify"/g) || []).length === 1, path);
+    assert(!entry.includes('href="/auth/member"') && entry.indexOf('mobileMemberLogin') < entry.indexOf('mobileGuestEnter'));
+    assert(!html.includes('mobileAdminLogin') && !html.includes('href="/auth/login"') && !entry.includes('secondary-access'), path);
+  }
+  const disabled = await (await worker.fetch(request('/'), {...env, MEMBER_ACCESS_ENABLED: '0'}, {})).text();
+  assert(disabled.includes('mobileAdminLogin') && disabled.includes('href="/auth/login"') && !disabled.includes('mobileMemberLogin') && !disabled.includes('secondary-access'));
+});
+
 Deno.test('member login is default off, rate limited and has a truthful no-send recovery page', async () => {
   const env = environment();
   const entry = await worker.fetch(request('/auth/member'), env, {});

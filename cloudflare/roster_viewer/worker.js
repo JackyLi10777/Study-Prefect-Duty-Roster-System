@@ -323,7 +323,13 @@ const PUBLIC_THEME_BOOTSTRAP_JS = `(() => {
   document.documentElement.dataset.theme = resolved;
 })();`;
 
-const VIEWER_HTML = `<!doctype html>
+function viewerHtml(env, guest = false) {
+  const school = env.MEMBER_ACCESS_ENABLED === '1';
+  const admin = `<a id="mobileAdminLogin" class="mobile-entry-action mobile-entry-action--admin" data-entry-role="admin" data-entry-state="idle" href="/auth/login">
+            <span><strong>管理員登入</strong><small lang="en">Administrator sign in</small></span>
+            <span class="entry-indicator" aria-hidden="true"><span class="entry-arrow">→</span><span class="entry-spinner"></span></span>
+          </a>`;
+  return `<!doctype html>
 <html lang="zh-Hant-HK">
 <head>
   <meta charset="utf-8">
@@ -336,7 +342,7 @@ const VIEWER_HTML = `<!doctype html>
   <link rel="icon" href="/favicon.png" type="image/png">
   <link rel="stylesheet" href="/viewer.css">
 </head>
-<body data-guest-bootstrap="false">
+<body data-guest-bootstrap="${guest}">
   <a class="skip-link" href="#mainContent">跳到主要內容 · Skip to main content</a>
   <header class="site-header">
     <div class="brand-lockup">
@@ -374,12 +380,12 @@ const VIEWER_HTML = `<!doctype html>
         </div>
         <h1 id="guestTitle">服事經緯 <span lang="en">Service Weave</span></h1>
         <nav class="mobile-entry-actions" aria-label="登入與試用 · Sign in or try the demo">
-          <a id="mobileAdminLogin" class="mobile-entry-action mobile-entry-action--admin" data-entry-role="admin" data-entry-state="idle" href="/auth/login">
-            <span><strong>管理員登入</strong><small lang="en">Administrator sign in</small></span>
+          ${school ? `<a id="mobileMemberLogin" class="mobile-entry-action" href="/auth/member/verify" data-entry-role="member" data-entry-state="idle">
+            <span><strong>以學校電郵登入</strong><small lang="en">Sign in with school email</small></span>
             <span class="entry-indicator" aria-hidden="true"><span class="entry-arrow">→</span><span class="entry-spinner"></span></span>
-          </a>
+          </a>` : admin}
           <a id="mobileGuestEnter" class="mobile-entry-action mobile-entry-action--guest" data-entry-role="guest" data-entry-state="idle" href="/guest">
-            <span><strong>進入訪客示範</strong><small>虛構資料、不保存 · <span lang="en">Demo · No data saved</span></small></span>
+            <span><strong>演示模式</strong><small lang="en">Demo · No data saved</small></span>
             <span class="entry-indicator" aria-hidden="true"><span class="entry-arrow">→</span><span class="entry-spinner"></span></span>
           </a>
           <p id="mobileEntryStatus" class="mobile-entry-status" aria-live="polite"></p>
@@ -387,7 +393,7 @@ const VIEWER_HTML = `<!doctype html>
 
       </div>
       <details id="publicExtras" class="public-extras">
-        <summary><span id="publicExtrasLabel">音樂、靈修與幫助 <span lang="en">· Music, reflection &amp; help</span></span></summary>
+        <summary><span id="publicExtrasLabel">經文、音樂與協助 <span lang="en">Reading, music &amp; help</span></span></summary>
         <template id="publicExtrasTemplate">
         <section class="devotional-prompt" aria-labelledby="landingDevotionalTitle">
           <div class="devotional-prompt-heading">
@@ -456,10 +462,11 @@ const VIEWER_HTML = `<!doctype html>
         <details id="loginHelp" class="login-help">
           <summary>收不到驗證碼？ <span lang="en">· Trouble signing in?</span></summary>
           <div class="login-help-body">
-            <p>Cloudflare 會把一次性驗證碼寄到已獲授權的管理員電郵。請稍候並查看垃圾郵件。</p>
-            <p lang="en">Cloudflare sends a one-time code to your approved administrator email. Allow a moment and check your spam folder.</p>
+            <p>請核對登入電郵，並查看垃圾郵件。</p>
+            <p lang="en">Check your sign-in email address and spam folder.</p>
             <div class="login-help-actions">
-              <a href="/auth/login">重新開始安全登入 <span lang="en">· Restart secure sign-in</span></a>
+              ${school ? '<a href="/auth/member">重新登入 <span lang="en">· Sign in again</span></a>'
+                : '<a href="/auth/login">重新開始安全登入 <span lang="en">· Restart secure sign-in</span></a>'}
               <a href="/support#public">報告登入問題 <span lang="en">· Report a sign-in problem</span></a>
             </div>
             <p class="login-help-reference">入口參考 · Entry reference: <code>__ENTRY_REFERENCE__</code></p>
@@ -578,6 +585,7 @@ const VIEWER_HTML = `<!doctype html>
   <script type="module" src="/viewer.js"></script>
 </body>
 </html>`;
+}
 
 const PUBLIC_SUPPORT_HTML = `<!doctype html>
 <html lang="zh-Hant-HK">
@@ -1090,6 +1098,8 @@ button, input, select, textarea { font: inherit; }
 .portal-story > .mobile-entry-actions { align-self: center; }
 .public-extras { padding: 0 28px; border-top: 1px solid var(--line); }
 .public-extras > summary { min-height: 56px; padding: 16px 0; cursor: pointer; color: var(--ink); font-size: .85rem; font-weight: 700; }
+#publicExtrasLabel { display: inline-flex; max-width: calc(100% - 1.75em); flex-wrap: wrap; gap: .15em .8em; vertical-align: top; line-height: 1.45; }
+#publicExtrasLabel [lang="en"] { font-weight: 500; }
 .public-extras > summary:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
 .public-extras[data-playing="true"] > summary::after { content: ' · 播放中 / Playing'; color: var(--brand); }
 .public-extras-content { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; }
@@ -1221,10 +1231,10 @@ button, input, select, textarea { font: inherit; }
 .mobile-entry-action > span:first-child { display: grid; gap: 1px; }
 .mobile-entry-action strong { font-size: 1rem; }
 .mobile-entry-action small { color: inherit; font-size: .875rem; font-weight: 450; }
-.mobile-entry-action:first-of-type { border-color: var(--action); background: var(--action); color: var(--action-ink); }
+.mobile-entry-actions > .mobile-entry-action:first-of-type { border-color: var(--action); background: var(--action); color: var(--action-ink); }
 .mobile-entry-action:not(:first-of-type) { background: color-mix(in srgb, var(--surface) 88%, transparent); }
 .mobile-entry-action:hover { border-color: currentColor; }
-.mobile-entry-action:first-of-type:hover { background: var(--action-hover); }
+.mobile-entry-actions > .mobile-entry-action:first-of-type:hover { background: var(--action-hover); }
 .mobile-entry-action:active { transform: scale(0.985); }
 .mobile-entry-action:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 3px; }
 .mobile-entry-status { margin: 0; color: var(--portal-story-muted); font-size: .9rem; line-height: 1.45; }
@@ -2844,6 +2854,16 @@ async function shareEntrance() {
 }
 
 const ENTRY_COPY = Object.freeze({
+  member: Object.freeze({
+    idleZh: '以學校電郵登入',
+    idleEn: 'Sign in with school email',
+    busyZh: '正在登入…',
+    busyEn: 'Signing in…',
+    slowZh: '登入需時較長，請重試',
+    slowEn: 'Sign-in is taking longer. Try again.',
+    errorZh: '未能登入，請重試',
+    errorEn: 'Could not sign in. Try again.',
+  }),
   admin: Object.freeze({
     idleZh: '管理員登入',
     idleEn: 'Administrator sign in',
@@ -2855,13 +2875,13 @@ const ENTRY_COPY = Object.freeze({
     errorEn: 'Secure sign-in could not start. Try again.',
   }),
   guest: Object.freeze({
-    idleZh: '進入訪客示範',
+    idleZh: '演示模式',
     idleEn: 'Demo · No data saved',
-    busyZh: '正在建立私人示範工作區…',
+    busyZh: '正在開啟演示模式…',
     busyEn: 'Preparing your private demo workspace…',
-    slowZh: '建立示範工作區需時較長，請重試',
+    slowZh: '開啟需時較長，請重試',
     slowEn: 'The demo workspace is taking longer. Try again.',
-    errorZh: '未能建立示範工作區，請重試',
+    errorZh: '未能開啟演示模式，請重試',
     errorEn: 'The demo workspace could not start. Try again.',
   }),
 });
@@ -2869,18 +2889,20 @@ const ENTRY_COPY = Object.freeze({
 const setEntryStatus = (role, state) => {
   const copy = ENTRY_COPY[role] || null;
   let message = '';
-  if (copy && (state === 'starting' || state === 'navigating')) {
+  if (role === 'member') {
+    if (state === 'slow' || state === 'error') message = copy[state + 'Zh'] + ' · ' + copy[state + 'En'];
+  } else if (copy && (state === 'starting' || state === 'navigating')) {
     message = role === 'admin'
       ? '正在前往 Cloudflare 安全驗證… · Opening Cloudflare secure verification…'
-      : '正在建立不保存正式資料的私人示範工作區… · Preparing a private demo workspace that never saves production data…';
+      : '正在開啟演示模式… · Opening the demo…';
   } else if (copy && state === 'slow') {
     message = role === 'admin'
       ? '連接所需時間較長。你可重試或開啟「收不到驗證碼？」取得協助。 · Connection is taking longer. Retry or open sign-in help.'
-      : '建立示範工作區所需時間較長。請重試；正式資料未被修改。 · The demo is taking longer. Retry; production data was not changed.';
+      : '開啟演示模式需時較長。請重試。 · The demo is taking longer. Please try again.';
   } else if (copy && state === 'error') {
     message = role === 'admin'
       ? '未能開始安全登入。請重試或查看登入協助。 · Secure sign-in could not start. Retry or view sign-in help.'
-      : '未能建立示範工作區。請重試。 · The demo workspace could not start. Please retry.';
+      : '未能開啟演示模式。請重試。 · The demo workspace could not start. Please retry.';
   }
   if (mobileEntryStatus) mobileEntryStatus.textContent = message;
 };
@@ -2923,7 +2945,8 @@ const setEntryState = (role, state) => {
 const trustedEntryDestination = (button) => {
   if (!(button instanceof HTMLAnchorElement)) return '';
   const role = button.dataset.entryRole || '';
-  const expectedPath = role === 'admin' ? '/auth/login' : role === 'guest' ? '/guest' : '';
+  const expectedPath = role === 'member' ? '/auth/member/verify'
+    : role === 'admin' ? '/auth/login' : role === 'guest' ? '/guest' : '';
   if (!expectedPath) return '';
   try {
     const destination = new URL(button.href, window.location.href);
@@ -3416,7 +3439,7 @@ function publicEntryReference(request) {
   return /^[A-Za-z0-9-]{1,32}$/.test(ray) ? `CF-${ray.toUpperCase()}` : gatewayReference();
 }
 
-async function publicLandingResponse(request, html = VIEWER_HTML, pageHeaders = {}) {
+async function publicLandingResponse(request, html, pageHeaders = {}) {
   const reference = publicEntryReference(request);
   const rendered = (await contentAddressedHtml(html)).replaceAll('__ENTRY_REFERENCE__', reference);
   return staticResponse(request, rendered, 200, {
@@ -5121,7 +5144,7 @@ async function route(request, env, context) {
   if (Object.hasOwn(PUBLIC_TEXT_ASSETS, path)) return publicTextAssetResponse(request, url);
   if (path === '/view') {
     if (!['GET', 'HEAD'].includes(request.method)) return methodNotAllowed('GET, HEAD');
-    return publicLandingResponse(request);
+    return publicLandingResponse(request, viewerHtml(env));
   }
   if (path.startsWith('/welcome-audio/')) {
     const trackId = path.slice('/welcome-audio/'.length);
@@ -5345,12 +5368,7 @@ async function route(request, env, context) {
     }
     if (path === '/' && ['GET', 'HEAD'].includes(request.method)) {
       if (internalRelease) return memberEntryResponse(request, env);
-      let landingHtml = url.search === '?guest=1'
-        ? VIEWER_HTML.replace('data-guest-bootstrap="false"', 'data-guest-bootstrap="true"')
-        : VIEWER_HTML;
-      if (env.MEMBER_ACCESS_ENABLED === '1') {
-        landingHtml = landingHtml.replace('<a id="mobileAdminLogin"', '<a class="mobile-entry-action" href="/auth/member"><span><strong>成員登入</strong><small lang="en">Member sign-in</small></span><span aria-hidden="true">→</span></a><a id="mobileAdminLogin"');
-      }
+      const landingHtml = viewerHtml(env, url.search === '?guest=1');
       const page = url.search === '?guest=1'
         ? turnstilePage(landingHtml, env, 'guest_start', request) : {html: landingHtml, headers: {}};
       return publicLandingResponse(request, publicOperatorHtml(page.html, env), page.headers);
