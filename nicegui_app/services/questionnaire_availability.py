@@ -97,6 +97,14 @@ def _recurring_receipt_days(session, command, membership):
         if len(matches) != 1:
             raise ValueError('Recurring receipt differs from its person/membership.')
         return ordered_days(matches[0]['availableDays'])
+    if operation == 'study_registration_imported':
+        # Earlier imports seeded five negative facts for each new membership.
+        # They can explain a negative bit, never an available day or a response.
+        collection = managed_collection(session, membership)
+        if (collection is None or receipt.get('collectionId') != collection.collection_id
+                or receipt.get('yearStart') != membership.year_start):
+            raise ValueError('Initial availability belongs to a different school list.')
+        return ()
     if operation == 'membership_enrolled':
         record = session.get(PersonCorrectionRecord, command.command_id)
         if record is None or record.person_id != membership.person_id or record.action != 'membership_enrolled':

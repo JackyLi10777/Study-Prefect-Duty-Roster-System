@@ -5,6 +5,7 @@ from nicegui_app.ui.backup_presentation import backup_label
 from uuid import uuid4
 from copy import deepcopy
 from nicegui import ui, run
+from nicegui_app.member_identity import SchoolLoginEmailError
 from nicegui_app.runtime import get_member_portal
 from nicegui_app.ui.member_surface import surface, L
 from nicegui_app.ui.date_display import date_range_text, history_time_text
@@ -649,6 +650,10 @@ async def account_controls(security, *, protected, section=None):
             mutation.note(L("已核對，隊籍及當值維持原狀。", "Reviewed. Memberships and duties remain unchanged."))
         except PermissionError:
             mutation.deny()
+        except SchoolLoginEmailError:
+            if mutation.alive() and state["generation"] == generation:
+                mutation.note(L('請使用 @syss.edu.hk 或 @singyin.edu.hk 的校內電郵。',
+                                'Use a school email ending in @syss.edu.hk or @singyin.edu.hk.'))
         except Exception:
             if mutation.alive() and state["generation"] == generation:
                 mutation.note(L("核對未完成，輸入已保留。", "Review failed; your input is retained."))

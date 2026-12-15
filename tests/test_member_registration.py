@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 
 from nicegui_app.member_identity import member_subject
 from nicegui_app.persistence.models import (
-    LoginIdentityRecord, MemberAccountRecord, MemberEmailRecord, OperationCommandRecord, PersonRecord,
+    AvailabilityChangeRecord, LoginIdentityRecord, MemberAccountRecord, MemberEmailRecord, OperationCommandRecord, PersonRecord,
     PrefectAvailabilityRecord, TeamMembershipRecord,
 )
 from nicegui_app.services.member_registration import StudyRegistration
@@ -69,9 +69,9 @@ def head_collection(setup, monkeypatch):
     return workflow, head, head.availability_collections()
 
 
-def capture(service, identifier, *, days):
+def capture(service, identifier, *, days, revision=0):
     entry = service.entry(identifier)
-    return SubmitIntent(identifier, entry['collection']['version'], 0,
+    return SubmitIntent(identifier, entry['collection']['version'], revision,
                         IdentitySnapshot.from_transport(entry['identity']),
                         ResponseInput('weekdays', days, 'Activity', False), f'availability-response:{uuid4()}')
 
@@ -124,6 +124,8 @@ def test_fifty_students_single_operation_and_no_preassigned_days(setup, head_col
     with workflow._session() as session:
         evidence = session.get(OperationCommandRecord, 'one-import')
         assert '@' not in evidence.result_json
+        assert not session.scalar(select(AvailabilityChangeRecord.sequence).where(
+            AvailabilityChangeRecord.command_id == 'one-import'))
         assert session.scalar(select(func.count()).select_from(MemberEmailRecord).where(
             MemberEmailRecord.command_id == 'one-import')) == 50
         assert session.scalar(select(func.count()).select_from(MemberAccountRecord)) == 1
@@ -145,6 +147,41 @@ def test_fifty_students_single_operation_and_no_preassigned_days(setup, head_col
     with workflow._session() as session:
         assert list(session.scalars(select(PrefectAvailabilityRecord.day).where(
             PrefectAvailabilityRecord.membership_id == receipt['membershipId']))) == ['THURSDAY']
+
+
+def test_listed_prefect_keeps_confirmed_days_while_a_change_is_pending(setup, head_collection):
+    from nicegui_app.services.publication_types import ApprovalAttestation
+    from nicegui_app.services.questionnaire_availability import scheduling_status
+    from roster_policy.configurable import ApprovedUnavailable, ScheduleExceptions
+
+    workflow, _, service = head_collection
+    registry = prepare(head_collection)
+    result = save(registry, ALPHA)
+    year = result['yearStart']
+    service.set_collection_open(registry.identifier, expected_version=1, is_open=True, command_id='open-for-change')
+    form = activate(setup[3](ALPHA.email), registry.identifier)
+    days = ('MONDAY', 'WEDNESDAY')
+    response = form.submit(capture(form, registry.identifier, days=days))
+    assert response['application']['status'] == 'applied'
+    operator = admin(workflow)
+    operator.initialize_policy(year, command_id='import-policy')
+    start = date(year, 9, 1)
+    monday = start + timedelta(days=(-start.weekday()) % 7)
+    draft = operator.create_dated_weekly_draft(year, 1, monday, command_id='import-draft')
+    closed = tuple(ApprovedUnavailable(cell.key, f'example-{n}') for n, cell in enumerate(draft.snapshot.draft.cells)
+                   if cell.state == 'vacant')
+    ready = operator.revise_dated_exceptions(draft.snapshot.schedule_id, ScheduleExceptions(unavailable=closed),
+                                             expected_version=1, command_id='close-unfilled').snapshot
+    approvals = tuple(ApprovalAttestation(cell.seat, cell.approval_reference, 'Closure', 'School') for cell in closed)
+    issued = operator.publish_dated_draft(ready.schedule_id, expected_draft_version=ready.version,
+                                          approvals=approvals, command_id='import-publish').snapshot
+    pending = form.submit(capture(form, registry.identifier, revision=1, days=('FRIDAY',)))
+    assert pending['application']['status'] == 'pending'
+    with workflow._session() as session:
+        status = scheduling_status(session, response['membershipId'])
+        assert status['state'] == 'application_pending' and status['automaticEligible']
+        assert status['recurringSource']['days'] == list(days)
+    assert operator.publication_snapshot(issued.identity) == issued
 
 
 def test_only_listed_students_can_register_through_both_entry_points(setup, head_collection):

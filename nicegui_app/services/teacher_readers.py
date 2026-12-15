@@ -2,7 +2,7 @@
 import json
 from uuid import UUID, uuid4
 from sqlalchemy import select, text
-from nicegui_app.member_identity import normalize_member_email, member_subject
+from nicegui_app.member_identity import new_login_email, normalize_member_email, member_subject
 from nicegui_app.persistence.models import (TeacherReaderRecord, TeacherReaderRevisionRecord, PersonRecord,
     MemberAccountRecord, LoginIdentityRecord, MemberEmailRecord)
 from nicegui_app.persistence.teacher_readers import validate_reader_history
@@ -110,7 +110,8 @@ class TeacherReaders:
         if type(expected_version) is not int or expected_version < 0 or action not in {'grant', 'revoke'}:
             raise ValueError('Select an explicit version-bound capability action.')
         name, reason = checked_text(name, 120), checked_text(reason, 1000)
-        email = normalize_member_email(email)
+        email = (new_login_email(email, issuer=actor.identity.issuer) if action == 'grant'
+                 else normalize_member_email(email))
         current = session.get(TeacherReaderRecord, reader_id)
         if (current.version if current else 0) != expected_version:
             raise WorkflowConflictError('Reader authority changed; review the current record.')

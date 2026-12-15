@@ -24,6 +24,8 @@ from nicegui_app.services.roster_workflow import RosterWorkflow
 
 class LocalSyntheticWorkflow(RosterWorkflow):
     """Only a fresh, explicit bootstrap phase owns the fixture preparation port."""
+    fixed_trial_logins = True
+
     def __init__(self, *, contract):
         if (contract.get("profile") != "local-delivery" or contract.get("role") != "LOCAL_RELEASE"
                 or contract.get("syntheticOnly") is not True or contract.get("externalDelivery") is not False):

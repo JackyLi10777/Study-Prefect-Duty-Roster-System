@@ -11,6 +11,17 @@ def normalize_member_email(value: str) -> str:
     return value.strip().lower()
 
 
+class SchoolLoginEmailError(ValueError):
+    """The school sign-in provider cannot verify this new address."""
+
+
+def new_login_email(value: str, *, issuer: str) -> str:
+    email = normalize_member_email(value)
+    if issuer != "synthetic" and not email.endswith(("@syss.edu.hk", "@singyin.edu.hk")):
+        raise SchoolLoginEmailError("Use a student or staff school email.")
+    return email
+
+
 def member_subject(email: str) -> str:
     return "member:" + hashlib.sha256(normalize_member_email(email).encode("ascii")).hexdigest()
 

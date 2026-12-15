@@ -30,6 +30,7 @@ _HEADERS = {
     'class': ('班別', '班级', '班別class', '班級', '班', '所屬班別', 'class', 'classname', 'formclass', 'studentclass'),
     'email': ('學校電郵', '電郵', '電郵地址', '校內電郵', '學生電郵', '校內電郵地址', '學生電郵地址', '學生校內電郵', '電子郵件',
               '學校電郵地址', '電子郵箱', 'email', 'emailaddress', 'schoolemail', 'schoolemailaddress',
+              '學生聯絡電郵', '學生聯絡電郵地址', 'studentcontactemail', 'studentcontactemailaddress',
               'studentemail', 'studentemailaddress', 'schoolaccount', 'mail', 'emailschool',
               '電郵地址學校', '校內電郵schoolemail'),
 }
@@ -47,8 +48,10 @@ def _heading(value):
 
 def _other_column(label):
     text = _normalize_header(unicodedata.normalize('NFKC', label))
-    return any(word in text for word in ('父親', '母親', '家長', '監護人', '緊急聯絡', '老師', '家人',
+    return any(word in text for word in ('父親', '母親', '家長', '監護人', '聯絡', '聯繫', '老師', '家人',
+                                          '班主任', '教師', '教職員', '備用電郵', '備用信箱',
                                           'parent', 'guardian', 'father', 'mother', 'teacher', 'emergency',
+                                          'tutor', 'staff', 'contact', 'advisor', 'adviser', 'backupemail',
                                           '備註', '職位', '職務', 'remarks', 'notes', 'position'))
 
 
@@ -157,7 +160,7 @@ def _detect(rows, sheets, selected):
     kinds = [tuple(_kind(v) for v in values) for _, values in padded]
     # Restrict reordering to three student fields. A contact or notes column
     # never supplies a missing student value, even if it looks like one.
-    possible = [i for i, label in enumerate(headings) if not _other_column(label)]
+    possible = [i for i, label in enumerate(headings) if _heading(label) or not _other_column(label)]
     columns = {}
     for field in FIELDS:
         named = [i for i, name in enumerate(headings) if _heading(name) == field]
@@ -183,10 +186,11 @@ def _detect(rows, sheets, selected):
     named_fields = {i: field for i, field in enumerate(labels) if field} if header else {}
     if len(named_fields) == 3 and set(named_fields.values()) == set(FIELDS):
         columns = {field: i for i, field in named_fields.items()}
-    elif not header and len(columns) != 3:
-        # No headers and no majority order, e.g. a row number and three shuffled cells.
+    elif len(columns) != 3 and len(set(named_fields.values())) == len(named_fields):
+        # A partial or absent header can leave three shuffled student fields
+        # without a majority order. Never replace a named but empty column.
         indices = [i for i in possible if any(row[i] for row in kinds)]
-        if len(indices) == 3:
+        if len(indices) == 3 and named_fields.keys() <= set(indices):
             for row in kinds:
                 order = _row_order(row, indices)
                 if order:
