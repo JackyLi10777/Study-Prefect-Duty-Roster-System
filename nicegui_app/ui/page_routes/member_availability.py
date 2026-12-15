@@ -121,13 +121,14 @@ async def availability_page():
     with surface(L("我的可當值日", "My availability")) as main:
         from nicegui_app.ui.member_workbench import member_chrome
         member_chrome(main)
-        ui.label(L("我的可當值日", "My availability")).classes("text-2xl font-semibold").props("role=heading aria-level=1")
         from nicegui_app.ui.picture_guide import picture_guide_button
         from nicegui_app.ui.trial_navigation import guarded_navigation_link
         from nicegui_app.ui.workflow_navigation import page_shortcuts
-        with page_shortcuts(L("可當值日相關入口", "Availability shortcuts")):
-            guarded_navigation_link(ui.link(L("返回我的當值", "Back to my duties"), "/members"))
-            picture_guide_button("availability")
+        with ui.row().classes("w-full items-center availability-heading"):
+            ui.label(L("我的可當值日", "My availability")).classes("text-2xl font-semibold").props("role=heading aria-level=1")
+            with page_shortcuts(L("可當值日相關入口", "Availability shortcuts")):
+                guarded_navigation_link(ui.link(L("返回我的當值", "Back to my duties"), "/members"))
+                picture_guide_button("availability")
         try:
             portal = get_member_portal()
             current = await run.io_bound(portal.my_availability)
@@ -137,19 +138,26 @@ async def availability_page():
         if main.is_deleted:
             return
         questionnaire = current.get('questionnaire', {})
-        if questionnaire.get('managed'):
-            with ui.column().classes('w-full member-availability-intro'):
-                ui.label(L("恆常可當值日", "Recurring available weekdays")).classes("text-lg font-semibold").props("role=heading aria-level=2")
-                ui.label(L("目前生效：", "Currently effective: ") + days_label(current["days"])).props("data-testid=member-recurring-effective")
-                ui.label(L('沒有變更便毋須每學年重填。', 'No changes? You do not need to resubmit each academic year.'))
-                if not questionnaire.get('automaticEligible'):
-                    ui.label(L('目前未有可用於自動排班的已確認可當值日，請核對問卷或聯絡 Head。',
-                        'No confirmed availability is currently eligible for automatic scheduling. Check the questionnaire or contact Head.'))
-                ui.link(L('填寫／修改問卷', 'Submit or correct questionnaire'),
-                    '/members/availability-collections/' + questionnaire['collectionId'])
-        receipt = ui.label().props('role=status aria-live=polite tabindex=-1 data-testid=availability-withdrawal-receipt')
-        recovery = ui.column().classes('w-full gap-2').props('data-testid=availability-withdrawal-recovery')
+        with ui.element("div").classes("w-full availability-frame"):
+            settings = ui.column().classes("availability-settings")
+            timeline = ui.column().classes("availability-timeline")
+        with settings:
+            if questionnaire.get('managed'):
+                with ui.column().classes('w-full member-availability-intro'):
+                    ui.label(L("每週安排", "Weekly availability")).classes("text-lg font-semibold").props("role=heading aria-level=2")
+                    ui.label(L("目前生效：", "Currently effective: ") + days_label(current["days"])).props("data-testid=member-recurring-effective")
+                    ui.label(L('沒有變更便毋須每學年重填。', 'No changes? You do not need to resubmit each academic year.'))
+                    if not questionnaire.get('automaticEligible'):
+                        ui.label(L('目前未有可用於自動排班的已確認可當值日，請核對問卷或聯絡 Head。',
+                            'No confirmed availability is currently eligible for automatic scheduling. Check the questionnaire or contact Head.'))
+                    ui.link(L('填寫／修改問卷', 'Submit or correct questionnaire'),
+                        '/members/availability-collections/' + questionnaire['collectionId'])
+        with timeline:
+            ui.label(L("申請及調整紀錄", "Requests and adjustments")).classes("text-lg font-semibold").props("role=heading aria-level=2")
+            receipt = ui.label().props('role=status aria-live=polite tabindex=-1 data-testid=availability-withdrawal-receipt')
+            recovery = ui.column().classes('w-full gap-2').props('data-testid=availability-withdrawal-recovery')
         withdrawals, editors, dialogs = {}, [], set()
+        weekly = None
         def dispose_siblings():
             for editor in tuple(editors):
                 try:
@@ -165,8 +173,9 @@ async def availability_page():
                     except Exception:
                         pass
             dialogs.clear()
-        lifetime = MemberMutation(main, receipt, describe=availability_receipt_summary, concise=True, describe_details=availability_receipt_details,
-            test_id="availability-lifetime", validator=availability_receipt_matches, on_terminal=dispose_siblings)
+        with timeline:
+            lifetime = MemberMutation(main, receipt, describe=availability_receipt_summary, concise=True, describe_details=availability_receipt_details,
+                test_id="availability-lifetime", validator=availability_receipt_matches, on_terminal=dispose_siblings)
         history_page, loading, history_sequence = 1, False, 0
 
         def refresh_recovery():
@@ -213,10 +222,10 @@ async def availability_page():
                     return
                 history_page = snapshot["page"]
                 lifetime.projection_loaded()
+                if weekly:
+                    weekly.pending_days(snapshot.get("pendingWeekdays", ()))
                 history.clear()
                 with history:
-                    ui.separator()
-                    ui.label(L("申請及調整紀錄", "Requests and adjustments")).classes("text-lg font-medium")
                     for record in snapshot["items"]:
                         with ui.column().classes("w-full gap-1 py-2").props("data-testid=availability-request"):
                             _record_details(record)
@@ -360,12 +369,14 @@ async def availability_page():
             if dated_editor.settled_receipt["status"] == "pending_head":
                 await refresh_history(1)
 
-        if not questionnaire.get('managed'):
-            ui.label(L("恆常可當值日", "Recurring available weekdays")).classes("text-lg font-semibold").props("role=heading aria-level=2")
-            with ui.column().classes("w-full gap-2 member-availability-editor") as editor_root:
-                editors.append(AvailabilityEditor(portal, current, protected=editor_root, parent=lifetime, on_saved=saved))
-        with ui.expansion(L("指定日期請假／新增可當值日", "Request time off / add available dates")).classes("w-full").props("data-testid=dated-availability-open") as dated:
-            dated_body = ui.column().classes("w-full gap-2")
+        with settings:
+            if not questionnaire.get('managed'):
+                ui.label(L("每週安排", "Weekly availability")).classes("text-lg font-semibold").props("role=heading aria-level=2")
+                with ui.column().classes("w-full gap-2 member-availability-editor") as editor_root:
+                    weekly = AvailabilityEditor(portal, current, protected=editor_root, parent=lifetime, on_saved=saved)
+                    editors.append(weekly)
+            with ui.expansion(L("指定日期請假／新增可當值日", "Request time off / add available dates")).classes("w-full").props("data-testid=dated-availability-open") as dated:
+                dated_body = ui.column().classes("w-full gap-2")
         mounted = False
         async def mount_dated(event):
             nonlocal mounted, dated_editor
@@ -389,7 +400,8 @@ async def availability_page():
                     dated_editor = DatedAvailabilityEditor(portal, on_saved=dated_saved, post_options=options, owner=lifetime)
                     editors.append(dated_editor)
         dated.on_value_change(mount_dated)
-        history = ui.column().classes("w-full gap-3 member-availability-history")
+        with timeline:
+            history = ui.column().classes("w-full member-availability-history")
         await refresh_history()
 
 
@@ -807,5 +819,6 @@ async def head_availability_person(person_id: str):
             ui.link(L('查看問卷進度', 'Open collection progress'),
                 '/members/head/availability-collections/' + questionnaire['collectionId'])
             return
-        ui.label(L("先選擇每週可當值日，再預覽受影響的當值。更改可當值日不代表成員已同意互調。", "Choose the available days, then review any duties affected. This change does not count as consent to a swap."))
-        AvailabilityEditor(portal, person, protected=main, person_id=person_id)
+        with ui.column().classes("w-full gap-2 member-availability-editor"):
+            AvailabilityEditor(portal, person, protected=main, person_id=person_id)
+        ui.label(L("如需互調，請另行取得雙方同意。", "Ask both Study Prefects before arranging a swap.")).classes("text-sm")

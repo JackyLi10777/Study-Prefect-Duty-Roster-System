@@ -266,12 +266,12 @@ The recipient must reply on the website. Opening or copying a message does not s
 
 **Changed arrangements:** inspect the same obligation and its history, then review current posts. Do not create duplicate debt or assume an old promise can still be applied directly.""")),
     ("availability", "member", ("恆常可當值日與指定日期變更", "Recurring availability and date-specific changes"), (
-        """1. 在「我的可當值日」核對恆常安排。只改一日或幾日，展開「指定日期請假／新增可當值日」。
+        """1. 在「我的可當值日」勾選每週可當值的日子。核對畫面列出的變更，再確認儲存或提交減少申請。只改一日或幾日，展開「指定日期請假／新增可當值日」。
 2. 選「請假」或「新增可當值日」，再選常規週表或 CP。只改一日填「日期」即可。多日才填結束日期及勾選適用星期。
 3. 如要請假，選整日、指定時段、指定崗位或兩者，填寫原因。選「查看日期及變更預覽」，核對受影響的當值，再提交。
 4. 新增可當值日儲存後即時生效。請假須等候 Head 批准。已發布的當值由 Head 保留或另行安排，請核對最新更表。
 5. **恢復個別時段或崗位**　到「申請及調整紀錄」找出原申請，按「解除這項限制」。改回整日可當值會保留個別限制。其他重疊限制仍然適用。""",
-        """1. Check your recurring days in **My availability**. For specific dates, open **Request time off / add available dates**.
+        """1. Select your weekly duty days in **My availability**. Check the changes shown, then save or request a reduction. For specific dates, open **Request time off / add available dates**.
 2. Select **Request time off** or **Add available dates**, then Regular roster or CP. For one day, enter just the date. For several, add the end date and tick the relevant weekdays.
 3. For time off, choose a whole day, a time, a duty or both. Give a reason, select **Review dates and changes**, check the duties affected and submit.
 4. Added dates take effect when saved. Time off needs Head approval. Check the latest roster because the Head can keep or reassign published duties.

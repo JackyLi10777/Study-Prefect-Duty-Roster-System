@@ -1,4 +1,5 @@
 """Availability receipt projections; existing services own command identity and commits."""
+from nicegui_app.ui.date_display import weekday_selection_text as days_label
 from nicegui_app.ui.backup_presentation import backup_label
 import hashlib
 import json
@@ -124,6 +125,12 @@ def availability_receipt_summary(result):
             'Request withdrawn. Availability already in effect is unchanged.'),
     }
     text = labels[result['status']]
+    if result['status'] == 'pending_head' and result.get('pendingRemovals'):
+        days = days_label(result['pendingRemovals'])
+        text = L(f'減少申請待 Head 批准：{days}。', f'Requested reductions await Head approval: {days}.')
+        if result.get('added'):
+            new_days = days_label(result['added'])
+            text = L(f'{new_days}已生效。', f'{new_days} now available. ') + text
     if 'publications' in result:
         text += L(f" 已同步調整 {len(result['publications'])} 份週表。",
             f" Updated {len(result['publications'])} rosters.")

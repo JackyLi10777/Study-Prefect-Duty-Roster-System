@@ -148,17 +148,23 @@ body:has(.workbench-controls) {background-color:var(--sy-v2-canvas,var(--sy-grou
 .workbench-controls.member-surface .q-expansion-item>.q-expansion-item__container>.q-item {min-height:48px;padding:12px 16px;border-radius:var(--sy-radius-control);font-weight:550}
 .workbench-controls.member-surface .q-expansion-item__content {padding-top:12px}
 .workbench-controls.member-surface .sy-status-badge {border-radius:6px;box-shadow:none;font-size:var(--sy-text-small);line-height:1.5}
-.workbench-controls.member-surface :is(.workbench-receipt,[data-testid=profile-setting-status]):not(:empty) {display:block;width:100%;padding:16px;border:1px solid var(--sy-line-strong);border-radius:var(--sy-radius-control);background:var(--sy-surface);color:var(--sy-ink);font-size:var(--sy-text-body);line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}
+/* A receipt belongs to its action. Reserve the stronger edge for recovery. */
+.workbench-controls.member-surface :is(.workbench-receipt,[data-testid=profile-setting-status]):not(:empty) {
+  display:block;width:100%;padding-block:6px;color:var(--sy-ink);font-size:var(--sy-text-body);
+  line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere
+}
 .workbench-controls.member-surface [role=status]:empty {display:none}
 body:has(.workbench-controls) .workbench-receipt[data-receipt-state]:not(:empty) {
-    border:1px solid var(--sy-line-strong);border-inline-start-width:3px;
-    border-radius:var(--sy-radius-control);background:var(--sy-surface);color:var(--sy-ink);
-    padding:12px 16px;overflow-wrap:anywhere
+  border-inline-start:3px solid var(--sy-role-action);padding:8px 12px;
+  color:var(--sy-ink);overflow-wrap:anywhere
 }
-body:has(.workbench-controls) .workbench-receipt[data-receipt-state=backup-pending]:not(:empty) {border-style:dashed}
-.workbench-controls.member-surface .workbench-receipt-details {border-block:1px solid var(--sy-line);margin-block:4px}
-.workbench-controls.member-surface .workbench-receipt-details>.q-expansion-item__container>.q-item {padding-inline:0}
-.workbench-controls.member-surface .workbench-receipt-details .q-expansion-item__content {padding-block:8px 16px}
+body:has(.workbench-controls) .workbench-receipt[data-receipt-state=backup-pending]:not(:empty) {
+  border-inline-start-style:dashed;background:var(--sy-role-action-soft)
+}
+.workbench-controls.member-surface .workbench-receipt-details>.q-expansion-item__container>.q-item {
+  padding-inline:0;color:var(--sy-role-action);font-size:var(--sy-text-small)
+}
+.workbench-controls.member-surface .workbench-receipt-details .q-expansion-item__content {padding-block:0 12px}
 .workbench-controls.member-surface :is(.workbench-original-retry,.workbench-result-link) {align-self:flex-start;max-width:100%}
 /* Native Member controls keep their DOM, handlers and exact state semantics. */
 .workbench-controls .member-live {width:100%;min-width:0;overflow-wrap:anywhere}
@@ -179,16 +185,16 @@ body:has(.workbench-controls) .workbench-receipt[data-receipt-state=backup-pendi
 .sy-choice-wrap:not(:focus-within) .q-field__native > span + input[type=search] {
   position:absolute;inset:0;width:100%;opacity:0
 }
+/* Shortcuts are destinations, distinct from form actions. */
 .workbench-controls .sy-page-shortcuts {
-  display:flex;align-items:center;flex-wrap:wrap;gap:8px;max-width:100%;width:100%
+  display:flex;align-items:center;flex-wrap:wrap;gap:0 20px;max-width:100%;width:100%
 }
 .workbench-controls .sy-page-shortcuts > a {
   display:inline-flex;align-items:center;min-height:var(--sy-control-height);max-width:100%;
-  gap:10px;padding:8px 12px;border-radius:var(--sy-radius-control);font-size:15px;
-  color:var(--sy-role-action);text-decoration:none;font-weight:600;overflow-wrap:anywhere;
-  background:color-mix(in srgb,var(--sy-role-action-soft) 60%,var(--sy-surface))
+  gap:8px;padding:6px 0;font-size:15px;color:var(--sy-role-action);font-weight:500;
+  text-decoration:none;text-underline-offset:.24em;overflow-wrap:anywhere
 }
-.workbench-controls .sy-page-shortcuts > a:hover {background:var(--sy-role-action-soft)}
+.workbench-controls .sy-page-shortcuts > a:hover {text-decoration:underline}
 .workbench-controls .sy-page-shortcuts > a:focus-visible {outline:2px solid var(--sy-focus);outline-offset:2px}
 /* A rail reads top to bottom, with one aligned destination per line. */
 .workbench-controls .member-task-rail .sy-page-shortcuts {display:block}
@@ -311,8 +317,6 @@ body:has(.workbench-controls) .workbench-receipt[data-receipt-state=backup-pendi
 .workbench-controls .weave-datebar button[aria-pressed=true]:is(:hover,:active) {background:var(--sy-role-action);color:var(--sy-on-accent)}
 .workbench-controls .weave-body {border-radius:var(--sy-radius-control);box-shadow:none}
 .workbench-controls .weave-cell {border:0;border-radius:6px;box-shadow:none}
-/* Forms and editors keep a bounded writing surface. Task lists use a single uninterrupted column. */
-.workbench-controls :is(.head-desk-publication,[data-testid=head-roster-panel],.member-availability-editor,.member-availability-history) {padding:var(--sy-space-6);border:1px solid var(--sy-v2-hairline,var(--sy-line));border-radius:var(--sy-radius-panel);background:var(--sy-v2-panel,var(--sy-surface));box-shadow:var(--sy-shadow-panel)}
 .workbench-controls :is(.head-desk-section-title,.head-desk-publication-heading,.head-flow-week) {font-size:var(--sy-text-section);font-weight:650;line-height:1.45}
 .workbench-controls .member-home-action:hover {background:var(--sy-role-action-soft)}
 /* Quasar teleports dialog/select surfaces out of the page root. */
@@ -329,7 +333,6 @@ body:has(.workbench-controls) :is(.q-dialog,.q-menu) :focus-visible {outline:2px
 @media(max-width:600px) {
  .workbench-controls.member-surface {gap:16px}
  .workbench-controls :is(h1,[role=heading][aria-level="1"],.head-desk-title,.text-2xl.font-semibold) {font-size:24px}
- .workbench-controls :is(.head-desk-publication,[data-testid=head-roster-panel],.member-availability-editor,.member-availability-history) {padding:16px}
  body:has(.workbench-controls) .q-dialog__inner {padding:16px}
  body:has(.workbench-controls) .q-dialog__inner>.q-card {padding:20px;gap:12px}
 }
