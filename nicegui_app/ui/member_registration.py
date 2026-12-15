@@ -137,6 +137,8 @@ def registration_panel(root, service, identifier, *, progress, switches, refresh
             message += L(f'　{unchanged} 人毋須更改', f'   {unchanged} unchanged')
         if issues:
             message += L(f'　{issues} 行待核對', f'   {issues} rows to check')
+        if sheet.per_row and columns is None:
+            message += L('　已逐行配對', '   Matched by row')
         status.set_text(message)
         with table:
             if issues:
@@ -195,15 +197,17 @@ def registration_panel(root, service, identifier, *, progress, switches, refresh
                         confirmed=True, confirm_corrections=bool(preview.corrections),
                         command_id='registration:' + uuid4().hex), expected={
                         'collectionId': identifier, 'added': preview.count, 'unchanged': unchanged},
-                        after=applied, result_path=None)
+                        after=applied, after_retry=restore_controls, result_path=None)
                 finally:
                     if owner.alive():
                         controls(False)
-                        if not owner.navigation_locked() and not submit.is_deleted:
+                        if not submit.is_deleted:
+                            status.set_text('')
                             actions.clear()
-                            with actions:
-                                ui.button(L('重新核對名單', 'Review list again'),
-                                          on_click=lambda: recheck(columns)).props('outline')
+                            if not owner.navigation_locked():
+                                with actions:
+                                    ui.button(L('重新核對名單', 'Review list again'),
+                                              on_click=lambda: recheck(columns)).props('outline')
 
             submit = ui.button(L(f'確認匯入 {preview.count} 人', f'Import {preview.count} students'),
                                on_click=save).props('data-testid=registration-confirm')
@@ -214,6 +218,9 @@ def registration_panel(root, service, identifier, *, progress, switches, refresh
             return
         controls(True)
         try:
+            if columns is None:
+                for key, field in fields.items():
+                    field.set_value(sheet.columns[key])
             await reviewed(columns)
         finally:
             if owner.alive():
@@ -258,7 +265,10 @@ def registration_panel(root, service, identifier, *, progress, switches, refresh
                     for key, name in zip(FIELDS, (L('中文姓名', 'Chinese name'), L('班別', 'Class'), L('校內電郵', 'School email'))):
                         fields[key] = ui.select(labels, label=name, value=sheet.columns.get(key)).classes(
                             'registration-column').props(f'data-testid=registration-{key}')
-                        fields[key].on_value_change(lambda: recheck({k: f.value for k, f in fields.items()}))
+                        fields[key].on('update:model-value', lambda: recheck({k: f.value for k, f in fields.items()}))
+                if auto:
+                    ui.button(L('恢復自動配對', 'Restore automatic matching'), on_click=lambda: recheck(None)).props(
+                        'flat data-testid=registration-auto')
         if auto:
             await reviewed()
         else:
@@ -273,13 +283,16 @@ def registration_panel(root, service, identifier, *, progress, switches, refresh
             if event is not None:
                 file_data = (event.file.name, await read_prefect_upload(event.file))
             if file_data:
-                await load(None if event is not None else sheet_picker.value)
+                await load(sheet_picker.value if event is None and sheet_picker.visible else None)
         except (ValueError, OSError, csv.Error, ParseError, BadZipFile, KeyError) as error:
             reset()
             status.set_text(_problem(error))
         finally:
             if owner.alive():
                 controls(False)
+
+    async def restore_controls():
+        controls(False)
 
     async def applied(receipt):
         if not owner.alive():
@@ -305,7 +318,7 @@ def registration_panel(root, service, identifier, *, progress, switches, refresh
     with ui.row().classes('registration-toolbar w-full items-center gap-2') as toolbar:
         launch = ui.button(L('匯入風紀名單', 'Import prefect list'), icon='upload_file', on_click=toggle).props(
             'outline aria-expanded=false data-testid=registration-open')
-        replace_file = ui.button(L('更換檔案', 'Choose another file'), icon='swap_horiz', on_click=replace).props(
+        replace_file = ui.button(L('更換檔案', 'Change file'), icon='swap_horiz', on_click=replace).props(
             'flat data-testid=registration-replace')
         replace_file.set_visibility(False)
         sheet_picker = ui.select([], label=L('工作表', 'Worksheet')).classes('grow min-w-0').props('data-testid=registration-sheet')

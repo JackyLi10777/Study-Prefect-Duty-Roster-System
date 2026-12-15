@@ -216,19 +216,21 @@ async def availability_collection_page(identifier: str):
             ui.label(L('確認風紀資料', 'Check your details')).classes('text-2xl font-semibold').props(
                 'role=heading aria-level=1 data-testid=collection-activation')
             ui.label(f"{view['identity']['displayName']}　{view['identity']['className']}　{view['collection']['yearStart']}/{view['collection']['yearStart']+1}")
-            ui.label(L('資料有誤，請先聯絡 Head 核對。', 'If any details are incorrect, check with the Head before continuing.'))
+            prompt = ui.label(L('資料有誤，請先聯絡 Head 核對。', 'If any details are incorrect, check with the Head before continuing.'))
             command = f'collection-activate:{uuid4().hex}'
             status = ui.label().props('role=status aria-live=polite data-testid=collection-activation-status')
             mutation = MemberMutation(protected, status,
                 describe=lambda _: L('帳戶已啟用。', 'Account activated.'),
                 validator=_activation_receipt_matches, test_id='collection-activation', concise=True)
             destination = ui.link(L('開啟問卷', 'Open questionnaire'), INDEX + '/' + identifier).props(
-                'data-testid=collection-open-form')
+                'data-testid=collection-open-form').classes('member-home-action member-home-action--secondary')
             destination.set_visibility(False)
 
             def presented(_result):
                 if mutation.alive() and not destination.is_deleted:
                     destination.set_visibility(True)
+                    prompt.set_visibility(False)
+                    button.set_visibility(False)
 
             async def activate():
                 if mutation.blocked():
@@ -276,7 +278,7 @@ async def head_collection_index():
         render_head_availability_tasks(main, 'collections', blocked=lambda:
             state['denied'] or state['busy'] or state['createOutcome'] in {'submitting', 'unknown'},
             initial_year=initial_year)
-        ui.label(L('風紀名單與學年問卷', 'Prefect list and questionnaire')).classes('text-lg font-semibold').props('role=heading aria-level=2')
+        ui.label(L('風紀名單與問卷', 'Prefect list and questionnaire')).classes('text-lg font-semibold').props('role=heading aria-level=2')
         _render_language_control(main)
         status = ui.label().props('role=status aria-live=polite data-testid=head-collection-result')
         state = {'page': 1, 'busy': False, 'createIntent': None, 'createOutcome': None,
@@ -290,7 +292,11 @@ async def head_collection_index():
             if state['denied']:return
             message=L('權限已失效；這不表示先前提交已取消。', 'Access is no longer valid; this does not cancel earlier submissions.')
             state.update(denied=True,generation=state['generation']+1,createIntent=None)
-            rows.clear();pager.clear();create_recovery.clear();status.set_text(message)
+            rows.clear()
+            pager.clear()
+            create_recovery.clear()
+            index_actions.clear()
+            status.set_text(message)
 
         ui.context.client.on_delete(lambda: state.update(denied=True,generation=state['generation']+1,createIntent=None))
 
@@ -369,11 +375,15 @@ async def head_collection_index():
                 return
             if result['outcome'] == 'committed':
                 receipt = result['receipt']
+                state.update(total=1, page=1, generation=state['generation'] + 1)
+                rows.clear()
+                pager.clear()
                 button.set_visibility(False)
-                status.set_text(L('問卷已建立，建立時為暫停收集。',
-                    'Questionnaire created. Its initial state was closed.') + ' ' + _collection_backup_text(receipt))
+                status.set_text(L('問卷已建立。',
+                    'Questionnaire created.') + ' ' + _collection_backup_text(receipt))
                 with rows:
-                    ui.link(L('匯入名單及管理問卷', 'Import list and manage questionnaire'), HEAD_INDEX + '/' + receipt['collectionId'])
+                    ui.link(L('匯入名單及管理問卷', 'Import list and manage questionnaire'),
+                            HEAD_INDEX + '/' + receipt['collectionId']).props('data-testid=head-collection-link')
             elif result['outcome'] in ('not_committed', 'invalid'):
                 status.set_text(L('此次建立未提交。請核對現有問卷及學年，再決定下一步。',
                     'This creation was not committed. Check existing collections and the year before proceeding.'))
@@ -393,9 +403,10 @@ async def head_collection_index():
             state.update(createIntent=intent, createOutcome='ready')
             await dispatch_create(intent)
 
-        button = ui.button(L('建立問卷（先暫停收集）', 'Create closed collection'), on_click=create).props('data-testid=collection-create')
         pager = ui.column().classes('w-full')
-        ui.button(L('重新核對', 'Refresh'), on_click=lambda: refresh()).props('outline')
+        with ui.row().classes('w-full items-center gap-2') as index_actions:
+            button = ui.button(L('建立問卷（先暫停收集）', 'Create closed collection'), on_click=create).props('data-testid=collection-create')
+            ui.button(L('重新核對', 'Refresh'), on_click=lambda: refresh()).props('outline')
         render(initial)
 
 
@@ -476,6 +487,9 @@ async def head_collection_page(identifier: str):
             state['denied'] = True
             state['generation'] += 1
             clear_registration()
+            tools.clear()
+            filters.clear()
+            progress.set_visibility(True)
             state['applicationIntent'] = None
             state['changeIntent'] = None
             change_dialog = state['changeDialog']
@@ -850,7 +864,7 @@ async def head_collection_page(identifier: str):
 
             def copied(event):
                 if event.args is True:
-                    ui.notify(L('已複製問卷連結', 'Form link copied'), timeout=2000)
+                    ui.notify(L('已複製問卷連結', 'Form link copied'), position='top', timeout=2000)
                 else:
                     ui.notify(L('請長按或右擊「成員填寫連結」，選擇複製連結。',
                                 'Press and hold or right-click the member form link to copy it.'), timeout=5000)

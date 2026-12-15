@@ -94,9 +94,12 @@ def test_template_has_no_sample_students_and_round_trips(english):
     assert len(sheet.align()) == 50 and sheet.align()[1] == StudentRow(3, *FIRST)
 
 
-def test_sheet_choice_after_empty_cover_page_and_school_column_among_other_contacts():
+@pytest.mark.parametrize('cover, code', [(None, 'no_data_rows'), (['x'] * 51, 'too_many_columns')])
+def test_sheet_choice_after_invalid_cover_page_and_school_column_among_other_contacts(cover, code):
     from nicegui_app.utils.registration_list import WorksheetProblem
     book = Workbook()
+    if cover:
+        book.active.append(cover)
     sheet = book.create_sheet('Prefects')
     sheet.append(['Email', 'Name', 'Class', 'Name (Chinese)', 'Email'])
     sheet.append(['parent@example.org', 'Example', 'F.4A', FIRST[0], FIRST[2]])
@@ -105,5 +108,34 @@ def test_sheet_choice_after_empty_cover_page_and_school_column_among_other_conta
     raw = stream.getvalue()
     with pytest.raises(WorksheetProblem) as error:
         read_school_list('file.xlsx', raw)
+    assert error.value.code == code
     assert error.value.sheets == ('Sheet', 'Prefects')
     assert read_school_list('file.xlsx', raw, sheet='Prefects').align() == (StudentRow(2, *FIRST),)
+
+
+@pytest.mark.parametrize('heading', [
+    ('學生姓名（中文）', '班別', '校內電郵'),
+    ('中文姓名（必填）', '班別（必填）', '校內電郵（必填）'),
+    ('Student Name (Chinese)', 'Class (required)', 'School Email*'),
+])
+def test_each_row_matches_only_student_fields(heading):
+    sheet = read_school_list('students.xlsx', workbook([
+        ['座號', *heading, '家長姓名', 'Parent email'],
+        [1, *FIRST, '家長甲', 'parent@example.org'],
+        [2, SECOND[2], SECOND[0], SECOND[1], '家長乙', 'example3@syss.edu.hk'],
+        [3, None, '6C', 'example4@syss.edu.hk', '家長丙', 'example5@syss.edu.hk'],
+    ]))
+    assert sheet.per_row
+    assert sheet.align() == (StudentRow(2, *FIRST), StudentRow(3, *SECOND),
+                             StudentRow(4, '', '6C', 'example4@syss.edu.hk'))
+    assert sheet.align()[2].issue() == 'invalid_name'
+    assert sheet.align({'name': 1, 'class': 2, 'email': 3})[1].issue() == 'invalid_name'
+
+
+def test_no_contact_column_substitution_or_cross_row_guessing():
+    data = read_school_list('a.xlsx', workbook([['家長姓名', '班別', '校內電郵'], FIRST]))
+    assert 'name' not in data.columns
+    with pytest.raises(PrefectFileImportError):
+        data.align()
+    numbered = read_school_list('a.xlsx', workbook([[1, *FIRST], [2, SECOND[2], SECOND[0], SECOND[1]]]))
+    assert numbered.align() == (StudentRow(1, *FIRST), StudentRow(2, *SECOND))

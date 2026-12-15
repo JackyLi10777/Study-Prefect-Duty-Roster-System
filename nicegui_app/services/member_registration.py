@@ -8,10 +8,10 @@ from sqlalchemy import or_, select
 from nicegui_app.member_identity import member_subject
 from nicegui_app.persistence.models import (
     DatedPersonRecord, LoginIdentityRecord, LoginTransferRecord, MemberAccountRecord, MemberEmailRecord,
-    OperationCommandRecord, PersonMergeRecord, PersonRecord, PersonSourceMappingRecord, TeacherReaderRecord,
+    OperationCommandRecord, PersonMergeRecord, PersonRecord, PersonSourceMappingRecord, PrefectRecord, TeacherReaderRecord,
     TeamMembershipRecord,
 )
-from nicegui_app.services.directory_identity import school_year_fields
+from nicegui_app.services.directory_identity import membership_on, school_year_fields
 from nicegui_app.services.directory_import import digest
 from nicegui_app.services.effective_availability import initialize_baselines
 from nicegui_app.services.member_authorization import member_business_time
@@ -35,34 +35,49 @@ def listed_mailboxes(session, year):
         mapping.namespace == _namespace(year))).all())
 
 
-def registration_allowed(session, person_id, mailbox, *, year=None):
-    """Only first registration is scoped to a list. Existing verified logins keep their own checks."""
+def registration_offer(session, mailbox, *, year=None):
+    """Both sign-up screens use today's appointment, regardless of directory or form selection."""
+    if mailbox is None:
+        return None
     today = member_business_time(session).membership_date
     current = school_year_fields(today)['year_start']
-    year = current if year is None else year
-    mapping = PersonSourceMappingRecord
-    managed = session.scalar(select(mapping.source_key).where(mapping.namespace == _namespace(current)).limit(1))
-    if not managed:
-        # A mailbox authorised via this feature cannot become a general invitation next year.
-        imported = session.scalar(select(MemberEmailRecord.prefect_id).join(
-            OperationCommandRecord, OperationCommandRecord.command_id == MemberEmailRecord.command_id
-        ).where(MemberEmailRecord.prefect_id == person_id, OperationCommandRecord.operation_type == _OPERATION))
-        return not imported
-    member = session.scalar(select(TeamMembershipRecord).where(
-        TeamMembershipRecord.person_id == person_id, TeamMembershipRecord.team_id == 'study_prefects',
-        TeamMembershipRecord.year_start == year, TeamMembershipRecord.active.is_(True)))
-    if member is None:
-        # Preserve future Head preparation, which has its own dated permissions.
-        return bool(session.scalar(select(TeamMembershipRecord.membership_id).where(
+    person_id = mailbox.prefect_id
+    member = membership_on(session, person_id, on=today)
+    if member is not None and member.active and member.role_code in ('head', 'assistant_head'):
+        return {'status': 'eligible'}
+    if member is None and session.scalar(select(TeamMembershipRecord.membership_id).where(
             TeamMembershipRecord.person_id == person_id, TeamMembershipRecord.team_id == 'study_prefects',
             TeamMembershipRecord.role_code == 'head', TeamMembershipRecord.active.is_(True),
-            TeamMembershipRecord.starts_on > today).limit(1)))
-    if member.role_code != 'study_prefect':
-        return True  # Pre-appointed leads retain their separate activation path.
-    if year != current or not member.starts_on <= today < member.ends_before:
-        return False
-    entry = session.get(mapping, (_namespace(year), mailbox))
-    return entry is not None and entry.person_id == person_id
+            TeamMembershipRecord.starts_on > today).limit(1)):
+        # Preparing the next Head's login does not confer current operational authority.
+        return {'status': 'eligible'}
+
+    mapping = PersonSourceMappingRecord
+    managed = session.scalar(select(mapping.source_key).where(mapping.namespace == _namespace(current)).limit(1))
+    if managed:
+        if year not in (None, current) or member is None or not member.active:
+            return None
+        entry = session.get(mapping, (_namespace(current), mailbox.subject))
+        if entry is None or entry.person_id != person_id:
+            return None
+        # Bind the confirmation to the reviewed person and mailbox, including corrections.
+        fingerprint = digest([person_id, member.version, member.membership_id, member.membership_version,
+                              member.name_zh, member.class_name, mailbox.subject, mailbox.command_id, entry.command_id])
+        return {'status': 'eligible', 'registration': {
+            'name': member.name_zh, 'className': member.class_name, 'yearStart': current, 'fingerprint': fingerprint}}
+
+    # Previously imported mailboxes do not become general invitations in another year.
+    if session.scalar(select(OperationCommandRecord.command_id).where(
+            OperationCommandRecord.command_id == mailbox.command_id, OperationCommandRecord.operation_type == _OPERATION)):
+        return None
+    if year is not None:
+        # A pre-provisioned form still checks its specific appointment in selected_membership.
+        if year != current and session.scalar(select(mapping.source_key).where(
+                mapping.namespace == _namespace(year)).limit(1)):
+            return None
+        return {'status': 'eligible'}
+    profile = member if member is not None else session.get(PrefectRecord, person_id)
+    return {'status': 'eligible'} if profile is not None and profile.active else None
 
 
 @dataclass(frozen=True)

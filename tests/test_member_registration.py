@@ -130,8 +130,10 @@ def test_fifty_students_single_operation_and_no_preassigned_days(setup, head_col
         assert not session.scalar(select(PrefectAvailabilityRecord.prefect_id).join(MemberEmailRecord,
             MemberEmailRecord.prefect_id == PrefectAvailabilityRecord.prefect_id).where(
             MemberEmailRecord.command_id == 'one-import'))
-    service.set_collection_open(identifier, expected_version=1, is_open=True, command_id='open-list-questionnaire')
     student = setup[3](rows[0].email)
+    assert student.status()['registration']['openForm'] is None
+    service.set_collection_open(identifier, expected_version=1, is_open=True, command_id='open-list-questionnaire')
+    assert student.status()['registration']['openForm'] == identifier
     form = activate(student, identifier)
     assert not student.status()['head']
     with pytest.raises(PermissionError):
@@ -245,6 +247,8 @@ def test_correction_requires_confirmation_and_closes_old_mailbox(setup, head_col
     old = member(ALPHA.email).availability_collections()
     identifier = registry.identifier
     before = old.entry(identifier)
+    invitation = member(ALPHA.email).status()['registration']
+    assert (invitation['name'], invitation['className']) == (ALPHA.name, ALPHA.class_name)
     correction = replace(ALPHA, email='example.revised@syss.edu.hk')
     review = registry.preview((correction,))
     assert review.corrections == ((2, ALPHA.email),)
@@ -262,6 +266,14 @@ def test_correction_requires_confirmation_and_closes_old_mailbox(setup, head_col
     assert registry.preview((correction,)).effects == ('listed',)
     # Reusing an address cannot turn an old activation preview into another student's account.
     save(registry, replace(BETA, email=ALPHA.email))
+    reused = member(ALPHA.email)
+    with pytest.raises(WorkflowConflictError):
+        reused.activate(command_id='previous-invitation', expected_registration=invitation['fingerprint'])
+    fresh = reused.status()['registration']
+    assert fresh['name'] == BETA.name
+    result = reused.activate(command_id='new-invitation', expected_registration=fresh['fingerprint'])
+    assert result['status'] == 'active'
+    assert reused.activate(command_id='new-invitation', expected_registration=fresh['fingerprint'])['replayed']
     with pytest.raises(WorkflowConflictError):
         old.activate(identifier, expected_collection_version=before['collection']['version'],
                      expected_person_id=before['identity']['personId'],
@@ -284,3 +296,37 @@ def test_first_activation_cancels_an_open_mailbox_correction(setup, head_collect
                         command_id='no-rebinding')
     assert member(ALPHA.email).status()['status'] == 'active'
     assert member(corrected.email).status()['status'] == 'unmatched'
+
+
+def test_previous_lead_cannot_open_registration_for_an_unlisted_current_student(setup, head_collection):
+    from nicegui_app.services.member_registration import registration_offer
+    workflow, _, add, member = setup
+    identity = add(ALPHA.name, ALPHA.email)
+    registry = prepare(head_collection)
+    save(registry, BETA)
+    with workflow._session() as session:
+        current = session.scalar(select(TeamMembershipRecord).where(TeamMembershipRecord.person_id == identity['id']))
+        previous = current.year_start - 1
+        session.add(TeamMembershipRecord(person_id=identity['id'], year_start=previous, form='F.3', class_name='3A',
+            role_code='assistant_head', starts_on=date(previous, 9, 1), ends_before=date(previous + 1, 9, 1),
+            active=True, is_current=False))
+        session.commit()
+    with workflow._session() as session:
+        assert registration_offer(session, session.get(MemberEmailRecord, identity['id']), year=previous) is None
+    assert member(ALPHA.email).status()['status'] == 'unmatched'
+
+
+def test_home_uses_dated_membership_after_directory_selection_changes(setup, head_collection):
+    workflow, _, _, member = setup
+    registry = prepare(head_collection)
+    save(registry, ALPHA)
+    with workflow._session() as session:
+        person = session.scalar(select(PersonRecord).where(PersonRecord.name_zh == ALPHA.name))
+        current = session.scalar(select(TeamMembershipRecord).where(TeamMembershipRecord.person_id == person.id))
+        current.is_current = False
+        session.commit()
+    student = member(ALPHA.email)
+    review = student.status()['registration']
+    assert student.availability_collections().entry(registry.identifier)['state'] == 'activation_required'
+    student.activate(command_id='dated-appointment', expected_registration=review['fingerprint'])
+    assert student.status()['status'] == 'active'

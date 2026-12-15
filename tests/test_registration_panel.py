@@ -12,7 +12,8 @@ def test_loss_of_access_disposes_list_and_questionnaire_together():
     state = dict(denied=False, generation=0, applicationIntent=object(), changeIntent=object(),
                  changeDialog=None, applicationDialog=None)
     env = {name: Mock() for name in ('clear_registration', 'clear_suggestions', 'rows', 'pager', 'details',
-                                     'application_controls', 'change_recovery', 'summary', 'status')}
+                                     'application_controls', 'change_recovery', 'summary', 'status',
+                                     'tools', 'filters', 'progress')}
     env.update(state=state, L=lambda zh, en: en)
     exec(compile(ast.Module(body=[callback], type_ignores=[]), str(path), 'exec'), env)
     env['invalidate']()
@@ -22,3 +23,6 @@ def test_loss_of_access_disposes_list_and_questionnaire_together():
     env['clear_registration'].assert_called_once_with()
     env['clear_suggestions'].assert_called_once_with()
     env['rows'].clear.assert_called_once_with()
+    env['tools'].clear.assert_called_once_with()
+    env['filters'].clear.assert_called_once_with()
+    env['progress'].set_visibility.assert_called_once_with(True)

@@ -464,7 +464,8 @@ async def member_home():
                 return
             ui.run_javascript("history.replaceState(history.state, '', '/members')")
         if status["status"] != "active":
-            _member_home_support(status)
+            if not status.get('registration'):
+                _member_home_support(status)
             if status["status"] != "eligible":
                 if status.get("loginNeedsVerification"):
                     ui.label(L("舊登入憑據已失效。請登出並重新驗證。若身分提供者仍沿用舊登入，請先退出該登入再試。",
@@ -479,7 +480,12 @@ async def member_home():
                 ui.label(L("請用校內帳戶登入。如仍未能啟用，請聯絡 Head 核對登記資料。",
                     "Sign in with your school account. If you still cannot activate it, ask the Head to check your details."))
                 return
-            ui.label(L('這個帳戶可查閱已發布的更表。請確認啟用。',
+            registration = status.get('registration')
+            if registration:
+                ui.label(f"{registration['name']} · {registration['className']}").classes(
+                    'text-lg font-semibold').props('data-testid=member-registration-name')
+            prompt = ui.label(L('資料有誤，請先聯絡 Head 核對。', 'If any details are incorrect, check with the Head before continuing.')
+                if registration else L('這個帳戶可查閱已發布的更表。請確認啟用。',
                 'Activate this account to view published duty rosters.') if status.get('readerPreparation') else L("這次新驗證符合已核對的登入轉移。確認後只轉移登入綁定，不合併帳戶、當值或權限。",
                 "This new verification matches the reviewed transfer. Confirmation transfers only this login binding, not accounts, duties or privileges.") if status.get("bindingTransfer") else
                 L("已核對校內電郵。啟用帳戶後，即可查看當值及填寫問卷。",
@@ -488,28 +494,40 @@ async def member_home():
             mutation = MemberMutation(surface, receipt,
                 describe=lambda _: L("帳戶已啟用。", "Account activated."),
                 validator=_activation_receipt_matches, test_id="member-activation", concise=True)
-            if status.get('readerPreparation'):
+            if registration and registration.get('openForm'):
+                title = L('填寫可當值日問卷', 'Complete the availability questionnaire')
+                target = '/members/availability-collections/' + registration['openForm']
+            elif status.get('readerPreparation'):
                 title, target = L('查看已發布更表', 'View published rosters'), '/members/rosters'
             elif initial:
                 title, target = L('進入首頁', 'Go to home page'), '/members?start=1'
             else:
                 title, target = L('查看我的當值', 'View my duties'), '/members'
             destination = ui.link(title, target).props("data-testid=member-activation-duties")
+            if registration:
+                destination.classes('member-home-action member-home-action--secondary')
             destination.set_visibility(False)
             command = f"member-activate:{uuid4().hex}"
             def presented(_result):
                 if mutation.alive() and not destination.is_deleted:
                     destination.set_visibility(True)
+                    if registration:
+                        prompt.set_visibility(False)
+                        button.set_visibility(False)
             async def activate():
                 if mutation.blocked():
                     return
                 button.disable()
                 try:
-                    await mutation.submit(portal.activate, (), dict(command_id=command),
+                    details = dict(command_id=command)
+                    if registration:
+                        details['expected_registration'] = registration['fingerprint']
+                    await mutation.submit(portal.activate, (), details,
                         expected={"kind": "activation"}, after=presented, result_path=None)
                 finally:
                     mutation.controls((button,), submit=(button,))
-            button = ui.button(L('啟用唯讀帳戶', 'Activate read-only account') if status.get('readerPreparation') else L("確認登入轉移", "Confirm login transfer") if status.get("bindingTransfer") else L("啟用我的成員帳戶", "Activate my member account"), on_click=activate).props("data-testid=member-activate")
+            button = ui.button(L('確認啟用', 'Confirm activation') if registration else
+                L('啟用唯讀帳戶', 'Activate read-only account') if status.get('readerPreparation') else L("確認登入轉移", "Confirm login transfer") if status.get("bindingTransfer") else L("啟用我的成員帳戶", "Activate my member account"), on_click=activate).props("data-testid=member-activate")
             return
         from nicegui_app.ui.member_live import MemberLive, notice_arrangements
         queries = entry_query.getlist('publication')

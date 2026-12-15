@@ -19,16 +19,16 @@ from nicegui_app.utils.prefect_file_import import (
     PrefectFileImportError, _clean_cell, _decode_csv, _normalize_header, open_prefect_sheet,
 )
 from nicegui_app.utils.prefect_import_limits import (
-    MAX_IMPORT_ROWS, check_import_bytes, check_import_column_count,
+    MAX_IMPORT_ROWS, PrefectImportLimitError, check_import_bytes, check_import_column_count,
 )
 
 FIELDS = ('name', 'class', 'email')
 _HEADERS = {
     'name': ('中文姓名', '姓名', '名字', '學生姓名', '中文名', '學生中文姓名', '風紀姓名',
-             '姓名中文', '中文全名', 'namezh', 'name', 'studentname', 'chinesename', 'namechinese',
-             'nameinchinese', 'studentchinesename', 'studentnamechinese', '中文姓名chinesename'),
+             '姓名中文', '學生姓名中文', '學生中文名', '中文全名', 'namezh', 'name', 'studentname', 'chinesename', 'namechinese',
+             'nameinchinese', 'studentnameinchinese', 'studentchinesename', 'studentnamechinese', '中文姓名chinesename'),
     'class': ('班別', '班级', '班別class', '班級', '班', '所屬班別', 'class', 'classname', 'formclass', 'studentclass'),
-    'email': ('學校電郵', '電郵', '電郵地址', '校內電郵', '學生電郵', '校內電郵地址', '電子郵件',
+    'email': ('學校電郵', '電郵', '電郵地址', '校內電郵', '學生電郵', '校內電郵地址', '學生電郵地址', '學生校內電郵', '電子郵件',
               '學校電郵地址', '電子郵箱', 'email', 'emailaddress', 'schoolemail', 'schoolemailaddress',
               'studentemail', 'studentemailaddress', 'schoolaccount', 'mail', 'emailschool',
               '電郵地址學校', '校內電郵schoolemail'),
@@ -37,7 +37,15 @@ _HEADERS = {
 
 def _heading(value):
     text = _normalize_header(unicodedata.normalize('NFKC', value))
+    text = re.sub(r'(?:必填|必須填寫|required)$', '', text)
     return next((field for field, labels in _HEADERS.items() if text in labels), None)
+
+
+def _other_column(label):
+    text = _normalize_header(unicodedata.normalize('NFKC', label))
+    return any(word in text for word in ('父親', '母親', '家長', '監護人', '緊急聯絡', '老師', '家人',
+                                          'parent', 'guardian', 'father', 'mother', 'teacher', 'emergency',
+                                          '備註', '職位', '職務', 'remarks', 'notes', 'position'))
 
 
 def _class(value):
@@ -84,6 +92,11 @@ class StudentRow:
         return None
 
 
+def _row_order(kinds, indices):
+    by_field = {kinds[i]: i for i in indices}
+    return by_field if by_field.keys() == set(FIELDS) else None
+
+
 @dataclass(frozen=True)
 class SchoolList:
     sheets: tuple[str, ...]
@@ -97,13 +110,14 @@ class SchoolList:
         """A manual column choice is authoritative; never make a second guess."""
         positions = self.columns if columns is None else columns
         automatic = columns is None and self.per_row
-        if not automatic and (set(positions) != set(FIELDS) or len(set(positions.values())) != 3
-                              or any(type(i) is not int or not 0 <= i < len(self.headings) for i in positions.values())):
+        if (set(positions) != set(FIELDS) or len(set(positions.values())) != 3
+                or any(type(i) is not int or not 0 <= i < len(self.headings) for i in positions.values())):
             raise PrefectFileImportError('choose_columns', 'Choose three distinct columns.')
         result = []
         for number, values in self.rows:
             if automatic:
-                positions = {_kind(v): i for i, v in enumerate(values)}
+                kinds = {i: _kind(values[i]) for i in self.columns.values()}
+                positions = _row_order(kinds, self.columns.values()) or self.columns
             name, group, address = (values[positions[k]] for k in FIELDS)
             result.append(StudentRow(number, name, _class(group) or group, _email(address) or address))
         return tuple(result)
@@ -130,11 +144,14 @@ def _detect(rows, sheets, selected):
     padded = tuple((n, values + ('',) * (width - len(values))) for n, values in data)
     headings = header + ('',) * (width - len(header))
     kinds = [tuple(_kind(v) for v in values) for _, values in padded]
+    # Restrict reordering to three student fields. A contact or notes column
+    # never supplies a missing student value, even if it looks like one.
+    possible = [i for i, label in enumerate(headings) if not _other_column(label)]
     columns = {}
     for field in FIELDS:
         named = [i for i, name in enumerate(headings) if _heading(name) == field]
         candidates = []
-        for i in range(width):
+        for i in possible:
             matches = sum(k[i] == field for k in kinds)
             if matches and 2 * matches > sum(bool(v[i]) for _, v in padded):
                 candidates.append(i)
@@ -148,9 +165,20 @@ def _detect(rows, sheets, selected):
             school = [i for i in candidates if any(_SCHOOL_ADDRESS.fullmatch(_email(v[i])) for _, v in padded)]
             if len(school) == 1 and (not named or school[0] in named):
                 columns[field] = school[0]
-    # Some copied lists put e.g. the class first on only a few lines.
-    per_row = (width == 3 and all(set(k) == set(FIELDS) for k in kinds)
-               and (len(set(kinds)) > 1 or len(columns) != 3))
+    named_fields = {i: field for i, field in enumerate(labels) if field} if header else {}
+    if len(named_fields) == 3 and set(named_fields.values()) == set(FIELDS):
+        columns = {field: i for i, field in named_fields.items()}
+    elif not header and len(columns) != 3:
+        # No headers and no majority order, e.g. a row number and three shuffled cells.
+        indices = [i for i in possible if any(row[i] for row in kinds)]
+        if len(indices) == 3:
+            for row in kinds:
+                order = _row_order(row, indices)
+                if order:
+                    columns = order
+                    break
+    per_row = len(columns) == 3 and any(
+        (order := _row_order(k, columns.values())) and order != columns for k in kinds)
     return SchoolList(sheets, selected, headings, padded, columns, per_row)
 
 
@@ -191,7 +219,7 @@ def read_school_list(filename: str, content: bytes, *, sheet=None):
                 if not rows:
                     raise PrefectFileImportError('no_data_rows', 'The worksheet is empty.')
                 return _detect(rows, sheets, selected)
-            except PrefectFileImportError as error:
+            except (PrefectFileImportError, PrefectImportLimitError) as error:
                 if len(sheets) > 1:
                     raise WorksheetProblem(error, sheets, selected) from error
                 raise

@@ -20,7 +20,7 @@ from nicegui_app.access_context import AccessMode
 from nicegui_app.member_identity import member_subject, normalize_member_email, valid_member_subject
 from nicegui_app.persistence.models import (
     CollaborationPolicyCurrentRecord, CollaborationPolicyRecord, MemberAccountRecord,
-    MemberEmailRecord, PrefectAvailabilityRecord, PrefectRecord, PublicationOccupancyRecord,
+    MemberEmailRecord, PrefectAvailabilityRecord, PublicationOccupancyRecord,
     PublicationRevisionRecord, ExchangeReservationRecord, MemberExchangeRecord,
     LoginIdentityRecord, TeamMembershipRecord,
 )
@@ -130,11 +130,17 @@ class MemberPortal(StudyWorkAccess):
                     return {"status": "unavailable", "loginNeedsVerification": True}
                 return {"status": "eligible"}
             mailbox = session.scalar(select(MemberEmailRecord).where(MemberEmailRecord.subject == (principal.verified_mailbox or principal.subject)))
-            from nicegui_app.services.member_registration import registration_allowed
-            person = session.get(PrefectRecord, mailbox.prefect_id) if mailbox else None
-            allowed = (person is not None and person.active
-                       and registration_allowed(session, person.id, mailbox.subject))
-            return {"status": "eligible" if allowed else "unmatched"}
+            from nicegui_app.services.member_registration import registration_offer
+            offer = registration_offer(session, mailbox)
+            if offer and 'registration' in offer:
+                from nicegui_app.persistence.models import (
+                    AvailabilityCollectionCurrentRecord as Current, AvailabilityCollectionRevisionRecord as Revision,
+                )
+                details = offer['registration']
+                details['openForm'] = session.scalar(select(Current.collection_id).join(Revision).where(
+                    Current.team_id == 'study_prefects', Current.year_start == details['yearStart'],
+                    Revision.is_open.is_(True)))
+            return offer or {"status": "unmatched"}
 
     def _setup_actions(self):
         from nicegui_app.services.member_setup import MemberSetup
@@ -436,7 +442,7 @@ class MemberPortal(StudyWorkAccess):
         return self._command("member_email_provisioned", command_id,
             payload, action, setup=True)
 
-    def activate(self, *, command_id):
+    def activate(self, *, command_id, expected_registration=None):
         principal = self._guard()
         command_id = normalize_command_id(command_id)
         def action(session):
@@ -466,10 +472,12 @@ class MemberPortal(StudyWorkAccess):
                 pending.version += 1
                 return {"status": "active", "accountId": account.id}
             mailbox = session.scalar(select(MemberEmailRecord).where(MemberEmailRecord.subject == (principal.verified_mailbox or principal.subject)))
-            from nicegui_app.services.member_registration import registration_allowed
-            person = session.get(PrefectRecord, mailbox.prefect_id) if mailbox else None
-            if person is None or not person.active or not registration_allowed(session, person.id, mailbox.subject):
-                raise PermissionError("This verified identity cannot activate membership. Contact the trusted operator.")
+            from nicegui_app.services.member_registration import registration_offer
+            offer = registration_offer(session, mailbox)
+            if offer is None:
+                raise PermissionError("This verified identity cannot activate membership.")
+            if expected_registration is not None and offer.get("registration", {}).get("fingerprint") != expected_registration:
+                raise WorkflowConflictError("Check your current name and class before activation.")
             # Explicit protected host configuration, never the first signup or posted rank.
             head_subject = os.getenv("SING_YIN_INITIAL_HEAD_SUBJECT", "")
             prepared_head = None
@@ -479,13 +487,13 @@ class MemberPortal(StudyWorkAccess):
                 # the current dated active Head membership in resolve_actor.
                 today = member_business_time(session).membership_date
                 prepared_head = session.scalar(select(TeamMembershipRecord.membership_id).where(
-                    TeamMembershipRecord.person_id == person.id,
+                    TeamMembershipRecord.person_id == mailbox.prefect_id,
                     TeamMembershipRecord.team_id == "study_prefects",
                     TeamMembershipRecord.active.is_(True), TeamMembershipRecord.role_code == "head",
                     TeamMembershipRecord.ends_before > today).limit(1))
             authority = "head" if prepared_head is not None else "member"
             identity = str(uuid4())
-            session.add(MemberAccountRecord(id=identity, prefect_id=person.id, subject=principal.subject,
+            session.add(MemberAccountRecord(id=identity, prefect_id=mailbox.prefect_id, subject=principal.subject,
                 status="active", authority=authority, version=1, verified_at=self._workflow._now(), command_id=command_id))
             session.flush()
             session.add(LoginIdentityRecord(account_id=identity, email=mailbox.email, mailbox_subject=mailbox.subject,
@@ -493,7 +501,8 @@ class MemberPortal(StudyWorkAccess):
                 subject=principal.subject, verified_at=self._workflow._now(), command_id=command_id))
             return {"status": "active", "accountId": identity}
         from nicegui_app.services.teacher_readers import validate as validate_reader_history
-        return self._observed_command("member_activated", command_id, {}, action, activation=True,
+        payload = {} if expected_registration is None else {"registration": expected_registration}
+        return self._observed_command("member_activated", command_id, payload, action, activation=True,
             authorize_before_claim=validate_reader_history)
 
     def my_availability(self):

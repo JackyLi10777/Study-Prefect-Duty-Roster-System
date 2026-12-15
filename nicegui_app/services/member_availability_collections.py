@@ -202,8 +202,10 @@ class MemberAvailabilityCollections:
         if session.scalar(select(LoginIdentityRecord.id).where(LoginIdentityRecord.mailbox_subject == mailbox_subject,
                 LoginIdentityRecord.bound.is_(True))):
             raise PermissionError('A controlled login binding already exists.')
-        from nicegui_app.services.member_registration import registration_allowed
-        if not registration_allowed(session, mailbox.prefect_id, mailbox.subject, year=year):
+        from nicegui_app.services.member_registration import registration_offer
+        # The yearless lookup in own_collections only identifies a candidate.
+        # Each form then checks its year, including pre-appointed future members.
+        if year is not None and registration_offer(session, mailbox, year=year) is None:
             raise PermissionError('No registration for this school year.')
         return session.get(PersonRecord, mailbox.prefect_id), 'mailbox', mailbox
 
