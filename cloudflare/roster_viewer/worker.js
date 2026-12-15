@@ -4299,7 +4299,8 @@ async function revokePreviousGatewaySession(request, env, current = null) {
   return response('正在清理舊登入。操作尚未完成，請再試一次。\nOlder sessions are being cleared. Please retry to finish.', 429, headers);
 }
 
-async function memberEntryResponse(request, env, {help = false, failed = false, logout = false, status = 200} = {}) {
+async function memberEntryResponse(request, env, {help = false, failed = false, logout = false, status = 200,
+  returnTo = new URL(request.url).searchParams.get('returnTo')} = {}) {
   let signOutScope;
   if (logout) {
     try {
@@ -4312,7 +4313,7 @@ async function memberEntryResponse(request, env, {help = false, failed = false, 
   }
   const html = memberEntryHtml({enabled: env.MEMBER_ACCESS_ENABLED === '1', help, failed, logout, signOutScope,
     homeIsSignIn: env.SING_YIN_RELEASE_PROFILE === 'internal',
-    returnTo: safeMemberReturn(new URL(request.url).searchParams.get('returnTo'))});
+    returnTo: safeMemberReturn(returnTo)});
   return staticResponse(request, await contentAddressedHtml(publicOperatorHtml(html, env)), status, {
     'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
   });
@@ -5351,7 +5352,10 @@ async function route(request, env, context) {
     // The public entry must stay reachable when the selected credential
     // expires before a different, unselected one. Never proxy either one.
     if (path !== '/' || !['GET', 'HEAD'].includes(request.method)) {
-      if (presentedSessions(request).entries.some(entry => entry.base === MEMBER_COOKIE)) return memberEntryResponse(request, env, {failed: true, status: 403});
+      if (presentedSessions(request).entries.some(entry => entry.base === MEMBER_COOKIE)) {
+        const returnTo = ['GET', 'HEAD'].includes(request.method) ? path + url.search : null;
+        return memberEntryResponse(request, env, {failed: true, status: 403, returnTo});
+      }
       return accessFailureResponse();
     }
     principal = null;
@@ -5437,7 +5441,7 @@ async function route(request, env, context) {
   }
   if (!authenticatedProxyRequestAllowed(request)) return accessFailureResponse();
   if (principal.mode === 'member') {
-    if (path === '/' && ['GET', 'HEAD'].includes(request.method)) return redirectResponse('/members', request.url);
+    if (path === '/' && ['GET', 'HEAD'].includes(request.method)) return redirectResponse('/members?start=1', request.url);
     if (!memberPathAllowed(path, request.method)) return jsonResponse({error: 'member_route_forbidden'}, 403);
   }
   try {

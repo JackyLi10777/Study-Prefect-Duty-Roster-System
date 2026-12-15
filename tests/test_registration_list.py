@@ -134,6 +134,19 @@ def test_each_row_matches_only_student_fields(heading):
     assert sheet.align({'name': 1, 'class': 2, 'email': 3})[1].issue() == 'invalid_name'
 
 
+def test_partial_headers_do_not_disable_unique_per_row_matches():
+    headings = ['No.', '班別', 'Name', 'Column D', '班主任電郵']
+    rows = [[i, *row, SECOND[2]] for i, row in enumerate(permutations(FIRST), 1)]
+    sheet = read_school_list('mixed.xlsx', workbook([headings, *rows]))
+    assert sheet.per_row
+    assert sheet.align() == tuple(StudentRow(i, *FIRST) for i in range(2, 8))
+    # A blank student address must never be inferred from another named contact.
+    sheet = read_school_list('contacts.xlsx', workbook([
+        ['中文姓名', '班別', 'Student Contact Email', '聯絡人電郵'], [*FIRST[:2], None, FIRST[2]],
+    ]))
+    assert sheet.align()[0].issue() == 'invalid_email'
+
+
 def test_incomplete_shuffled_rows_show_the_right_student_and_missing_field():
     values = [('', FIRST[1], FIRST[2]), (FIRST[0], '', FIRST[2]), (FIRST[0], FIRST[1], '')]
     for original, issue in zip(values, ('invalid_name', 'invalid_class', 'invalid_email'), strict=True):
@@ -156,6 +169,14 @@ def test_another_school_email_never_wins_by_being_the_more_complete_column():
         data.align()
     matched = data.align({**data.columns, 'email': 2})
     assert matched[0].email == FIRST[2] and matched[1].issue() == 'invalid_email'
+
+
+@pytest.mark.parametrize('contact', ['班主任電郵', '聯絡人電郵', '教師電郵', 'Contact email', 'Form Tutor Email'])
+def test_contact_address_alone_is_not_the_students_login(contact):
+    data = read_school_list('contact.xlsx', workbook([['姓名', '班別', contact], FIRST]))
+    assert data.columns == {'name': 0, 'class': 1}
+    with pytest.raises(PrefectFileImportError):
+        data.align()
 
 
 def test_no_contact_column_substitution_or_cross_row_guessing():

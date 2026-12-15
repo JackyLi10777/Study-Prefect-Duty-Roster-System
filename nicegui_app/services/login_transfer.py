@@ -126,7 +126,7 @@ class LoginTransfer:
         else:
             if target.status != "active" or transfer is not None:
                 raise WorkflowConflictError("Destination must be active and this identity must have no pending transfer.")
-            if getattr(self.workflow, "local_contract", {}).get("syntheticOnly"):
+            if getattr(self.workflow, "fixed_trial_logins", False):
                 raise LoginTransferUnavailable("fixed_trial_login")
             if target.account_kind == "teacher_reader" and is_reader_only(target, membership_on(
                     session, target.prefect_id, on=member_business_time(session).membership_date)):

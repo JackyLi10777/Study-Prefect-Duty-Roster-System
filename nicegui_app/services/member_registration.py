@@ -7,13 +7,12 @@ from sqlalchemy import or_, select
 
 from nicegui_app.member_identity import member_subject
 from nicegui_app.persistence.models import (
-    DatedPersonRecord, LoginIdentityRecord, LoginTransferRecord, MemberAccountRecord, MemberEmailRecord,
+    LoginIdentityRecord, LoginTransferRecord, MemberAccountRecord, MemberEmailRecord,
     OperationCommandRecord, PersonMergeRecord, PersonRecord, PersonSourceMappingRecord, PrefectRecord, TeacherReaderRecord,
     TeamMembershipRecord,
 )
 from nicegui_app.services.directory_identity import membership_on, school_year_fields
 from nicegui_app.services.directory_import import digest
-from nicegui_app.services.effective_availability import initialize_baselines
 from nicegui_app.services.member_authorization import member_business_time
 from nicegui_app.services.workflow_types import PrefectInput, WorkflowConflictError
 from nicegui_app.utils.prefect_import_limits import MAX_IMPORT_ROWS
@@ -259,7 +258,7 @@ class StudyRegistration:
                     or preview.corrections and confirm_corrections is not True):
                 raise WorkflowConflictError('Review the current school list again.')
             now = self.workflow._now()
-            created, renewals, changes = [], [], []
+            renewals, changes = [], []
             for row, decision in zip(rows, plan, strict=True):
                 if decision.effect in UNCHANGED:
                     continue
@@ -270,7 +269,6 @@ class StudyRegistration:
                     if decision.effect == 'new':
                         person = self.workflow._new_prefect_record(item)
                         session.add(person)
-                        created.append((person, item))
                         person_id = person.id
                     else:
                         person_id = decision.person
@@ -290,14 +288,8 @@ class StudyRegistration:
                     team_id='study_prefects', **school_year_fields(now.date(), year), is_current=True,
                     role_code='study_prefect', form=item.form, class_name=item.class_name))
             session.flush()
-            # Start with no confirmed days. Only the student's answers supply availability.
-            if created or renewals:
-                inputs = {p.id: item for p, item in created + renewals}
-                records = list(session.scalars(select(DatedPersonRecord).where(
-                    DatedPersonRecord.id.in_(inputs), DatedPersonRecord.team_id == 'study_prefects',
-                    DatedPersonRecord.year_start == year)))
-                initialize_baselines(session, records, [inputs[p.id] for p in records],
-                                     now=now, command_id=command_id)
+            # An imported name is not a questionnaire answer. Do not record five
+            # unavailability decisions for someone who has not replied yet.
             for row, effect, person_id in changes:
                 subject = member_subject(row.email)
                 if effect == 'correct':

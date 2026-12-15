@@ -209,7 +209,8 @@ Deno.test('member gateway signs only a private principal and blocks admin, downl
   const cross = await worker.fetch(request('/members', {method: 'POST', headers: {...headers, Origin: 'https://evil.test'}}), env, {});
   assert(cross.status === 403 && seen.length === 1);
   const home = await worker.fetch(request('/', {headers}), env, {});
-  assert(new URL(home.headers.get('Location')).pathname === '/members');
+  const homeLocation = new URL(home.headers.get('Location'));
+  assert(homeLocation.pathname === '/members' && homeLocation.search === '?start=1');
 });
 
 Deno.test('login establishes only member session after genuine-signature validation and strips caller fields', async () => {
@@ -346,6 +347,14 @@ Deno.test('stale member cookie never falls back to admin; disabled member access
   let proxied = false;
   env.ROSTER_ORIGIN = {fetch: async () => {proxied = true; return new Response('admin');}};
   assert((await worker.fetch(request('/rosters', {headers: {Cookie}}), env, {})).status === 403);
+  for (const page of ['exchanges', 'availability-collections']) {
+    const path = '/members/' + page + '/11111111-1111-4111-8111-111111111111';
+    const response = await worker.fetch(request(path, {headers: {Cookie}}), env, {});
+    assert(response.status === 403);
+    assert((await response.text()).includes('/auth/member/verify?returnTo=' + encodeURIComponent(path)));
+    const query = await worker.fetch(request(path + '?returnTo=/members', {headers: {Cookie}}), env, {});
+    assert(!(await query.text()).includes('?returnTo='));
+  }
   assert(!proxied);
   const disabled = await worker.fetch(request('/auth/logout', {method: 'POST', headers: {
     Cookie: await fixtureSession(MEMBER_COOKIE,member.token), Origin: 'https://roster.example.test'}}), {...env, MEMBER_ACCESS_ENABLED: '0'}, {});

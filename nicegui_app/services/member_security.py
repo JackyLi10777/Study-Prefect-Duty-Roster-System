@@ -5,7 +5,7 @@ import hashlib
 import json
 import re
 from sqlalchemy import select, func, false
-from nicegui_app.member_identity import normalize_member_email, member_subject
+from nicegui_app.member_identity import new_login_email, member_subject
 from nicegui_app.persistence.models import (MemberAccountRecord, LoginIdentityRecord, TeamMembershipRecord,
     IdentitySecurityEventRecord, PersonNoticeRecord, PersonRecord, MemberEmailRecord, PersonMergeRecord, TeacherReaderRecord)
 from nicegui_app.services.member_authorization import fresh_login_not_before, resolve_actor, member_business_time
@@ -188,7 +188,7 @@ class MemberSecurity:
             from nicegui_app.services.login_transfer import pending_for
             if pending_for(session, selected):
                 raise WorkflowConflictError("Cancel or complete the pending transfer before enabling this login.")
-        normalized = normalize_member_email(email) if action == "add_login" else None
+        normalized = new_login_email(email, issuer=actor.identity.issuer) if action == "add_login" else None
         if normalized is not None and session.scalar(select(LoginIdentityRecord.id).where(
                 LoginIdentityRecord.email == normalized, LoginIdentityRecord.bound.is_(True))) is not None:
             raise WorkflowConflictError("This email is already bound; disabling login does not release it.")

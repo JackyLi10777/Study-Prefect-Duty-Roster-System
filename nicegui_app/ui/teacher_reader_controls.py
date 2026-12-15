@@ -2,6 +2,7 @@
 from copy import deepcopy
 from uuid import uuid4
 from nicegui import run, ui
+from nicegui_app.member_identity import SchoolLoginEmailError
 from nicegui_app.teacher_reader_contract import change_receipt_matches, digest, SCOPE
 from nicegui_app.ui.account_mutation import AccountMutation
 from nicegui_app.ui.member_surface import L
@@ -166,6 +167,10 @@ async def reader_controls(service, security, protected, *, section=None):
             mutation.note(L('已核對指定身份及唯讀範圍；確認後才會保存。', 'Identity and read-only scope reviewed; confirm to save.'))
         except PermissionError:
             mutation.deny()
+        except SchoolLoginEmailError:
+            if mutation.alive() and state['generation'] == generation:
+                mutation.note(L('請使用 @syss.edu.hk 或 @singyin.edu.hk 的校內電郵。',
+                                'Use a school email ending in @syss.edu.hk or @singyin.edu.hk.'))
         except Exception:
             mutation.note(L('未能完成核對，輸入已保留。請檢查身份、信箱及目前版本。',
                 'Review failed; input retained. Check the identity, mailbox and current version.'))
