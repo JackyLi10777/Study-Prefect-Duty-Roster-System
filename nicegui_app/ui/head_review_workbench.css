@@ -36,7 +36,7 @@
 .head-review-person-link {border-bottom:1px solid var(--sy-line);padding:12px 0;min-width:0;overflow-wrap:anywhere}
 .head-review-people>[role=status],.head-review-people>.row {grid-column:1/-1}
 .head-review-actions {border-top:1px solid var(--sy-line);padding-top:16px;width:100%}
-.head-review-workbench [data-testid=head-maintenance-effective] {font-weight:600;border-block:1px solid var(--sy-line);padding:16px 0;width:100%;line-height:1.65}
+.head-review-workbench [data-testid=head-maintenance-effective] {font-weight:600;line-height:1.65}
 .head-review-workbench [data-testid=head-maintenance-reason],.head-review-workbench [data-testid=head-availability-reason] {max-width:72ch}
 @media(max-width:900px){.head-review-layout {grid-template-columns:minmax(0,1fr);gap:20px}}
 @media(max-width:600px){.head-review-comparison,.head-review-people {grid-template-columns:minmax(0,1fr)}.head-review-title {font-size:1.5rem}.head-review-links {gap:4px 16px}}

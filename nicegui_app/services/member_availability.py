@@ -156,10 +156,8 @@ class MemberAvailability(DatedAvailabilityMixin, HeadDatedAvailabilityMixin):
             "items": session.execute(query.offset((current - 1) * 20).limit(20)).all()}
 
     @staticmethod
-    def _head_request_scope(year):
-        record, membership = AvailabilityReductionRecord, TeamMembershipRecord
-        start = func.json_extract(record.intent, "$.scope.start")
-        end = func.json_extract(record.intent, "$.scope.end")
+    def _recurring_membership():
+        record = AvailabilityReductionRecord
         # An older self-submission can still prove its appointment through
         # the committed actor evidence; its creation date alone cannot.
         committed_membership = select(func.json_extract(OperationCommandRecord.result_json, "$.actorEvidence.membershipId")).where(
@@ -167,7 +165,14 @@ class MemberAvailability(DatedAvailabilityMixin, HeadDatedAvailabilityMixin):
             OperationCommandRecord.status == "committed",
             func.json_extract(OperationCommandRecord.result_json, "$.actorEvidence.personId") == record.prefect_id
         ).correlate(record).scalar_subquery()
-        member_id = func.coalesce(func.json_extract(record.intent, "$.membershipId"), committed_membership)
+        return func.coalesce(func.json_extract(record.intent, "$.membershipId"), committed_membership)
+
+    @staticmethod
+    def _head_request_scope(year):
+        record, membership = AvailabilityReductionRecord, TeamMembershipRecord
+        start = func.json_extract(record.intent, "$.scope.start")
+        end = func.json_extract(record.intent, "$.scope.end")
+        member_id = MemberAvailability._recurring_membership()
         permanent = and_(start.is_(None), end.is_(None), member_id == membership.membership_id)
         dated = and_(func.json_extract(record.intent, "$.scope.teamId") == membership.team_id,
                      start >= membership.starts_on, end < membership.ends_before, start <= end)
@@ -214,6 +219,16 @@ class MemberAvailability(DatedAvailabilityMixin, HeadDatedAvailabilityMixin):
             result = self._page(session, query.order_by(AvailabilityReductionRecord.created_at.desc(), AvailabilityReductionRecord.id), page)
             result["items"] = self._restriction_states(session, tuple(
                 {**self._output(record), **({"name": name} if head else {})} for record, name in result["items"]))
+            if not head and result["total"]:
+                # A pending weekly change can be older than the first page of history.
+                record = AvailabilityReductionRecord
+                pending = session.scalars(select(record.intent).where(
+                    record.prefect_id == person.id, record.status == "pending",
+                    func.json_extract(record.intent, "$.scope").is_(None),
+                    self._recurring_membership() == person.membership_id))
+                submitted = {day for intent in pending for day in json.loads(intent)["removals"]}
+                if submitted:
+                    result["pendingWeekdays"] = ordered_weekdays(submitted)
             return result
 
     def head_pending_count(self, session, year):

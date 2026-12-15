@@ -38,8 +38,6 @@
 .head-published-files,.head-published-review {display:flex;gap:6px;flex-wrap:wrap;min-width:0}
 .head-published-review {margin-inline-start:auto}
 @media(max-width:600px) {
-    /* The roster grid has its own edges. Give the date and actions the full column. */
-    .workbench-controls.member-surface .head-desk-publication {border:0;padding:0;box-shadow:none;background:transparent}
     .head-desk-publication-meta {gap:4px}
     .head-desk-publication-meta .head-desk-period {flex-basis:100%;padding-bottom:6px}
     .head-published-files,.head-published-review {width:100%}

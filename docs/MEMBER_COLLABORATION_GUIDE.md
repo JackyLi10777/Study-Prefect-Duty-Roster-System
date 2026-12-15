@@ -19,6 +19,17 @@ home, not a permanent public link to that historical week. A revision clears the
 old caption. No school timezone means no caption timestamp can be asserted, so
 preparation is disabled. Preparing/copying never posts a group message.
 
+## Weekly availability
+
+In **My availability**, select the weekdays you can serve. Check the changes
+shown against your current days. Give a reason for any reduction, then confirm.
+Added days take effect when saved. Days you ask to remove stay in effect
+until the Head approves. Withdrawing a pending request keeps any saved additions.
+
+Use **Undo changes** to discard unsaved edits. If your current days changed
+elsewhere, check the combined selection before keeping your edits or resetting.
+Keeping edits still requires confirmation.
+
 ## Shared devices
 
 Choose **Log out** and wait for confirmation. If you used Cloudflare Access,

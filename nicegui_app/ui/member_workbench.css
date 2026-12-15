@@ -83,12 +83,65 @@
 .member-workbench .member-live summary {border-bottom:1px solid var(--sy-line);padding-inline:0;font-weight:600}
 .member-workbench .member-live-table {padding:4px 0;margin-top:12px}
 .member-workbench .member-roster-preview {margin-top:16px}
+.member-workbench .availability-frame {
+  container:availability / inline-size;display:flex;flex-wrap:wrap;align-items:flex-start;row-gap:24px
+}
+.member-workbench .availability-frame > .nicegui-column {flex:1 1 100%;min-width:0;gap:12px}
+.member-workbench .availability-timeline [data-testid=availability-withdrawal-recovery]:empty {display:none}
+.member-workbench .availability-timeline [data-testid=availability-history-empty] {color:var(--sy-muted)}
+.member-workbench .member-availability-history {gap:0}
+@container availability (min-width:54rem) {
+  .member-workbench .availability-frame > .availability-settings {flex:5 1 0%;padding-inline-end:var(--sy-space-6)}
+  .member-workbench .availability-frame > .availability-timeline {
+    flex:3 1 0%;padding-inline-start:var(--sy-space-6);border-inline-start:1px solid var(--sy-line);min-height:8rem
+  }
+}
 .member-workbench .member-availability-intro {max-width:78ch;gap:12px}
 .member-workbench .availability-weekdays {display:flex;flex-direction:row!important;flex-wrap:wrap;gap:8px 20px}
-.member-workbench .member-availability-editor [data-testid=availability-effective] {font-weight:600}
-.member-workbench [data-testid=dated-availability-open] {border-top:1px solid var(--sy-line);padding-top:12px}
-.member-workbench [data-testid=availability-request] {border-bottom:1px solid var(--sy-line);padding-block:16px;gap:8px}
-.member-workbench [data-testid=availability-request]:last-child {border-bottom:0}
+.member-workbench .availability-heading {justify-content:space-between;gap:0 12px}
+.member-workbench .availability-heading > :last-child {width:auto;max-width:100%;margin:0;padding:0}
+.member-workbench .member-availability-editor {container-type:inline-size;max-width:48rem}
+.member-availability-editor .availability-summary > :first-child {color:var(--sy-ink)}
+.member-workbench .member-availability-editor .availability-summary {display:flex;flex-flow:row wrap;align-items:center;justify-content:space-between;padding:0;border:0;gap:4px 12px}
+.member-availability-editor .availability-actions:not(:has(.q-btn:not(.hidden))) {display:none}
+.member-availability-editor .availability-waiting {font-size:14px;color:var(--sy-muted)}
+.member-availability-editor .availability-waiting:empty {display:none}
+.member-availability-editor .availability-edit-status {font-size:14px;font-weight:600;color:var(--sy-role-action)}
+.member-availability-editor :is(.availability-edit-status,[data-testid=availability-preview],[data-testid=availability-recovery],[data-testid=availability-receipt]):empty {display:none}
+.member-availability-editor [data-testid=availability-preview]:not(:empty) {gap:4px;padding-block:4px}
+.member-availability-editor .availability-actions {flex-wrap:wrap;align-items:center}
+.member-workbench .member-availability-editor .availability-weekdays {
+    display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:0;background:var(--sy-role-action-soft)
+}
+.member-availability-editor .availability-weekdays .q-checkbox {
+    display:flex;justify-content:center;padding:4px 0;min-width:0;line-height:1.45
+}
+.member-availability-editor .availability-weekdays .q-checkbox[aria-checked=true] {
+    color:var(--sy-role-action);font-weight:600
+}
+.member-availability-editor .weekday-short {display:none}
+@container (max-width:42rem) {
+  .member-availability-editor .availability-weekdays .q-checkbox {flex-direction:column;flex-wrap:nowrap}
+  .member-availability-editor .availability-weekdays .q-checkbox__label {padding:0;text-align:center}
+  .availability-weekdays:lang(en) .weekday-full {display:none}
+  .availability-weekdays:lang(en) .weekday-short {display:block}
+}
+@container (max-width:17rem) {
+  .member-availability-editor .weekday-full {display:none}
+  .member-availability-editor .weekday-short {display:block}
+}
+@container (max-width:14.75rem) {
+  .member-workbench .member-availability-editor .availability-weekdays {grid-template-columns:repeat(auto-fit,minmax(min(6rem,100%),1fr))}
+}
+.member-workbench [data-testid=dated-availability-open] {margin-top:4px}
+.workbench-controls.member-surface [data-testid=dated-availability-open]>.q-expansion-item__container>.q-item {
+  padding-inline:0;color:var(--sy-role-action);border-radius:0
+}
+.member-workbench [data-testid=availability-request] {gap:4px;padding-block:0 16px}
+.member-workbench [data-testid=availability-request]+[data-testid=availability-request] {
+  border-block-start:1px solid var(--sy-line);padding-top:16px
+}
+.member-workbench [data-testid=availability-history-details] {color:var(--sy-muted)}
 .member-workbench .member-notification-toolbar {display:flex;align-items:center;gap:6px 8px;flex-wrap:wrap;width:100%}
 .member-workbench .member-notification-toolbar [data-testid=notification-filter] {margin-inline-end:auto}
 .workbench-controls .member-workbench .member-notification-toolbar .q-btn--flat {font-size:14px;padding:6px 8px}
