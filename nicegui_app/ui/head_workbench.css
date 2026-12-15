@@ -101,6 +101,18 @@
 .head-desk-policy {width:100%;border-top:1px solid var(--sy-line);padding-top:8px}
 .head-desk-policy > .q-expansion-item__container > .q-item {font-size:18px;font-weight:600}
 .head-desk-policy-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;width:100%;align-items:start}
+.head-desk-policy-fields > :is(.head-desk-settings-note,a) {grid-column:1/-1}
+.head-desk-policy .head-policy-views {display:flex;width:100%;max-width:30rem;border-bottom:1px solid var(--sy-line)}
+.workbench-controls.member-surface .head-desk-policy .head-policy-views button {
+  flex:1 0 auto;min-height:44px;padding:7px 5px 4px;border-radius:0;border-bottom:3px solid transparent;color:var(--sy-muted);background:transparent
+}
+.workbench-controls.member-surface .head-desk-policy .head-policy-views button[aria-pressed=true] {
+  color:var(--sy-role-action);font-weight:650;border-bottom-color:var(--sy-role-action)
+}
+.head-policy-change {width:100%;display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:4px 16px;overflow-wrap:anywhere}
+.head-policy-change > :first-child {font-size:var(--sy-text-small);color:var(--sy-muted)}
+@media(max-width:640px) {.head-policy-change {grid-template-columns:minmax(0,1fr)}}
+@media(forced-colors:active) {.head-policy-views button[aria-pressed=true] {text-decoration:underline}}
 .head-desk-settings-note {max-width:70ch;color:var(--sy-muted);font-size:14px}
 .head-desk-policy [data-testid=member-policy-preview]:empty {display:none}
 @media(max-width:640px) {.head-desk-policy-fields {grid-template-columns:minmax(0,1fr);gap:16px}}

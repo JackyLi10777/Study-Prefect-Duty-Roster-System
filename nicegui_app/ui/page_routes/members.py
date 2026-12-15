@@ -685,20 +685,25 @@ async def head_settings(publication: str = ''):
             policy_section = ui.expansion(L('調更、補當值及通知設定', 'Duty changes, return cover and notices')).classes('head-desk-policy').props('data-testid=head-policy-section')
             keep_recovery_visible(policy_section, mutation)
             with policy_section:
-                ui.label(L('設定本隊新調更申請由誰審核、何時生效，以及如何確認補當值。',
-                    'Choose who reviews new duty-change requests, when they take effect, and how return cover is confirmed.')).classes('head-desk-settings-note')
                 version = [snapshot["revision"]]
-                ui.link(L("為個別待審申請改用新規則", "Apply new rules to selected pending requests"), "/members/head/policy-migration").classes("min-h-11").props("data-testid=head-policy-migration")
-                ui.label(L("補當值時段結束後，系統會按已發布更表記為完成，以 Head 記錄的例外為準。實際出席須另行核對。", "Return-cover rule: automatic deemed fulfilment after effective service ends, subject to Head exceptions. This is not attendance evidence."))
                 def policy_version():
                     return L(f"目前政策 v{version[0]}", f"Current policy v{version[0]}")
                 current_policy = ui.label(policy_version()).props("data-testid=member-policy-current")
-                policy_fields = ui.element('div').classes('head-desk-policy-fields')
+                views = ui.toggle({
+                    'rules': L('調更', 'Rules'), 'time': L('時限', 'Time'),
+                    'cover': L('補當值', 'Cover'), 'notices': L('通知', 'Notices')
+                }, value='rules').classes('head-policy-views').props(
+                    'flat unelevated no-caps role=group data-testid=member-policy-view aria-label="'
+                    + L('設定類別', 'Settings category') + '"')
+                groups = {}
+                for kind in ('rules', 'time', 'cover'):
+                    groups[kind] = ui.element('div').classes('head-desk-policy-fields').bind_visibility_from(
+                        views, 'value', value=kind)
                 fields = {}
                 fields["self_service_version"] = ui.select({1: L("自訂審核與生效方式", "Choose review and application settings"), 2: L("雙方同意後自動生效", "Apply after both agree")},
                     value=original.self_service_version, label=L("新申請的處理方式", "Processing for new requests")).classes("w-full").props("data-testid=member-policy-self_service_version")
-                ui.label(L("選擇自動生效時，系統會在雙方同意後核對安排。截止時間為最早一項受影響當值開始前 30 分鐘。",
-                    "With automatic application, the system rechecks the arrangement after both members agree. The cutoff is 30 minutes before the earliest affected duty."))
+                automatic_hint = ui.label(L("雙方同意後，系統會核對安排。最遲須在首項受影響的當值開始前 30 分鐘完成。",
+                    "The system checks the arrangement after both members agree. Finish at least 30 minutes before the earliest affected duty."))
                 options = (
                     ("general_review", "一般審核", "General review", {"HEAD_REQUIRED": L("Head 審核", "Head review"), "NO_MANUAL_REVIEW": L("依政策免人手審核", "No manual review")}),
                     ("application_mode", "套用方式", "Application", {"IMMEDIATE": L("立即套用", "Immediate"), "AWAITING_PUBLICATION": L("待發布", "Awaiting publication")}),
@@ -713,27 +718,26 @@ async def head_settings(publication: str = ''):
                     fields[key] = ui.select({"": L("尚未設定", "Not configured"), **choices}, label=L(zh, en),
                         value=getattr(original, key) or "").classes("w-full").props(f"data-testid=member-policy-{key}")
                 fields["timezone"] = ui.input(L("學校時區", "School time zone"),
-                    value=original.timezone or "").classes("w-full").props('placeholder="Asia/Hong_Kong"')
+                    value=original.timezone or "").classes("w-full").props('placeholder="Asia/Hong_Kong" data-testid=member-policy-timezone')
                 fields["reply_timeout_enabled"] = ui.select({"": L("尚未設定", "Not configured"), "off": L("停用", "Disabled"), "on": L("啟用", "Enabled")},
                     value="" if original.reply_timeout_enabled is None else "on" if original.reply_timeout_enabled else "off",
                     label=L("回覆期限", "Reply timeout")).classes("w-full")
                 for key, zh, en in (("reply_timeout_seconds", "回覆期限（秒）", "Reply timeout (seconds)"),
-                        ("ordinary_cutoff_minutes", "一般截止：開始前分鐘數", "Ordinary cutoff: minutes before start"),
-                        ("final_cutoff_minutes", "最終截止：開始前分鐘數", "Final cutoff: minutes before start")):
+                        ("ordinary_cutoff_minutes", "一般截止（當值前分鐘數）", "Ordinary cutoff: minutes before start"),
+                        ("final_cutoff_minutes", "最終截止（當值前分鐘數）", "Final cutoff: minutes before start")):
                     fields[key] = ui.number(L(zh, en), value=getattr(original, key), min=0, precision=0).classes("w-full")
                 def timeout_changed():
                     if mutation.alive():
-                        fields["reply_timeout_seconds"].set_enabled(fields["reply_timeout_enabled"].value == "on" and not mutation.busy)
+                        fields["reply_timeout_seconds"].set_enabled(fields["reply_timeout_enabled"].value == "on" and not mutation.busy and not mutation.pending_backup())
                 fields["reply_timeout_enabled"].on_value_change(lambda _: timeout_changed())
                 timeout_changed()
-                ui.label(L("Head 可直接處理本隊事務；限期可用性及登入身份分開管理，不會互相取消。", "Heads may act directly within their team. Dated availability and login identities are managed separately; neither cancels the other."))
-                collaboration_fields = tuple(fields.values())
+                collaboration_fields = tuple(fields.items())
                 from roster_core.collaboration_policy import MAX_DUTY_REMINDER_MINUTES, MAX_ROSTER_NOTICE_TEXT
                 from nicegui_app.ui.person_notice import ROSTER_NOTICE_LABELS
                 template_fields = {}
                 stored_messages = {kind: (zh, en) for kind, zh, en in original.roster_notice_templates}
-                with ui.column().classes('w-full gap-2'):
-                    ui.label(L('常規更表通知設定', 'Regular roster notifications')).classes('font-semibold')
+                with ui.column().classes('w-full gap-3').bind_visibility_from(views, 'value', value='notices'):
+                    ui.label(L('常規更表通知', 'Regular roster notifications')).classes('font-semibold')
                     fields['roster_announcement_audience'] = ui.select(
                         {'team': L('全隊', 'Whole team'), 'assigned': L('有當值安排的人', 'Assigned members')},
                         value=original.roster_announcement_audience,
@@ -763,12 +767,12 @@ async def head_settings(publication: str = ''):
                             with ui.tab_panel(kind).classes('p-0'):
                                 template_fields[kind] = (
                                     ui.textarea(L('繁體中文', 'Traditional Chinese'), value=zh).classes('w-full').props(
-                                        f'outlined autogrow maxlength={MAX_ROSTER_NOTICE_TEXT} data-testid=member-policy-notice-zh'),
+                                        f'outlined autogrow rows=2 maxlength={MAX_ROSTER_NOTICE_TEXT} data-testid=member-policy-notice-zh'),
                                     ui.textarea(L('英文', 'English'), value=en).classes('w-full').props(
-                                        f'outlined autogrow maxlength={MAX_ROSTER_NOTICE_TEXT} data-testid=member-policy-notice-en'),
+                                        f'outlined autogrow rows=2 maxlength={MAX_ROSTER_NOTICE_TEXT} data-testid=member-policy-notice-en'),
                                 )
                 template_controls = (notice_type, *(field for pair in template_fields.values() for field in pair))
-                preview = ui.column().classes("w-full gap-2").props("data-testid=member-policy-preview")
+                preview = ui.column().classes("w-full gap-2").props("role=status data-testid=member-policy-preview")
                 pending = [None]
                 saving = False
                 reading = False
@@ -797,7 +801,10 @@ async def head_settings(publication: str = ''):
                         original, version[0], pending[0] = current, fresh['revision'], None
                         current_policy.set_text(policy_version())
                         preview.clear()
-                        button.set_text(L("核對新政策版本", "Review policy revision"))
+                        if after_save and prior and prior['revision'] == fresh['revision']:
+                            use_current()
+                        else:
+                            edited()
                         mutation.projection_loaded()
                         if prior and fresh['revision'] > prior['revision']:
                             mutation.note(L("另有較新政策。已保留欄位內容，請重新核對差異。",
@@ -812,82 +819,143 @@ async def head_settings(publication: str = ''):
                         reading = False
                         mutation.controls((button,), submit=(button,))
 
+                def draft_policy(*, reveal):
+                    values = {key: field.value or None for key, field in fields.items()}
+                    values["reply_timeout_enabled"] = {"": None, "on": True, "off": False}[fields["reply_timeout_enabled"].value]
+                    values['roster_notify_non_assignment_revisions'] = fields['roster_notify_non_assignment_revisions'].value == 'on'
+                    for key in ("reply_timeout_seconds", "ordinary_cutoff_minutes", "final_cutoff_minutes", "duty_reminder_lead_minutes"):
+                        value = fields[key].value
+                        if value is not None and (not float(value).is_integer() or value < 0):
+                            raise ValueError("invalid duration")
+                        values[key] = None if value is None else int(value)
+                    values['duty_reminder_lead_minutes'] = values['duty_reminder_lead_minutes'] or 0
+                    if values['duty_reminder_lead_minutes'] and values['timezone'] is None:
+                        if reveal:
+                            views.set_value('time')
+                            mutation.note(L('請先填寫學校時區，再啟用當值提醒。',
+                                            'Set the school time zone before enabling duty reminders.'))
+                            fields['timezone'].run_method('focus')
+                        return
+                    if values["reply_timeout_enabled"] is not True:
+                        values["reply_timeout_seconds"] = None
+                    selected_version = fields["self_service_version"].value
+                    if type(selected_version) is not int or selected_version not in {1, 2}:
+                        raise ValueError("Unknown self-service policy version")
+                    values["self_service_version"] = 1
+                    messages = []
+                    for kind, (chinese, english) in template_fields.items():
+                        zh, en = (chinese.value or '').strip(), (english.value or '').strip()
+                        if bool(zh) != bool(en):
+                            if reveal:
+                                views.set_value('notices')
+                                notice_type.set_value(kind)
+                                mutation.note(L('請填齊繁體中文和英文通知文字，或將兩欄留空。',
+                                                'Enter both Traditional Chinese and English notice text, or leave both fields blank.'))
+                            return
+                        if zh:
+                            messages.append((kind, zh, en))
+                    values["roster_notice_templates"] = tuple(messages)
+                    policy = replace(original, **values)
+                    if selected_version == 2:
+                        from roster_core.collaboration_policy import v10_self_service
+                        policy = v10_self_service(policy)
+                    return policy
+
+                def display_changes(policy, *, reviewing=False):
+                    preview.clear()
+                    with preview:
+                        ui.label(L("核對變更（尚未儲存）", "Review changes (not saved)") if reviewing
+                                 else L("尚未儲存", "Unsaved changes")).classes("font-semibold")
+                        changed = False
+                        for key in fields:
+                            before, after = getattr(original, key), getattr(policy, key)
+                            if before != after:
+                                changed = True
+                                with ui.element('div').classes('head-policy-change'):
+                                    ui.label(fields[key].label)
+                                    ui.label(f"{policy_value_label(key, before)} → {policy_value_label(key, after)}")
+                        before_text = {kind: (zh, en) for kind, zh, en in original.roster_notice_templates}
+                        after_text = {kind: (zh, en) for kind, zh, en in policy.roster_notice_templates}
+                        for kind, labels in ROSTER_NOTICE_LABELS.items():
+                            if before_text.get(kind) == after_text.get(kind):
+                                continue
+                            changed = True
+                            ui.label(L(*labels)).classes('font-semibold')
+                            if not reviewing:
+                                continue
+                            if kind in after_text:
+                                for body in after_text[kind]:
+                                    ui.label(body).classes('w-full whitespace-pre-line break-words').props(
+                                        'data-testid=member-policy-notice-preview')
+                            else:
+                                ui.label(L('使用原有通知文字', 'Use the standard notice text'))
+                        if not changed:
+                            ui.label(L("設定內容不變；確認後會記錄新修訂。", "Settings are unchanged; confirmation records a new revision."))
+
+                def edited():
+                    if restoring or not mutation.alive():
+                        return
+                    if pending[0] is not None:
+                        pending[0] = None
+                        mutation.note("")
+                    button.set_text(L("核對修改", "Review changes"))
+                    try:
+                        policy = draft_policy(reveal=False)
+                    except (ValueError, TypeError):
+                        policy = None
+                    undo.set_visibility(policy != original)
+                    if policy is None:
+                        preview.clear()
+                        with preview:
+                            ui.label(L("尚未儲存", "Unsaved changes")).classes("font-semibold")
+                    elif policy == original:
+                        preview.clear()
+                    else:
+                        display_changes(policy)
+
+                def use_current():
+                    nonlocal restoring
+                    if not mutation.alive() or mutation.unresolved():
+                        return
+                    restoring = True
+                    try:
+                        for key, field in fields.items():
+                            value = getattr(original, key)
+                            if key in ("reply_timeout_enabled", "roster_notify_non_assignment_revisions"):
+                                value = "" if value is None else "on" if value else "off"
+                            elif value is None and (key == "timezone" or isinstance(field, ui.select)):
+                                value = ""
+                            field.set_value(value)
+                        messages = {kind: (zh, en) for kind, zh, en in original.roster_notice_templates}
+                        for kind, (chinese, english) in template_fields.items():
+                            zh, en = messages.get(kind, ("", ""))
+                            chinese.set_value(zh)
+                            english.set_value(en)
+                    finally:
+                        restoring = False
+                    edited()
+
                 async def save():
                     nonlocal saving
                     if saving or reading or mutation.blocked():
                         return
                     saving = True
-                    for control in (*fields.values(), *template_controls, button):
+                    for control in (*fields.values(), *template_controls, button, undo):
                         control.disable()
                     try:
-                        values = {key: field.value or None for key, field in fields.items()}
-                        values["reply_timeout_enabled"] = {"": None, "on": True, "off": False}[fields["reply_timeout_enabled"].value]
-                        values['roster_notify_non_assignment_revisions'] = fields['roster_notify_non_assignment_revisions'].value == 'on'
-                        for key in ("reply_timeout_seconds", "ordinary_cutoff_minutes", "final_cutoff_minutes", "duty_reminder_lead_minutes"):
-                            value = fields[key].value
-                            if value is not None and (not float(value).is_integer() or value < 0):
-                                raise ValueError("invalid duration")
-                            values[key] = None if value is None else int(value)
-                        values['duty_reminder_lead_minutes'] = values['duty_reminder_lead_minutes'] or 0
-                        if values['duty_reminder_lead_minutes'] and values['timezone'] is None:
-                            mutation.note(L('請先填寫學校時區，再啟用當值提醒。',
-                                            'Set the school time zone before enabling duty reminders.'))
-                            fields['timezone'].run_method('focus')
+                        policy = draft_policy(reveal=True)
+                        if policy is None:
                             return
-                        if values["reply_timeout_enabled"] is not True:
-                            values["reply_timeout_seconds"] = None
-                        selected_version = fields["self_service_version"].value
-                        if type(selected_version) is not int or selected_version not in {1, 2}:
-                            raise ValueError("Unknown self-service policy version")
-                        values["self_service_version"] = 1
-                        messages = []
-                        for kind, (chinese, english) in template_fields.items():
-                            zh, en = (chinese.value or '').strip(), (english.value or '').strip()
-                            if bool(zh) != bool(en):
-                                notice_type.set_value(kind)
-                                mutation.note(L('請填齊繁體中文和英文通知文字，或將兩欄留空。',
-                                                'Enter both Traditional Chinese and English notice text, or leave both fields blank.'))
-                                return
-                            if zh:
-                                messages.append((kind, zh, en))
-                        values["roster_notice_templates"] = tuple(messages)
-                        policy = replace(original, **values)
-                        if selected_version == 2:
-                            from roster_core.collaboration_policy import v10_self_service
-                            policy = v10_self_service(policy)
                         if pending[0] is None or pending[0][0] != policy or pending[0][1] != version[0]:
                             pending[0] = (policy, version[0], f"member-policy:{uuid4().hex}")
-                            preview.clear()
-                            with preview:
-                                ui.label(L("核對變更（尚未儲存）", "Review changes (not saved)")).classes("font-semibold")
-                                changed = False
-                                for key in fields:
-                                    before, after = getattr(original, key), getattr(policy, key)
-                                    if before != after:
-                                        changed = True
-                                        ui.label(f"{fields[key].label} · {policy_value_label(key, before)} → {policy_value_label(key, after)}").style("overflow-wrap:anywhere")
-                                before_text = {kind: (zh, en) for kind, zh, en in original.roster_notice_templates}
-                                after_text = {kind: (zh, en) for kind, zh, en in policy.roster_notice_templates}
-                                for kind, labels in ROSTER_NOTICE_LABELS.items():
-                                    if before_text.get(kind) == after_text.get(kind):
-                                        continue
-                                    changed = True
-                                    ui.label(L(*labels)).classes('font-semibold')
-                                    if kind in after_text:
-                                        for body in after_text[kind]:
-                                            ui.label(body).classes('w-full whitespace-pre-line break-words').props(
-                                                'data-testid=member-policy-notice-preview')
-                                    else:
-                                        ui.label(L('使用原有通知文字', 'Use the standard notice text'))
-                                if not changed:
-                                    ui.label(L("設定內容不變；確認後會記錄新修訂。", "Settings are unchanged; confirmation records a new revision."))
+                            display_changes(policy, reviewing=True)
                             if original.timezone != policy.timezone:
                                 mutation.note(L("儲存後會立即按新時區判斷今天是哪一天及誰在任。請核對時區。",
                                                 "The new time zone takes effect immediately. Check which memberships are active today."))
                             else:
                                 mutation.note(L("請核對變更。新設定由下一份申請或通知開始生效。",
                                                 "Review the changes. New settings apply to future requests or notices."))
-                            button.set_text(L("確認儲存新政策版本", "Confirm policy revision"))
+                            button.set_text(L("確認儲存設定", "Confirm and save settings"))
                             return
                         captured_policy, captured_revision, command = pending[0]
                         async def presented(_result):
@@ -905,10 +973,40 @@ async def head_settings(publication: str = ''):
                         mutation.note(L("未能核對政策；輸入仍保留。", "The policy could not be reviewed; input retained."))
                     finally:
                         saving = False
-                        mutation.controls((*fields.values(), *template_controls, button), submit=(button,))
+                        mutation.controls((*fields.values(), *template_controls, button, undo), submit=(button,))
                         timeout_changed()
-                button = ui.button(L("核對新政策版本", "Review policy revision"), on_click=save).props("data-testid=member-policy-save")
-                ui.button(L("重新核對目前政策", "Refresh current policy"), on_click=refresh_policy).props("outline data-testid=member-policy-refresh")
+                restoring = False
+                with ui.row().classes("w-full items-center gap-2"):
+                    button = ui.button(L("核對修改", "Review changes"), on_click=save).props("data-testid=member-policy-save")
+                    undo = ui.button(L("還原變更", "Undo changes"), on_click=use_current).props("flat data-testid=member-policy-undo")
+                    undo.set_visibility(False)
+                    ui.button(L("重新讀取設定", "Refresh settings"), on_click=refresh_policy).props("flat data-testid=member-policy-refresh")
 
-                for field in collaboration_fields:
-                    field.move(policy_fields)
+                def show_custom_fields():
+                    automatic = fields['self_service_version'].value == 2
+                    automatic_hint.set_visibility(automatic)
+                    for key in ('general_review', 'application_mode', 'near_start', 'pending_boundary', 'exchange_scope', 'final_cutoff_minutes'):
+                        fields[key].set_visibility(not automatic)
+
+                fields['self_service_version'].on_value_change(show_custom_fields)
+                show_custom_fields()
+                for control in (*fields.values(), *(field for pair in template_fields.values() for field in pair)):
+                    control.on_value_change(edited)
+
+                for key, field in collaboration_fields:
+                    if key in ('waiver_review', 'return_consent', 'return_scope'):
+                        group = 'cover'
+                    elif key in ('timezone', 'reply_timeout_enabled', 'reply_timeout_seconds',
+                                 'ordinary_cutoff_minutes', 'final_cutoff_minutes'):
+                        group = 'time'
+                    else:
+                        group = 'rules'
+                    field.move(groups[group])
+                automatic_hint.classes('head-desk-settings-note').move(groups['rules'])
+                with groups['rules']:
+                    ui.link(L("為個別待審申請改用新規則", "Apply new rules to selected pending requests"), "/members/head/policy-migration").classes("min-h-11").props("data-testid=head-policy-migration")
+                with groups['cover']:
+                    ui.label(L('補當值時段結束後，系統按已發布更表記為完成。如有例外，請由 Head 記錄。實際出席須另行核對。',
+                               'Return cover is marked complete after the published duty ends. The Head records exceptions. Check attendance separately.'
+                               )).classes('head-desk-settings-note')
+            desk.status.move(settings)
