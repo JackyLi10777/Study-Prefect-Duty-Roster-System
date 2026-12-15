@@ -100,29 +100,65 @@ def _application_text(application):
 
 def _form_style():
     ui.add_css('''
-      .availability-form {width:100%;min-width:0;overflow-wrap:anywhere;line-height:1.6}
-      .availability-form h1 {font-size:1.6rem;font-weight:700;line-height:1.4;margin:20px 0 8px}
-      .availability-form p {margin:8px 0}
-      .availability-form button,.availability-form summary {min-height:44px;padding:10px 14px;border:1px solid var(--sy-line-strong);border-radius:8px;color:inherit;background:var(--sy-surface);font:inherit;cursor:pointer}
-      .availability-form button:disabled {opacity:.55;cursor:default}
-      .availability-form fieldset {border:0;padding:0;margin:24px 0;min-width:0}
-      .availability-form legend,.availability-field-label {font-weight:650;margin-bottom:8px;white-space:normal}
-      .availability-form label {display:inline-flex;align-items:center;min-height:44px;gap:10px;margin-right:20px}
-      .availability-form input {width:20px;height:20px;flex:none;accent-color:var(--q-primary)}
-      .availability-form textarea {width:100%;max-width:100%;box-sizing:border-box;font:inherit;font-size:16px;line-height:1.6;padding:12px;border:1px solid var(--sy-line-strong);border-radius:8px;color:inherit;background:var(--sy-surface);resize:vertical}
+      .availability-form {container:questionnaire / inline-size;width:100%;min-width:0;overflow-wrap:anywhere;line-height:1.6}
+      .availability-title,.availability-toolbar,.availability-identity,.availability-identity>div,.availability-counts {
+          display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px
+      }
+      .availability-title {justify-content:space-between}
+      .availability-form .availability-title h1 {margin:0}
+      .availability-form p {margin:6px 0}
+      .availability-form p:empty,.availability-draft:empty,.availability-toolbar:empty {display:none}
+      .availability-identity {margin:16px 0 0;gap:4px 28px}
+      .availability-identity>div {column-gap:8px}
+      .availability-form dt,.availability-title>span,.availability-hint,.availability-counter {
+          font-size:var(--sy-text-small);color:var(--sy-muted)
+      }
+      .availability-form dd {font-weight:600;margin:0}
+      .availability-content {display:grid;grid-template-columns:minmax(0,1fr);gap:16px;margin-top:24px;align-items:start}
+      .availability-form form {min-width:0;max-width:42rem}
+      .availability-form fieldset {border:0;padding:0;margin:0 0 16px;min-width:0}
+      .availability-form legend,.availability-field-label {padding:0;font-weight:650;white-space:normal}
+      .availability-form label:not(.availability-field-label) {display:inline-flex;align-items:center;min-height:44px;gap:10px;margin-inline-end:20px}
+      .availability-form input {width:20px;height:20px;flex:none;accent-color:var(--sy-button-primary-bg)}
+      .availability-form textarea {
+          display:block;width:100%;box-sizing:border-box;font:inherit;font-size:16px;padding:10px 12px;
+          border:1px solid var(--sy-line-strong);border-radius:var(--sy-radius-control);color:var(--sy-ink);background:var(--sy-surface)
+      }
       .availability-form [aria-invalid=true] {outline:2px solid var(--q-negative);outline-offset:2px}
-      .availability-form :focus-visible {outline:3px solid var(--q-primary);outline-offset:3px}
-      .availability-toolbar,.availability-days,.availability-identity {display:flex;flex-wrap:wrap;gap:8px 16px}
-      /* The flex gap owns spacing between weekday choices. */
-      .availability-days > label {margin-right:0}
-      .availability-identity {border-block:1px solid var(--sy-line-strong);padding:14px 0;margin-top:20px}
-      .availability-identity > div {min-width:120px}
-      .availability-identity dt,.availability-hint,.availability-counter {font-size:.9rem}
-      .availability-identity dd {font-weight:650;margin:0}
+      .availability-form :focus-visible {outline:2px solid var(--sy-focus);outline-offset:2px}
+      .availability-form .availability-days {container:week / inline-size;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));background:var(--sy-role-action-soft);margin-block:8px}
+      .availability-form .availability-days > label:not(.availability-field-label) {justify-content:center;gap:6px;margin:0;cursor:pointer}
+      .availability-days .short-name {display:none}
+      .availability-days label:has(:checked) {font-weight:600;color:var(--sy-role-action)}
+      .availability-form .availability-counts {margin-top:4px}
       .availability-error {color:var(--q-negative)}
-      .availability-counter {text-align:right}
+      .availability-counter {margin-inline-start:auto; font-variant-numeric:tabular-nums}
       .availability-private-text {white-space:pre-wrap}
-      .availability-form details {margin:20px 0}
+      .availability-draft {margin-top:16px}
+      .availability-draft>span {display:block}
+      .availability-toolbar {margin-top:12px;align-items:center}
+      .availability-form button,.availability-form summary {min-height:44px;padding:9px 0;border:0;color:var(--sy-role-action);background:transparent;font:inherit;font-weight:550;text-align:start;cursor:pointer}
+      .availability-form button[type=submit] {padding-inline:16px;border-radius:var(--sy-radius-control);background:var(--sy-button-primary-bg);color:var(--sy-on-accent)}
+      .availability-form :is(summary,button[type=button]):hover {text-decoration:underline;text-underline-offset:.2em}
+      .availability-form button:disabled {opacity:.6;cursor:default}
+      .availability-outcome {min-width:0}
+      .availability-form .availability-answers {margin:4px 0 12px}
+      .availability-answers>div {display:grid;grid-template-columns:minmax(5rem,30%) minmax(0,1fr);gap:8px;margin-bottom:6px}
+      .availability-answers dd {font-weight:400}
+      .availability-form [data-testid=form-receipt] {font-size:var(--sy-text-small)}
+      @container questionnaire (min-width:54rem) {
+          .availability-content {grid-template-columns:minmax(0,5fr) minmax(0,3fr);gap:var(--sy-space-6)}
+          .availability-outcome {border-inline-start:1px solid var(--sy-line);padding-inline-start:var(--sy-space-6)}
+      }
+      @container week (max-width:42rem) {
+          .availability-form .availability-days > label:not(.availability-field-label) {flex-direction:column;padding-block:10px;gap:4px}
+          .availability-form:lang(en) .availability-days .long-name {display:none}
+          .availability-form:lang(en) .availability-days .short-name {display:block}
+      }
+      @container week (max-width:17rem) {
+          .availability-days .long-name {display:none}
+          .availability-days .short-name {display:block}
+      }
     ''')
     # This page-lifetime restoration guard retains only a URL, never a form,
     # identity, draft or command. It does not read, poll or authorize anything.
@@ -161,7 +197,8 @@ async def availability_collection_page(identifier: str):
         return form is not None and form.change_header_language(button)
 
     with surface(L('可當值日登記', 'Duty Availability'), home=True, on_language_toggle=change_language) as protected:
-        ui.link(L('返回問卷列表', 'Back to collections'), INDEX)
+        if not getattr(protected, '_trial_navigation_enabled', False):
+            ui.link(L('返回問卷列表', 'Back to collections'), INDEX)
         try:
             collection_id(identifier)
             service = get_member_portal().availability_collections()
@@ -361,7 +398,8 @@ async def head_collection_index():
 @ui.page(HEAD_INDEX + '/{identifier}')
 async def head_collection_page(identifier: str):
     with surface(L('Head 問卷進度', 'Head collection progress'), home=True) as main:
-        ui.link(L('返回問卷進度', 'Back to questionnaire progress'), HEAD_INDEX)
+        if not getattr(main, '_trial_navigation_enabled', False):
+            ui.link(L('返回問卷進度', 'Back to questionnaire progress'), HEAD_INDEX)
         try:
             service = get_member_portal().availability_collections()
             initial = await run.io_bound(service.expected, identifier)
