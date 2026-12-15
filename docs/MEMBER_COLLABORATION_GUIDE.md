@@ -19,6 +19,12 @@ home, not a permanent public link to that historical week. A revision clears the
 old caption. No school timezone means no caption timestamp can be asserted, so
 preparation is disabled. Preparing/copying never posts a group message.
 
+## Head 協作設定 / Head collaboration settings
+
+在「調更、補當值及通知設定」可跨類別修改，按「核對修改」查看差異，最後按「確認儲存設定」。如未收到回覆，按「重試原操作」只會處理上次確認的內容。其後的修改仍可另行核對，或按「還原變更」回到最近核實的設定。
+
+In Duty changes, return cover and notices, switch between sections as needed. Select **Review changes**, then **Confirm and save settings**. If the reply is lost, **Retry original action** uses only the settings you confirmed. Review later edits separately or use **Undo changes** to restore the latest verified settings.
+
 ## 風紀名單與問卷 / Prefect list and questionnaire
 
 Head 在「風紀名單與問卷」開啟本學年的問卷。新學年尚未有問卷時，先建立問卷，待名單核對妥當才開放收集。

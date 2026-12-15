@@ -817,10 +817,12 @@ async def head_settings(publication: str = ''):
                         if type(fresh['revision']) is not int or prior and fresh['revision'] < prior['revision']:
                             raise ValueError('Current policy is older than the committed receipt')
                         current = CollaborationPolicy(**fresh['policy'])
+                        # An edit clears the review even if a retry of the earlier save is still outstanding.
+                        review_unchanged = pending[0] is not None
                         original, version[0], pending[0] = current, fresh['revision'], None
                         current_policy.set_text(policy_version())
                         preview.clear()
-                        if after_save and prior and prior['revision'] == fresh['revision']:
+                        if after_save and review_unchanged and prior and prior['revision'] == fresh['revision']:
                             use_current()
                         else:
                             edited()
@@ -828,6 +830,8 @@ async def head_settings(publication: str = ''):
                         if prior and fresh['revision'] > prior['revision']:
                             mutation.note(L("另有較新政策。已保留欄位內容，請重新核對差異。",
                                             "A newer policy is in use. Your entries are retained. Review the differences."))
+                        elif after_save and button.visible:
+                            mutation.note(L("其後的修改尚未儲存。", "Later changes are still unsaved."))
                         elif not after_save:
                             mutation.note(L("已核對目前政策，欄位內容保留。", "Current policy checked. Your entries are retained."))
                     except PermissionError:
