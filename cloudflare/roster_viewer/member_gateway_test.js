@@ -221,6 +221,11 @@ Deno.test('login establishes only member session after genuine-signature validat
       'Cf-Access-Jwt-Assertion': token, 'X-Member-Id': 'forged', 'X-Member-Role': 'head'}}), env, {});
     assert(result.status === 303);
     assert(new URL(result.headers.get('Location')).pathname === '/members');
+    assert(new URL(result.headers.get('Location')).search === '?start=1');
+    const duties = await worker.fetch(request('/auth/member/verify?returnTo=%2Fmembers',
+      {headers: {'Cf-Access-Jwt-Assertion': token}}), env, {});
+    assert(duties.status === 303 && new URL(duties.headers.get('Location')).pathname === '/members');
+    assert(new URL(duties.headers.get('Location')).search === '');
     const cookies = result.headers.getSetCookie();
     await issuedSession(result, MEMBER_COOKIE);
     assert(cookies.some(c => c.startsWith('__Host-SingYinAdminSession=;')));
@@ -249,7 +254,7 @@ Deno.test('member login is default off, rate limited and has a truthful no-send 
   const env = environment();
   const entry = await worker.fetch(request('/auth/member'), env, {});
   const html = await entry.text();
-  assert(html.includes('href="/auth/member/verify?') && html.includes('href="/auth/member/help?'));
+  assert(html.includes('href="/auth/member/verify"') && html.includes('href="/auth/member/help"'));
   assert(!html.includes('@syss.edu.hk') && !html.includes('@singyin.edu.hk'));
   assert(html.includes('href="/"') && !html.includes('Website contact is not configured.'));
   const internal = {...env, SING_YIN_RELEASE_PROFILE: 'internal', SING_YIN_UNIFIED_GUEST: '0',
@@ -258,7 +263,7 @@ Deno.test('member login is default off, rate limited and has a truthful no-send 
     const page = await worker.fetch(request(path), internal, {});
     const body = await page.text();
     assert(page.status === 200 && !body.includes('href="/"'), path);
-    assert(body.includes(path.endsWith('/help') ? 'href="/auth/member?' : 'href="/auth/member/verify?'), path);
+    assert(body.includes(path.endsWith('/help') ? 'href="/auth/member"' : 'href="/auth/member/verify"'), path);
   }
   const disabled = await worker.fetch(request('/auth/member'), {...env, MEMBER_ACCESS_ENABLED: '0'}, {});
   assert(disabled.status === 200 && (await disabled.text()).includes('尚未啟用'));

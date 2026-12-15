@@ -1,0 +1,87 @@
+"""Test the real route with synthetic grants before the optional UI runtime is installed."""
+import ast
+import asyncio
+from contextlib import nullcontext
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+from urllib.parse import parse_qsl
+from uuid import uuid4
+
+import pytest
+
+
+@pytest.fixture
+def enter(monkeypatch):
+    # The public source CI has pytest only. Load the handler without registering a page.
+    path = Path(__file__).resolve().parents[1] / 'nicegui_app/ui/page_routes/members.py'
+    tree = ast.parse(path.read_text(encoding='utf-8'))
+    route = next(node for node in tree.body if isinstance(node, ast.AsyncFunctionDef)
+                 and node.name == 'member_home')
+    route.decorator_list = []
+    ui, portal = Mock(), Mock()
+    context = SimpleNamespace(principal=SimpleNamespace(mode='member'))
+    live = SimpleNamespace(MemberLive=Mock(), notice_arrangements=AsyncMock())
+    modules = {
+        'nicegui_app.ui.member_live': live,
+        'nicegui_app.ui.member_workbench': SimpleNamespace(member_chrome=Mock()),
+        'nicegui_app.ui': SimpleNamespace(member_initial=SimpleNamespace(enabled=lambda: False)),
+    }
+    for name, module in modules.items():
+        monkeypatch.setitem(sys.modules, name, module)
+    env = dict(ui=ui, L=lambda zh, en: en, _member_home_support=Mock(),
+               _surface=lambda *a, **kw: nullcontext(Mock(is_deleted=False, _trial_navigation_enabled=True)),
+               current_page_context=lambda: context, AccessMode=SimpleNamespace(MEMBER='member'),
+               get_member_portal=lambda: portal, run=Mock(io_bound=AsyncMock(side_effect=lambda fn: fn())),
+               MemberMutation=Mock(), _activation_receipt_matches=Mock(), uuid4=uuid4, toggle_locale=Mock())
+    exec(compile(ast.Module(body=[route], type_ignores=[]), str(path), 'exec'), env)
+
+    def visit(query, **status):
+        pairs = parse_qsl(query, keep_blank_values=True)
+        ui.context.client.request.query_params = SimpleNamespace(
+            multi_items=lambda: pairs, getlist=lambda key: [v for k, v in pairs if k == key])
+        portal.status.return_value = status
+        portal.home_snapshot.return_value = portal.home_revision.return_value = {'readVersion': 1}
+        asyncio.run(env['member_home']())
+        return ui, portal
+
+    return visit
+
+
+@pytest.mark.parametrize('status, destination', [
+    (dict(status='active', head=True), '/members/head'),
+    (dict(status='reader'), '/members/rosters'),
+])
+def test_school_home_uses_current_grant(enter, status, destination):
+    ui, portal = enter('start=1', **status)
+    ui.run_javascript.assert_called_once_with(f"window.location.replace('{destination}')")
+    portal.home_snapshot.assert_not_called()
+
+
+def test_member_stays_on_duties(enter):
+    ui, portal = enter('start=1', status='active', head=False)
+    ui.run_javascript.assert_called_once_with("history.replaceState(history.state, '', '/members')")
+    portal.home_snapshot.assert_called_once()
+
+
+@pytest.mark.parametrize('query', ['', 'start=1&start=1', 'publication=example', 'start=1&publication=example'])
+def test_head_personal_duties_and_publication_links(enter, query):
+    ui, portal = enter(query, status='active', head=True)
+    ui.run_javascript.assert_not_called()
+    portal.home_snapshot.assert_called_once()
+    if 'publication' in query:
+        sys.modules['nicegui_app.ui.member_live'].notice_arrangements.assert_awaited_once_with(portal, 'example')
+
+
+@pytest.mark.parametrize('query, reader, target', [
+    ('start=1', False, '/members?start=1'),
+    ('', False, '/members'),
+    ('start=1', True, '/members/rosters'),
+])
+def test_activation_keeps_its_return_intent(enter, query, reader, target):
+    ui, portal = enter(query, status='eligible', readerPreparation=reader)
+    ui.run_javascript.assert_not_called()
+    assert ui.link.call_args.args[1] == target
+    ui.link.return_value.props.return_value.set_visibility.assert_called_once_with(False)
+    portal.activate.assert_not_called()
