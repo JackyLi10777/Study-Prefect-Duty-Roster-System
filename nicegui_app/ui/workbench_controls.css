@@ -178,7 +178,8 @@ body:has(.workbench-controls) .workbench-receipt[data-receipt-state=backup-pendi
 .workbench-controls .member-inbox-results {min-block-size:7rem;gap:4px}
 .workbench-controls .member-home-action {min-height:var(--sy-control-height);min-width:44px;border-radius:var(--sy-radius-control);padding:8px 16px;font:inherit;font-size:var(--sy-text-body);cursor:pointer;color:var(--sy-role-action);background:transparent;border:0}
 .workbench-controls .member-home-action--secondary {background:var(--sy-surface);border:1px solid var(--sy-line-strong)}
-.workbench-controls .sy-choice-wrap .q-field__native > span {
+.workbench-controls .sy-choice-wrap .q-field__native > span,
+.sy-dialog .sy-choice-wrap .q-field__native > span {
   max-width:100%;white-space:normal;overflow-wrap:anywhere;line-height:1.5
 }
 /* Once selected, the empty search box need not occupy another line. */

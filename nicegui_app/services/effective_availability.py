@@ -13,18 +13,39 @@ from nicegui_app.services.operation_context import current_operation_actor
 STUDY_TEAM = "study_prefects"
 
 
-def resolve(session, *, team_id, rule_profile, baselines, dates, preview_changes=(), membership_activity=None):
-    dates = tuple(dates)
-    if session.get(TeamRecord, team_id) is None:
-        raise ValueError("Unknown availability team scope.")
+def change_statement():
     # A member's request owns a personal restriction. A shared school activity
     # belongs to the Head batch receipt, without creating applications on behalf of pupils.
     rule = func.json_extract(AvailabilityReductionRecord.intent, "$.scope.restriction")
     activity = func.json_extract(OperationCommandRecord.result_json, "$.scope.activity")
-    rows = session.execute(select(AvailabilityChangeRecord, rule, activity).outerjoin(AvailabilityReductionRecord,
+    return select(AvailabilityChangeRecord, rule, activity).outerjoin(AvailabilityReductionRecord,
         AvailabilityChangeRecord.request_id == AvailabilityReductionRecord.id).outerjoin(OperationCommandRecord,
         (AvailabilityChangeRecord.command_id == OperationCommandRecord.command_id)
-        & (OperationCommandRecord.operation_type == "head_dated_availability_batch")).where(
+        & (OperationCommandRecord.operation_type == "head_dated_availability_batch"))
+
+
+def membership_change(member, row, restriction, window):
+    if member is None or member.person_id != row.person_id or member.membership_id != row.membership_id:
+        raise ValueError("Availability membership provenance is inconsistent.")
+    start = max(member.starts_on, row.start_date or member.starts_on)
+    end = min(member.ends_before - timedelta(days=1), row.end_date or member.ends_before - timedelta(days=1))
+    if start > end:
+        return None
+    limit = None
+    if window is not None:
+        limit = DutyRestriction.school_activity(json.loads(window))
+    elif restriction is not None:
+        limit = DutyRestriction(row.request_id, **json.loads(restriction))
+    return AvailabilityChange(row.person_id, row.weekday, row.allowed, row.sequence,
+                              row.command_id, limit.request_id if limit else row.request_id, start, end,
+                              recurring=row.start_date is None, restriction=limit)
+
+
+def resolve(session, *, team_id, rule_profile, baselines, dates, preview_changes=(), membership_activity=None):
+    dates = tuple(dates)
+    if session.get(TeamRecord, team_id) is None:
+        raise ValueError("Unknown availability team scope.")
+    rows = session.execute(change_statement().where(
         AvailabilityChangeRecord.team_id == team_id, AvailabilityChangeRecord.rule_profile == rule_profile,
         AvailabilityChangeRecord.person_id.in_(tuple(baselines))).order_by(AvailabilityChangeRecord.sequence)).all()
     memberships = session.scalars(select(TeamMembershipRecord).where(
@@ -32,20 +53,9 @@ def resolve(session, *, team_id, rule_profile, baselines, dates, preview_changes
     by_id = {row.membership_id: row for row in memberships}
     changes = []
     for row, restriction, window in rows:
-        member = by_id.get(row.membership_id)
-        if member is None or member.person_id != row.person_id:
-            raise ValueError("Availability membership provenance is inconsistent.")
-        start = max(member.starts_on, row.start_date or member.starts_on)
-        end = min(member.ends_before - timedelta(days=1), row.end_date or member.ends_before - timedelta(days=1))
-        if start <= end:
-            limit = None
-            if window is not None:
-                limit = DutyRestriction.school_activity(json.loads(window))
-            elif restriction is not None:
-                limit = DutyRestriction(row.request_id, **json.loads(restriction))
-            changes.append(AvailabilityChange(row.person_id, row.weekday, row.allowed, row.sequence,
-                row.command_id, limit.request_id if limit else row.request_id, start, end,
-                recurring=row.start_date is None, restriction=limit))
+        change = membership_change(by_id.get(row.membership_id), row, restriction, window)
+        if change is not None:
+            changes.append(change)
     from nicegui_app.persistence.models import AvailabilityApplicationRecord
     questionnaire_commands = set(session.scalars(select(AvailabilityApplicationRecord.command_id).where(
         AvailabilityApplicationRecord.status == 'applied',

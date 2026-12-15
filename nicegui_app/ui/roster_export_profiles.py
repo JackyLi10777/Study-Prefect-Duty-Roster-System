@@ -56,7 +56,7 @@ def _sample_document():
 def render_roster_export_profiles(workflow):
     """Mount the same editing controls for desktop and mobile settings."""
     guest = is_guest_mode()
-    state = dict(catalog=None, current=None, busy=False, loading=False, dirty=False, preview_generation=0)
+    state = dict(catalog=None, current=None, busy=False, loading=False, dirty=False, preview_generation=0, refresh=None, writing=False)
     controls, colors, labels, positions, margins = {}, {}, {}, {}, []
     with ui.column().classes('w-full gap-4').style('min-width:0') as root:
         root.props('data-testid=export-profiles data-export-profile-editor data-dirty=false')
@@ -64,9 +64,10 @@ def render_roster_export_profiles(workflow):
             selector = ui.select({}, label=L('匯出款式', 'Export profile')).classes('w-full max-w-sm').props('data-testid=export-profile-select')
             badge = ui.label().classes('text-sm text-[var(--sy-muted)]').props('data-testid=export-profile-kind')
         status = ui.label().classes('text-sm').props('role=status aria-live=polite data-testid=export-profile-status')
+        refresh_button = ui.button(L('核對款式儲存結果', 'Check save result'), icon='refresh').props('outline data-testid=export-profile-recheck')
+        refresh_button.set_visibility(False)
         if guest:
-            ui.label(L('演示模式可預覽內建款式。儲存全站款式須使用管理員帳戶。',
-                       'Demo mode can preview built-in profiles. An administrator account is required to save site-wide profiles.')).classes('text-sm')
+            ui.label(L('演示模式可預覽內建款式。', 'Preview built-in profiles in demo mode.')).classes('text-sm')
         with ui.row().classes('w-full gap-2 flex-wrap') as tools:
             create_button = ui.button(L('新增款式', 'New profile'), icon='add').props('outline data-testid=export-profile-new')
             duplicate_button = ui.button(L('複製此款式', 'Duplicate profile'), icon='content_copy').props('outline data-testid=export-profile-duplicate')
@@ -187,7 +188,7 @@ def render_roster_export_profiles(workflow):
         discard_button.set_enabled(bool(value and not state['busy']))
 
     def mark_changed(_=None):
-        if not state['loading'] and state['current'] is not None:
+        if not state['loading'] and not state['busy'] and state['refresh'] is None and state['current'] is not None:
             state['preview_generation'] += 1
             dirty(True)
             status.set_text(L('尚未儲存修改', 'Unsaved changes'))
@@ -243,7 +244,7 @@ def render_roster_export_profiles(workflow):
             '此款式有未儲存修改。放棄修改並繼續？', 'This profile has unsaved changes. Discard them and continue?'))
 
     async def selected(event):
-        if state['loading'] or state['busy'] or state['current'] is None or event.value == state['current'].profile.profile_id:
+        if state['loading'] or state['refresh'] is not None or state['busy'] or state['current'] is None or event.value == state['current'].profile.profile_id:
             return
         current = state['current']
         target = event.value
@@ -275,7 +276,7 @@ def render_roster_export_profiles(workflow):
         return replace(base, **values)
 
     async def preview_now():
-        if state['busy'] or state['current'] is None:
+        if state['busy'] or state['refresh'] is not None or state['current'] is None:
             return
         try:
             profile = edited_profile()
@@ -293,45 +294,99 @@ def render_roster_export_profiles(workflow):
         except ValueError as error:
             status.set_text(L('請核對設定：', 'Review the settings: ') + str(error))
 
-    async def mutate(action, *, selected_id=None, message=''):
+    def lock_editor(locked):
+        if locked:
+            editor.props('inert')
+        else:
+            editor.props(remove='inert')
+        selector.set_enabled(not locked)
+        for button in (create_button, duplicate_button, restore_button, preview_button):
+            button.set_enabled(not locked)
+        current = state['current']
+        can_change_default = not locked and current is not None and state['catalog'].default_id != current.profile.profile_id
+        default_button.set_enabled(can_change_default)
+        archive_button.set_enabled(can_change_default)
+        save_button.set_enabled(not locked and state['dirty'])
+        discard_button.set_enabled(not locked and state['dirty'])
+
+    async def mutate(action=None, *, command=None, message=''):
+        pending = state['refresh']
         if state['busy'] or guest:
             return
-        state['busy'] = True
-        root.props('aria-busy=true')
-        editor.props('inert')
-        selector.disable()
-        for button in (create_button, duplicate_button, default_button, restore_button, archive_button, save_button, discard_button, preview_button):
-            button.disable()
-        try:
-            result = await _run_with_progress(action, title_key='settings', working_key='progress_policy_working', icon='table_chart', success_feedback=False)
-            if result is _OPERATION_FAILED or root.is_deleted:
+        if action is None:
+            if not pending:
                 return
-            # The write has completed. A refresh failure must not invite a second write.
+            command, receipt, result = pending
+        else:
+            if pending:
+                return
+            receipt = message or L('款式已儲存。', 'Profile saved.')
+            result = None
+        state['busy'] = True
+        state['preview_generation'] += 1
+        root.props('aria-busy=true')
+        lock_editor(True)
+        refresh_button.disable()
+        try:
+            if action is not None:
+                errors = []
+                def settled(_result):
+                    state['writing'] = False
+                state['writing'] = True
+                # Retain this command until its receipt and the refreshed editor agree.
+                state['refresh'] = command, receipt, None
+                value = await _run_with_progress(action, title_key='settings', working_key='progress_policy_working',
+                    icon='table_chart', success_feedback=False, on_conflict=errors.append, on_failure=errors.append, on_settled=settled)
+                if root.is_deleted:
+                    return
+                if errors and isinstance(errors[0], PermissionError):
+                    raise errors[0]
+                if value is not _OPERATION_FAILED and getattr(value, 'command_id', None) == command:
+                    result = value
+
+            # Consult the exact receipt before enabling another create or duplicate.
+            if result is None or (pending and result.backup_status == 'pending'):
+                checked = await run.io_bound(workflow.export_profile_command_result, command_id=command)
+                if checked is None and result is None and not state['writing']:
+                    # The awaited command has returned and the current store has no commit.
+                    state['refresh'] = None
+                    status.set_text(L('未有儲存紀錄，請核對最新款式及修改。', 'No saved change found. Check the current profile and your edits.'))
+                    return
+                if checked is None or checked.command_id != command:
+                    raise ValueError('Profile receipt unavailable')
+                result = checked
+            state['refresh'] = command, receipt, result
             dirty(False)
-            try:
-                revision = getattr(result, 'profile_revision', None)
-                target = revision.profile.profile_id if revision is not None else selected_id
-                await load(target)
-                receipt = message or L('款式已儲存。', 'Profile saved.')
-                if result.backup_status == 'pending':
-                    receipt += L(' 復原備份待處理，請勿重複提交。', ' Recovery backup is pending; do not submit again.')
-                status.set_text(receipt)
-            except Exception:
-                status.set_text(L('款式已儲存，但未能更新清單。請重新載入本頁查看。', 'Profile saved, but the list could not refresh. Reload this page to view it.'))
+            await load(result.profile_revision.profile.profile_id)
+        except PermissionError:
+            if not root.is_deleted:
+                root.clear()
+                with root:
+                    ui.label(L('權限已變更，請重新登入核對款式。', 'Access changed. Sign in again to check the profile.')).props('role=alert')
+                    ui.link(L('重新登入', 'Sign in again'), '/auth/member')
+            return
+        except Exception:
+            if result is None:
+                receipt = L('尚未確認儲存結果，請核對原操作。', 'Result unconfirmed. Check the original save.')
+            else:
+                receipt += L(' 暫時未能更新清單。', ' The list could not refresh.')
+        else:
+            if result.backup_status != 'pending':
+                state['refresh'] = None
         finally:
             state['busy'] = False
             if not root.is_deleted:
                 root.props(remove='aria-busy')
-                editor.props(remove='inert')
-                selector.enable()
-                for button in (create_button, duplicate_button, restore_button, preview_button):
-                    button.enable()
-                current = state['current']
-                if current is not None:
-                    default_button.set_enabled(state['catalog'].default_id != current.profile.profile_id)
-                    archive_button.set_enabled(state['catalog'].default_id != current.profile.profile_id)
-                save_button.set_enabled(state['dirty'])
-                discard_button.set_enabled(state['dirty'])
+                if not refresh_button.is_deleted:
+                    lock_editor(state['refresh'] is not None)
+                    refresh_button.set_visibility(state['refresh'] is not None)
+                    refresh_button.enable()
+        if result is not None and result.backup_status == 'pending':
+            receipt += L(' 備份待修復，修復後請再核對。', ' Backup repair is pending. Check again after repair.')
+        if not status.is_deleted:
+            status.set_text(receipt)
+
+    refresh_button.on_click(lambda: mutate())
 
     async def save():
         if not state['dirty'] or state['busy']:
@@ -343,7 +398,7 @@ def render_roster_export_profiles(workflow):
             return
         version = state['current'].version
         command = 'export-profile-save:' + uuid4().hex
-        await mutate(lambda: workflow.update_export_profile(profile, expected_version=version, command_id=command), selected_id=profile.profile_id)
+        await mutate(lambda: workflow.update_export_profile(profile, expected_version=version, command_id=command), command=command)
 
     async def create(duplicate=False):
         if state['busy'] or not await confirm_discard():
@@ -352,10 +407,10 @@ def render_roster_export_profiles(workflow):
         command = 'export-profile-create:' + uuid4().hex
         if duplicate:
             name = _profile_name(current.profile) + L('（副本）', ' (copy)')
-            await mutate(lambda: workflow.duplicate_export_profile(current.profile.profile_id, version=current.version, name=name[:80], command_id=command))
+            await mutate(lambda: workflow.duplicate_export_profile(current.profile.profile_id, version=current.version, name=name[:80], command_id=command), command=command)
         else:
             profile = replace(built_in_profile(), profile_id='custom_' + uuid4().hex, name=L('新款式', 'New profile'))
-            await mutate(lambda: workflow.create_export_profile(profile, command_id=command), selected_id=profile.profile_id)
+            await mutate(lambda: workflow.create_export_profile(profile, command_id=command), command=command)
 
     async def set_default():
         if state['busy']:
@@ -365,7 +420,7 @@ def render_roster_export_profiles(workflow):
             return
         identity, revision = state['current'].profile.profile_id, state['catalog'].default_revision
         command = 'export-profile-default:' + uuid4().hex
-        await mutate(lambda: workflow.set_default_export_profile(identity, expected_default_revision=revision, command_id=command), selected_id=identity,
+        await mutate(lambda: workflow.set_default_export_profile(identity, expected_default_revision=revision, command_id=command), command=command,
                      message=L('已設為預設匯出款式。', 'Default export profile updated.'))
 
     async def restore():
@@ -373,19 +428,19 @@ def render_roster_export_profiles(workflow):
             return
         current = state['current']
         command = 'export-profile-restore:' + uuid4().hex
-        await mutate(lambda: workflow.restore_builtin_export_profile(current.profile.profile_id, expected_version=current.version, command_id=command),
-                     selected_id=current.profile.profile_id, message=L('已恢復原始款式。', 'Original built-in profile restored.'))
+        await mutate(lambda: workflow.restore_builtin_export_profile(current.profile.profile_id, expected_version=current.version, command_id=command), command=command,
+                     message=L('已恢復原始款式。', 'Original built-in profile restored.'))
 
     async def archive():
         if state['busy'] or not await confirm_discard():
             return
         current = state['current']
         command = 'export-profile-archive:' + uuid4().hex
-        await mutate(lambda: workflow.archive_export_profile(current.profile.profile_id, expected_version=current.version, command_id=command),
+        await mutate(lambda: workflow.archive_export_profile(current.profile.profile_id, expected_version=current.version, command_id=command), command=command,
                      message=L('款式已停用；既有版本仍保留。', 'Profile archived; earlier versions are retained.'))
 
     async def discard():
-        if not state['busy'] and await confirm_discard():
+        if not state['busy'] and state['refresh'] is None and await confirm_discard():
             paint(state['current'])
             status.set_text(L('已放棄未儲存的修改。', 'Unsaved edits discarded.'))
 

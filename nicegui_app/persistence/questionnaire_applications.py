@@ -90,18 +90,31 @@ def _conflicts(raw):
             _positive(item['requestVersion'])
             scope = item['scope']
             if scope is not None:
-                if (type(scope) is not dict or set(scope) != {'teamId', 'ruleProfile', 'start', 'end', 'weekdays'}
+                if (type(scope) is not dict or set(scope) - {'restriction'} != {'teamId', 'ruleProfile', 'start', 'end', 'weekdays'}
                         or scope['teamId'] != 'study_prefects' or scope['ruleProfile'] not in {'weekly', 'cp'}):
                     raise ValueError('Invalid pending-request scope.')
+                if 'restriction' in scope:
+                    from roster_core.effective_availability import DutyRestriction
+                    rule = scope['restriction']
+                    if (type(rule) is not dict or set(rule) - {'post', 'start', 'end'}
+                            or any(type(value) is not str for value in rule.values())):
+                        raise ValueError('Invalid pending-request restriction.')
+                    DutyRestriction(item['requestId'], **rule)
                 start, end = date.fromisoformat(scope['start']), date.fromisoformat(scope['end'])
                 days = DAYS if scope['ruleProfile'] == 'weekly' else (*DAYS, 'SATURDAY', 'SUNDAY')
                 if (start > end or type(scope['weekdays']) is not list or not scope['weekdays']
                         or scope['weekdays'] != [day for day in days if day in scope['weekdays']]):
                     raise ValueError('Invalid pending-request period.')
         elif kind == 'published_assignment':
-            if set(item) != {'kind', 'scheduleId', 'version', 'date', 'post', 'seatIndex',
-                             'ruleProfile', 'datedSequence', 'retentionDecisionId'}:
+            labels = set(item).intersection({'postLabel', 'postLabelZh'})
+            if set(item) - labels != {'kind', 'scheduleId', 'version', 'date', 'post', 'seatIndex',
+                                      'ruleProfile', 'datedSequence', 'retentionDecisionId'}:
                 raise ValueError('Invalid publication conflict shape.')
+            if labels:
+                from roster_policy.configurable import CustomBusinessId, _display_text
+                CustomBusinessId(item['post'])
+                if any(not item[key] or _display_text(item[key]) != item[key] for key in labels):
+                    raise ValueError('Invalid custom duty name.')
             if (type(item['scheduleId']) is not str or not item['scheduleId']
                     or type(item['post']) is not str or not item['post']
                     or item['ruleProfile'] not in {'weekly', 'cp'}

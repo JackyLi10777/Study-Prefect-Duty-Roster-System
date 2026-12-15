@@ -372,8 +372,8 @@ async def open_policy_calendar(workflow, *, year, run_action, return_to_planning
                 status.set_text(L('規則或生效日期已變更，請重新讀取後再儲存。原頁輸入保留。',
                                   'Rules or effective dates changed. Reload before saving; original page inputs remain.'))
             else:
-                status.set_text(L('尚未確認儲存結果。可重試同一次儲存，或返回原頁；目前內容保留。',
-                                  'Save result is unconfirmed. Retry this save or return; current input is retained.'))
+                status.set_text(L('尚未確認儲存結果。請留在本頁，按「重試並核對結果」查核原來的修改。',
+                                  'Result unconfirmed. Stay here and choose “Retry and check result” to check the original change.'))
         finally:
             state['busy'] = False
             if not modal.is_deleted:
@@ -385,39 +385,72 @@ async def open_policy_calendar(workflow, *, year, run_action, return_to_planning
             return
         state['busy'] = True
         refresh_buttons()
-        result = await run_action(lambda: (workflow.policy_current(year), workflow.policy_calendar(year)))
-        state['busy'] = False
-        if result is not _OPERATION_FAILED:
+        try:
+            result = await run_action(lambda: (workflow.policy_current(year), workflow.policy_calendar(year)))
+            if modal.is_deleted:
+                return
+            if result is _OPERATION_FAILED:
+                status.set_text(L('未能讀取日曆，已保留你的修改。', 'Could not reload. Your edits are intact.')
+                                if state['dirty'] else L('未能讀取日曆，請再試。', 'Could not reload. Please try again.'))
+                return
             latest, current = result
             versions = {revision: L(f'規則 v{revision}', f'Rules v{revision}') for revision in range(1, latest.revision+1)}
             baseline.set_options(versions)
             show(current)
-        refresh_buttons()
+        finally:
+            state['busy'] = False
+            if not modal.is_deleted:
+                refresh_buttons()
 
     add_event_button.on_click(lambda: add_event())
 
-    def leave():
-        if state['busy']:
+    async def leave(action='close'):
+        pending = state['intent'] is not None
+        if state['busy'] or (action != 'close' and (state['blocked'] or pending)):
             return
-        if state['dirty'] and state['intent'] is None:
-            with dialog(title=L('放棄未儲存的生效日期？', 'Discard unsaved effective dates?'),
-                        description=L('原頁的規則編輯內容會保留。', 'Rule edits on the original page are retained.'),
-                        presentation='alert', test_id='calendar-discard-dialog') as confirm:
-                ui.button(L('放棄並返回', 'Discard and return'), on_click=lambda: (confirm.close(), modal.close())).props('data-testid=calendar-discard')
-                ui.button(L('繼續編輯', 'Keep editing'), on_click=confirm.close).props('flat')
-            confirm.on('hide', confirm.delete)
-            confirm.open()
+
+        async def proceed():
+            if action == 'reload':
+                await reload_calendar()
+            elif action == 'disable':
+                await handle_calendar(disabling=True)
+            else:
+                modal.close()
+
+        if not state['dirty'] and not pending:
+            await proceed()
+            return
+        title = L('放棄未儲存的日曆修改？', 'Discard unsaved calendar changes?')
+        if pending:
+            title = L('尚未確認儲存結果，仍要離開？', 'Leave before checking the result?')
+            detail = L('離開後便無法在此處重試原操作。下次請先核對已儲存的日曆。', 'Leaving closes this retry. Check the saved calendar before editing again.')
+            label = L('離開日曆', 'Leave calendar')
+        elif action == 'reload':
+            detail = L('重新讀取會以已儲存的日曆取代本頁修改。', 'Reloading replaces these edits with the saved calendar.')
+            label = L('放棄並重新讀取', 'Discard and reload')
+        elif action == 'disable':
+            detail = L('停用後會沿用學年規則，現有更表維持不變。', 'New rosters will use the school year rules. Existing rosters stay unchanged.')
+            label = L('放棄並停用日曆', 'Discard and disable calendar')
         else:
-            modal.close()
+            detail = L('原頁的規則編輯內容會保留。', 'Rule edits on the original page are retained.')
+            label = L('放棄並返回', 'Discard and return')
+        with dialog(title=title, description=detail, presentation='alert', test_id='calendar-discard-dialog') as confirm:
+            async def discard():
+                confirm.close()
+                await proceed()
+            ui.button(label, on_click=discard).props('data-testid=calendar-discard')
+            ui.button(L('留在日曆', 'Stay here') if pending else L('繼續編輯', 'Keep editing'), on_click=confirm.close).props('flat')
+        confirm.on('hide', confirm.delete)
+        confirm.open()
 
     baseline.on_value_change(revision_changed)
     add.on_click(lambda: add_period())
     save.on_click(lambda: handle_calendar())
     impact.on_click(lambda: handle_calendar(preview=True))
-    disable.on_click(lambda: handle_calendar(disabling=True))
-    reload_button.on_click(reload_calendar)
-    close.on_click(leave)
-    modal.on('keydown', leave, js_handler="event => {if(event.key==='Escape' && !event.defaultPrevented){event.preventDefault();event.stopPropagation();emit();}}")
+    disable.on_click(lambda: leave('disable'))
+    reload_button.on_click(lambda: leave('reload'))
+    close.on_click(lambda: leave())
+    modal.on('keydown', lambda: leave(), js_handler="event => {if(event.key==='Escape' && !event.defaultPrevented){event.preventDefault();event.stopPropagation();emit();}}")
     def closed():
         modal.delete()
         if return_to_planning:

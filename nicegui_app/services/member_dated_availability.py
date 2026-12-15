@@ -36,6 +36,16 @@ def period(start, end, weekdays, rule_profile):
             "weekdays": list(weekdays)}, dates
 
 
+class TimeOffPeriodError(ValueError):
+    pass
+
+
+def _check_time_off_period(person, start, end, allowed):
+    # Head review is scoped to one membership for the whole period.
+    if not allowed and not person.starts_on <= start <= end < person.ends_before:
+        raise TimeOffPeriodError("Request time off within one school year of your current membership.")
+
+
 def _with_restriction(scope, allowed, restriction):
     if restriction is None:
         return scope
@@ -186,6 +196,7 @@ class DatedAvailabilityMixin:
             self.workflow._begin_consistent_read(session)
             _, person = self.portal._account(session)
             self._version(person.version, expected_version)
+            _check_time_off_period(person, start, end, allowed)
             title = self._requested_post(session, person, scope)
             result = self._dated_preview(session, person, scope, dates, allowed=allowed)
             result.update(title)
@@ -201,6 +212,7 @@ class DatedAvailabilityMixin:
         def action(session):
             account, person = self.portal._account(session)
             self._version(person.version, expected_version)
+            _check_time_off_period(person, start, end, allowed)
             request_id, sequences = None, ()
             if allowed:
                 sequences = append_changes(session, person.id, (DAY_CODES.index(day) for day in scope["weekdays"]),

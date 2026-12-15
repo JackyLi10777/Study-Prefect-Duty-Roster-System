@@ -37,6 +37,7 @@ class ActivityScenarioInputs:
     occupied: tuple = ()
     history: tuple = ()
     source: ScenarioSource | None = None
+    ordinary_history: object | None = None
 
 
 @dataclass(frozen=True)
@@ -161,7 +162,7 @@ def build_activity_comparison(inputs, baseline, proposed):
                 if any(item.status == 'active' and item.seat in previous and item.seat not in required for item in choices):
                     raise ValueError('An active daily Supervisor choice would lose its original date or open duty.')
             return generate_draft(spec.reference, spec.dates[0], assist_mode=spec.assist_mode,
-                history_multiplier=spec.history_multiplier, assist_choices=choices,
+                history_multiplier=spec.history_multiplier, assist_choices=choices, ordinary_history=inputs.ordinary_history,
                 generation_seed=preserved.generation_seed if preserved else None, **options)
         except ValueError as error:
             if source:

@@ -1,34 +1,121 @@
 """Contextual move/swap review; publication writes remain one service command."""
+from functools import partial
 from uuid import uuid4
 
 from nicegui_app.ui.date_display import date_range_text
 from nicegui import run, ui
 from roster_policy.configurable import row_for_seat
-from nicegui_app.ui.business_labels import display_business_name
+from nicegui_app.services.roster_presentation import roster_location_label
 from nicegui_app.ui.components import dialog
-from nicegui_app.ui.page_shared import _OPERATION_FAILED
+from nicegui_app.ui.publication_dialog_attempt import PublicationDialogAttempt
 from nicegui_app.ui.roster_ui_common import L, run_roster_action, show_receipt
+
+
+def adjustment_label(schedule, key, *, include_date=True):
+    row = row_for_seat(schedule, key)
+    post = roster_location_label(row.business, row.business_name, row.room,
+                                 custom_display=row.custom_display, weekly=schedule.mode.value == 'weekly')
+    if any(other.business == key.business and other.seat_index != key.seat_index for other in schedule.rows):
+        post += " · " + L(f"第 {key.seat_index} 席", f"Seat {key.seat_index}")
+    if not include_date:
+        return post
+    return f"{date_range_text(key.duty_date, key.duty_date)} {row.service.start}–{row.service.end} · {post}"
+
+
+def adjustment_request(workflow, publication, changes, *, command, reason, restore_from=None):
+    options = dict(expected_version=publication.version, command_id=command, reason=reason)
+    if restore_from is not None:
+        seat, = changes
+        return dict(operation="restored", writer=workflow.restore_published_slot,
+                    args=(publication.identity, seat), kwargs=dict(options, from_version=restore_from), changes=changes)
+    return dict(operation="corrected", writer=workflow.correct_publication,
+                args=(publication.identity, changes), kwargs=options, changes=changes)
+
+
+async def submit_adjustment(workflow, publication, receipt, modal, request, *, after, declined=None):
+    def close():
+        if not modal.is_deleted:
+            modal.close()
+
+    def finish(result):
+        close()
+        # An old receipt proves the write, but a later revision may already exist.
+        if result.replayed:
+            with receipt.parent_slot:
+                ui.button(L("重新載入最新更表", "Reload latest roster"), on_click=ui.navigate.reload)
+        else:
+            after(result)
+
+    attempt = PublicationDialogAttempt(receipt, publication, command=request["kwargs"]["command_id"],
+        runner=partial(run_roster_action, conflict_receipt=receipt, progress="publish"),
+        show_receipt=show_receipt, after=finish, close=close, on_not_committed=declined,
+        reader=getattr(workflow, "publication_command_result", None), **request)
+    await attempt.dispatch()
+    if attempt.state == "unknown":
+        close()  # The original receipt and its recovery actions belong to the page.
+
+
+def confirm_restore(workflow, current, receipt, request, labels, *, on_commit, receipt_actions, return_focus):
+    paired = len(labels) == 2
+    title = L("撤銷這組變更？", "Undo both changes?") if paired else L("確認恢復原安排", "Confirm previous assignment")
+    saved = False
+    with dialog(title=title,
+            description=L("恢復會建立新版本，原版本仍可查閱。", "Restoring creates a new version and keeps the previous one."),
+            presentation="alert", test_id="transfer-undo-confirm" if paired else "dated-restore-confirm") as modal:
+        for text in labels:
+            ui.label(text)
+
+        def clean_up():
+            if receipt_actions is not None and not receipt_actions.is_deleted:
+                receipt_actions.clear()
+            if return_focus is not None:
+                return_focus()
+
+        def accepted(result):
+            nonlocal saved
+            saved = True
+            if modal.is_deleted:
+                clean_up()
+            if on_commit is not None:
+                on_commit(result)
+
+        async def restore():
+            if PublicationDialogAttempt.blocked(receipt, current):
+                return
+            confirm.disable()
+            await submit_adjustment(workflow, current, receipt, modal, request, after=accepted)
+
+        confirm = ui.button(L("確認整組撤銷", "Undo both changes") if paired else L("確認恢復", "Restore"),
+                            on_click=restore).props("data-testid=transfer-confirm-undo" if paired else "data-testid=dated-confirm-restore")
+        ui.button(L("取消", "Cancel"), on_click=modal.close).props("flat")
+
+    def closed():
+        if not modal.is_deleted:
+            modal.delete()
+        if saved:
+            clean_up()
+
+    modal.on("hide", closed)
+    modal.open()
 
 
 def open_publication_transfer(workflow, publication, source, receipt, *, on_commit, receipt_actions, return_focus):
     cells = {cell.key: cell for cell in publication.plan.cells}
     def label(key):
-        row = row_for_seat(publication.plan.schedule, key)
-        title = display_business_name(key.business, row.business_name, custom_display=row.custom_display)
-        return f"{date_range_text(key.duty_date, key.duty_date)} · {title} · {row.room} · {key.seat_index}"
+        return adjustment_label(publication.plan.schedule, key)
     targets = {key.value: key for key, cell in cells.items()
                if key != source and cell.state in {"assigned", "vacant"}}
     state = {"review": None, "sequence": 0, "busy": False, "intent": None}
     with dialog(title=L("移動／互調安排", "Move / swap assignments"),
-                description=L("對方已有當值時互調，空缺時移動。核對兩項安排後提交。", "Swap two assignments or move one to a vacancy. Review both duties and submit together."),
+                description=L("選擇另一項當值互調，或移至空缺。", "Swap two duties or move to a vacancy."),
                 presentation="sheet", test_id="publication-transfer") as modal:
-        ui.label(label(source))
         ui.label(cells[source].prefect_name).classes("font-medium")
+        ui.label(label(source)).classes("text-sm")
         with ui.column().classes("w-full") as controls:
             days = {day.isoformat(): date_range_text(day, day) for day in publication.plan.schedule.dates}
             day = ui.select(days, value=source.duty_date.isoformat(), with_input=len(days) > 15,
                             label=L("目標日期", "Target date")).classes("w-full").props("data-testid=transfer-day")
-            target = ui.select({}, with_input=True, label=L("另一項當值", "Other duty")).classes("sy-choice-wrap w-full").props("data-testid=transfer-target", remove="hide-selected fill-input")
+            target = ui.select({}, with_input=len(publication.plan.schedule.rows) > 12, label=L("另一項當值", "Other duty")).classes("sy-choice-wrap w-full").props("data-testid=transfer-target", remove="hide-selected fill-input")
             status = ui.label().classes("sy-dated-receipt").props("role=status aria-live=polite data-testid=transfer-status")
             summary = ui.column().classes("w-full gap-2").props("data-testid=transfer-summary")
             reason = ui.input(L("調整原因（選填）", "Reason for change (optional)")).classes("w-full").props("data-testid=transfer-reason")
@@ -64,7 +151,7 @@ def open_publication_transfer(workflow, publication, source, receipt, *, on_comm
                 status.set_text(L("兩項安排已通過核對，尚未發布。", "Both duties passed review. Nothing has been published yet."))
                 ready()
             def populate():
-                options = {value: f"{label(key)} · {cells[key].prefect_name or L('空缺', 'Vacant')}"
+                options = {value: f"{cells[key].prefect_name or L('空缺', 'Vacant')} · {adjustment_label(publication.plan.schedule, key, include_date=False)}"
                            for value, key in targets.items() if key.duty_date.isoformat() == day.value}
                 state["sequence"] += 1
                 state["review"] = None
@@ -75,7 +162,7 @@ def open_publication_transfer(workflow, publication, source, receipt, *, on_comm
             async def submit():
                 review = state["review"]
                 note = str(reason.value or "").strip() or "Operator confirmed the reviewed two-duty change"
-                if review is None or state["busy"]:
+                if review is None or state["busy"] or PublicationDialogAttempt.blocked(receipt, publication):
                     return
                 payload = (review.changes, note)
                 if state["intent"] is None or state["intent"][:2] != payload:
@@ -84,57 +171,33 @@ def open_publication_transfer(workflow, publication, source, receipt, *, on_comm
                 state["busy"] = True
                 controls.props("inert")
                 ready()
-                result = await run_roster_action(lambda: workflow.correct_publication(publication.identity,
-                    dict(review.changes), expected_version=review.version, command_id=command, reason=note), progress="publish")
-                if result is _OPERATION_FAILED:
+                def declined():
                     state["busy"] = False
                     if not modal.is_deleted:
                         controls.props(remove="inert")
-                        status.set_text(L("未能提交，整組選擇保留。請核對連線或重新載入目前版本。", "Submission failed; both choices remain. Check the connection or reload the current version."))
+                        status.set_text(L("未能更改安排。請核對所選的兩項當值。", "Nothing changed. Review both duties."))
                         ready()
-                    return
-                show_receipt(receipt, result)
-                on_commit(result)
-                receipt_actions.clear()
-                modal.close()
-                def undo():
-                    with dialog(title=L("撤銷這組變更？", "Undo both changes?"),
-                                description=L("重新核對當值資格後，將兩項當值一併還原並發布新版。", "Restore both prior assignments together, rechecking current eligibility and creating a new revision."),
-                                presentation="alert", test_id="transfer-undo-confirm") as undo_modal:
-                        for before in review.before:
-                            ui.label(f"{label(before.key)} → {before.prefect_name or L('空缺', 'Vacant')}")
-                        undo_state = {"busy": False, "done": False}
-                        async def restore():
-                            if undo_state["busy"]:
-                                return
-                            undo_state["busy"] = True
-                            undo_button.disable()
-                            restored = await run_roster_action(lambda: workflow.correct_publication(publication.identity,
-                                {cell.key: cell.prefect_id for cell in review.before}, expected_version=result.snapshot.version,
-                                command_id=command + ":undo", reason="Operator confirmed undo of the reviewed two-seat change"),
-                                progress="publish")
-                            if restored is _OPERATION_FAILED:
-                                undo_state["busy"] = False
-                                undo_button.enable()
-                                return
-                            show_receipt(receipt, restored)
-                            on_commit(restored)
-                            undo_state["done"] = True
-                            undo_modal.close()
-                        undo_button = ui.button(L("確認整組撤銷", "Undo both changes"), on_click=restore).props("data-testid=transfer-confirm-undo")
-                        ui.button(L("取消", "Cancel"), on_click=undo_modal.close).props("flat")
-                    def undo_closed():
-                        if not undo_modal.is_deleted:
-                            undo_modal.delete()
-                        if undo_state["done"]:
-                            receipt_actions.clear()
-                            if return_focus:
-                                return_focus()
-                    undo_modal.on("hide", undo_closed)
-                    undo_modal.open()
-                with receipt_actions:
-                    undo_action = ui.button(L("撤銷整組變更", "Undo both changes"), on_click=undo).props("outline data-testid=transfer-undo")
-                    undo_action.set_enabled(result.backup_status != "pending")
+                    else:
+                        receipt.set_text(L("未能更改安排，請重新核對更表。", "Nothing changed. Review the roster again."))
+
+                def accepted(result):
+                    receipt_actions.clear()
+                    on_commit(result)
+
+                    def undo():
+                        request = adjustment_request(workflow, result.snapshot,
+                            {cell.key: cell.prefect_id for cell in review.before}, command=command + ":undo",
+                            reason="Operator confirmed undo of the reviewed two-seat change")
+                        labels = [f"{label(cell.key)} → {cell.prefect_name or L('空缺', 'Vacant')}" for cell in review.before]
+                        confirm_restore(workflow, result.snapshot, receipt, request, labels, on_commit=on_commit,
+                                        receipt_actions=receipt_actions, return_focus=return_focus)
+
+                    with receipt_actions:
+                        undo_action = ui.button(L("撤銷整組變更", "Undo both changes"), on_click=undo).props("outline data-testid=transfer-undo")
+                        undo_action.set_enabled(result.backup_status != "pending")
+
+                request = adjustment_request(workflow, publication, dict(review.changes), command=command, reason=note)
+                await submit_adjustment(workflow, publication, receipt, modal, request, after=accepted, declined=declined)
             confirm = ui.button(L("確認整組調整", "Confirm both changes"), on_click=submit).props("data-testid=transfer-confirm")
             target.on_value_change(preview)
             day.on_value_change(populate)

@@ -173,7 +173,8 @@ def test_another_school_email_never_wins_by_being_the_more_complete_column():
 
 @pytest.mark.parametrize('contact', ['班主任電郵', '聯絡人電郵', '教師電郵', 'Contact email', 'Form Tutor Email',
                                      '上學年電郵', '原電郵', '原校內電郵', '學生電郵（原）',
-                                     'Email (old)', 'Former student email'])
+                                     'Email (old)', 'Former student email', '上年電郵', '上屆電郵', '電郵（前一學年）',
+                                     'Last school year email', 'Prior email', 'Email (last academic year)'])
 def test_non_current_address_alone_is_not_the_students_login(contact):
     data = read_school_list('contact.xlsx', workbook([['姓名', '班別', contact], FIRST]))
     assert data.columns == {'name': 0, 'class': 1}
@@ -182,6 +183,8 @@ def test_non_current_address_alone_is_not_the_students_login(contact):
 
 
 @pytest.mark.parametrize('current,previous', [
+    ('本年電郵', '上年電郵'), ('電郵（今年）', '電郵（上屆）'), ('新學年電郵', '前一學年電郵'),
+    ('This school year email', 'Last school year email'), ('Current academic year email', 'Prior email'),
     ('現用校內電郵', '原校內電郵'), ('學生電郵（現用）', '學生電郵（原）'),
     ('校內電郵（新）', '校內電郵（舊）'), ('Current email', 'Previous email'),
     ('學生電郵', '舊學生電郵'), ('學生電郵', '失效電郵'), ('Student email', 'Old school email'),
@@ -203,3 +206,27 @@ def test_no_contact_column_substitution_or_cross_row_guessing():
         data.align()
     numbered = read_school_list('a.xlsx', workbook([[1, *FIRST], [2, SECOND[2], SECOND[0], SECOND[1]]]))
     assert numbered.align() == (StudentRow(1, *FIRST), StudentRow(2, *SECOND))
+
+
+@pytest.mark.parametrize('current', ('現用校內電郵', '校內電郵（新）', 'Current school email', 'School Email (New)',
+                                     '本年電郵', '今年電郵', '本屆校內電郵', 'This year email', 'This academic year school email'))
+def test_an_explicit_current_column_wins_over_a_full_unqualified_column(current):
+    for records in ([[*FIRST, None]], [[*FIRST, None], [*SECOND, 'example3@syss.edu.hk']]):
+        file = read_school_list('current.xlsx', workbook([['中文姓名', '班別', '校內電郵', current], *records]))
+        assert file.columns['email'] == 3
+        assert file.align()[0].issue() == 'invalid_email'
+        if len(records) > 1:
+            assert file.align()[1].email == 'example3@syss.edu.hk'
+
+
+@pytest.mark.parametrize('titles', [('校內電郵', '學生電郵'), ('Current email', 'New School Email')])
+def test_two_equal_email_headings_require_a_choice_even_when_one_is_blank(titles):
+    file = read_school_list('current.xlsx', workbook([['姓名', '班別', *titles], [*FIRST, None]]))
+    assert file.columns == {'name': 0, 'class': 1}
+
+
+def test_previous_class_cannot_override_current_class_inside_shuffled_columns():
+    values = list(permutations(FIRST))
+    file = read_school_list('class.xlsx', workbook([
+        ['Class', '中文姓名', '新班別', '校內電郵'], *[['3D', *row] for row in values]]))
+    assert file.align() == tuple(StudentRow(n, *FIRST) for n in range(2, 8))

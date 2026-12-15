@@ -145,7 +145,13 @@ class PublicationDialogAttempt:
             return False
         if self.operation == "withdrawn":
             return value.status == "withdrawn" and value.plan == self.publication.plan
-        if self.operation != "corrected" or value.status != "published":
+        if self.operation == "restored":
+            version, seat = self.kwargs["from_version"], self.args[1]
+            if value.restored_from != (version, seat) or set(self.changes) != {seat}:
+                return False
+        elif self.operation != "corrected":
+            return False
+        if value.status != "published":
             return False
         before = {cell.key: (cell.prefect_id, cell.state) for cell in self.publication.plan.cells}
         after = {cell.key: (cell.prefect_id, cell.state) for cell in value.plan.cells}

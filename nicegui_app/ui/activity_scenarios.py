@@ -4,6 +4,7 @@ from dataclasses import replace
 from nicegui import ui
 from roster_core.activity_scenarios import ActivityScenarioSpec
 from roster_core.policy_scenarios import ScenarioConflictError
+from roster_policy import AssistAssignmentMode
 from roster_policy.configurable import default_cp_policy
 
 from nicegui_app.services.workflow_types import WorkflowConflictError
@@ -16,13 +17,14 @@ from nicegui_app.ui.policy_scenarios import (
 from nicegui_app.ui.roster_ui_common import L
 
 
-def activity_specs(args, exceptions, *, baseline, operational_events=(), operational_calendar_versions=()):
+def activity_specs(args, exceptions, *, baseline, operational_events=(), operational_calendar_versions=(),
+                   assist_mode=AssistAssignmentMode.LEGACY_FIXED_WEEKDAY, history_multiplier=1.0):
     """Use the same chosen dates and exceptions for a new form's A and B."""
     reference, start, end, dates, leaves = args[:5]
     custom = args[5] if len(args) == 6 else None
     proposed = ActivityScenarioSpec(reference, start, end, dates, leaves=leaves,
         exceptions=exceptions, custom=custom, operational_events=operational_events,
-        operational_calendar_versions=operational_calendar_versions)
+        operational_calendar_versions=operational_calendar_versions, assist_mode=assist_mode, history_multiplier=history_multiplier)
     initial = baseline or default_cp_policy(**{
         f'f{index}_room': post.room for index, post in enumerate(reference.policy.businesses, 1)
     })

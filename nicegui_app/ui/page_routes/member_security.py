@@ -306,7 +306,7 @@ async def account_controls(security, *, protected, section=None):
         state["generation"] += 1
         state["searchGeneration"] += 1
         state["historyGeneration"] += 1
-    mutation = AccountMutation(protected, status, test_id="security", concise=True,
+    mutation = AccountMutation(protected, status, test_id="security", concise=True, retry_backup=True,
         describe=lambda result: (L("已核實 Head 身份，管理權只在任內生效。", "Head identity verified. Access applies during the term.")
             if result["action"] == "confirm_head" else L("帳戶變更已提交，通知已記錄。", "Account change saved and notification recorded."))
             + (" " + impact if (impact := _session_impact(result, committed=True)) else ""),

@@ -27,7 +27,7 @@ from nicegui_app.persistence.models import (
     PersonMergeRecord, PersonRecord, PersonCorrectionRecord, PrefectAvailabilityRecord,
     PublicationCurrentRecord, PublicationOccupancyRecord, TeamMembershipRecord,
 )
-from nicegui_app.services.effective_availability import append_changes
+from nicegui_app.services.effective_availability import append_changes, change_statement, membership_change
 from nicegui_app.services.operation_context import current_operation_actor
 from nicegui_app.services.workflow_types import WorkflowConflictError
 
@@ -324,9 +324,29 @@ def _pending_reductions(session, member):
     return pending
 
 
+def _published_days(member, desired, facts, rows):
+    # The proposed answer replaces the recurring baseline. Dated decisions,
+    # individual restrictions and school activities keep their separate scopes.
+    from roster_core.effective_availability import resolve_availability
+    baseline = {member.person_id: tuple(DAYS.index(day) for day in desired)}
+    result = {}
+    for mode in {row.mode for row in rows}:
+        dates = {row.duty_date for row in rows if row.mode == mode}
+        changes = []
+        for fact, restriction, activity in facts:
+            if fact.rule_profile == mode and fact.start_date is not None:
+                change = membership_change(member, fact, restriction, activity)
+                if change is not None:
+                    changes.append(change)
+        resolution = resolve_availability(team_id=member.team_id, rule_profile=mode,
+                                          baselines=baseline, dates=dates, changes=changes)
+        result.update({(mode, item.duty_date): item for item in resolution.decisions})
+    return result
+
+
 def _impact(session, workflow, collection, response, member, person):
     desired, before = _desired(response), _baseline(session, member.membership_id)
-    ledger = session.scalars(select(AvailabilityChangeRecord).where(
+    facts = session.execute(change_statement().where(
         AvailabilityChangeRecord.membership_id == member.membership_id,
         AvailabilityChangeRecord.person_id == member.person_id,
         AvailabilityChangeRecord.team_id == member.team_id).order_by(AvailabilityChangeRecord.sequence)).all()
@@ -346,16 +366,14 @@ def _impact(session, workflow, collection, response, member, person):
             PublicationOccupancyRecord.duty_date < member.ends_before).order_by(
                 PublicationOccupancyRecord.schedule_id, PublicationOccupancyRecord.duty_date,
                 PublicationOccupancyRecord.business, PublicationOccupancyRecord.seat_index)).all()
+    proposed = _published_days(member, desired, facts, rows)
     for row in rows:
-        dated = [fact for fact in ledger if fact.rule_profile == row.mode and fact.start_date is not None
-            and fact.start_date <= row.duty_date <= fact.end_date and fact.weekday == row.duty_date.weekday()]
-        latest = max(dated, key=lambda item: item.sequence, default=None)
-        # A positive questionnaire gates CP participation, not CP's independent dates.
-        allowed = bool(desired) and (latest.allowed if latest else row.mode == 'cp' or
-            row.duty_date.weekday() < 5 and DAYS[row.duty_date.weekday()] in desired)
+        day = proposed[row.mode, row.duty_date]
+        allowed = bool(desired) and day.allowed and not any(
+            rule.overlaps(row.business, row.start_minute, row.end_minute) for rule in day.restrictions)
         item = {'scheduleId': row.schedule_id, 'version': row.version, 'date': row.duty_date.isoformat(),
             'post': row.business, 'seatIndex': row.seat_index, 'ruleProfile': row.mode,
-            'datedSequence': latest.sequence if latest else None, 'retentionDecisionId': None}
+            'datedSequence': day.sequence or None, 'retentionDecisionId': None}
         from roster_policy.configurable import CustomBusinessId, parse_business_id, SeatKey
         from nicegui_app.services.dated_document import service_display_fields
         business = parse_business_id(row.business)
@@ -394,7 +412,7 @@ def _impact(session, workflow, collection, response, member, person):
         'conflicts': conflicts, 'published': published,
         'availabilityFacts': [[row.sequence, row.rule_profile, row.weekday, bool(row.allowed),
             row.start_date.isoformat() if row.start_date else None, row.end_date.isoformat() if row.end_date else None,
-            row.command_id, row.request_id] for row in ledger]}
+            row.command_id, row.request_id] for row, _, _ in facts]}
     return evidence
 
 

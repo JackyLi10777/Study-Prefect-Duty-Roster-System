@@ -66,14 +66,15 @@ def _dates(baseline, proposed, source):
     return tuple(sorted(set(proposed.dates) | set(source.plan.schedule.dates if source else baseline.dates)))
 
 
-def _capture(people, publications, dates, baseline, proposed, source, declared=()):
+def _capture(people, publications, dates, baseline, proposed, source, declared=(), *, storage, guest=False):
     from roster_core.activity_scenarios import ActivityScenarioInputs
     from nicegui_app.services.cp_workflow import cp_inputs
-    from nicegui_app.services.custom_workflow import weekly_inputs
+    from nicegui_app.services.custom_workflow import weekly_inputs, bind_custom_reference, saved_custom_policy
 
     remaining = tuple(item for item in publications
                       if source is None or item.identity.value != source.publication_id)
     active = {person.id for person in people}
+    ordinary_history = None
     requested = (proposed,) if source is not None else (baseline, proposed)
     if any(person not in active for spec in requested for person, _ in spec.leaves):
         raise WorkflowError('Unavailability must identify a current person in this activity.')
@@ -81,15 +82,24 @@ def _capture(people, publications, dates, baseline, proposed, source, declared=(
         people, _, occupied, history = cp_inputs(people, remaining, dates, (),
                                                 year_start=proposed.reference.year_start)
     else:
-        people, stored_leaves, occupied = weekly_inputs(people, remaining, dates, declared)
+        session = None if guest else storage
+        people, stored_leaves, occupied = weekly_inputs(people, remaining, dates, declared, session=session)
+        saved = saved_custom_policy(storage, proposed.reference.year_start, guest=guest)
         history = ()
+        if any(spec.reference.policy.uses_allocation for spec in requested):
+            from nicegui_app.services.ordinary_history import capture_ordinary_history
+            ordinary_history = capture_ordinary_history(publications, exclude=source.publication_id if source else None,
+                                                        session=session)
         def with_declared(spec):
             leaves = tuple(sorted(set(spec.leaves) | {pair for pair in stored_leaves if pair[1] in spec.dates}))
             # Custom.unavailability remains the user's explicit selection;
             # actual declared leave belongs only to the calculation snapshot.
-            return replace(spec, leaves=leaves)
-        baseline, proposed = with_declared(baseline), with_declared(proposed)
-    return ActivityScenarioInputs(tuple(people), occupied, history, source), baseline, proposed
+            return replace(spec, leaves=leaves, reference=bind_custom_reference(spec.reference, active, saved))
+        # A saved source remains its exact historical arrangement.
+        if source is None:
+            baseline = with_declared(baseline)
+        proposed = with_declared(proposed)
+    return ActivityScenarioInputs(tuple(people), occupied, history, source, ordinary_history), baseline, proposed
 
 
 def activity_scenario_preview(workflow, baseline, proposed, *, source_id=None,
@@ -115,7 +125,7 @@ def activity_scenario_preview(workflow, baseline, proposed, *, source_id=None,
             rows = session.execute(select(LeaveDeclarationRecord.prefect_id, LeaveDeclarationRecord.day, LeaveDeclarationRecord.week_start)
                 .where(LeaveDeclarationRecord.week_start.between(first, last), LeaveDeclarationRecord.active.is_(True)))
             declared = tuple((person, monday + timedelta(days=int(SchoolDay[day]))) for person, day, monday in rows)
-        inputs, baseline, proposed = _capture(people, publications, dates, baseline, proposed, source, declared)
+        inputs, baseline, proposed = _capture(people, publications, dates, baseline, proposed, source, declared, storage=session)
         stamp = workflow._dated_input_stamp(session)
     result = build_activity_comparison(inputs, baseline, proposed)
     with workflow._session() as session:
@@ -146,7 +156,7 @@ def guest_activity_scenario_preview(workflow, baseline, proposed, *, source_id=N
     declared = tuple((row['prefectId'], date.fromisoformat(row['weekStart']) + timedelta(days=int(SchoolDay[row['day']])))
         for row in state.get('preGenerationLeave', ()) if row.get('active', True))
     inputs, baseline, proposed = _capture(tuple(workflow._active_prefects(state)), publications,
-                                         dates, baseline, proposed, source, declared)
+                                         dates, baseline, proposed, source, declared, storage=state, guest=True)
     result = build_activity_comparison(inputs, baseline, proposed)
     workflow._require_read()
     if view.revision != workflow._view().revision:

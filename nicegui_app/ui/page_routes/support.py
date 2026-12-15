@@ -223,10 +223,10 @@ def _render_admin_support(source_path: str) -> None:
             reproduction = ui.textarea(label=t("support_reproduction")).props("maxlength=6000 autogrow").classes("w-full")
         controls.extend((expected, actual, reproduction))
         details = _SupportDetails(route_default, action_default)
-        attachment_summary = None
+        attachment_summary = uploader = None
 
         def render_details() -> None:
-            nonlocal attachment_summary
+            nonlocal attachment_summary, uploader
             current_page_context().require(Capability.PERSISTENT_WRITE)
             with ui.element("div").classes("sy-support-form-grid w-full"):
                 detail_controls['route'] = ui.select(
@@ -268,6 +268,11 @@ def _render_admin_support(source_path: str) -> None:
                 if media_type is None or len(content) > MAX_ATTACHMENT_BYTES or len(attachments) >= MAX_ATTACHMENTS:
                     ui.notify(t("support_attachment_rejected"), type="negative")
                     return
+                # An upload may finish after a preview of the previous attachment set.
+                consent.set_value(False)
+                preview_consent.set_value(False)
+                if preview_dialog.value:
+                    preview_dialog.close()
                 attachments.append(
                     AttachmentInput(
                         filename=event.file.name,
@@ -328,6 +333,9 @@ def _render_admin_support(source_path: str) -> None:
 
         def open_preview() -> None:
             if state['phase'] != 'editing':
+                return
+            if state['uploads']:
+                ui.notify(t('support_upload_pending'), type='warning')
                 return
             steps = validate_form()
             if steps is None:
@@ -538,6 +546,8 @@ def _render_admin_support(source_path: str) -> None:
             consent.set_value(False)
             preview_consent.set_value(False)
             attachments.clear()
+            if uploader is not None:
+                uploader.reset()
             if attachment_summary is not None:
                 attachment_summary.clear()
             set_form_locked(False)

@@ -16,7 +16,7 @@ from typing import Literal, Protocol
 from .command_identity import CommandIdentityError, normalize_command_id
 
 from roster_policy.configurable import (
-    BusinessId, BusinessSettings, ConfigurationError, DutyTimes, OrdinaryEligibility, SupervisorRotation, TimeWindow, WeeklyPolicy, allocation_people, default_weekly_policy, is_business_id,
+    BusinessId, BusinessSettings, ConfigurationError, DutyTimes, OrdinaryEligibility, OrdinaryAllocation, FixedAllocation, OrderedAllocation, SupervisorRotation, TimeWindow, WeeklyPolicy, allocation_people, default_weekly_policy, is_business_id,
 )
 from roster_policy.policy_codec import decode_weekly_policy, encode_weekly_policy
 
@@ -75,7 +75,8 @@ class PolicyRevision:
 
 
 ChangeValue = (str | int | float | bool | None | tuple[int, ...] | tuple[tuple[int, int, str], ...]
-               | tuple[tuple[int, str | None, str | None], ...] | tuple[tuple[str, ...], ...] | OrdinaryEligibility | TimeWindow)
+               | tuple[tuple[int, str | None, str | None], ...] | tuple[tuple[str, ...], ...] | OrdinaryEligibility | TimeWindow
+               | OrdinaryAllocation | tuple[tuple[int, str | tuple[str, ...] | FixedAllocation | OrderedAllocation], ...])
 
 
 @dataclass(frozen=True)
@@ -98,7 +99,15 @@ class PolicyChange:
                 valid = value is None or type(value) in (int, float)
             elif self.field == "eligibility":
                 valid = value is None or type(value) is OrdinaryEligibility
-            elif self.field in {"enabled", "linked", "supervisor_rotation"}:
+            elif self.field == "allocation":
+                valid = value is None or type(value) is OrdinaryAllocation
+            elif self.field == "allocation_orders":
+                valid = type(value) is tuple and all(
+                    type(row) is tuple and len(row) == 2 and type(row[0]) is int
+                    and (type(row[1]) in {FixedAllocation, OrderedAllocation}
+                         or (type(row[1]) is str and row[1] == "manual")
+                         or (type(row[1]) is tuple and all(type(item) is str for item in row[1]))) for row in value)
+            elif self.field in {"enabled", "archived", "linked", "supervisor_rotation"}:
                 valid = type(value) is bool
             elif self.field == "weekdays":
                 valid = type(value) is tuple and all(type(day) is int for day in value)

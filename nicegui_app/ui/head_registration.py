@@ -263,7 +263,7 @@ async def panel(portal,parent, *, workbench=False, initial_identity=''):
                             registration_seat(packet['key']), reopen=opening == 'reopen', receipt=status, on_commit=accepted,
                             can_submit=lambda: (mutation.alive() and not mutation.blocked() and not panel_busy()
                                 and not state['needs_reload'] and state['publication'] is publication),
-                            on_close=update_controls)
+                            on_close=update_controls, on_denied=mutation.deny)
                         return
                     if packet['action']=='adjust':
                         await choose_source(packet['key'])

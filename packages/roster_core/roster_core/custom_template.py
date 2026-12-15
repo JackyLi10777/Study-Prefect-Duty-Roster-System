@@ -5,7 +5,7 @@ import json
 import math
 
 from roster_policy import AssistAssignmentMode
-from roster_policy.configurable import WeeklyPolicy, CpPolicy, ScheduleExceptions
+from roster_policy.configurable import WeeklyPolicy, CpPolicy, ScheduleExceptions, allocation_people
 from roster_policy.custom import CustomSchedule, compile_custom, custom_payload, decode_custom
 from roster_policy.policy_codec import encode_weekly_policy, encode_cp_policy, decode_weekly_policy, decode_cp_policy
 
@@ -41,12 +41,17 @@ class CustomTemplate:
         return self.custom.start.year - (self.custom.start.month < 9)
 
 
+def portable_custom_policy(policy):
+    return replace(policy, businesses=tuple(replace(item, assist_owners=(), training_records=(),
+        eligibility=replace(item.eligibility, included_ids=(), excluded_ids=()) if item.eligibility is not None else None,
+        allocation_orders=tuple((scope, order) for scope, order in item.allocation_orders if not allocation_people(order)))
+        for item in policy.businesses), **({"supervisor_rotation": None} if isinstance(policy, WeeklyPolicy) else {}))
+
+
 def capture_template(draft, name):
     if draft.custom is None:
         raise ValueError("Save a Custom roster's reviewed settings as a template.")
-    policy = replace(draft.policy_ref.policy, businesses=tuple(replace(item, assist_owners=(), training_records=(),
-        eligibility=replace(item.eligibility, included_ids=(), excluded_ids=()) if item.eligibility is not None else None)
-        for item in draft.policy_ref.policy.businesses))
+    policy = portable_custom_policy(draft.policy_ref.policy)
     return CustomTemplate(name, policy, replace(draft.custom, unavailability=()), draft.exceptions.closed_dates,
         getattr(draft, "assist_mode", AssistAssignmentMode.LEGACY_FIXED_WEEKDAY), getattr(draft, "history_multiplier", 1.0))
 
@@ -83,6 +88,10 @@ def decode_template(document):
             AssistAssignmentMode(raw["assistMode"]), raw["multiplier"])
         if encode_template(value) != document:
             raise ValueError()
+        # Verify the original bytes before removing bindings from older templates.
+        if isinstance(value.policy, WeeklyPolicy) and (value.policy.supervisor_rotation is not None or
+                any(allocation_people(order) for post in value.policy.businesses for _, order in post.allocation_orders)):
+            return replace(value, policy=portable_custom_policy(value.policy))
         return value
     except (ValueError, TypeError, KeyError, AttributeError) as error:
         raise ValueError("Invalid Custom template settings.") from error

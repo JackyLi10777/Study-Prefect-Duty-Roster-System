@@ -815,7 +815,9 @@ def generate_draft(
             validate_draft(WeeklyDraft(policy_ref, schedule, people, exceptions, leaves, occupied,
                 assist_mode, multiplier, previous, seed, locks, custom,
                 assist_choices=assist_choices, generation_seed=generation_seed, supervisor_history=supervisor_history,
-                effective_policies=effective_policies, ordinary_history=ordinary_history, **preserved_proofs))
+                effective_policies=effective_policies, ordinary_history=ordinary_history,
+                operational_events=operational_events, operational_calendar_versions=operational_calendar_versions,
+                **preserved_proofs))
         except DraftError as error:
             raise DraftLockError("Locked assignments conflict with current eligibility, leave or occupancy. Review them before regenerating.") from error
     by_id = {person.id: person for person in people}

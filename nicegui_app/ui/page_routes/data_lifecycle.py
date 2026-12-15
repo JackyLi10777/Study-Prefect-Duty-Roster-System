@@ -101,6 +101,9 @@ async def lifecycle_page(page:int=1):
                         body.clear()
                         try:
                             data = await run.io_bound(lambda:service.preview(selected['collectionId'],selected['personId'],policy_revision=policy['policyRevision']))
+                        except PermissionError:
+                            denied()
+                            return
                         except Exception:
                             with body:
                                 ui.label(L('目前權限、政策或資料未能核對；維持保留。','Current authority, policy or data could not be verified; held.'))

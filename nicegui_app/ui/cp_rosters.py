@@ -158,6 +158,12 @@ def render_creation(workflow, *, reviewed=None, custom_profile=None, copy_source
     custom = custom_profile is not None or (seed is not None and seed.custom is not None)
     from roster_policy.configurable import WeeklyPolicy, default_weekly_policy
     baseline = seed.policy_ref.policy if seed else (default_weekly_policy() if custom_profile == "weekly" else None)
+    if old is None and copy_source is not None and custom:
+        from roster_core.custom_template import portable_custom_policy
+        baseline = portable_custom_policy(baseline)
+    from roster_policy import AssistAssignmentMode
+    allocation = dict(assist_mode=getattr(seed, "assist_mode", AssistAssignmentMode.LEGACY_FIXED_WEEKDAY),
+                      history_multiplier=getattr(seed, "history_multiplier", 1.0))
     businesses = baseline.businesses if baseline else (None, None, None)
     count = len(businesses)
     defaults = {"leave_date": "", "service_start": "08:55", "service_end": "12:00",
@@ -667,7 +673,7 @@ def render_creation(workflow, *, reviewed=None, custom_profile=None, copy_source
                 return
             from nicegui_app.ui.activity_scenarios import activity_specs, open_activity_scenarios
             initial, proposed = activity_specs(args, exceptions, baseline=baseline,
-                operational_events=calendar.events, operational_calendar_versions=calendar.versions)
+                operational_events=calendar.events, operational_calendar_versions=calendar.versions, **allocation)
             await open_activity_scenarios(workflow, initial, proposed, run_action=_run,
                 source_id=reviewed.schedule_id if reviewed else None,
                 expected_version=reviewed.version if reviewed else None,
@@ -715,11 +721,8 @@ def render_creation(workflow, *, reviewed=None, custom_profile=None, copy_source
                 root.props("inert")
                 state["dispatched"] = True
                 if custom:
-                    from roster_policy import AssistAssignmentMode
                     options = dict(command_id=state["intent"][1], leaves=args[4],
-                        exceptions=exceptions, calendar_revisions=revisions,
-                        assist_mode=getattr(seed, "assist_mode", AssistAssignmentMode.LEGACY_FIXED_WEEKDAY),
-                        history_multiplier=getattr(seed, "history_multiplier", 1.0))
+                                   exceptions=exceptions, calendar_revisions=revisions, **allocation)
                     result = await _run(lambda: workflow.revise_custom_draft(reviewed.schedule_id, args[0], args[5],
                         expected_version=reviewed.version, **options) if old else workflow.create_custom_draft(args[0], args[5], **options),
                         progress="generate")
