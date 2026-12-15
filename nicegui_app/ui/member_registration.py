@@ -11,6 +11,7 @@ from roster_core.command_backup_policy import receipt_backup_valid
 
 from nicegui_app.services.member_registration import UNCHANGED, StudyRegistration, CHANGES
 from nicegui_app.ui.components import code_sample
+from nicegui_app.ui.html_safety import attr
 from nicegui_app.ui.i18n import current_locale
 from nicegui_app.ui.member_mutation import MemberMutation
 from nicegui_app.ui.member_surface import L
@@ -294,6 +295,11 @@ def registration_panel(root, service, identifier, *, progress, switches, refresh
                         'flat data-testid=registration-auto')
         await reviewed()
 
+    def upload_interrupted():
+        if owner.alive() and not busy and section.visible and picker.visible:
+            uploader.reset()
+            status.set_text(L('上載中斷，請重新選擇檔案。', 'Upload interrupted. Choose the file again.'))
+
     async def read(event):
         nonlocal file_data
         if busy or locked() or owner.navigation_locked():
@@ -351,18 +357,29 @@ def registration_panel(root, service, identifier, *, progress, switches, refresh
     with ui.column().classes('w-full registration-panel') as section:
         with ui.column().classes('w-full') as picker:
             ui.label(L('中文姓名、班別、校內電郵，欄位次序不限。', 'Chinese name, class and school email in any order.'))
-            uploader = ui.upload(label=L('選擇 Excel 或 CSV 檔案（上限 2 MB）', 'Choose Excel or CSV (up to 2 MB)'),
-                auto_upload=True, max_files=1, max_file_size=MAX_IMPORT_BYTES, on_upload=read,
+            choose = L('選擇 Excel 或 CSV（上限 2 MB）', 'Choose Excel or CSV (up to 2 MB)')
+            cancel = L('取消上載', 'Cancel upload')
+            uploader = ui.upload(auto_upload=True, max_files=1, max_file_size=MAX_IMPORT_BYTES, on_upload=read,
                 on_rejected=lambda: status.set_text(_problem(None))).props(
                 'accept=.xlsx,.csv data-testid=registration-upload').classes('w-full')
+            uploader.on('failed', upload_interrupted, args=[])
+            uploader.add_slot('header', f'''
+                <q-btn v-if="props.canAddFiles" flat no-caps class="w-full" icon="upload_file"
+                       label="{attr(choose)}" data-testid="registration-picker" @click="props.pickFiles">
+                    <q-uploader-add-trigger />
+                </q-btn>
+                <q-btn v-else flat no-caps class="w-full" icon="close" :loading="!props.isUploading"
+                       label="{attr(cancel)}" @click="props.abort" />
+            ''')
+        mapping = ui.column().classes('w-full')
+        status = ui.label().props('role=status aria-live=polite data-testid=registration-summary')
+        with ui.column().classes('w-full').bind_visibility_from(picker, 'visible'):
             ui.button(L('下載 Excel 範本', 'Download Excel template'), icon='download',
                       on_click=download).props('flat data-testid=registration-template')
             with ui.expansion(L('用 AI 整理名單', 'Prepare a list with AI')).classes('w-full'):
                 ui.label(L('只在校方認可的工具處理學生資料。以下提示詞不含名單。',
                            'Use a school-approved tool for student data. This prompt contains no student records.'))
                 code_sample(code=PROMPT, label=L('英文提示詞', 'English prompt'), test_id='registration-prompt')
-        mapping = ui.column().classes('w-full')
-        status = ui.label().props('role=status aria-live=polite data-testid=registration-summary')
         table = ui.column().classes('w-full')
         actions = ui.row().classes('registration-actions w-full items-center')
     section.set_visibility(False)
