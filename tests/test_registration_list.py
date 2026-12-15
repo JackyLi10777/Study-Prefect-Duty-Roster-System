@@ -117,6 +117,8 @@ def test_sheet_choice_after_invalid_cover_page_and_school_column_among_other_con
     ('學生姓名（中文）', '班別', '校內電郵'),
     ('中文姓名（必填）', '班別（必填）', '校內電郵（必填）'),
     ('Student Name (Chinese)', 'Class (required)', 'School Email*'),
+    ('Name 姓名', 'Class 班別', 'E-mail 電郵'),
+    ('中文姓名 (Chinese Name)', '班別 / Class', '學校電郵 (School Email)'),
 ])
 def test_each_row_matches_only_student_fields(heading):
     sheet = read_school_list('students.xlsx', workbook([
@@ -130,6 +132,30 @@ def test_each_row_matches_only_student_fields(heading):
                              StudentRow(4, '', '6C', 'example4@syss.edu.hk'))
     assert sheet.align()[2].issue() == 'invalid_name'
     assert sheet.align({'name': 1, 'class': 2, 'email': 3})[1].issue() == 'invalid_name'
+
+
+def test_incomplete_shuffled_rows_show_the_right_student_and_missing_field():
+    values = [('', FIRST[1], FIRST[2]), (FIRST[0], '', FIRST[2]), (FIRST[0], FIRST[1], '')]
+    for original, issue in zip(values, ('invalid_name', 'invalid_class', 'invalid_email'), strict=True):
+        sheet = read_school_list('list.xlsx', workbook([
+            ['Name', 'Class', 'School email'], *permutations(original),
+        ]))
+        for n, row in enumerate(sheet.align(), 2):
+            assert row == StudentRow(n, *original)
+            assert row.issue() == issue
+
+
+def test_another_school_email_never_wins_by_being_the_more_complete_column():
+    data = read_school_list('contacts.xlsx', workbook([
+        ['姓名', '班別', '學生電郵', '校內電郵'],
+        [*FIRST, 'other1@syss.edu.hk'],
+        [*SECOND[:2], None, 'other2@syss.edu.hk'],
+    ]))
+    assert data.columns == {'name': 0, 'class': 1}
+    with pytest.raises(PrefectFileImportError):
+        data.align()
+    matched = data.align({**data.columns, 'email': 2})
+    assert matched[0].email == FIRST[2] and matched[1].issue() == 'invalid_email'
 
 
 def test_no_contact_column_substitution_or_cross_row_guessing():

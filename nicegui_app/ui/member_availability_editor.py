@@ -12,6 +12,7 @@ from roster_policy import SchoolDay
 
 from nicegui_app.services.workflow_types import WorkflowConflictError
 from nicegui_app.ui.i18n import day_label
+from nicegui_app.ui.html_safety import attr
 from nicegui_app.ui.member_surface import L
 from nicegui_app.ui.member_mutation import MemberMutation
 from nicegui_app.ui.member_availability_outcomes import (
@@ -120,7 +121,7 @@ class AvailabilityEditor:
             for day in SchoolDay:
                 name = day_label(day.name)
                 control = ui.checkbox(value=day.name in snapshot["days"]).classes("min-h-11").props(
-                    f'aria-label="{name}" data-testid={self.prefix}-{day.name}')
+                    f'aria-label="{attr(name)}" data-testid={self.prefix}-{day.name}')
                 with control:
                     ui.label(name).classes("weekday-full")
                     ui.label(L("週" + name[-1], name[:3])).classes("weekday-short")

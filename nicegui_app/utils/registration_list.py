@@ -38,7 +38,11 @@ _HEADERS = {
 def _heading(value):
     text = _normalize_header(unicodedata.normalize('NFKC', value))
     text = re.sub(r'(?:必填|必須填寫|required)$', '', text)
-    return next((field for field, labels in _HEADERS.items() if text in labels), None)
+    parts = re.findall(r'[a-z0-9]+|[^a-z0-9]+', text)
+    for field, labels in _HEADERS.items():
+        if text in labels or (len(parts) == 2 and all(part in labels for part in parts)):
+            return field
+    return None
 
 
 def _other_column(label):
@@ -94,7 +98,14 @@ class StudentRow:
 
 def _row_order(kinds, indices):
     by_field = {kinds[i]: i for i in indices}
-    return by_field if by_field.keys() == set(FIELDS) else None
+    if len(by_field) != len(FIELDS):
+        return None
+    if None in by_field:
+        # Two distinct values still identify their columns. Keep the third cell
+        # (blank or invalid) in the remaining column for the Head to correct.
+        missing, = set(FIELDS) - by_field.keys()
+        by_field[missing] = by_field.pop(None)
+    return by_field
 
 
 @dataclass(frozen=True)
@@ -155,16 +166,20 @@ def _detect(rows, sheets, selected):
             matches = sum(k[i] == field for k in kinds)
             if matches and 2 * matches > sum(bool(v[i]) for _, v in padded):
                 candidates.append(i)
+        if field == 'email' and len(named) != 1:
+            # A second student address can occur in a sparse column or a shuffled row.
+            school = [i for i in possible if any(
+                '@' in v[i] and _SCHOOL_ADDRESS.fullmatch(_email(v[i])) for _, v in padded)]
+            if len(school) > 1:
+                continue
+            if school and school[0] in candidates:
+                candidates = school
         # Prefer a specific label when several columns look alike. A contradicting
         # column with valid data is resolved by the reviewer.
         if len(named) == 1 and (not candidates or named[0] in candidates):
             columns[field] = named[0]
         elif len(candidates) == 1 and (not named or candidates[0] in named):
             columns[field] = candidates[0]
-        elif field == 'email' and len(candidates) > 1 and len(named) != 1:
-            school = [i for i in candidates if any(_SCHOOL_ADDRESS.fullmatch(_email(v[i])) for _, v in padded)]
-            if len(school) == 1 and (not named or school[0] in named):
-                columns[field] = school[0]
     named_fields = {i: field for i, field in enumerate(labels) if field} if header else {}
     if len(named_fields) == 3 and set(named_fields.values()) == set(FIELDS):
         columns = {field: i for i, field in named_fields.items()}

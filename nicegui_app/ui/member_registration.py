@@ -111,6 +111,15 @@ def registration_panel(root, service, identifier, *, progress, switches, refresh
         rows = preview = None
         if sheet is None or locked():
             return
+        choices = sheet.columns if columns is None else columns
+        for field, text in {
+            'name': ('請選擇學生的中文姓名欄。', 'Choose the Chinese name column.'),
+            'class': ('請選擇班別欄。', 'Choose the class column.'),
+            'email': ('請選擇學生的校內電郵欄。', 'Choose the column with students’ school email addresses.'),
+        }.items():
+            if choices.get(field) is None:
+                status.set_text(L(*text))
+                return
         try:
             rows = sheet.align(columns)
             status.set_text(L('正在核對名單…', 'Checking list…'))
@@ -125,25 +134,29 @@ def registration_panel(root, service, identifier, *, progress, switches, refresh
             return
         total = len(rows)
         unchanged = sum(e in UNCHANGED for e in preview.effects)
-        issues = total - unchanged - preview.count
+        flagged = {r.number for r, effect in zip(rows, preview.effects, strict=True)
+                   if effect not in CHANGES + UNCHANGED}
+        issues = len(flagged)
         message = L(f'名單預覽 · {total} 人', f'Preview · {total} students')
         uniform = len(set(preview.effects)) == 1 and not issues
-        if uniform:
+        if issues:
+            message = L(f'未匯入 · {total} 人', f'Not imported · {total} students')
+        elif uniform:
             effect = preview.effects[0]
             message = L(f'{_outcome(effect)} · {total} 人', f'{_outcome(effect)} · {total} students')
         elif preview.count:
             message += L(f'　將匯入 {preview.count} 人', f'   {preview.count} to import')
-        if unchanged and not uniform:
+        if unchanged and not uniform and not issues:
             message += L(f'　{unchanged} 人毋須更改', f'   {unchanged} unchanged')
         if issues:
-            message += L(f'　{issues} 行待核對', f'   {issues} rows to check')
-        if sheet.per_row and columns is None:
+            message += L(f'　{issues} 行待核對', '   1 row to check' if issues == 1 else f'   {issues} rows to check')
+        if sheet.per_row and columns is None and not issues:
             message += L('　已逐行配對', '   Matched by row')
         status.set_text(message)
         with table:
             if issues:
-                ui.label(L('請按行號核對原檔，修正後重新選擇檔案。名單尚未匯入。',
-                           'Check the indicated rows, then choose the corrected file. Nothing has been imported.'))
+                ui.label(L('請按行號修正原檔，再按「更換檔案」。',
+                           'Correct the rows in your file, then select “Change file”.'))
             columns_ui = [
                 dict(name=k, label=title, field=k, sortable=True, align='left') for k, title in (
                     ('line', L('行', 'Row')), ('name', L('中文姓名', 'Chinese name')), ('group', L('班別', 'Class')),
@@ -151,9 +164,24 @@ def registration_panel(root, service, identifier, *, progress, switches, refresh
             if uniform:
                 columns_ui.pop()
             previous = dict(preview.corrections)
-            items = [dict(line=r.number, previous=previous.get(r.number), name=r.name, group=r.class_name, email=r.email, effect='' if uniform else _outcome(effect))
-                     for r, effect in zip(rows, preview.effects, strict=True)]
-            grid = ui.table(columns=columns_ui, rows=items, row_key='line').props(
+            items = []
+            for r, effect in zip(rows, preview.effects, strict=True):
+                note = '' if uniform else _outcome(effect)
+                if not r.name:
+                    note = L('欠中文姓名', 'Missing Chinese name')
+                elif not r.class_name:
+                    note = L('欠班別', 'Missing class')
+                elif not r.email:
+                    note = L('欠校內電郵', 'Missing school email')
+                items.append(dict(line=r.number, previous=previous.get(r.number), name=r.name,
+                                  group=r.class_name, email=r.email, effect=note))
+            visible = items
+            if 0 < issues < total:
+                visible = [item for item in items if item['line'] in flagged]
+                ui.checkbox(L('只顯示待核對的行', 'Show only rows to check'), value=True,
+                            on_change=lambda e: grid.update_rows(visible if e.value else items)).props(
+                    'data-testid=registration-issues-only')
+            grid = ui.table(columns=columns_ui, rows=visible, row_key='line').props(
                 'flat dense hide-bottom data-testid=registration-table').classes('registration-table w-full')
             grid.add_slot('body-cell-email', '''<q-td :props="props">
                 <div v-if="props.row.previous"><s v-text="props.row.previous"></s> →</div>
@@ -162,11 +190,6 @@ def registration_panel(root, service, identifier, *, progress, switches, refresh
                 <div class="registration-note" v-if="props.row.effect"
                     v-text="props.row.effect"></div>
             </q-td>''')
-            if issues:
-                flagged = {r.number for r, effect in zip(rows, preview.effects, strict=True)
-                           if effect not in CHANGES + UNCHANGED}
-                ui.checkbox(L('只顯示待核對的行', 'Show only rows to check'), on_change=lambda e:
-                            grid.update_rows([r for r in items if r['line'] in flagged] if e.value else items))
         if not preview.count or issues:
             return
         with actions:
@@ -269,10 +292,7 @@ def registration_panel(root, service, identifier, *, progress, switches, refresh
                 if auto:
                     ui.button(L('恢復自動配對', 'Restore automatic matching'), on_click=lambda: recheck(None)).props(
                         'flat data-testid=registration-auto')
-        if auto:
-            await reviewed()
-        else:
-            status.set_text(L('未能確定所有欄位，請核對後再繼續。', 'Check the column matches before continuing.'))
+        await reviewed()
 
     async def read(event):
         nonlocal file_data
