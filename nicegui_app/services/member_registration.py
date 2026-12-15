@@ -144,9 +144,14 @@ class StudyRegistration:
         for identity in session.scalars(select(login).where(login.email.in_(addresses))):
             logins[identity.email].append(identity)
         teachers = set(session.scalars(select(TeacherReaderRecord.email).where(TeacherReaderRecord.email.in_(addresses))))
-        imports = set(session.scalars(select(OperationCommandRecord.command_id).where(
-            OperationCommandRecord.command_id.in_([b.command_id for b in mapped.values()]),
-            OperationCommandRecord.operation_type == _OPERATION)))
+        # A renewal records a new list entry, but keeps the original invitation.
+        # Both entries must refer to the same person and email before correction.
+        imports = set(session.execute(
+            select(mapping.command_id, mapping.person_id, mapping.source_key)
+            .join(OperationCommandRecord, OperationCommandRecord.command_id == mapping.command_id)
+            .where(mapping.person_id.in_(people), mapping.namespace.startswith('study-registration:'),
+                   OperationCommandRecord.operation_type == _OPERATION, OperationCommandRecord.status == 'committed')
+        ).all())
         transfers = set(session.scalars(select(LoginTransferRecord.login_id).where(
             LoginTransferRecord.login_id.in_([i.id for items in logins.values() for i in items]),
             LoginTransferRecord.status == 'pending')))
@@ -216,8 +221,9 @@ class StudyRegistration:
                     source = listed.get(prior.subject)
                     # An imported invitation can be corrected before any login exists.
                     # Existing accounts and independently authorised mailboxes are never reassigned.
-                    if (not source or source.person_id != person_id or prior.command_id not in imports
-                            or source.command_id != prior.command_id or prior.subject != member_subject(prior.email)
+                    if (not source or source.person_id != person_id or prior.subject != member_subject(prior.email)
+                            or (source.command_id, person_id, prior.subject) not in imports
+                            or (prior.command_id, person_id, prior.subject) not in imports
                             or prior.email in emails or prior.email in teachers or logins[prior.email]):
                         return _Decision('conflict')
                     return _Decision('correct', person_id, person.version, appointment.membership_id,

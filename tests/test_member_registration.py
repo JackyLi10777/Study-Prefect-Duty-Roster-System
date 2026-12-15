@@ -277,6 +277,39 @@ def test_renewal_uses_same_person_and_verified_login_with_fresh_availability(set
         assert set(days) == {old_id}
 
 
+def test_pending_renewal_can_correct_only_a_listed_imported_address(setup, head_collection, monkeypatch):
+    workflow, head, service = head_collection
+    _, _, add, member = setup
+    add('原有隊員', BETA.email)
+    registry = prepare(head_collection)
+    year = service.head_collections()['yearStart']
+    save(registry, ALPHA)
+    directory = head.memberships()
+    leader = next(p for p in directory.people() if p['id'] == head.security().page()['boundPersonId'])
+    term = dict(yearStart=year+1, startsOn=f'{year+1}-09-01', endsBefore=f'{year+2}-09-01',
+                form='F.5', className='5B', roleCode='head', availableDays=[], needsMentoring=False,
+                fixedGeneralDuty='NONE', selectDirectory=True)
+    preview = directory.preview(leader['id'], expected_version=leader['version'], values=term)
+    assert not preview['blockers']
+    directory.enrol(leader['id'], expected_version=leader['version'], values=term,
+                    fingerprint=preview['fingerprint'], confirmed=True, reason='', command_id='next-term')
+    monkeypatch.setattr(workflow, '_now', lambda: datetime(year+1, 9, 2, 10))
+    next_term = service.create_collection(year+1, command_id='next-collection')['collectionId']
+    current = StudyRegistration(service, next_term)
+    returning = replace(ALPHA, class_name='5C')
+    independent = replace(BETA, name='原有隊員', class_name='5D')
+    assert save(current, returning, independent)['effects'] == {'renew': 2}
+
+    revised = replace(returning, email='example.revised@syss.edu.hk')
+    assert current.preview((replace(independent, email='example.after@syss.edu.hk'),)).blocked
+    review = current.preview((revised,))
+    assert review.corrections == ((2, ALPHA.email),)
+    current.commit((revised,), fingerprint=review.fingerprint, confirmed=True, confirm_corrections=True,
+                   command_id='next-correction')
+    assert member(ALPHA.email).status()['status'] == 'unmatched'
+    assert member(revised.email).status()['registration']['className'] == '5C'
+
+
 def test_correction_requires_confirmation_and_closes_old_mailbox(setup, head_collection):
     workflow, local, add, member = setup
     registry = prepare(head_collection)

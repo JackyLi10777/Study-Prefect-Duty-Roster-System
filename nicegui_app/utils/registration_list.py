@@ -39,6 +39,8 @@ _HEADERS = {
 def _heading(value):
     text = _normalize_header(unicodedata.normalize('NFKC', value))
     text = re.sub(r'(?:必填|必須填寫|required)$', '', text)
+    current = r'(?:本學年|今學年|現時|現有|現用|最新|新|current|new)'
+    text = re.sub(rf'^{current}|{current}$', '', text)
     parts = re.findall(r'[a-z0-9]+|[^a-z0-9]+', text)
     for field, labels in _HEADERS.items():
         if text in labels or (len(parts) == 2 and all(part in labels for part in parts)):
@@ -48,7 +50,13 @@ def _heading(value):
 
 def _other_column(label):
     text = _normalize_header(unicodedata.normalize('NFKC', label))
-    return any(word in text for word in ('父親', '母親', '家長', '監護人', '聯絡', '聯繫', '老師', '家人',
+    # A previous year can be complete even when this year's cells are empty.
+    if (text.startswith(('前', '原', 'old')) or text.endswith(('原', 'old'))
+            or re.search(r'(?i)\bold\b', label)):
+        return True
+    return any(word in text for word in ('舊', '失效', '過期', '已停用', '上學年', '上年度', '去年', '曾用',
+                                          'previous', 'former', 'expired', 'inactive', 'lastyear',
+                                          '父親', '母親', '家長', '監護人', '聯絡', '聯繫', '老師', '家人',
                                           '班主任', '教師', '教職員', '備用電郵', '備用信箱',
                                           'parent', 'guardian', 'father', 'mother', 'teacher', 'emergency',
                                           'tutor', 'staff', 'contact', 'advisor', 'adviser', 'backupemail',
