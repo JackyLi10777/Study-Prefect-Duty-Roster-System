@@ -171,12 +171,29 @@ def test_another_school_email_never_wins_by_being_the_more_complete_column():
     assert matched[0].email == FIRST[2] and matched[1].issue() == 'invalid_email'
 
 
-@pytest.mark.parametrize('contact', ['班主任電郵', '聯絡人電郵', '教師電郵', 'Contact email', 'Form Tutor Email'])
-def test_contact_address_alone_is_not_the_students_login(contact):
+@pytest.mark.parametrize('contact', ['班主任電郵', '聯絡人電郵', '教師電郵', 'Contact email', 'Form Tutor Email',
+                                     '上學年電郵', '原電郵', '原校內電郵', '學生電郵（原）',
+                                     'Email (old)', 'Former student email'])
+def test_non_current_address_alone_is_not_the_students_login(contact):
     data = read_school_list('contact.xlsx', workbook([['姓名', '班別', contact], FIRST]))
     assert data.columns == {'name': 0, 'class': 1}
     with pytest.raises(PrefectFileImportError):
         data.align()
+
+
+@pytest.mark.parametrize('current,previous', [
+    ('現用校內電郵', '原校內電郵'), ('學生電郵（現用）', '學生電郵（原）'),
+    ('校內電郵（新）', '校內電郵（舊）'), ('Current email', 'Previous email'),
+    ('學生電郵', '舊學生電郵'), ('學生電郵', '失效電郵'), ('Student email', 'Old school email'),
+])
+def test_a_missing_current_email_never_falls_back_to_the_previous_year(current, previous):
+    sheet = read_school_list('renewal.xlsx', workbook([
+        ['上學年班別', '中文姓名', '新班別', current, previous],
+        ['3B', FIRST[0], FIRST[1], None, FIRST[2]],
+    ]))
+    assert sheet.align()[0].class_name == FIRST[1]
+    assert sheet.align()[0].issue() == 'invalid_email'
+    assert sheet.align({'name': 1, 'class': 2, 'email': 4}) == (StudentRow(2, *FIRST),)
 
 
 def test_no_contact_column_substitution_or_cross_row_guessing():

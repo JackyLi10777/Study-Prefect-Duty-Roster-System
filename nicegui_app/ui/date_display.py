@@ -1,11 +1,15 @@
 """Readable dates for people; stored dates and input values remain ISO dates."""
 from datetime import date, datetime, timedelta, timezone
 
-from nicegui_app.ui.i18n import current_locale
-
 _MONTHS = ('January', 'February', 'March', 'April', 'May', 'June',
            'July', 'August', 'September', 'October', 'November', 'December')
 _WEEKDAYS = ('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday')
+
+
+def current_locale():
+    # Reports and offline checks supply a language without starting the UI.
+    from nicegui_app.ui.i18n import current_locale as ui_locale
+    return ui_locale()
 
 
 def _day(value):
