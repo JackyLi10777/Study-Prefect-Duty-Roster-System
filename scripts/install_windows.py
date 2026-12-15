@@ -20,7 +20,7 @@ import sys
 import sysconfig
 import tempfile
 from pathlib import Path
-from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+from zipfile import ZIP_STORED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = "3.17.1"
@@ -80,10 +80,11 @@ def rebuild(source: Path) -> None:
     files[new + "RECORD"] = record.getvalue().encode()
 
     target = source.with_name(f"nicegui-{LOCAL}-py3-none-any.whl")
-    with ZipFile(target, "x", compression=ZIP_DEFLATED, compresslevel=6) as archive:
+    # Store entries verbatim so zlib updates cannot change the pinned wheel digest.
+    with ZipFile(target, "x", compression=ZIP_STORED) as archive:
         for name, data in sorted(files.items()):
-            entry = ZipInfo(name)
-            entry.compress_type = ZIP_DEFLATED
+            entry = ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+            entry.compress_type = ZIP_STORED
             entry.create_system = 3
             entry.external_attr = 0o100644 << 16
             archive.writestr(entry, data)

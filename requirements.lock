@@ -70,7 +70,7 @@ markupsafe==3.0.4 \
 multidict==6.9.1 \
     --hash=sha256:59c123d0e948d760a5f930f316cfefa07e8d632ab84327c0693ee6a88171154f
 nicegui==3.17.1+swstdjson1 \
-    --hash=sha256:303e4bb9613a4187b9db1c79d7f91731a35b3129c0bb3d4af52af7182d551081
+    --hash=sha256:5bee6b672de72368d83ecdecbce67ae100ceaf83f13fadc2740204fbf495117a
 openpyxl==3.1.5 \
     --hash=sha256:5282c12b107bffeef825f4617dc029afaf41d0ea60823bbb665ef3079dc79de2
 pillow==13.0.0 \
