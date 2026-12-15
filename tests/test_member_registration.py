@@ -1,0 +1,332 @@
+"""School list import, current-year eligibility, receipts and questionnaire hand-off."""
+from dataclasses import replace
+from datetime import date, datetime, timedelta, timezone
+from uuid import uuid4
+
+import pytest
+
+pytest.importorskip("sqlalchemy", reason="Requires the installed application runtime")
+pytest.importorskip("openpyxl", reason="Requires the spreadsheet runtime")
+from sqlalchemy import func, select
+
+from nicegui_app.member_identity import member_subject
+from nicegui_app.persistence.models import (
+    LoginIdentityRecord, MemberAccountRecord, MemberEmailRecord, OperationCommandRecord, PersonRecord,
+    PrefectAvailabilityRecord, TeamMembershipRecord,
+)
+from nicegui_app.services.member_registration import StudyRegistration
+from nicegui_app.services.workflow_types import PrefectInput, WorkflowConflictError
+from nicegui_app.utils.registration_list import StudentRow
+from nicegui_app.access_context import AccessMode, PageContext, Principal
+from nicegui_app.services.availability_collection_types import IdentitySnapshot, ResponseInput, SubmitIntent
+from nicegui_app.services.member_portal import MemberPortal
+from nicegui_app.services.operation_context import PageContextWorkflowAdapter
+from nicegui_app.services.roster_workflow import RosterWorkflow
+
+
+def admin(workflow):
+    context = PageContext.create(Principal(AccessMode.ADMIN, 'synthetic-operator', session_id='synthetic-session'))
+    return PageContextWorkflowAdapter(workflow, context)
+
+
+@pytest.fixture
+def setup(tmp_path, monkeypatch):
+    monkeypatch.setenv('MEMBER_ACCESS_ENABLED', '1')
+    monkeypatch.delenv('SING_YIN_INITIAL_HEAD_SUBJECT', raising=False)
+    workflow = RosterWorkflow(database_path=tmp_path / 'registration.sqlite3', backup_dir=tmp_path / 'backups')
+    workflow.bootstrap()
+
+    def portal(principal):
+        return MemberPortal(workflow, PageContext.create(principal), identity_guard=lambda p: p.require_active())
+
+    local = portal(Principal(AccessMode.LOCAL_MAINTENANCE, 'synthetic-setup'))
+
+    def add(name, email, role='study_prefect'):
+        profile = PrefectInput(name_zh=name, form='F.4', class_name='4A', role_code=role,
+                               available_days=('MONDAY', 'TUESDAY', 'WEDNESDAY'))
+        person = admin(workflow).create_prefect(profile, command_id='add-' + uuid4().hex)
+        local.provision_email(person['id'], email, expected_version=person['version'], command_id='mail-' + uuid4().hex)
+        return person
+
+    def member(email):
+        return portal(Principal(AccessMode.MEMBER, member_subject(email), session_id='synthetic-session',
+                                expires_at=datetime.now(timezone.utc) + timedelta(hours=1)))
+
+    try:
+        yield workflow, local, add, member
+    finally:
+        workflow.sessions.kw['bind'].dispose()
+
+
+@pytest.fixture
+def head_collection(setup, monkeypatch):
+    workflow, _, add, member = setup
+    address = 'list-head@example.test'
+    add('合成隊長', address, 'head')
+    monkeypatch.setenv('SING_YIN_INITIAL_HEAD_SUBJECT', member_subject(address))
+    head = member(address)
+    head.activate(command_id='activate-head')
+    return workflow, head, head.availability_collections()
+
+
+def capture(service, identifier, *, days):
+    entry = service.entry(identifier)
+    return SubmitIntent(identifier, entry['collection']['version'], 0,
+                        IdentitySnapshot.from_transport(entry['identity']),
+                        ResponseInput('weekdays', days, 'Activity', False), f'availability-response:{uuid4()}')
+
+
+ALPHA = StudentRow(2, '合成學生甲', '4A', 'roster.demo01@syss.edu.hk')
+BETA = StudentRow(3, '合成學生乙', '5B', 'roster.demo02@syss.edu.hk')
+
+
+def prepare(head_collection):
+    workflow, head, service = head_collection
+    year = service.head_collections()['yearStart']
+    identifier = service.create_collection(year, command_id='school-list-questionnaire')['collectionId']
+    return StudyRegistration(service, identifier)
+
+
+def save(registry, *rows):
+    preview = registry.preview(rows)
+    assert not preview.blocked, preview.effects
+    return registry.commit(rows, fingerprint=preview.fingerprint, confirmed=True, command_id='list-' + uuid4().hex)
+
+
+def activate(student, identifier):
+    form = student.availability_collections()
+    view = form.entry(identifier)
+    assert view['state'] == 'activation_required'
+    form.activate(identifier, expected_collection_version=view['collection']['version'],
+                  expected_person_version=view['identity']['personVersion'],
+                  expected_membership_version=view['identity']['membershipVersion'], command_id='join-' + uuid4().hex)
+    return form
+
+
+def test_fifty_students_single_operation_and_no_preassigned_days(setup, head_collection):
+    workflow, head, service = head_collection
+    register = prepare(head_collection)
+    identifier = register.identifier
+    rows = tuple(StudentRow(n + 1, '合成' + chr(0x4e00 + n), f'{3+n%4}A', f'roster.demo{n}@syss.edu.hk')
+                 for n in range(50))
+    preview = register.preview(rows)
+    assert preview.count == 50 and preview.effects == ('new',) * 50
+    previous = service.expected(identifier)['expectedCount']
+    assert setup[3](rows[0].email).status()['status'] == 'unmatched'
+    with pytest.raises(PermissionError):
+        setup[3](rows[0].email).activate(command_id='no-preview-activation')
+    params = dict(fingerprint=preview.fingerprint, confirmed=True, command_id='one-import')
+    result = register.commit(rows, **params)
+    assert result['added'] == 50 and not result['replayed']
+    assert register.commit(rows, **params)['replayed']
+    assert register.preview(rows).effects == ('listed',) * 50
+    assert service.expected(identifier)['expectedCount'] == previous + 50
+    with workflow._session() as session:
+        evidence = session.get(OperationCommandRecord, 'one-import')
+        assert '@' not in evidence.result_json
+        assert session.scalar(select(func.count()).select_from(MemberEmailRecord).where(
+            MemberEmailRecord.command_id == 'one-import')) == 50
+        assert session.scalar(select(func.count()).select_from(MemberAccountRecord)) == 1
+        assert not session.scalar(select(PrefectAvailabilityRecord.prefect_id).join(MemberEmailRecord,
+            MemberEmailRecord.prefect_id == PrefectAvailabilityRecord.prefect_id).where(
+            MemberEmailRecord.command_id == 'one-import'))
+    student = setup[3](rows[0].email)
+    assert student.status()['registration']['openForm'] is None
+    service.set_collection_open(identifier, expected_version=1, is_open=True, command_id='open-list-questionnaire')
+    assert student.status()['registration']['openForm'] == identifier
+    form = activate(student, identifier)
+    assert not student.status()['head']
+    with pytest.raises(PermissionError):
+        StudyRegistration(form, identifier).preview((BETA,))
+    with pytest.raises(PermissionError):
+        StudyRegistration(form, identifier).commit(rows, **params)
+    receipt = form.submit(capture(form, identifier, days=('THURSDAY',)))
+    assert receipt['committed'] and service.expected(identifier)['receivedCount'] == 1
+    with workflow._session() as session:
+        assert list(session.scalars(select(PrefectAvailabilityRecord.day).where(
+            PrefectAvailabilityRecord.membership_id == receipt['membershipId']))) == ['THURSDAY']
+
+
+def test_only_listed_students_can_register_through_both_entry_points(setup, head_collection):
+    workflow, local, add, member = setup
+    add(ALPHA.name, ALPHA.email)
+    outside = member(ALPHA.email)
+    registry = prepare(head_collection)
+    snapshot = outside.availability_collections().entry(registry.identifier)
+    save(registry, BETA)
+    assert snapshot['state'] == 'activation_required'
+    pending = registry.collections.expected(registry.identifier, query=ALPHA.name)['items']
+    assert len(pending) == 1 and pending[0]['access'] == 'not_listed'
+    assert outside.status()['status'] == 'unmatched'
+    assert outside.availability_collections().entry(registry.identifier)['state'] == 'denied'
+    with pytest.raises(PermissionError):
+        outside.activate(command_id='not-on-list')
+    with pytest.raises(PermissionError):
+        outside.availability_collections().activate(registry.identifier, expected_person_version=1,
+            expected_collection_version=1, expected_membership_version=1, command_id='no-stale-activation')
+    assert registry.preview((ALPHA, BETA)).effects == ('include', 'listed')
+    save(registry, ALPHA, BETA)
+    outside.activate(command_id='now-allowed')
+    assert outside.status()['status'] == 'active'
+    assert not outside.status()['head']
+    assert registry.preview((replace(ALPHA, name=BETA.name),)).blocked
+
+
+@pytest.mark.parametrize('bad', [replace(BETA, email=ALPHA.email), replace(BETA, email='staff@example.org'),
+                                 replace(BETA, name=ALPHA.name, class_name=ALPHA.class_name)])
+def test_block_whole_batch_when_one_row_is_unsafe(head_collection, setup, bad):
+    registry = prepare(head_collection)
+    rows = (ALPHA, bad)
+    preview = registry.preview(rows)
+    assert preview.blocked
+    with pytest.raises(WorkflowConflictError):
+        registry.commit(rows, confirmed=True, fingerprint=preview.fingerprint, command_id='failed-list')
+    assert setup[3](ALPHA.email).status()['status'] == 'unmatched'
+
+
+def test_review_rechecked_inside_write_and_existing_data_preserved(setup, head_collection):
+    workflow, local, add, member = setup
+    person = admin(workflow).create_prefect(PrefectInput(name_zh=ALPHA.name, form='F.4', class_name='4A',
+        role_code='study_prefect', available_days=('MONDAY',)), command_id='existing-student')
+    registry = prepare(head_collection)
+    old = registry.preview((ALPHA, BETA))
+    registry.collections.set_collection_open(registry.identifier, expected_version=1, is_open=True,
+                                              command_id='questionnaire-changed')
+    with pytest.raises(WorkflowConflictError):
+        registry.commit((ALPHA, BETA), fingerprint=old.fingerprint, confirmed=True, command_id='changed-review')
+    assert member(BETA.email).status()['status'] == 'unmatched'
+    assert registry.preview((ALPHA,)).effects == ('match',)
+    save(registry, ALPHA)
+    member(ALPHA.email).activate(command_id='existing-login')
+    with workflow._session() as session:
+        assert session.get(MemberEmailRecord, person['id']).email == ALPHA.email
+        assert session.scalar(select(PrefectAvailabilityRecord.day).where(
+            PrefectAvailabilityRecord.prefect_id == person['id'])) == 'MONDAY'
+        account = session.scalar(select(MemberAccountRecord).where(MemberAccountRecord.prefect_id == person['id']))
+        account.status = 'suspended'
+        session.commit()
+    assert registry.preview((ALPHA,)).effects == ('protected',)
+    assert member(ALPHA.email).status()['status'] == 'unavailable'
+    assert registry.preview((replace(ALPHA, email=BETA.email),)).blocked
+
+
+def test_renewal_uses_same_person_and_verified_login_with_fresh_availability(setup, head_collection):
+    workflow, local, add, member = setup
+    existing = add(ALPHA.name, ALPHA.email)
+    student = member(ALPHA.email)
+    student.activate(command_id='last-year-member')
+    with workflow._session() as session:
+        person = session.get(PersonRecord, existing['id'])
+        login = session.scalar(select(LoginIdentityRecord).where(LoginIdentityRecord.subject == member_subject(ALPHA.email)))
+        old_login = login.id
+        old = session.scalar(select(TeamMembershipRecord).where(TeamMembershipRecord.person_id == person.id))
+        old_id = old.membership_id
+        old.year_start -= 1
+        old.starts_on = date(old.year_start, 9, 1)
+        old.ends_before = date(old.year_start + 1, 9, 1)
+        session.commit()
+    registry = prepare(head_collection)
+    promoted = replace(ALPHA, class_name='5C')
+    assert registry.preview((promoted,)).effects == ('renew',)
+    save(registry, promoted)
+    assert student.status()['status'] == 'active'
+    with workflow._session() as session:
+        assert session.get(LoginIdentityRecord, old_login).subject == member_subject(ALPHA.email)
+        profiles = list(session.scalars(select(TeamMembershipRecord).where(
+            TeamMembershipRecord.person_id == existing['id']).order_by(TeamMembershipRecord.year_start)))
+        assert [(p.class_name, p.is_current) for p in profiles] == [('4A', False), ('5C', True)]
+        days = session.scalars(select(PrefectAvailabilityRecord.membership_id).where(
+            PrefectAvailabilityRecord.prefect_id == existing['id']))
+        assert set(days) == {old_id}
+
+
+def test_correction_requires_confirmation_and_closes_old_mailbox(setup, head_collection):
+    workflow, local, add, member = setup
+    registry = prepare(head_collection)
+    save(registry, ALPHA)
+    old = member(ALPHA.email).availability_collections()
+    identifier = registry.identifier
+    before = old.entry(identifier)
+    invitation = member(ALPHA.email).status()['registration']
+    assert (invitation['name'], invitation['className']) == (ALPHA.name, ALPHA.class_name)
+    correction = replace(ALPHA, email='example.revised@syss.edu.hk')
+    review = registry.preview((correction,))
+    assert review.corrections == ((2, ALPHA.email),)
+    assert review.effects == ('correct',)
+    with pytest.raises(WorkflowConflictError):
+        registry.commit((correction,), fingerprint=review.fingerprint, confirmed=True, command_id='not-checked')
+    assert old.entry(identifier)['state'] == 'activation_required'
+    receipt = registry.commit((correction,), fingerprint=review.fingerprint, confirmed=True,
+                              confirm_corrections=True, command_id='checked')
+    assert receipt['effects'] == {'correct': 1}
+    assert old.entry(identifier)['state'] == 'denied'
+    assert member(ALPHA.email).status()['status'] == 'unmatched'
+    new = member(correction.email)
+    assert new.availability_collections().entry(identifier)['identity'] == before['identity']
+    assert registry.preview((correction,)).effects == ('listed',)
+    # Reusing an address cannot turn an old activation preview into another student's account.
+    save(registry, replace(BETA, email=ALPHA.email))
+    reused = member(ALPHA.email)
+    with pytest.raises(WorkflowConflictError):
+        reused.activate(command_id='previous-invitation', expected_registration=invitation['fingerprint'])
+    fresh = reused.status()['registration']
+    assert fresh['name'] == BETA.name
+    result = reused.activate(command_id='new-invitation', expected_registration=fresh['fingerprint'])
+    assert result['status'] == 'active'
+    assert reused.activate(command_id='new-invitation', expected_registration=fresh['fingerprint'])['replayed']
+    with pytest.raises(WorkflowConflictError):
+        old.activate(identifier, expected_collection_version=before['collection']['version'],
+                     expected_person_id=before['identity']['personId'],
+                     expected_membership_id=before['identity']['membershipId'],
+                     expected_person_version=before['identity']['personVersion'],
+                     expected_membership_version=before['identity']['membershipVersion'], command_id='old-review')
+    activate(new, identifier)
+    assert registry.preview((replace(correction, email='example.after@syss.edu.hk'),)).blocked
+
+
+def test_first_activation_cancels_an_open_mailbox_correction(setup, head_collection):
+    workflow, local, add, member = setup
+    registry = prepare(head_collection)
+    save(registry, ALPHA)
+    corrected = replace(ALPHA, email='example.corrected@syss.edu.hk')
+    review = registry.preview((corrected,))
+    member(ALPHA.email).activate(command_id='activated-in-between')
+    with pytest.raises(WorkflowConflictError):
+        registry.commit((corrected,), fingerprint=review.fingerprint, confirmed=True, confirm_corrections=True,
+                        command_id='no-rebinding')
+    assert member(ALPHA.email).status()['status'] == 'active'
+    assert member(corrected.email).status()['status'] == 'unmatched'
+
+
+def test_previous_lead_cannot_open_registration_for_an_unlisted_current_student(setup, head_collection):
+    from nicegui_app.services.member_registration import registration_offer
+    workflow, _, add, member = setup
+    identity = add(ALPHA.name, ALPHA.email)
+    registry = prepare(head_collection)
+    save(registry, BETA)
+    with workflow._session() as session:
+        current = session.scalar(select(TeamMembershipRecord).where(TeamMembershipRecord.person_id == identity['id']))
+        previous = current.year_start - 1
+        session.add(TeamMembershipRecord(person_id=identity['id'], year_start=previous, form='F.3', class_name='3A',
+            role_code='assistant_head', starts_on=date(previous, 9, 1), ends_before=date(previous + 1, 9, 1),
+            active=True, is_current=False))
+        session.commit()
+    with workflow._session() as session:
+        assert registration_offer(session, session.get(MemberEmailRecord, identity['id']), year=previous) is None
+    assert member(ALPHA.email).status()['status'] == 'unmatched'
+
+
+def test_home_uses_dated_membership_after_directory_selection_changes(setup, head_collection):
+    workflow, _, _, member = setup
+    registry = prepare(head_collection)
+    save(registry, ALPHA)
+    with workflow._session() as session:
+        person = session.scalar(select(PersonRecord).where(PersonRecord.name_zh == ALPHA.name))
+        current = session.scalar(select(TeamMembershipRecord).where(TeamMembershipRecord.person_id == person.id))
+        current.is_current = False
+        session.commit()
+    student = member(ALPHA.email)
+    review = student.status()['registration']
+    assert student.availability_collections().entry(registry.identifier)['state'] == 'activation_required'
+    student.activate(command_id='dated-appointment', expected_registration=review['fingerprint'])
+    assert student.status()['status'] == 'active'

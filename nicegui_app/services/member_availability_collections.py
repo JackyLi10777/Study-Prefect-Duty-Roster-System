@@ -171,7 +171,7 @@ class MemberAvailabilityCollections:
             raise WorkflowConflictError('This collection is closed.')
         return CollectionActor(actor, member, context)
 
-    def _candidate(self, session):
+    def _candidate(self, session, *, year=None):
         """Server-resolved identity; preparation alone is never activation."""
         principal = self.portal._guard()
         identity = session.scalar(select(LoginIdentityRecord).where(LoginIdentityRecord.subject == principal.subject))
@@ -202,6 +202,11 @@ class MemberAvailabilityCollections:
         if session.scalar(select(LoginIdentityRecord.id).where(LoginIdentityRecord.mailbox_subject == mailbox_subject,
                 LoginIdentityRecord.bound.is_(True))):
             raise PermissionError('A controlled login binding already exists.')
+        from nicegui_app.services.member_registration import registration_offer
+        # The yearless lookup in own_collections only identifies a candidate.
+        # Each form then checks its year, including pre-appointed future members.
+        if year is not None and registration_offer(session, mailbox, year=year) is None:
+            raise PermissionError('No registration for this school year.')
         return session.get(PersonRecord, mailbox.prefect_id), 'mailbox', mailbox
 
     def own_collections(self):
@@ -209,13 +214,15 @@ class MemberAvailabilityCollections:
         with self.workflow._session() as session:
             self.workflow._begin_consistent_read(session)
             try:
-                person, _, _ = self._candidate(session)
+                person, state, _ = self._candidate(session)
             except PermissionError:
                 return ()
             result = []
             for pointer in session.scalars(select(CollectionCurrent).order_by(CollectionCurrent.year_start, CollectionCurrent.collection_id)):
                 context = self._context(session, pointer.collection_id)
                 try:
+                    if state == 'mailbox':
+                        self._candidate(session, year=context.year_start)
                     selected_membership(session, context, person.id)
                 except PermissionError:
                     continue
@@ -228,7 +235,7 @@ class MemberAvailabilityCollections:
             with self.workflow._session() as session:
                 self.workflow._begin_consistent_read(session)
                 context = self._context(session, identifier)
-                person, state, _ = self._candidate(session)
+                person, state, _ = self._candidate(session, year=context.year_start)
                 person, member = selected_membership(session, context, person.id)
                 identity = IdentitySnapshot(person.id, person.version, member.membership_id, member.membership_version,
                     person.name_zh, member.class_name)
@@ -269,7 +276,8 @@ class MemberAvailabilityCollections:
             'needsClarification': row.answer_kind == 'none_available',
             'application': application_output(latest_application(session, row)) if row.application_required else None}
 
-    def activate(self, identifier, *, expected_collection_version, expected_person_version, expected_membership_version, command_id):
+    def activate(self, identifier, *, expected_collection_version, expected_person_version, expected_membership_version,
+                 command_id, expected_person_id=None, expected_membership_id=None):
         collection_id(identifier)
         for value in (expected_collection_version, expected_person_version, expected_membership_version):
             positive_version(value)
@@ -277,11 +285,16 @@ class MemberAvailabilityCollections:
         command_id = normalize_command_id(command_id)
         payload = {'collectionId': identifier, 'expectedCollectionVersion': expected_collection_version,
             'expectedPersonVersion': expected_person_version, 'expectedMembershipVersion': expected_membership_version}
+        if expected_person_id is not None or expected_membership_id is not None:
+            payload.update(expectedPersonId=expected_person_id, expectedMembershipId=expected_membership_id)
 
         def eligible(session):
             context = self._context(session, identifier)
-            person, state, binding = self._candidate(session)
+            person, state, binding = self._candidate(session, year=context.year_start)
             person, member = selected_membership(session, context, person.id)
+            if 'expectedPersonId' in payload and (person.id, member.membership_id) != (
+                    expected_person_id, expected_membership_id):
+                raise WorkflowConflictError('Check your current name and class before activation.')
             return context, person, member, state, binding
 
         def action(session):
@@ -537,7 +550,8 @@ class MemberAvailabilityCollections:
                 m.ends_before <= date(context.year_start + 1, 9, 1), m.starts_on < m.ends_before,
                 or_(PersonMergeRecord.source_id.is_(None), PersonMergeRecord.active.is_(False)))
             projection = select(PersonRecord.id.label('person_id'), PersonRecord.name_zh.label('name'),
-                m.membership_id, m.class_name, eligible.label('expected'), MemberEmailRecord.prefect_id.label('mapped'),
+                m.membership_id, m.class_name, m.role_code, eligible.label('expected'),
+                MemberEmailRecord.subject.label('mapped'),
                 MemberAccountRecord.id.label('account_id'), MemberAccountRecord.status.label('account_status'),
                 ResponseCurrent.revision, ResponseRevision.created_at, ResponseRevision.answer_kind, ResponseRevision.content_state).select_from(m)
             projection = projection.join(PersonRecord, PersonRecord.id == m.person_id)
@@ -577,6 +591,8 @@ class MemberAvailabilityCollections:
             pages = max(1, (total + 19) // 20)
             page = min(page, pages)
             items = []
+            from nicegui_app.services.member_registration import listed_mailboxes
+            registered = listed_mailboxes(session, context.year_start)
             for row in session.execute(projection.order_by(PersonRecord.name_zh, PersonRecord.id).offset((page - 1) * 20).limit(20)):
                 verified = session.scalar(select(LoginIdentityRecord.id).where(LoginIdentityRecord.account_id == row.account_id,
                     LoginIdentityRecord.bound.is_(True), LoginIdentityRecord.enabled.is_(True), LoginIdentityRecord.verified_at.is_not(None))) if row.account_id else None
@@ -596,6 +612,9 @@ class MemberAvailabilityCollections:
                     **({'contentDisposition':'LOGICALLY_ERASED'} if row.content_state=='erased' else {}),
                     'availabilityStatus': row.availability_status,
                     'pendingReduction': {'id': pending.id, 'version': pending.version} if pending else None})
+                if (registered and row.account_id is None and row.role_code == 'study_prefect'
+                        and registered.get(row.mapped) != row.person_id):
+                    items[-1]['access'] = 'not_listed'
                 from nicegui_app.services.member_profile_settings import classification_in_session
                 items[-1]['classification'] = classification_in_session(session, session.get(TeamMembershipRecord, row.membership_id))
             return {'collection': context.to_transport(), 'page': page, 'pages': pages, 'total': total, 'items': items,

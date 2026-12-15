@@ -1,0 +1,70 @@
+/* The import preview and questionnaire use the same compact reading order. */
+.registration-page {min-width:0}
+.registration-page :is([role=status],.nicegui-column):empty {display:none}
+.registration-page :is(.registration-panel,.registration-grid,.registration-table) {min-width:0;max-width:100%}
+.registration-page .registration-counts,
+.registration-page [data-testid=registration-summary] {font-weight:600;font-variant-numeric:tabular-nums;line-height:1.65}
+.registration-page .registration-column {flex:1 1 12rem;min-width:0}
+.registration-page .registration-panel .sy-code-sample {margin:0;min-width:0}
+.registration-page .registration-panel pre {white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}
+.registration-page .registration-panel .q-uploader {width:100%;max-width:100%;box-shadow:none;
+  border-radius:var(--sy-radius-control);border:1px solid var(--sy-line)}
+.registration-page .registration-panel .q-uploader__header {background:var(--sy-role-action-soft);color:var(--sy-role-action)}
+.registration-page .registration-panel .q-uploader__list {display:none}
+.registration-page .registration-panel .q-uploader__subtitle {display:none}
+.registration-page .registration-members {width:100%;border-spacing:0;white-space:nowrap;
+  font-variant-numeric:tabular-nums;background:var(--sy-surface);text-align:left}
+.registration-page .registration-members :is(th,td) {padding:7px 14px;vertical-align:middle;border-bottom:1px solid var(--sy-line)}
+.registration-page .registration-members thead th,
+.registration-page .registration-table .q-table thead th {position:sticky;top:0;z-index:2;
+  background:var(--sy-ground);color:var(--sy-muted);font-size:var(--sy-text-small);font-weight:600}
+.registration-page .registration-members tbody th {font-weight:650;position:sticky;left:0;background:var(--sy-surface);z-index:1}
+.registration-page .registration-members thead th:first-child {left:0;z-index:3}
+.registration-page .registration-members tbody th > * {display:inline}
+.registration-page .registration-class {margin-inline-start:.7em;font-size:var(--sy-text-small);color:var(--sy-muted);font-weight:400}
+.registration-page .registration-members tr:is(:hover,:focus-within) > :is(td,th[scope=row]) {background:var(--sy-role-action-soft)}
+.registration-page .registration-table .q-table :is(th,td) {padding:9px 12px;vertical-align:middle;font-size:var(--sy-text-small)}
+.registration-page .registration-table .q-table td:nth-child(2) {font-weight:650}
+.registration-page .registration-table .q-table {border-collapse:separate;border-spacing:0}
+.registration-page [data-testid=head-response-detail]:not(:empty) {border-inline-start:3px solid var(--sy-role-action);
+  padding-inline-start:1rem;scroll-margin-top:7rem}
+@media(max-width:720px) {
+  .registration-page .registration-members :is(th,td) {padding:6px 9px;font-size:var(--sy-text-small)}
+  .registration-page .registration-members tbody th > * {display:block}
+  .registration-page .registration-class {margin-inline-start:0}
+}
+.registration-page .registration-grid {overflow:auto;max-height:min(56dvh,40rem);overscroll-behavior:contain}
+.registration-page .registration-table .q-table__middle {max-height:clamp(12rem,calc(100dvh - 525px),34rem);overscroll-behavior:contain}
+.registration-page .registration-table td {overflow-wrap:anywhere;white-space:normal}
+.registration-page .registration-table .registration-note {display:none}
+.registration-page .registration-actions {gap:10px;justify-content:space-between}
+.registration-page .registration-policy {flex:1 1 24rem;line-height:1.6;font-size:var(--sy-text-small)}
+.registration-page .registration-toolbar .registration-switches {margin-inline-start:auto}
+.registration-page .registration-switches a {display:inline-flex;align-items:center;min-height:44px}
+.registration-page .registration-toolbar .q-btn--flat {color:var(--sy-role-action)}
+.registration-page .registration-grid {width:100%;display:block}
+.registration-page .registration-members :is(td,th) {text-align:left}
+.registration-page .registration-members tbody td:nth-child(2) .q-btn {padding-inline:0}
+@media(max-width:720px) {
+  .registration-page .registration-toolbar .registration-switches {margin-inline-start:0}
+  .registration-page .registration-panel {gap:8px}
+  .registration-page .registration-members {table-layout:fixed;white-space:normal;overflow-wrap:anywhere}
+  .registration-page .registration-members :is(th,td) {padding-inline:4px}
+  .registration-page .registration-members :is(th,td):first-child {width:25%}
+  .registration-page .registration-members :is(th,td):nth-child(2) {width:26%}
+  .registration-page .registration-members :is(th,td):nth-child(3) {width:21%}
+  .registration-page .registration-members td a {overflow-wrap:anywhere}
+  .registration-page .registration-filters .q-field {flex:1 1 9rem}
+  .registration-page .registration-table .q-table {table-layout:fixed;min-width:0;width:100%}
+  .registration-page .registration-table .q-table :is(td,th) {padding:7px 4px;white-space:normal;
+    overflow-wrap:anywhere;line-height:1.45;text-align:left}
+  .registration-page .registration-table .q-table :is(td,th):first-child {width:13%}
+  .registration-page .registration-table .q-table :is(td,th):nth-child(2) {width:25%}
+  .registration-page .registration-table .q-table :is(td,th):nth-child(3) {width:17%}
+  .registration-page .registration-table .q-table :is(td,th):nth-child(5) {display:none}
+  .registration-page .registration-table .q-table .registration-note {display:block;color:var(--sy-role-action);font-weight:600}
+  .registration-page .registration-table .q-table .q-table__sort-icon {margin:0;width:13px}
+  .registration-page .registration-table .q-table__middle {max-height:clamp(12rem,calc(100dvh - 478px),28rem)}
+  .registration-page .registration-actions .q-btn {width:100%}
+  .registration-page .registration-policy {flex-basis:100%}
+}

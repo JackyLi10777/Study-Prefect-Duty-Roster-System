@@ -62,6 +62,7 @@ from nicegui_app.ui.theme import current_theme
 from nicegui_app.ui.preferences import directory_preference_key, personal_preference_store
 from nicegui_app.ui.workflow_navigation import render_back_action
 from nicegui_app.utils.prefect_file_import import (
+    read_prefect_upload as _read_prefect_upload_with_limit,
     ParsedImportFile,
     PrefectFileImportError,
     TARGET_FIELDS,
@@ -176,36 +177,6 @@ async def _parse_pasted_prefects_off_loop(text: str, *, page_context: PageContex
         return parse_prefect_import_text(text)
 
     return await run.io_bound(parse)
-
-
-async def _read_prefect_upload_with_limit(upload_file: object) -> bytes:
-    """Reject an oversized upload before allocating its complete byte payload."""
-
-    size_provider = getattr(upload_file, "size", None)
-    if not callable(size_provider):
-        raise OSError("Upload size is unavailable.")
-    reported_size = size_provider()
-    if inspect.isawaitable(reported_size):
-        reported_size = await reported_size
-    if isinstance(reported_size, bool) or not isinstance(reported_size, int) or reported_size < 0:
-        raise OSError("Upload size is invalid.")
-    if reported_size > MAX_IMPORT_BYTES:
-        raise PrefectFileImportError(
-            "too_large",
-            "The import is larger than 2 MB; split it into smaller batches.",
-        )
-
-    content = await upload_file.read()  # type: ignore[attr-defined]
-    if isinstance(content, (bytearray, memoryview)):
-        content = bytes(content)
-    if not isinstance(content, bytes):
-        raise OSError("Upload reader did not return binary content.")
-    if len(content) > MAX_IMPORT_BYTES:
-        raise PrefectFileImportError(
-            "too_large",
-            "The import is larger than 2 MB; split it into smaller batches.",
-        )
-    return content
 
 
 def _require_clipboard_ingest(on_denied: Callable[[], None]) -> bool:

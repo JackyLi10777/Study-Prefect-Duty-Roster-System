@@ -19,6 +19,15 @@ home, not a permanent public link to that historical week. A revision clears the
 old caption. No school timezone means no caption timestamp can be asserted, so
 preparation is disabled. Preparing/copying never posts a group message.
 
+## 風紀名單與問卷 / Prefect list and questionnaire
+
+Head 在「風紀名單與問卷」開啟本學年的問卷。新學年尚未有問卷時，先建立問卷，待名單核對妥當才開放收集。
+
+1. 按「匯入風紀名單」。可下載 Excel 範本，亦可直接選現有的 .xlsx 或 UTF-8 CSV。每人一行，保留中文姓名、班別（如 4A）及學生的 @syss.edu.hk 校內電郵。次序不限。學生資料只交由校方認可的工具處理。
+2. 查看預覽。有多張工作表時可切換。三項資料的次序可逐行不同。欄位不明確時，在「請選擇對應欄位」為全表指定欄位，毋須重排原檔。自動配對後即使手動更改，亦可按「恢復自動配對」。遇到重複或欠缺資料，可選「只顯示待核對的行」，按原行號修正檔案再上載。系統不會將不同學生所在的行互相拼合。
+3. 確認匯入後，本學年只有名單上的普通風紀可首次登記。再次匯入可添加風紀，原有帳戶及已匯入的名單會保留。若發現電郵填錯，同名同班且尚未建立帳戶的本年新登記可在預覽核對新舊電郵，再確認更正。已啟用的帳戶須在帳戶管理處理。
+4. 按「開放收集」並確認，再按「複製問卷連結」。風紀可在「我的當值」或透過問卷連結用校內帳戶登入。核對姓名及班別後按「確認啟用」。如問卷已開放，在「我的當值」啟用後可直接按「填寫可當值日問卷」。新隊員的可當值日留空，待回覆生效才按所選日子排更。
+
 ## Weekly availability
 
 In **My availability**, select the weekdays you can serve. Check the changes

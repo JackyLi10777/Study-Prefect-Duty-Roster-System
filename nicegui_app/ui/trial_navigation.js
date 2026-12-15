@@ -274,7 +274,10 @@ function install() {
     // A selected roster still belongs to My duties. Keep its query on Back.
     const sameParent = target === config.parent || (config.parent === '/members' && pathname(target) === '/members');
     back.classList.toggle('is-parent-return', sameParent);
-    back.textContent = config.back + ' ' + ((origin && remembered?.label) || config.fallbackLabel || name(target));
+    // The saved return path survives a language change. Resolve its caption in the current language.
+    const originTitle = origin && (inboxCandidate ? config.inboxOrigin.label
+      : config.labels[origin] || (sameParent && config.fallbackLabel) || config.labels[pathname(origin)] || remembered?.label);
+    back.textContent = config.back + ' ' + (originTitle || config.fallbackLabel || name(target));
     back.style.removeProperty('display');
     back.classList.remove('hidden');
     back.hidden = false;

@@ -125,7 +125,7 @@ TOPICS = (
 
 **Recovery:** use **Sign-in help**. Ask the trusted maintainer to resolve unmatched identity; do not create another identity or share credentials.""")),
     ("questionnaire", "member", ("學年問卷：填寫、修改與查閱", "Annual questionnaire: submit, correct and check"), (
-        """1. 從「我的當值」開啟「學年可當值日問卷」，選學年。先核對姓名、班別及該學年隊籍；資料有誤或沒有問卷，請聯絡 Head。學校信箱不會自動授予隊籍。
+        """1. 用名單上的校內電郵登入，開啟 Head 發來的問卷連結。首次登記時核對姓名及班別，按「確認啟用」，再按「開啟問卷」。資料有誤或未能啟用，請聯絡 Head。
 2. 回答該學年是否首次擔任導學風紀，選可當值日或「暫無可當值日」，簡述未能當值／特殊情況。只有全週均可且無其他情況才填「無」或「N/A」。
 3. 按「提交可當值日」，核對回覆是否已儲存及可當值日是否已生效。收集期間可直接修改，核對畫面列出的差異後按「儲存可當值日修改」。按「還原變更」可取回已儲存的答案。暫停收集後仍可查看回覆。
 
@@ -139,7 +139,7 @@ TOPICS = (
 **可當值日**　「已生效」適用於常規及 Duty Supervisor 當值，CP 須另選日子。如須等候 Head 跟進，原有設定及已發布的當值安排維持不變。「暫無可當值日」生效後，不能安排常規、Duty Supervisor 或 CP 當值。
 
 **注意：** 未儲存輸入只保留在目前頁面，不保證離開後可找回。權限失效不表示原提交已取消。""",
-        """1. From **My duties**, open **Annual availability questionnaires** and select the academic year. Check your name, class and verified membership for that year. Ask Head about incorrect details or a missing questionnaire; a school mailbox does not grant membership.
+        """1. Open the link from your Head and sign in with the school account on the list. On first use, check your name and class, select **Confirm activation**, then **Open questionnaire**. If your details are wrong or you cannot activate your account, contact the Head.
 2. Answer whether the selected academic year is your first year as a Study Prefect, select available weekdays or **No available weekday**, and briefly explain unavailable days or special circumstances. Use “None” or “N/A” only when available all week with nothing else to add.
 3. Select **Submit available days**. Check that the response was saved and whether your days have taken effect. While collection is open, edit your answers, check the differences and select **Save availability changes**. **Undo changes** restores the saved response. You can still read it after collection closes.
 
@@ -389,26 +389,24 @@ Stay on the page while it reconnects. If prompted, select **Check access again**
 
 If the page reloads or you need to sign in again, check the latest versions in **Drafts and history** and **Published rosters** before continuing.""")),
     ("head-questionnaire", "head", ("Head：管理學年問卷", "Head: manage annual questionnaires"), (
-        """**前提：** 有效的本隊 Head 權限；先核對所選學年的名冊及登入綁定。
-
-1. 開啟[學年問卷管理](/members/head/availability-collections)，在「學年起始年份」填 2026，建立 2026/27 問卷。「建立問卷（先暫停收集）」不會立即開放。
-2. 進入問卷，核對學年，再按「開放收集」並確認。使用頁面的「成員填寫連結」。
-3. 按姓名或班別搜尋，再按「查看回覆」。留意可當值日是否已生效，或仍有待跟進。
-4. 按「重新核對可當值日」，比較現時的安排和成員選擇的日子。如有衝突，請先處理。核對無誤後，按「確認套用這份回覆」。此操作不會代為批准申請或更改已發布的當值安排。
-5. 收集完成後，按「暫停收集」並確認。成員不能再提交或修改回覆，Head 仍可核對已收到的回覆。
+        """1. 開啟[風紀名單與問卷](/members/head/availability-collections)，選本學年問卷。首次使用時按「建立問卷（先暫停收集）」，再選「匯入名單及管理問卷」。
+        2. 按「匯入風紀名單」，選擇 Excel 或 CSV。每人一行，中文姓名、班別及校內電郵可按任何次序排列。如有同類欄位，請核對配對。按行號核對預覽後確認匯入。再次匯入可補加風紀，亦可核對並更正尚未啟用的登記電郵。
+        3. 按「開放收集」並確認，用「複製問卷連結」將連結交給風紀。每人以名單上的校內電郵登入並填寫問卷。
+4. 按姓名或班別搜尋，再按「查看回覆」。留意可當值日是否已生效，或仍有待跟進。
+5. 按「重新核對可當值日」，比較現時的安排和成員選擇的日子。如有衝突，請先處理。核對無誤後，按「確認套用這份回覆」。此操作不會代為批准申請或更改已發布的當值安排。
+6. 收集完成後，按「暫停收集」並確認。成員不能再提交或修改回覆，Head 仍可核對已收到的回覆。
 
 **未能確認建立或開關結果：** 先重新核對列表或狀態；問卷已存在或已達到所需狀態，就不要再建立或切換。只可在原頁仍保留原操作時重試同一未改動的意圖；重新載入或離開頁面不會保留原操作。已儲存但備份待處理時保留畫面的結果訊息，交由維護者處理，不要重做已確認的操作；此管理頁沒有成員表單的「查閱提交結果」功能。
 
 **套用結果：** 已提交時分清備份已核實或待處理，不要重做。明確未提交時重新核對；結果未知時，本頁可「重試原套用指令」，可能回傳原收據或完成尚未提交的工作，不會自動重試。不要另建指令；離開或重新載入後不保證保留原指令。
 
 **權限：** 問卷答案不能代替隊籍核對、授權、現有安排的處理或排班流程。""",
-        """**Before you start:** active Head authority for this team; verify the selected year's roster and login bindings.
-
-1. Open [annual collection management](/members/head/availability-collections). Enter 2026 under **Academic year starting in** for 2026/27, then **Create closed collection**. Creation does not open submissions.
-2. Open the collection, check the year, then **Open collection** and confirm. Use its **Member form link**.
-3. Review expected, received, clarification and historical counts. **Search / refresh** by name or class, then **View response**. Distinguish awaiting response, no availability applied, availability pending and Regular and Duty Supervisor availability applied. A received response is not necessarily applied.
-4. **Review pending availability**, comparing current and requested days. Resolve the listed arrangements through existing workflows first. Only a successful review enables **Apply this reviewed response**. This does not cancel assignments, replace approval or directly change published duties.
-5. When finished, **Close collection** and confirm. New submissions and corrections stop; existing responses remain. Pending availability can still be reviewed for a saved response.
+        """1. Open [Prefect list and questionnaire](/members/head/availability-collections) and choose this year’s questionnaire. If none exists, select **Create closed collection**, then **Import list and manage questionnaire**.
+        2. Choose **Import prefect list** and select an Excel or CSV file. Use one row per student with Chinese name, class and school email in any order. Check any uncertain columns and review the rows before confirming. Further imports can add students or correct invitations that have yet to be activated.
+        3. Select **Open collection** and confirm, then **Copy form link** and share it with the prefects. Each student signs in with the school account on the list and completes the form.
+        4. Search by name or class and select **View response**. Check whether the new availability has taken effect or requires follow-up.
+5. **Review pending availability**, comparing current and requested days. Resolve the listed arrangements through existing workflows first. Only a successful review enables **Apply this reviewed response**. This does not cancel assignments, replace approval or directly change published duties.
+6. When finished, **Close collection** and confirm. New submissions and corrections stop; existing responses remain. Pending availability can still be reviewed for a saved response.
 
 **Unconfirmed creation or state change:** refresh the list or state first. If the collection exists or already has the intended state, do not create or toggle again. Retry only the unchanged original action while its command remains on the same page; reload or navigation does not retain that command. If saved with backup repair pending, retain the displayed result and ask the maintainer to resolve it; do not repeat a confirmed operation. This management page has no Member-form **Check submission result** control.
 

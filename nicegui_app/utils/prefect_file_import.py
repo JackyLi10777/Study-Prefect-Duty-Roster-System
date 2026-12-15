@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import csv
+import inspect
+from contextlib import contextmanager
 from dataclasses import dataclass
 from io import BytesIO, StringIO
 from pathlib import Path
@@ -76,6 +78,36 @@ class ColumnProfile:
     header: str
     value_kinds: tuple[str, ...]
     non_empty_count: int
+
+
+async def read_prefect_upload(upload_file: object) -> bytes:
+    """Reject an oversized upload before allocating its complete byte payload."""
+
+    size_provider = getattr(upload_file, "size", None)
+    if not callable(size_provider):
+        raise OSError("Upload size is unavailable.")
+    reported_size = size_provider()
+    if inspect.isawaitable(reported_size):
+        reported_size = await reported_size
+    if isinstance(reported_size, bool) or not isinstance(reported_size, int) or reported_size < 0:
+        raise OSError("Upload size is invalid.")
+    if reported_size > MAX_IMPORT_BYTES:
+        raise PrefectFileImportError(
+            "too_large",
+            "The import is larger than 2 MB; split it into smaller batches.",
+        )
+
+    content = await upload_file.read()  # type: ignore[attr-defined]
+    if isinstance(content, (bytearray, memoryview)):
+        content = bytes(content)
+    if not isinstance(content, bytes):
+        raise OSError("Upload reader did not return binary content.")
+    if len(content) > MAX_IMPORT_BYTES:
+        raise PrefectFileImportError(
+            "too_large",
+            "The import is larger than 2 MB; split it into smaller batches.",
+        )
+    return content
 
 
 def parse_prefect_file(
@@ -178,7 +210,9 @@ def _parse_csv(filename: str, content: bytes) -> ParsedImportFile:
     return ParsedImportFile(filename, None, (), headers, tuple(rows))
 
 
-def _parse_xlsx(filename: str, content: bytes, *, sheet_name: str | None) -> ParsedImportFile:
+@contextmanager
+def open_prefect_sheet(content: bytes, sheet_name: str | None):
+    """Open a bounded workbook without evaluating formulas or following links."""
     _inspect_xlsx_archive(content)
     try:
         workbook = load_workbook(BytesIO(content), read_only=True, data_only=False, keep_links=False)
@@ -191,7 +225,14 @@ def _parse_xlsx(filename: str, content: bytes, *, sheet_name: str | None) -> Par
         selected_name = sheet_name or sheet_names[0]
         if selected_name not in sheet_names:
             raise PrefectFileImportError("worksheet_missing", "The selected worksheet no longer exists.")
-        worksheet = workbook[selected_name]
+        yield workbook[selected_name], sheet_names
+    finally:
+        workbook.close()
+
+
+def _parse_xlsx(filename: str, content: bytes, *, sheet_name: str | None) -> ParsedImportFile:
+    with open_prefect_sheet(content, sheet_name) as (worksheet, sheet_names):
+        selected_name = worksheet.title
         iterator = worksheet.iter_rows()
         try:
             header_cells = next(iterator)
@@ -215,8 +256,7 @@ def _parse_xlsx(filename: str, content: bytes, *, sheet_name: str | None) -> Par
         if not rows:
             raise PrefectFileImportError("no_data_rows", "The selected worksheet contains no data rows.")
         return ParsedImportFile(filename, selected_name, sheet_names, headers, tuple(rows))
-    finally:
-        workbook.close()
+
 
 
 def _inspect_xlsx_archive(content: bytes) -> None:
