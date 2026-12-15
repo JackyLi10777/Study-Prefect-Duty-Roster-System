@@ -5,6 +5,7 @@ from uuid import uuid4
 from nicegui import ui, run
 from nicegui_app.runtime import get_member_portal
 from nicegui_app.ui.member_surface import surface, L
+from nicegui_app.ui.member_mutation import remove_protected_content
 from nicegui_app.ui.date_display import date_range_text
 from nicegui_app.ui.business_labels import business_label
 from nicegui_app.ui.reference_details import reference_details
@@ -74,14 +75,24 @@ async def phase_b():
                         if item["missingConfiguration"]:
                             ui.label(L("尚缺已確認的協作時區設定。", "Confirmed coordination timezone is missing.")).props("role=alert")
         show(initial)
+        def denied():
+            state.update(review=None, batch=None, bindings=None, command=None)
+            if not protected.is_deleted:
+                remove_protected_content(protected)
+
         async def reload():
             if state["busy"]:
                 return
+            busy(True)
             try:
                 show(await run.io_bound(service.page))
+            except PermissionError:
+                denied()
             except Exception:
                 status.set_text(L("暫時無法核對來源，請稍後重試。", "Could not check the source. Try again later."))
-        ui.button(L("重新核對狀態", "Refresh source status"), on_click=reload).props("outline data-testid=phase-b-refresh")
+            finally:
+                busy(False)
+        refresh = ui.button(L("重新核對狀態", "Refresh source status"), on_click=reload).props("outline data-testid=phase-b-refresh")
         ui.separator()
         ui.label(L("匯入模擬安排", "Import sample duties")).classes("text-lg font-medium")
         ui.label(L("請貼上 service-weave.phase-b/1 格式的資料。匯入不會建立帳戶或傳送資料。已有的身份配對須在「身份更正」修改。",
@@ -102,8 +113,10 @@ async def phase_b():
         status = ui.label().classes("w-full").style("overflow-wrap:anywhere").props("role=status aria-live=polite tabindex=-1 data-testid=phase-b-status")
         receipt = ui.column().classes("w-full gap-1")
         def busy(value):
+            if listing.is_deleted:
+                return
             state["busy"] = value
-            for control in (raw, bindings, confirm, review_button):
+            for control in (raw, bindings, confirm, review_button, refresh):
                 control.set_enabled(not value)
             commit.set_enabled(not value and state["review"] is not None and bool(confirm.value))
         async def review():
@@ -131,6 +144,8 @@ async def phase_b():
                             ui.label(f"{kind} · " + L("重疊", "Overlap") + f" {clock(start)}–{clock(end)}")
                 confirm.set_value(False)
                 status.set_text(L("影響已核對，尚未提交。", "Impact reviewed; not committed."))
+            except PermissionError:
+                denied()
             except (ValueError, KeyError, TypeError):
                 state["review"] = None
                 status.set_text(L("契約或身份不完整，請核對輸入。", "Contract or identity is incomplete; review the input."))
@@ -146,6 +161,8 @@ async def phase_b():
             try:
                 result = await run.io_bound(lambda: service.receive(state["batch"], bindings=state["bindings"],
                     fingerprint=state["review"]["fingerprint"], confirmed=True, command_id=state["command"]))
+            except PermissionError:
+                denied()
             except Exception:
                 status.set_text(L("未能確認是否已儲存。請先重新核對狀態，切勿重複提交。", "Could not confirm the save. Refresh the status before trying again."))
             else:
@@ -159,6 +176,9 @@ async def phase_b():
                     reference_details((L("指令編號", "Command ID"), result["commandId"]))
                 try:
                     show(await run.io_bound(service.page))
+                except PermissionError:
+                    denied()
+                    return
                 except Exception:
                     status.set_text(message + L(" 清單未更新，請按「重新核對狀態」。",
                                                 " List not refreshed. Select Refresh source status."))
