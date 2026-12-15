@@ -344,10 +344,12 @@ def render_roster_export_profiles(workflow):
                 if value is not _OPERATION_FAILED and getattr(value, 'command_id', None) == command:
                     result = value
 
-            # Consult the exact receipt before enabling another create or duplicate.
+            # A read started before the worker settles can miss its commit.
+            if state['writing']:
+                return
             if result is None or (pending and result.backup_status == 'pending'):
                 checked = await run.io_bound(workflow.export_profile_command_result, command_id=command)
-                if checked is None and result is None and not state['writing']:
+                if checked is None and result is None:
                     # The awaited command has returned and the current store has no commit.
                     state['refresh'] = None
                     status.set_text(L('未有儲存紀錄，請核對最新款式及修改。', 'No saved change found. Check the current profile and your edits.'))
@@ -381,6 +383,8 @@ def render_roster_export_profiles(workflow):
                     lock_editor(state['refresh'] is not None)
                     refresh_button.set_visibility(state['refresh'] is not None)
                     refresh_button.enable()
+                    if state['writing']:
+                        status.set_text(L('正在儲存，請稍後再核對。', 'Saving. Check again in a moment.'))
         if result is not None and result.backup_status == 'pending':
             receipt += L(' 備份待修復，修復後請再核對。', ' Backup repair is pending. Check again after repair.')
         if not status.is_deleted:
