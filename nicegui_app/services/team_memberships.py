@@ -13,6 +13,7 @@ from nicegui_app.services.directory_identity import school_year_fields
 from nicegui_app.services.member_authorization import member_business_time, resolve_actor
 from nicegui_app.services.identity_correction import record_data, encoded
 from nicegui_app.services.member_security import digest
+from nicegui_app.services.member_directory_guard import head_term_overlaps
 from nicegui_app.services.workflow_types import PrefectInput, WorkflowConflictError
 
 
@@ -161,6 +162,8 @@ class TeamMemberships:
             "blockers": blockers, "newYearFairnessAnchor": {"weight": 0, "duties": 0},
             "accountsAndDutiesUnchanged": True, "nextActor": "operator" if not blockers else "review_required",
             "availableActions": ["confirm_enrolment"] if not blockers else ["revise_profile"]}
+        if item.role_code == "head" and not blockers:
+            evidence["headOverlaps"] = head_term_overlaps(session, person_id, [(start, end)])
         return {**evidence, "fingerprint": digest(evidence)}
 
     def preview(self, person_id, *, expected_version, values):

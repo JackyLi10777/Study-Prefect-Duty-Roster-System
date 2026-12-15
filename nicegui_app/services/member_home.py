@@ -6,7 +6,8 @@ read selects metadata only, without decoding documents or calculating schedules.
 """
 from hashlib import sha256
 from calendar import monthrange
-from datetime import date
+from collections import Counter
+from datetime import date, timedelta, timezone
 import json
 import re
 
@@ -21,13 +22,14 @@ from nicegui_app.persistence.models import (
 from nicegui_app.persistence.member_exchanges import ACTIVE
 from nicegui_app.services.member_authorization import member_business_time, resolve_actor
 from nicegui_app.services.member_notifications import MemberNotifications
+from nicegui_app.services.nonservice_corrections import OPERATION as CORRECTION, current_exclusions
 from nicegui_app.services.phase_b import coordination_revision, own_duty_status
 from nicegui_app.services.roster_presentation import draft_post_title, roster_location_label
 from nicegui_app.services.workflow_types import WorkflowConflictError
 from roster_core.exchange_time import window
 from roster_core.publication import PublicationId, effective_occupancy
 from roster_core.schedule_draft import draft_kind
-from roster_policy.configurable import BusinessId
+from roster_policy.configurable import BusinessId, ScheduleMode
 
 
 def _token(value):
@@ -77,6 +79,42 @@ def _occupancy_key(row):
             row.seat_index, row.team_id, row.start_minute, row.end_minute, row.mode)
 
 
+def _duty_distribution(session, actor, memberships, assignments, today, *, has_corrections):
+    """Count effective weekly seats for this school year. Only the histogram and own count leave the service."""
+    year = actor.membership.year_start
+    monday = today - timedelta(days=today.weekday())
+    start = max(date(year, 9, 1), monday - timedelta(weeks=3))
+    stop = min(date(year + 1, 9, 1), monday + timedelta(weeks=1))
+    totals = {m.person_id: 0 for m in memberships
+              if m.active and m.year_start == year and m.starts_on <= today < m.ends_before}
+    weekly = [r for r in assignments if r.mode is ScheduleMode.WEEKLY and start <= r.duty_date < stop]
+    if not weekly:
+        return None
+    excluded = current_exclusions(session) if has_corrections else ()
+    for r in weekly:
+        if r.person_id in totals and (r.schedule_id.value, r.person_id, r.seat.value) not in excluded:
+            totals[r.person_id] += 1
+    return {"start": start.isoformat(), "end": (stop - timedelta(days=1)).isoformat(),
+            "mine": totals[actor.person.id], "total": len(totals),
+            "groups": [{"count": n, "people": people} for n, people in sorted(Counter(totals.values()).items())]}
+
+
+def _next_reply(exchanges, account_id, now, reference):
+    # Use the full inbox, even when a request has fallen out of the recent activity list.
+    waiting = []
+    for row in exchanges:
+        if row.status != "WAITING_RECIPIENT" or row.applicant_id == account_id or row.needs_recheck:
+            continue
+        due = min((d for d in (row.reply_deadline, row.final_deadline) if d is not None), default=None)
+        if due is None or now < due:
+            waiting.append((due, row))
+    if not waiting:
+        return None
+    due, first = min(waiting, key=lambda item: (item[0] is None, item[0], item[1].created_at))
+    return {"id": first.id, "count": len(waiting),
+            "due": due.replace(tzinfo=timezone.utc).astimezone(reference.tzinfo).isoformat() if due else None}
+
+
 def read_home(portal, *, revision_only=False):
     portal._guard()
     workflow = portal._workflow
@@ -93,7 +131,8 @@ def read_home(portal, *, revision_only=False):
             PublicationOccupancyRecord.person_id == actor.person.id)).all()
         exchanges = session.execute(select(MemberExchangeRecord.id, MemberExchangeRecord.version,
             MemberExchangeRecord.status, MemberExchangeRecord.needs_recheck, MemberExchangeRecord.created_at,
-            MemberExchangeRecord.applicant_id).where(or_(MemberExchangeRecord.applicant_id == actor.account.id,
+            MemberExchangeRecord.applicant_id, MemberExchangeRecord.reply_deadline, MemberExchangeRecord.final_deadline)
+            .where(or_(MemberExchangeRecord.applicant_id == actor.account.id,
                 MemberExchangeRecord.recipient_id == actor.account.id))
             .order_by(MemberExchangeRecord.created_at.desc(), MemberExchangeRecord.id)).all()
         availability = session.execute(select(AvailabilityReductionRecord.id, AvailabilityReductionRecord.version,
@@ -110,12 +149,18 @@ def read_home(portal, *, revision_only=False):
         coordination = coordination_revision(session, now)
         # Small revision vectors, not the broad generation-input fingerprint.
         membership_versions = session.execute(select(TeamMembershipRecord.membership_id,
-            TeamMembershipRecord.membership_version, PersonRecord.version).join(PersonRecord,
+            TeamMembershipRecord.membership_version, PersonRecord.version, TeamMembershipRecord.person_id,
+            TeamMembershipRecord.year_start, TeamMembershipRecord.active,
+            TeamMembershipRecord.starts_on, TeamMembershipRecord.ends_before).join(PersonRecord,
                 PersonRecord.id == TeamMembershipRecord.person_id)
             .where(TeamMembershipRecord.team_id == "study_prefects")
             .order_by(TeamMembershipRecord.membership_id)).all()
         availability_sequence = session.scalar(select(func.max(AvailabilityChangeRecord.sequence)).where(
             AvailabilityChangeRecord.team_id == "study_prefects"))
+        show_team = active and reference is not None
+        reply = _next_reply(exchanges, actor.account.id, now, reference) if show_team else None
+        corrections = session.scalar(select(func.count()).select_from(OperationCommandRecord).where(
+            OperationCommandRecord.operation_type == CORRECTION, OperationCommandRecord.status == "committed")) if show_team else None
         temporal = []
         if reference:
             for r in occupied:
@@ -128,6 +173,7 @@ def read_home(portal, *, revision_only=False):
             "own": sorted((_occupancy_key(r) for r in occupied)), "exchanges": [tuple(r) for r in exchanges],
             "availability": [tuple(r) for r in availability], "unread": unread, 'notificationRevision': notification_revision,
             "coordination": coordination, "temporal": temporal,
+            "schoolDate": temporal_context.membership_date, "corrections": corrections, "reply": reply,
             "membershipVersions": [tuple(r) for r in membership_versions], "availabilitySequence": availability_sequence})
         blockers = []
         if not reference:
@@ -140,10 +186,23 @@ def read_home(portal, *, revision_only=False):
             "referenceTime": reference.isoformat() if reference else None, "blockers": blockers}
         if revision_only:
             return base
+        if reply:
+            # Only this recipient's next request needs a label. The revision read never opens a proposal.
+            request_id = reply.pop("id")
+            reply["href"] = "/members/exchanges/" + request_id
+            doc = MemberExchangeRecord.document
+            kind, sender, day = session.execute(select(func.json_extract(doc, "$.kind"),
+                func.json_extract(doc, "$.before[0].name"), func.json_extract(doc, "$.before[0].date"))
+                .where(MemberExchangeRecord.id == request_id, MemberExchangeRecord.recipient_id == actor.account.id)).one()
+            if kind in (None, "DIRECT", "ONE_WAY_COVER", "RECIPROCAL_COVER"):
+                reply.update(action="swap" if kind in (None, "DIRECT") else "cover", sender=sender, date=day)
+            elif kind in ("DRAFT_RECIPROCAL_RETURN", "RECIPROCAL_RETURN", "RECIPROCAL_RECONFIRM", "RECIPROCAL_WAIVER"):
+                reply.update(action="return")
         # Reuse the canonical reader: source, command, transition and exception
         # proofs are checked in this same transaction, not exposed to the browser.
         publications = workflow._current_publications(session)
-        expected = {_occupancy_key_from_fact(r) for r in effective_occupancy(publications) if r.person_id == actor.person.id}
+        assignments = effective_occupancy(publications)
+        expected = {_occupancy_key_from_fact(r) for r in assignments if r.person_id == actor.person.id}
         if expected != {_occupancy_key(r) for r in occupied}:
             raise WorkflowConflictError("The effective duty index needs recovery review.")
         by_id = {p.identity.value: p for p in publications}
@@ -170,9 +229,12 @@ def read_home(portal, *, revision_only=False):
             [{"type": "availability", "id": r.id, "version": r.version, "status": r.status,
                 "href": "/members/availability"} for r in availability[:20]])
         return {**base, "name": actor.person.name_zh, "membershipActive": active,
-            "head": bool(active and actor.membership.role_code == "head" and actor.account.authority == "head"),
+            "head": actor.global_grant is not None,
             "nextDuty": upcoming[0] if upcoming else None, "ownDuties": duties, "ownDutiesLimit": 50,
             "latestPublishedRoster": projection, "requests": requests, "unreadCount": unread,
+            "nextReply": reply,
+            "dutyDistribution": _duty_distribution(session, actor, membership_versions, assignments,
+                reference.date(), has_corrections=bool(corrections)) if show_team else None,
             "availableActions": ["security", "notifications"] + (["availability", "requests"] if active else [])}
 
 

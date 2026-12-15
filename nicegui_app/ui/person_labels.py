@@ -4,6 +4,13 @@ from collections import defaultdict
 from nicegui_app.ui.roster_ui_common import L
 
 
+def head_overlap_notice(periods):
+    from nicegui_app.ui.date_display import date_range_text
+    ranges = "\n".join(date_range_text(first, last) for first, last in periods)
+    return L(f"Head 任期重疊\n{ranges}\n核實身份後可共同管理網站。",
+             f"Overlapping Head terms\n{ranges}\nVerified Heads can share site management.")
+
+
 def class_detail(class_name, form=None):
     if class_name and class_name.strip():
         return class_name.strip()

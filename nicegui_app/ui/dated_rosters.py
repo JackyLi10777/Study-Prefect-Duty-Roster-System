@@ -2024,8 +2024,8 @@ def _render_publish_dialog(workflow, editor, entry, receipt, reviewed, generatio
                         ui.label(L("行政確認只適用於所列正式重疊。外隊原安排保持原狀。",
                             "Administrative confirmation covers these exact hard overlaps. The external assignments keep their existing values."))
                 if warnings and not blockers:
-                    override = ui.checkbox(L("以系統管理員身份接受上述例外並建立正式 v1",
-                        "As System Administrator, accept the exceptions above and create official v1"), value=keep_admin).classes("w-full")
+                    override = ui.checkbox(L("我確認上述例外並發布首版更表",
+                        "I accept these exceptions and confirm the first publication"), value=keep_admin).classes("w-full")
                     override.on_value_change(lambda _: ready())
                     override_reason = ui.textarea(L("行政例外原因（選填）", "Administrative reason (optional)"),
                         value=admin_reason).props("autogrow rows=2 maxlength=2000").classes("w-full")
@@ -2279,8 +2279,8 @@ def _initial_publication_findings(warnings, blockers, *, draft):
     with ui.column().classes("w-full gap-2"):
         if warnings:
             ui.label(L("首次發布的行政例外", "Administrative exceptions for first publication")).classes("font-semibold")
-            ui.label(L("確認後，以草稿原班格建立正式 v1，計入當值及佔用，並送出站內通知。其他更表、人員資格、可當值及請假紀錄保持原狀。此決定只記作管理員確認。",
-                       "Confirmation creates official v1 from these draft seats, counts the assignments and occupancy, and records in-app notices. Other rosters and personnel records keep their existing values. The decision records administrator confirmation only."))
+            ui.label(L("確認後，以草稿原班格建立正式 v1，計入當值及佔用，並送出站內通知。其他更表、人員資格、可當值及請假紀錄保持原狀。系統會記錄由你確認的例外。",
+                       "Confirmation creates official v1 from these draft seats, counts the assignments and occupancy, and records in-app notices. Other rosters and personnel records keep their existing values. The exception is recorded as your decision."))
         for row in [*warnings, *blockers]:
             with ui.column().classes("gap-1"):
                 ui.label(" · ".join(labels[rule] for rule in row["rules"])).classes("font-medium")

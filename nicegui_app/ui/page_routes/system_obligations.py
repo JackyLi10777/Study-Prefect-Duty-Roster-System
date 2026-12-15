@@ -13,7 +13,7 @@ from nicegui_app.ui.date_display import date_range_text
 
 @ui.page("/members/security/obligations")
 async def system_obligations():
-    with surface(L("System Administrator · 補當值豁免", "System Administrator · Obligation exceptions")) as protected:
+    with surface(L("補當值豁免", "Obligation exceptions")) as protected:
         ui.label(L("補當值豁免審核", "Review an obligation exception")).classes("text-2xl font-semibold")
         if not getattr(protected, '_trial_navigation_enabled', False):
             ui.link(L("系統管理", "System administration"), "/members/security/manage").classes("min-h-11")
@@ -21,12 +21,12 @@ async def system_obligations():
             service = get_member_portal().system_obligations()
             initial = await run.io_bound(service.page)
         except Exception:
-            ui.label(L("需要獨立授予的 System Administrator 權限。", "A separate System Administrator grant is required.")).props("role=alert data-testid=global-waiver-denied")
+            ui.label(L("只有現任 Head 可使用此功能。", "Only a current Head can use this feature.")).props("role=alert data-testid=global-waiver-denied")
             return
         year = initial["scope"]["yearStart"]
         ui.label(L(f"導學風紀 · {year}–{year + 1} 學年", f"Study Prefects · {year}–{year + 1} school year"))
-        ui.label(L("這項行政豁免只結束一次補當值，不代表 Head 或對方同意。當值、出席及時數維持不變。",
-            "This is a global administrative waiver, not Head approval or counterpart consent. It closes one repayment obligation without changing duties, attendance or minutes."))
+        ui.label(L("豁免只會結束這次補當值，當值安排、出席紀錄及時數維持不變。",
+            "This waiver closes one return duty. The roster, attendance and service hours stay unchanged."))
         state = {"items": initial["items"], "review": None, "command": None, "busy": False,
                  "generation": 0, "attempts": {}, "impact_heading": None}
         status = ui.label().props("role=status aria-live=polite tabindex=-1 data-testid=global-waiver-status").style("overflow-wrap:anywhere")
@@ -197,7 +197,7 @@ async def system_obligations():
         reason = ui.textarea(L("原因（選填）", "Reason (optional)"), on_change=changed).props("autogrow rows=2 maxlength=2000").classes("w-full")
         review_button = ui.button(L("核對影響", "Review impact"), on_click=review).props("outline data-testid=global-waiver-review")
         impact = ui.column().classes("w-full gap-2")
-        confirm = ui.checkbox(L("我確認以管理員身分豁免這次補當值。此決定不代表對方同意。", "I am waiving this return duty as an administrator. This does not record consent from the other member."),
+        confirm = ui.checkbox(L("我確認豁免這次補當值，並明白這不代表對方同意。", "I confirm this waiver. It does not record the other member’s consent."),
             on_change=lambda: submit.set_enabled(can_submit())).props("data-testid=global-waiver-confirm")
         submit = ui.button(L("確認行政豁免", "Confirm administrative waiver"), on_click=apply).props("data-testid=global-waiver-submit")
         submit.disable()

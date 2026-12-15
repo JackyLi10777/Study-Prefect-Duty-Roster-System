@@ -69,8 +69,8 @@ def render_product_tour(context, path, query, home):
             '週次旁的版號標示目前可查看的版本。', 'The version beside the dates identifies the current publication.')
         step('workspace-week-view', '查看整週安排', 'Read the weekly roster',
             '可切換每日或整週檢視，核對日期、房間和崗位。', 'Switch between day and week views to check dates, rooms and duties.')
-        step('reader-help-link', '閱表說明', 'Reader guide',
-            '查看閱表步驟，以及無法核對資料時可找誰協助。', 'Find reading instructions and where to get help with access.')
+        step('reader-picker', '切換更表', 'Switch rosters',
+            '選擇另一份已發布的更表，核對日期與崗位。', 'Choose another published roster to see its dates and duties.')
         step('feature-search-open', '找功能', 'Find a feature',
             '輸入「說明」等關鍵字，尋找你的帳戶可用的功能。',
             'Search for a term such as “help” to find the tools available to your account.',
@@ -80,13 +80,13 @@ def render_product_tour(context, path, query, home):
             '從這裏核對登入帳戶與存取狀態。', 'Review account sign-in and access here.')
         step('admin-task-teacher-access', '老師閱表授權', 'Teacher reader access',
             '要核對老師能否閱表，請選這項授權工作。', 'Use this task to review a teacher’s roster access.')
-        step('admin-task-attendance', '出席例外', 'Attendance exceptions',
-            '出席例外的政策、授權及覆核在此處理。', 'Open this task to review attendance exceptions and their grants.')
+        step('admin-task-study', '隊伍工作範圍', 'Team scope',
+            '在這裏選擇要處理的學年。', 'Select the school year you want to work on.')
     elif role == 'operator' and path == '/':
-        step('dashboard-week-start', '目前週次', 'Selected week',
-            '工作台以這個日期識別目前的更表。', 'The date identifies the roster selected on this dashboard.')
-        step('dashboard-next-action', '下一項工作', 'Next task',
-            '按目前週次的狀態，從這裏進入相應的工作。', 'Open the task for the selected week’s current status.')
+        step('dashboard-week-start', '當值日期', 'Roster dates',
+             '常規週表由星期一排至星期五。', 'The weekly roster runs from Monday to Friday.')
+        step('dashboard-next-action', '下一步', 'Next step',
+             '從這裏開始排表、核對草稿或查看已發布的更表。', 'Start planning, review a draft or open the published roster here.')
         step('feature-search-open', '找功能', 'Find a feature',
             '輸入工作名稱，可找到目前身份可用的入口。', 'Type a task name to find an available tool.')
     elif not groups:

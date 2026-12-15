@@ -71,7 +71,11 @@ def weekday_selection_text(values, *, language=None):
     return '星期' + (f'{names[0]}至{names[-1]}' if continuous else '、'.join(names))
 
 
-def date_selection_text(values, *, language=None):
+def weekday_text(day, *, language=None):
+    return _WEEKDAYS[day.weekday()] if (language or current_locale()) == 'en' else '星期' + '一二三四五六日'[day.weekday()]
+
+
+def date_selection_text(values, *, language=None, include_weekdays=True):
     """Group only adjacent selected dates; never fill an unselected gap."""
     days = sorted({_day(value) for value in values})
     if not days:
@@ -88,11 +92,14 @@ def date_selection_text(values, *, language=None):
 
     def weekdays(first, last):
         # A multi-week run is not merely Monday to Friday.
-        if (last - first).days >= 7:
+        if not include_weekdays or (last - first).days >= 7:
             return ''
+        start_name = weekday_text(first, language=language)
+        if first == last:
+            return start_name
         if language == 'en':
-            return _WEEKDAYS[first.weekday()] + (f'–{_WEEKDAYS[last.weekday()]}' if first != last else '')
-        return '星期' + '一二三四五六日'[first.weekday()] + ('至' + '一二三四五六日'[last.weekday()] if first != last else '')
+            return start_name + '–' + _WEEKDAYS[last.weekday()]
+        return start_name + '至' + '一二三四五六日'[last.weekday()]
 
     if len(spans) == 1:
         first, last = spans[0]

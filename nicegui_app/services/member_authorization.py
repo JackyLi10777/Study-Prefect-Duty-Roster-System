@@ -1,12 +1,14 @@
 """Resolve live authority once, in the caller's transaction, never from labels."""
 from dataclasses import dataclass
+import hashlib
+import json
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from roster_core.collaboration_policy import CollaborationPolicy, decode_policy
 from nicegui_app.gateway_identity import ORIGIN_PRINCIPAL_FRESHNESS_SECONDS
 from nicegui_app.persistence.models import (LoginIdentityRecord, MemberAccountRecord, PersonRecord, PrefectRecord,
-    GlobalGrantRecord, CollaborationPolicyCurrentRecord, CollaborationPolicyRecord)
+    CollaborationPolicyCurrentRecord, CollaborationPolicyRecord)
 from nicegui_app.services.workflow_types import WorkflowConflictError
 
 
@@ -56,12 +58,36 @@ def member_business_time(session):
 
 
 @dataclass(frozen=True)
+class HeadAuthority:
+    # Existing receipts and scoped actions carry a positive integer revision.
+    version: int
+
+
+def head_authority(account, membership):
+    """The trusted Head account and its currently effective team appointment must agree.
+
+    Call with membership_on(..., on=member_business_time(session).membership_date).
+    Historical global grants never extend a term. Directory labels alone confer no access.
+    """
+    if (not account or account.status != "active" or account.account_kind != "member"
+            or account.authority != "head" or not membership or not membership.active
+            or membership.team_id != "study_prefects" or membership.role_code != "head"
+            or membership.id != account.prefect_id):
+        return None
+    # Bind previews to this exact term even if a successor's version also starts at 1.
+    key = [account.id, account.version, membership.membership_id, membership.membership_version,
+           membership.starts_on.isoformat(), membership.ends_before.isoformat()]
+    digest = hashlib.sha256(json.dumps(key, separators=(",", ":")).encode()).hexdigest()
+    return HeadAuthority((1 << 48) + int(digest[:12], 16))
+
+
+@dataclass(frozen=True)
 class ResolvedActor:
     account: object
     person: object
     identity: object
     membership: object | None
-    global_grant: object | None
+    global_grant: HeadAuthority | None
 
     def evidence(self):
         return {"accountId": self.account.id, "accountVersion": self.account.version,
@@ -81,6 +107,10 @@ def login_credential_is_fresh(identity, principal):
         principal.provider_token_issued_at is not None and principal.provider_token_issued_at >= identity.valid_after)
 
 
+def is_reader_only(account, membership):
+    return account.account_kind == "teacher_reader" and not (membership and membership.active)
+
+
 def resolve_actor(session, principal, *, head=False, system_admin=False, require_team=True, allow_reader=False):
     identity = session.scalar(select(LoginIdentityRecord).where(LoginIdentityRecord.subject == principal.subject,
         LoginIdentityRecord.bound.is_(True)))
@@ -96,12 +126,10 @@ def resolve_actor(session, principal, *, head=False, system_admin=False, require
     from nicegui_app.services.directory_identity import membership_on
     membership = membership_on(session, account.prefect_id,
         on=member_business_time(session).membership_date)
-    grant = session.get(GlobalGrantRecord, (account.id, "system_administrator"))
-    grant = grant if grant and grant.active else None
+    grant = head_authority(account, membership)
     if person is None:
         raise PermissionError("The person binding is unavailable.")
-    reader_only = account.account_kind == "teacher_reader" and not (membership and membership.active) and grant is None
-    if reader_only:
+    if is_reader_only(account, membership):
         if not allow_reader:
             raise PermissionError("This account can only read explicitly authorized published rosters.")
         from nicegui_app.persistence.models import TeacherReaderRecord
@@ -113,10 +141,8 @@ def resolve_actor(session, principal, *, head=False, system_admin=False, require
             raise PermissionError("Published-roster access has been revoked or is unavailable.")
     if require_team and (membership is None or not membership.active):
         raise PermissionError("An active Study Prefects membership is required.")
-    if head and (membership is None or not membership.active or membership.role_code != "head" or account.authority != "head"):
-        raise PermissionError("Only the authorized team Head can perform this action.")
-    if system_admin and grant is None:
-        raise PermissionError("A separate System Administrator grant is required.")
+    if (head or system_admin) and grant is None:
+        raise PermissionError("Only a current Head Study Prefect can perform this action.")
     return ResolvedActor(account, person, identity, membership, grant)
 
 

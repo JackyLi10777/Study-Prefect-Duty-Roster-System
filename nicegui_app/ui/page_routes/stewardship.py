@@ -23,10 +23,7 @@ from nicegui_app.ui.lazy_sections import ResponsiveTabs
 from nicegui_app.ui.maintenance_guidance import maintenance_guidance
 from nicegui_app.ui.music import render_guest_music_settings, render_music_library_settings
 from nicegui_app.ui.navigation import navigate_to
-from nicegui_app.ui.page_access import (
-    is_guest_mode as _is_guest_mode,
-    render_restricted_capability as _render_restricted_capability,
-)
+from nicegui_app.ui.page_access import is_guest_mode as _is_guest_mode
 from nicegui_app.ui.page_shared import (
     _OPERATION_FAILED,
     _render_empty_state,
@@ -440,10 +437,12 @@ async def handover_page() -> None:
 @ui.page("/settings")
 async def settings_page(policy_year: int | None = None, task: str = "") -> None:
     workflow = get_workflow()
-    overview = await run.io_bound(workflow.backup_overview)
+    guest = _is_guest_mode()
+    overview, repair_pending = await run.io_bound(
+        lambda: (workflow.backup_overview(), not guest and workflow.pending_backup_obligation_count() > 0)
+    )
     status = overview["status"]
     manual_snapshot_supported = status.get("manualSnapshotSupported") is True
-    guest = _is_guest_mode()
     manual_snapshot_label = L("建立演練記憶體檢查點", "Create a demo memory checkpoint") if guest else t("create_verified_backup")
     backup_inventory = overview["inventory"]
     backups = list(backup_inventory["items"])
@@ -536,7 +535,8 @@ async def settings_page(policy_year: int | None = None, task: str = "") -> None:
                 from nicegui_app.ui.roster_export_profiles import render_roster_export_profiles
                 render_roster_export_profiles(workflow)
             with ui.tab_panel("maintenance").classes("px-0").props("data-testid=settings-maintenance-panel") as maintenance_root:
-                _render_operation_hint("hint_settings", icon="settings_backup_restore")
+                if not repair_pending:
+                    _render_operation_hint("hint_settings", icon="settings_backup_restore")
                 recheck_receipt = ui.label().classes('whitespace-pre-line break-words').props(
                     'role=status aria-live=polite data-testid=settings-recheck-result')
                 recheck_receipt.set_visibility(False)
@@ -547,6 +547,15 @@ async def settings_page(policy_year: int | None = None, task: str = "") -> None:
                     snapshot_policy_notice = L(
                         "演練只建立目前工作區的記憶體檢查點，不是實體備份，也不能作為正式復原保障。",
                         "Demo checkpoints retain this workspace in memory only. They are not disk backups or formal recovery protection.")
+                elif repair_pending and not manual_snapshot_supported:
+                    snapshot_policy_notice = L(
+                        "資料已儲存，備份待修復。請主機負責人檢查備份位置及寫入權限，修復後按程序重啟服務。系統會再次嘗試備份，毋須重做原操作。",
+                        "A change was saved, but its backup is pending. Ask the host operator to check the backup location and write access. "
+                        "They can then restart the service to retry the backup. Please don’t resubmit the change.")
+                elif repair_pending:
+                    snapshot_policy_notice = L(
+                        "資料已儲存，備份待修復。檢查備份位置及寫入權限後，請在下方建立已驗證的備份，毋須重做原操作。",
+                        "A change was saved, but its backup is pending. Check the backup location and write access, then create a verified backup below.")
                 elif not manual_snapshot_supported:
                     snapshot_policy_notice = L(
                         "目前政策不提供一般手動快照；日常操作不要求快照，不代表已有已驗證的備份。已有副本仍可核對及復原。",
@@ -722,6 +731,5 @@ async def settings_page(policy_year: int | None = None, task: str = "") -> None:
             with ui.tab_panel("music").classes("px-0").props("data-testid=settings-music-panel"):
                 if _is_guest_mode():
                     render_guest_music_settings()
-                    _render_restricted_capability(icon="library_music")
                 else:
                     render_music_library_settings()

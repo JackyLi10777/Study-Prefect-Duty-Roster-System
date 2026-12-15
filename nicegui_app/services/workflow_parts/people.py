@@ -187,7 +187,7 @@ class PeopleWorkflowMixin:
                     )
                 if record.role_code == "head" and prefect_input.role_code != "head":
                     from nicegui_app.services.member_directory_guard import preserve_last_head
-                    preserve_last_head(session, prefect_id)
+                    preserve_last_head(session, activity={record.membership_id: False})
                 if record.role_code != prefect_input.role_code:
                     from nicegui_app.persistence.member_exchanges import mark_recheck_people
                     mark_recheck_people(session, (prefect_id,))
@@ -516,7 +516,7 @@ class PeopleWorkflowMixin:
                 if not record.active:
                     raise WorkflowError("Prefect is already archived.")
                 from nicegui_app.services.member_directory_guard import preserve_last_head
-                preserve_last_head(session, prefect_id)
+                preserve_last_head(session, activity={record.membership_id: False})
                 reviewed_version = record.version if expected_version is None else expected_version
                 if record.version != reviewed_version:
                     raise WorkflowConflictError(

@@ -78,8 +78,8 @@ def _head_page(render):
     except PermissionError:
         from nicegui_app.ui.member_surface import surface, L
         with surface(L('Head 排表工作區', 'Head roster workspace')):
-            ui.label(L('請核對本學年的 Head 隊籍，或以系統管理員身份選擇導學風紀隊工作範圍。',
-                'Check your Head membership for this school year or select the Study Prefects scope as a system administrator.')).props('role=status')
+            ui.label(L('請核對本學年的 Head 隊籍及工作範圍。',
+                'Check your Head term and team scope for this school year.')).props('role=status')
             from nicegui_app.ui.trial_navigation import navigation_context, guarded_navigation_link
             if (navigation_context() or {}).get('systemAdministrator'):
                 guarded_navigation_link(ui.link(L('選擇隊伍工作範圍', 'Choose team work scope'), '/members/security/manage?task=study'))

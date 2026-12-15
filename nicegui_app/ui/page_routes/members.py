@@ -454,8 +454,7 @@ async def member_home():
         if surface.is_deleted:
             return
         if status['status'] == 'reader':
-            ui.label(L('你可唯讀查看目前已發布的全隊更表。', 'You can read the current published team rosters.'))
-            ui.link(L('查看已發布更表', 'View published rosters'), '/members/rosters').props('data-testid=reader-entry')
+            ui.run_javascript("window.location.replace('/members/rosters')")
             return
         if status["status"] != "active":
             _member_home_support(status)
@@ -525,8 +524,15 @@ async def member_home():
             return
         from nicegui_app.ui import member_initial
         presentation = member_initial.install(surface, snapshot) if publication is None and member_initial.enabled() else {}
-        MemberLive(portal, snapshot, notice_publication=publication, notice=notice, **presentation).classes("w-full")
-        _member_home_support(status)
+        navigation = bool(getattr(surface, '_trial_navigation_enabled', False))
+        MemberLive(portal, snapshot, notice_publication=publication, notice=notice,
+                   shell_navigation=navigation, **presentation).classes("w-full")
+        if not navigation:
+            _member_home_support(status)
+        elif status.get('publishedRosterReader'):
+            from nicegui_app.ui.trial_navigation import guarded_navigation_link
+            guarded_navigation_link(ui.link(L('查看已發布更表', 'View published rosters'),
+                '/members/rosters').props('data-testid=reader-entry'))
 
 
 
@@ -567,7 +573,7 @@ async def head_settings(publication: str = ''):
         with desk.status:
             receipt = ui.label().props("role=status aria-live=polite tabindex=-1 data-testid=member-policy-status")
             mutation = MemberMutation(protected, receipt, describe=lambda value: L(
-                f"已儲存政策 v{value['revision']}；只影響新申請", f"Policy v{value['revision']} saved for new submissions only"),
+                f"已儲存政策 v{value['revision']}", f"Policy v{value['revision']} saved"),
                 test_id="member-policy", concise=True, validator=_policy_receipt_matches, on_terminal=dispose_contact)
         from nicegui_app.ui.trial_navigation import register_page_leave_guard, confirm_native_page_leave
         def recovery_pending():
@@ -694,8 +700,8 @@ async def head_settings(publication: str = ''):
                 for key, zh, en, choices in options:
                     fields[key] = ui.select({"": L("尚未設定", "Not configured"), **choices}, label=L(zh, en),
                         value=getattr(original, key) or "").classes("w-full").props(f"data-testid=member-policy-{key}")
-                fields["timezone"] = ui.input(L("學校業務時區（IANA，需確認）", "School business timezone (IANA, confirmation required)"),
-                    value=original.timezone or "").classes("w-full")
+                fields["timezone"] = ui.input(L("學校時區", "School time zone"),
+                    value=original.timezone or "").classes("w-full").props('placeholder="Asia/Hong_Kong"')
                 fields["reply_timeout_enabled"] = ui.select({"": L("尚未設定", "Not configured"), "off": L("停用", "Disabled"), "on": L("啟用", "Enabled")},
                     value="" if original.reply_timeout_enabled is None else "on" if original.reply_timeout_enabled else "off",
                     label=L("回覆期限", "Reply timeout")).classes("w-full")
@@ -812,8 +818,8 @@ async def head_settings(publication: str = ''):
                             values[key] = None if value is None else int(value)
                         values['duty_reminder_lead_minutes'] = values['duty_reminder_lead_minutes'] or 0
                         if values['duty_reminder_lead_minutes'] and values['timezone'] is None:
-                            mutation.note(L('請先填寫學校業務時區，再啟用當值提醒。',
-                                            'Set the school business timezone before enabling duty reminders.'))
+                            mutation.note(L('請先填寫學校時區，再啟用當值提醒。',
+                                            'Set the school time zone before enabling duty reminders.'))
                             fields['timezone'].run_method('focus')
                             return
                         if values["reply_timeout_enabled"] is not True:
@@ -863,8 +869,12 @@ async def head_settings(publication: str = ''):
                                         ui.label(L('使用原有通知文字', 'Use the standard notice text'))
                                 if not changed:
                                     ui.label(L("設定內容不變；確認後會記錄新修訂。", "Settings are unchanged; confirmation records a new revision."))
-                            mutation.note(L("請核對變更，再確認儲存。新設定由下一份申請或通知開始生效。",
-                                            "Review the changes, then confirm. New settings apply to future requests or notices."))
+                            if original.timezone != policy.timezone:
+                                mutation.note(L("儲存後會立即按新時區判斷今天是哪一天及誰在任。請核對時區。",
+                                                "The new time zone takes effect immediately. Check which memberships are active today."))
+                            else:
+                                mutation.note(L("請核對變更。新設定由下一份申請或通知開始生效。",
+                                                "Review the changes. New settings apply to future requests or notices."))
                             button.set_text(L("確認儲存新政策版本", "Confirm policy revision"))
                             return
                         captured_policy, captured_revision, command = pending[0]

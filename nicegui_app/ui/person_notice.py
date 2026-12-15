@@ -2,6 +2,7 @@
 from nicegui_app.ui.member_surface import L
 
 ADMINISTRATOR_NOTICE_LABELS = {
+    "confirm_head": ("Head 身份已核實，任內可管理更表及帳戶", "Head identity verified for roster and account management during your term"),
     "administrator_initial": ("你已獲委任為首位系統管理員", "You were appointed as the first system administrator"),
     "administrator_handover": ("你已接任系統管理員", "You took over system administration"),
     "administrator_recovery": ("你已獲授權接管系統管理", "You received administrator access through recovery"),

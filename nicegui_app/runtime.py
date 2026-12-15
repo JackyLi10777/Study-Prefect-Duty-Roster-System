@@ -192,6 +192,8 @@ def require_runtime_principal_active(principal: Any) -> None:
 
 def _cached_context_is_active(context: PageContext) -> bool:
     require_runtime_principal_active(context.principal)
+    if context.principal.mode is AccessMode.ADMIN and hasattr(type(_workflow), "require_trial_head"):
+        _workflow.require_trial_head(context.principal)
     return True
 
 

@@ -45,7 +45,7 @@ async def lifecycle_page(page:int=1):
             cohorts = await run.io_bound(lambda:service.cohorts(page=page))
             version = await run.io_bound(live_revision)
         except PermissionError:
-            ui.label(L('需要目前有效的 System Administrator 權限。','Current System Administrator authority is required.')).props('role=alert')
+            ui.label(L('只有現任 Head 可使用此功能。','Only a current Head can use this feature.')).props('role=alert')
             return
         except Exception:
             ui.label(L('資料證據未能核對，處置維持保留。','Data evidence could not be verified; disposal remains on hold.')).props('role=alert')

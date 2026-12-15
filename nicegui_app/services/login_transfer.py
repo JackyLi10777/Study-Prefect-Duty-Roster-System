@@ -7,14 +7,26 @@ inherit access to the destination account after ownership changes.
 from sqlalchemy import select
 from nicegui_app.persistence.models import (LoginIdentityRecord, LoginTransferRecord, MemberAccountRecord,
     MemberEmailRecord, GlobalGrantRecord, TeamMembershipRecord, PersonNoticeRecord)
-from nicegui_app.services.member_authorization import fresh_login_not_before, login_credential_is_fresh, resolve_actor
+from nicegui_app.services.member_authorization import (fresh_login_not_before, login_credential_is_fresh,
+    head_authority, is_reader_only, member_business_time, resolve_actor)
+from nicegui_app.services.directory_identity import membership_on
 from nicegui_app.services.member_security import digest, record_event
 from nicegui_app.services.workflow_types import WorkflowConflictError
 
 
+class LoginTransferUnavailable(WorkflowConflictError):
+    """A transfer that cannot be completed by the verified holder."""
+
+    def __init__(self, reason):
+        self.reason = reason
+        super().__init__(reason)
+
+
 def account_proof(session, account):
+    current = membership_on(session, account.prefect_id, on=member_business_time(session).membership_date)
     return {"id": account.id, "personId": account.prefect_id, "version": account.version,
         "status": account.status, "authority": account.authority,
+        "currentHead": head_authority(account, current) is not None,
         "grants": [list(row) for row in session.execute(select(GlobalGrantRecord.grant, GlobalGrantRecord.version,
             GlobalGrantRecord.active).where(GlobalGrantRecord.account_id == account.id).order_by(GlobalGrantRecord.grant))],
         "memberships": [list(row) for row in session.execute(select(TeamMembershipRecord.membership_id,
@@ -34,6 +46,21 @@ def pending_for(session, identity):
     return transfer if transfer and transfer.status == "pending" else None
 
 
+def _approval_revision(session, account, *, exclude_login=None):
+    """A pending transfer must still be backed by the same Head term and sign-ins."""
+    if account is None:
+        return None
+    membership = membership_on(session, account.prefect_id, on=member_business_time(session).membership_date)
+    grant = head_authority(account, membership)
+    if grant is None:
+        return None
+    logins = [list(row) for row in session.execute(select(LoginIdentityRecord.id, LoginIdentityRecord.version)
+        .where(LoginIdentityRecord.account_id == account.id, LoginIdentityRecord.bound.is_(True),
+               LoginIdentityRecord.enabled.is_(True), LoginIdentityRecord.verified_at.is_not(None))
+        .order_by(LoginIdentityRecord.id)) if row.id != exclude_login]
+    return (1 << 48) + int(digest([grant.version, logins])[:12], 16) if logins else None
+
+
 def require_fresh_transfer(session, identity, principal):
     transfer = pending_for(session, identity)
     if transfer is None:
@@ -45,9 +72,7 @@ def require_fresh_transfer(session, identity, principal):
             or principal.subject != identity.subject or not identity.bound or identity.account_id != transfer.source_account_id):
         raise PermissionError("Verify this identity again with a provider token issued after the transfer authorization.")
     authorizer = session.get(MemberAccountRecord, transfer.authorizer_id)
-    grant = session.get(GlobalGrantRecord, (transfer.authorizer_id, "system_administrator"))
-    if (authorizer is None or authorizer.status != "active" or grant is None or not grant.active
-            or grant.version != transfer.authorizer_grant_version):
+    if _approval_revision(session, authorizer) != transfer.authorizer_grant_version:
         raise PermissionError("Transfer authorization was revoked. Request a new review.")
     target = session.get(MemberAccountRecord, transfer.target_account_id)
     if target is None or target.status != "active" or digest(transfer_state(session, identity, target)) != transfer.state_fingerprint:
@@ -101,8 +126,14 @@ class LoginTransfer:
         else:
             if target.status != "active" or transfer is not None:
                 raise WorkflowConflictError("Destination must be active and this identity must have no pending transfer.")
-            # Reuse the existing last-usable-administrator guard, not a second
-            # authority model. Disabling this login is the first transfer effect.
+            if getattr(self.workflow, "local_contract", {}).get("syntheticOnly"):
+                raise LoginTransferUnavailable("fixed_trial_login")
+            if target.account_kind == "teacher_reader" and is_reader_only(target, membership_on(
+                    session, target.prefect_id, on=member_business_time(session).membership_date)):
+                raise LoginTransferUnavailable("reader_destination")
+            if identity.account_id == actor.account.id and _approval_revision(
+                    session, actor.account, exclude_login=identity.id) is None:
+                raise LoginTransferUnavailable("last_approver_login")
             self.portal.security()._preview(session, principal, identity.account_id, "disable_login",
                 expected_version=session.get(MemberAccountRecord, identity.account_id).version, login_id=identity.id)
         proof = {**transfer_state(session, identity, target), "actorEvidence": actor.evidence(),
@@ -137,7 +168,12 @@ class LoginTransfer:
                     transfer = LoginTransferRecord(login_id=identity.id, version=0)
                     session.add(transfer)
                 transfer.source_account_id, transfer.target_account_id = source.id, target.id
-                transfer.authorizer_id, transfer.authorizer_grant_version = actor.account.id, actor.global_grant.version
+                transfer.authorizer_id = actor.account.id
+                with session.no_autoflush:
+                    # The SQL projection still sees the sign-in being disabled in this transaction.
+                    transfer.authorizer_grant_version = _approval_revision(session, actor.account, exclude_login=identity.id)
+                if transfer.authorizer_grant_version is None:
+                    raise WorkflowConflictError("Another current Head must approve the transfer of this sign-in.")
                 transfer.minimum_issued_at = max(identity.valid_after, fresh_login_not_before(self.workflow._now()))
                 transfer.status = "pending"
                 # ORM defaults do not exist until flush; keep the row complete.

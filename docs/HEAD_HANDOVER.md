@@ -31,4 +31,8 @@ Report the commit, local folder, Python version and observed results without per
 
 Ask the school to confirm the incoming Head's term, the trusted sign-in route, and who will look after the new installation and its backups. Prepare the new Head's identity on the new site through the approved process. Verify the correct access with the Head's own school account. The first person to sign in does not automatically become Head.
 
+## Head access
+
+On an active site, the verified Head manages the team and accounts with the same school sign-in. This access ends when the Head's term ends. If two terms overlap, review the dates before confirming shared access. Each Head signs in separately. The school designates who can maintain the host and restore backups.
+
 Keep the existing site available until the changeover is approved. Confirm the old site's access arrangements separately. A blank installation starts its own records and duty counts. Recovery copies of the previous site remain under the school's retention policy.

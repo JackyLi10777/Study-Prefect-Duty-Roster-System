@@ -296,13 +296,13 @@ The recipient must reply on the website. Opening or copying a message does not s
 
 **Safety:** saved, approved, effective and backup-complete are different outcomes. Read the actual receipt. WhatsApp replies never replace required website consent.""")),
     ("security", "member", ("帳戶與登入安全", "Account and sign-in safety"), (
-        """1. 從頁首開啟「個人設定」，只核對自己的登入身份；管理他人的帳戶及權限須另有 System Administrator 授權。
+        """1. 在「個人設定」核對自己的登入身份。如要更改帳戶資料，請聯絡 Head。
 2. 停用一個登入方式不會釋放它的信箱綁定；暫停整個帳戶會阻擋所有登入，但不會取消隊籍或當值。
 3. 更換信箱、轉移綁定或修正身份須由獲授權管理者核對，再按流程完成真正的身份驗證；不要自動合併同名者。
 4. 共用裝置使用完畢後明確登出。登出會撤銷這次會話，包括已開啟的操作頁面。
 
 **協助：** 回「登入協助」。不要公開真實信箱、驗證碼、私人的申請原因或系統密鑰。此操作手冊不代表真實 OTP 已啟用。""",
-        """1. Open **Personal settings** from the page header and review only your own sign-in identity. Managing other accounts and access requires a separate System Administrator grant.
+        """1. Check your sign-in identity in **Personal settings**. Contact a Head for account changes.
 2. Disabling one login does not release its email binding. Account-wide suspension blocks every login but does not cancel membership or duties.
 3. Email transfer or identity correction requires authorized review and genuine verification. Identical names must not be automatically merged.
 4. Explicitly sign out after using a shared device. Sign-out revokes this session, including already-open work pages.
@@ -422,7 +422,7 @@ If the page reloads or you need to sign in again, check the latest versions in *
 2. 緊急時段重新路由的申請按已設定政策處理。Head 可在自己參與的本隊申請直接使用真實 Head 權限，但不能偽造對方同意。
 3. 可按需要填寫決定原因。勾選「我已核對這份申請，確認以下決定」，再選頁面提供的批准／拒絕操作。核對處理結果。草稿內的補當值安排要到該份更表發布後才生效。
 4. 在「可當值日管理」核對請假日期、時段及崗位。若要更改已發布的安排，選「逐項協調安排後批准」，逐項決定保留、替補或留空。按「核對整組協調」，再按「確認批准並更新更表」。
-5. 離隊處理須分清「先結束隊籍、之後處理影響」與「結束隊籍並一併調整」；本隊的行政豁免須確認影響，並保留通知及歷史紀錄。原因可選填。Head 自己離隊交由 System Administrator 處理。
+5. 離隊處理須分清「先結束隊籍、之後處理影響」與「結束隊籍並一併調整」；本隊的行政豁免須確認影響，並保留通知及歷史紀錄。原因可選填。Head 離隊前，請先核對接任人的隊籍及登入。
 
 隊伍管理操作的原因可選填。如果你以當事人身分提出自己的申請，仍須按該表單的要求填寫。
 
@@ -433,28 +433,24 @@ If the page reloads or you need to sign in again, check the latest versions in *
 2. Handle emergency re-routing under configured policy. A participating Head may use their truthful own-team authority, never fabricate counterpart consent.
 3. Add a decision reason if helpful. Check **I reviewed this exact proposal and explicitly confirm the action below**, then use the offered approval/decline action. Check the version receipt. Approved draft returns remain pending until the operator reviews and publishes that roster.
 4. Check the dates, times and duties under **Availability management**. To update published duties, select **Resolve affected duties and approve** and choose whether to retain, replace or leave each duty vacant. Review the changes, then select **Approve and update roster**.
-5. Distinguish ending membership now with later impact handling from atomic termination with adjustments. For an own-team departure waiver, confirm the impact and retain notices and history. The reason is optional. A departing Head needs System Administrator handling.
+5. Distinguish ending membership now with later impact handling from atomic termination with adjustments. For an own-team departure waiver, confirm the impact and retain notices and history. The reason is optional. Check the incoming Head’s membership and sign-in before a Head leaves.
 
 Reasons are optional for team management actions. If you submit your own request as a participant, follow that form’s requirements.
 
 **Boundary:** Requests for the Head to arrange changes must reach the Head before 12:00 noon on the Saturday before the duty week. The Head can still record an agreed change afterwards. Contacts and mailbox bindings do not grant authority. Real configuration and supervised recovery require separate authorization.""")),
-    ("system-admin", "system-admin", ("系統管理員：例外及復原", "System Administrator: exceptions and recovery"), (
-        """**前提：** 另行授予的有效全域權限；不是技術 ADMIN、登入成功或一般 Head。
+    ("system-admin", "system-admin", ("系統管理與交接", "Administration and handover"), (
+        """**現任 Head 可管理全站帳戶及資料。** 任期結束時，系統會自動收回管理權。
 
-1. 開啟「補當值豁免審核」，在「選擇補當值安排」按原代崗日期及雙方姓名找出紀錄。按「核對影響」查看原崗位及受影響的申請。
-2. 核對身分、隊籍、現行當值、補當值安排及通知；同名、雙帳戶及合併後歸屬不明時須明確處置，不自動合併憑證或權限。
-3. 全域例外原因可留空，但影響確認、交易時重核、結構完整性及真實行為者證據不可省略。
-4. 勾選「我確認以全局管理權限豁免，不代表對方同意」，按「確認行政豁免」一次，核對收據與通知。若顯示備份待修復，操作已提交；保留指令 ID 及版本收據，交由獲授權維護者處理，不另建重複指令。圖中保留的影響預覽是提交前資料，不是尚未提交的證明；教學未執行復原，也沒有虛構的復原按鈕。通知接受不等於送達或同意；對外電郵須先完成獲授權的設定及啟用。
-5. 復原舊業務資料不能復活較新的停權／登入撤銷／綁定／授權決定。有未能核對的安全證據時交由受控復原審查，不直接恢復存取。
+1. 在側欄開啟「系統管理」。帳戶及老師閱表權限可直接管理。其他工作在側欄按用途分組。
+2. **新機交接**　展開「新任 Head 在新機安裝」，將英文指令貼給新機上的 AI Agent。新站從空白開始。請校方安排登入並核實身份。
+3. **在同一網站接任**　在「新學年隊籍」核對接任人的 Head 任期。請接任人用自己的學校電郵登入。在「管理帳戶與登入權限」核對姓名及電郵。如有「核實 Head 身份」，核對任期後確認。交接日請接任人重新登入，開啟「Head 工作台」及「系統管理」。請保留現任 Head 的登入，直至接任人可以接手。
+4. **補當值豁免**　在「當值例外」開啟「補當值豁免審核」，按原代崗日期及姓名選擇安排。按「核對影響」，勾選確認後按「確認行政豁免」。原因可選填，正式更表維持原狀。
+5. 如收據顯示「備份待修復」，操作已提交。請保留收據，交由維護人員處理，毋須再次提交。""",
+        """**The current Head can manage accounts and data across the site.** Access ends automatically with the Head term.
 
-**未授權事項：** 不在本機教學中配置真實聯絡人、啟用 OTP、授予真實全域權限或部署。維護者專用的首次信箱設定不是一般 Head／Member 權限。""",
-        """**Before you start:** a separate active global grant—not technical ADMIN, ordinary Head status or successful sign-in.
-
-1. On global obligation administration, select the exact target in **Choose a return duty**, then **Review impact** to create a version-bound preview.
-2. Review identities, memberships, duties, obligations and notifications. Explicitly resolve duplicate names, two-account conflicts and ambiguous post-merge attribution; never automatically combine credentials or privileges.
-3. Global-override reasons are optional. Impact confirmation, transaction-time checks, structural integrity and truthful actor evidence remain mandatory.
-4. Check **I am waiving this return duty as an administrator. This does not record consent from the other member.**, then choose **Confirm administrative waiver** once. Inspect the receipt and notices. **Backup repair pending** means committed: retain the command ID/version receipt and ask the authorized maintainer to repair the backup; do not create a duplicate command. The retained impact panel is pre-commit history, not proof of an unsubmitted operation. No recovery was performed in this tutorial and no restore button is implied. Transport acceptance is not delivery or consent; external email requires authorized configuration and activation before sending.
-5. Restoring older business data must not resurrect newer suspension, revocation, binding or grant decisions. Unreconciled security evidence requires controlled recovery review.
-
-**Outside local tutorials:** no real contact configuration, live OTP, real global grants or deployment. Maintainer-only initial mailbox setup is not an ordinary Head/Member capability.""")),
+1. Open **System administration** from the sidebar. Manage accounts and teacher roster access here. Other tasks are grouped in the sidebar.
+2. **New PC**　Open **Set up a new Head’s PC** and paste the prompt into the AI agent on that computer. Start with an empty site and arrange school sign-in and identity checks.
+3. **On the same site**　Check the incoming Head’s term in **New school-year membership**. Ask them to sign in with their school email. Check their name and email in **Manage accounts and sign-in**. If **Verify Head identity** appears, check the dates and confirm. On handover day, ask the incoming Head to sign in again and open **Head workbench** and **System administration**. Keep the outgoing Head’s login enabled until the successor can take over.
+4. **Return duty waiver**　Open **Obligation exceptions** under **Duty exceptions**. Choose the arrangement by date and name. Select **Review impact**, tick the confirmation box and select **Confirm administrative waiver**. The reason is optional. Published duties stay unchanged.
+5. **Backup repair pending** means the change was saved. Keep the receipt and ask for maintenance support. No further submission is needed.""")),
 )

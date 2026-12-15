@@ -24,7 +24,7 @@ def security_receipt_matches(result, attempt):
         changed_logins = review.get("sessionLoginIds")
         if changed_logins is not None:
             cutoff = result.get("sessionVerificationNotBefore")
-            restored = bool(changed_logins) and action in {"resume", "enable_login"}
+            restored = bool(changed_logins) and action in {"resume", "enable_login", "confirm_head"}
             if result.get("sessionLoginIds") != changed_logins:
                 return False
             if restored and (type(cutoff) is not int or not 0 < cutoff <= 253402300799):

@@ -1,13 +1,14 @@
 """Version-bound account controls; every capability is resolved at commit time."""
 from contextlib import contextmanager
+from datetime import date
 import hashlib
 import json
 import re
 from sqlalchemy import select, func, false
 from nicegui_app.member_identity import normalize_member_email, member_subject
-from nicegui_app.persistence.models import (MemberAccountRecord, LoginIdentityRecord, GlobalGrantRecord,
+from nicegui_app.persistence.models import (MemberAccountRecord, LoginIdentityRecord, TeamMembershipRecord,
     IdentitySecurityEventRecord, PersonNoticeRecord, PersonRecord, MemberEmailRecord, PersonMergeRecord, TeacherReaderRecord)
-from nicegui_app.services.member_authorization import fresh_login_not_before, resolve_actor, has_verified_login
+from nicegui_app.services.member_authorization import fresh_login_not_before, resolve_actor, member_business_time
 from nicegui_app.services.workflow_types import WorkflowConflictError
 
 
@@ -65,20 +66,16 @@ class MemberSecurity:
                 "boundPersonId": actor.person.id, "canonicalPersonId": canonical.id, "canonicalName": canonical.name_zh,
                 "identityCorrectionVersion": merge.version if merge and merge.active else None,
                 "systemAdministrator": actor.global_grant is not None, "membershipActive": bool(actor.membership and actor.membership.active),
-                "teamHead": bool(actor.membership and actor.membership.active and actor.membership.role_code == "head" and actor.account.authority == "head"),
+                "teamHead": actor.global_grant is not None,
                 "logins": [{"id": row.id, "email": row.email, "enabled": row.enabled, "bound": row.bound,
                     "verified": row.verified_at is not None, "version": row.version, "current": row.id == actor.identity.id} for row in logins],
                 "notices": [{"eventId": row.event_id, "kind": row.kind, "createdAt": row.created_at.isoformat()} for row in notices]}
 
-            from nicegui_app.services.administrator_appointment import preview
-            review = preview(session, principal, actor)
-            if review:
-                result["appointment"] = review
             return result
 
     def appoint_administrator(self, **kwargs):
-        from nicegui_app.services.administrator_appointment import appoint
-        return appoint(self.portal, **kwargs)
+        # An already-open page may still submit the former appointment form.
+        raise PermissionError("System access follows the current Head appointment.")
 
     @contextmanager
     def _admin_read(self):
@@ -147,6 +144,20 @@ class MemberSecurity:
             return {**window, "accountId": target_id, "items": items,
                     "throughSequence": through, "latestSequence": latest}
 
+    @staticmethod
+    def _pending_head_terms(session, account, logins):
+        """Confirm the person behind an existing Head profile, including next year's handover."""
+        if (account.account_kind != "member" or account.status != "active" or account.authority != "member"
+                or not any(row.bound and row.enabled and row.verified_at for row in logins)):
+            return []
+        terms = session.scalars(select(TeamMembershipRecord).where(
+            TeamMembershipRecord.person_id == account.prefect_id, TeamMembershipRecord.team_id == "study_prefects",
+            TeamMembershipRecord.role_code == "head", TeamMembershipRecord.active.is_(True),
+            TeamMembershipRecord.ends_before > member_business_time(session).membership_date)
+            .order_by(TeamMembershipRecord.starts_on, TeamMembershipRecord.membership_id))
+        return [{"id": term.membership_id, "version": term.membership_version, "year": term.year_start,
+                 "start": term.starts_on.isoformat(), "end": term.ends_before.isoformat()} for term in terms]
+
     def account(self, target_id):
         with self._admin_read() as session:
             account = session.get(MemberAccountRecord, target_id)
@@ -157,6 +168,7 @@ class MemberSecurity:
                 .order_by(LoginIdentityRecord.id)).all()
             return {"id": account.id, "personId": person.id, "name": person.name_zh,
                 "status": account.status, "version": account.version,
+                "pendingHead": next(iter(self._pending_head_terms(session, account, rows)), None),
                 "logins": [{"id": row.id, "email": row.email, "enabled": row.enabled,
                     "bound": row.bound, "verified": row.verified_at is not None} for row in rows]}
 
@@ -165,7 +177,7 @@ class MemberSecurity:
         target = session.get(MemberAccountRecord, target_id)
         if target is None or type(expected_version) is not int or target.version != expected_version:
             raise WorkflowConflictError("The account changed. Review it again.")
-        if action not in {"suspend", "resume", "disable_login", "enable_login", "add_login"}:
+        if action not in {"suspend", "resume", "disable_login", "enable_login", "add_login", "confirm_head"}:
             raise ValueError("Select an explicit security action.")
         logins = session.scalars(select(LoginIdentityRecord).where(LoginIdentityRecord.account_id == target.id)
             .order_by(LoginIdentityRecord.id)).all()
@@ -186,19 +198,17 @@ class MemberSecurity:
         if normalized is not None and session.scalar(select(TeacherReaderRecord.id).where(
                 TeacherReaderRecord.email == normalized, TeacherReaderRecord.person_id != target.prefect_id)) is not None:
             raise WorkflowConflictError('This email is reserved for another prepared reader identity.')
-        # Administrative suspension is independent of membership/duties. The
-        # final usable global administrator still needs an explicit succession.
-        target_grant = session.get(GlobalGrantRecord, (target.id, "system_administrator"))
-        if target_grant and target_grant.active and (action == "suspend" or
-                action == "disable_login" and not any(row.id != login_id and row.enabled and row.bound and row.verified_at for row in logins)):
-            other = session.scalar(select(GlobalGrantRecord.account_id).join(MemberAccountRecord,
-                MemberAccountRecord.id == GlobalGrantRecord.account_id).where(GlobalGrantRecord.active.is_(True),
-                GlobalGrantRecord.grant == "system_administrator",
-                GlobalGrantRecord.account_id != target.id, MemberAccountRecord.status == "active", has_verified_login()))
-            if other is None:
-                raise WorkflowConflictError("Establish another usable System Administrator before removing this access.")
+        if action == "suspend" or (action == "disable_login" and not any(
+                row.id != login_id and row.enabled and row.bound and row.verified_at for row in logins)):
+            from nicegui_app.services.member_directory_guard import preserve_last_head
+            preserve_last_head(session, suspended={target.id})
         session_logins = []
-        if action in {"suspend", "resume"} and target.status != ("suspended" if action == "suspend" else "active"):
+        if action == "confirm_head":
+            terms = self._pending_head_terms(session, target, logins)
+            if not terms or actor.account.id == target.id:
+                raise WorkflowConflictError("Check this person's verified account and Head membership.")
+            session_logins = [row for row in logins if row.bound and row.enabled]
+        elif action in {"suspend", "resume"} and target.status != ("suspended" if action == "suspend" else "active"):
             session_logins = [row for row in logins if row.bound and row.enabled]
         elif action in {"disable_login", "enable_login"} and selected.enabled != (action == "enable_login"):
             session_logins = [selected]
@@ -207,6 +217,13 @@ class MemberSecurity:
             "identityVersions": [[row.id, row.version, row.bound, row.enabled] for row in logins],
             "sessionLoginIds": [row.id for row in session_logins],
             "actorEvidence": actor.evidence(), "membershipAndDutiesUnchanged": True}
+        if action == "confirm_head":
+            from nicegui_app.services.member_directory_guard import head_term_overlaps
+            # Verifying this account covers every current and pre-arranged Head term.
+            proof["headTerm"] = terms[0]
+            proof["headTerms"] = terms
+            proof["headOverlaps"] = head_term_overlaps(session, target.prefect_id, [
+                (date.fromisoformat(term["start"]), date.fromisoformat(term["end"])) for term in terms])
         return {**proof, "fingerprint": digest(proof)}, actor, target, selected, normalized, session_logins
 
     def preview(self, target_id, action, **kwargs):
@@ -227,6 +244,8 @@ class MemberSecurity:
                 raise WorkflowConflictError("The security impact changed. Review the current state.")
             if action in {"suspend", "resume"}:
                 target.status = "suspended" if action == "suspend" else "active"
+            elif action == "confirm_head":
+                target.authority = "head"
             elif action in {"disable_login", "enable_login"}:
                 selected.enabled = action == "enable_login"
                 selected.version += 1
@@ -242,14 +261,14 @@ class MemberSecurity:
                     row.valid_after = cutoff
                     if row is not selected:
                         row.version += 1
-                if action in {"resume", "enable_login"}:
+                if action in {"resume", "enable_login", "confirm_head"}:
                     session_effect["sessionVerificationNotBefore"] = cutoff
             target.version += 1
             record_event(session, self.workflow, command_id=command_id, actor=actor, target=target, kind=action,
                 evidence={"review": review, "reason": reason, "resultVersion": target.version, **session_effect})
             return {"accountId": target.id, "version": target.version, "action": action,
                 "verificationRequired": action == "add_login", "notificationRecorded": True, **session_effect}
-        return self.portal._command("identity_security_changed", command_id,
+        return self.portal._observed_command("identity_security_changed", command_id,
             {"accountId": target_id, "action": action, "version": expected_version, "fingerprint": fingerprint,
              "loginId": login_id, "mailbox": member_subject(email) if email else None, "reason": reason},
             perform, system_admin=True)

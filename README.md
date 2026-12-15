@@ -83,7 +83,7 @@ $env:SING_YIN_LOG_DIR = 'data/practice/logs'
 .\.venv\Scripts\python.exe -B -X utf8 -m nicegui_app.launcher
 ```
 
-開啟[本機練習頁](http://127.0.0.1:8090/)。按 Ctrl+C 停止。練習模式會把模擬資料保存在 `data/practice/`，演示模式只供暫時體驗。
+開啟[本機練習頁](http://127.0.0.1:8090/)。按 Ctrl+C 停止。這個入口讓你用模擬資料練習排更，改動保存在 `data/practice/`。如要切換角色，請使用另行配置的演示模式。
 
 校內登入和電郵通知需另行設定。
 

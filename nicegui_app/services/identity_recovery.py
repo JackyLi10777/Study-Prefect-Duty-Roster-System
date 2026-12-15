@@ -8,7 +8,7 @@ from nicegui_app.persistence.backup_policy import validate_backup_frontier
 from nicegui_app.persistence.models import (MemberAccountRecord, LoginIdentityRecord, GlobalGrantRecord,
     IdentitySecurityEventRecord, PersonNoticeRecord, OperationCommandRecord, PersonRecord,
     PersonCorrectionRecord, PersonMergeRecord, LoginTransferRecord, MemberEmailRecord,
-    TeacherReaderRecord, TeacherReaderRevisionRecord, BackupObligationRecord)
+    TeacherReaderRecord, TeacherReaderRevisionRecord, BackupObligationRecord, TeamMembershipRecord)
 from nicegui_app.services.workflow_types import WorkflowError
 from nicegui_app.persistence.notification_delivery_models import NotificationOutboxRecord, NotificationAttemptRecord
 
@@ -41,6 +41,19 @@ def _backup_frontier_contract(commands, obligations):
         raise WorkflowError(str(error)) from error
 
 
+def _head_terms(session, accounts, day):
+    # Current account rows are carried forward separately. Compare against those
+    # same accounts before restoring any older term that could revive authority.
+    people = {row["prefect_id"] for row in accounts if row["authority"] == "head" and row["account_kind"] == "member"}
+    if not people:
+        return []
+    member = TeamMembershipRecord
+    return [tuple(row) for row in session.execute(select(member.person_id, member.membership_id,
+        member.starts_on, member.ends_before).where(member.person_id.in_(people),
+        member.team_id == "study_prefects", member.active.is_(True), member.role_code == "head",
+        member.ends_before > day).order_by(member.membership_id))]
+
+
 def capture_security(session):
     _validate_readers(session)
     from nicegui_app.services.notification_delivery_recovery import capture_delivery_policy
@@ -54,6 +67,11 @@ def capture_security(session):
                 for record in session.scalars(select(model)).all()]
         snapshot[model.__tablename__] = rows
         commands.update(row["command_id"] for row in rows)
+    from nicegui_app.services.member_authorization import member_business_time
+    clock = member_business_time(session)
+    snapshot["head_day"] = clock.membership_date
+    snapshot["head_utc"] = clock.utc_now
+    snapshot["head_terms"] = _head_terms(session, snapshot["member_accounts"], snapshot["head_day"])
     snapshot["commands"] = [{column.name: getattr(record, column.name) for column in OperationCommandRecord.__table__.columns}
         for record in session.scalars(select(OperationCommandRecord).where(OperationCommandRecord.command_id.in_(commands)))]
     if len(snapshot["commands"]) != len(commands) or any(row["status"] != "committed" for row in snapshot["commands"]):
@@ -92,6 +110,9 @@ def preserve_security(session, snapshot):
         raise WorkflowError("The backup predates a current account's person. Resolve identity recovery before restoring.")
     if any(row['person_id'] not in person_ids for row in snapshot['teacher_reader_current']):
         raise WorkflowError('The backup predates a prepared reader person; recovery review is required.')
+    if "head_utc" not in snapshot or "head_day" not in snapshot or snapshot.get("head_terms") != _head_terms(
+            session, snapshot["member_accounts"], snapshot["head_day"]):
+        raise WorkflowError("The backup changes Head appointments. Review the handover before restoring.")
     for model in SECURITY_MODELS:
         live = {_key(model, row): row for row in snapshot[model.__tablename__]}
         if model in {PersonCorrectionRecord, PersonMergeRecord}:
@@ -123,6 +144,10 @@ def preserve_security(session, snapshot):
         for row in snapshot[model.__tablename__]:
             session.merge(model(**row))
         session.flush()
+    # Live accounts and login states have now been merged into the isolated candidate.
+    from nicegui_app.services.member_authorization import collaboration_policy
+    from nicegui_app.services.member_directory_guard import preserve_head_timezone
+    preserve_head_timezone(session, snapshot["head_utc"], snapshot["head_day"], collaboration_policy(session)[1].timezone)
     for row in snapshot["security_notices"]:
         existing = session.get(PersonNoticeRecord, (row["event_id"], row["person_id"]))
         presentation = {'read_at', 'archived_at', 'state_version'}

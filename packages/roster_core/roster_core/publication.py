@@ -159,7 +159,8 @@ def _questionnaire_markers(plan):
         for item in person.dated_availability or () if item.blocker == "questionnaire_continuing"}
 
 
-def _continuing_fact(value, cell):
+def continuing_duty_fact(value, cell):
+    """Stable person, seat, service time and room, independent of display names."""
     row = row_for_seat(value.plan.schedule, cell.key)
     return occupancy_rules.fact_for(value.plan, value.identity.value, cell), row.room
 
@@ -176,7 +177,7 @@ def _validate_questionnaire_continuity(previous, current):
         if cell.state != "assigned" or (cell.prefect_id, cell.key.duty_date) not in markers:
             continue
         original = before.get(cell.key)
-        if original is None or _continuing_fact(previous, original) != _continuing_fact(current, cell):
+        if original is None or continuing_duty_fact(previous, original) != continuing_duty_fact(current, cell):
             raise PublicationError("Questionnaire continuation cannot move, restore or change an assignment's person, service or room.")
 
 

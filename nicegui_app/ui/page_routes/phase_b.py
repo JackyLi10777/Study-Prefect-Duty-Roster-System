@@ -31,7 +31,7 @@ async def phase_b():
             service = get_member_portal().phase_b()
             initial = await run.io_bound(service.page)
         except PermissionError:
-            ui.label(L("只有系統管理員可核對跨隊伍資料。", "Only system administrators can review cross-team data.")).props("role=alert data-testid=phase-b-denied")
+            ui.label(L("只有現任 Head 可核對跨隊伍資料。", "Only a current Head can review cross-team data.")).props("role=alert data-testid=phase-b-denied")
             return
         except Exception:
             ui.label(L("暫時無法載入跨隊伍資料。", "Cross-team data is unavailable.")).props("role=alert")

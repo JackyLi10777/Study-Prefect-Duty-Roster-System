@@ -69,6 +69,12 @@
 :is(.workbench-controls,[data-sy-workspace=true]) .sy-roster-stage-context {display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;padding:12px 0;border-bottom:1px solid var(--sy-line);color:var(--sy-muted)}
 :is(.workbench-controls,[data-sy-workspace=true]) .sy-task-tabs {border-bottom:1px solid var(--sy-line);min-height:44px}
 :is(.workbench-controls,[data-sy-workspace=true]) .sy-task-tabs .q-tab {min-height:44px;border-radius:var(--sy-radius-control);text-transform:none}
+.sy-task-tabs {container-type:inline-size}
+@container (max-width:42rem) {
+  .sy-task-tabs .q-tabs__content .q-tab {flex:1 1 0;min-width:0;height:auto;padding:6px 3px}
+  .sy-task-tabs .q-tab .q-tab__content {width:100%;min-width:0;align-self:flex-start;justify-content:flex-start;gap:4px}
+  .sy-task-tabs .q-tab .q-tab__label {white-space:normal;text-wrap:balance;line-height:1.3;overflow-wrap:anywhere}
+}
 /* Match the original command-center canvas without loading another theme. */
 body:has(.workbench-controls) {background-color:var(--sy-v2-canvas,var(--sy-ground));background-image:radial-gradient(circle at 76% -16%,color-mix(in srgb,var(--sy-role-action-soft) 62%,transparent),transparent 32rem),linear-gradient(180deg,color-mix(in srgb,var(--sy-v2-canvas,var(--sy-ground)) 97%,var(--sy-surface)),var(--sy-v2-canvas,var(--sy-ground)));background-attachment:fixed;color:var(--sy-ink);font-family:var(--sy-font-ui);accent-color:var(--sy-role-action);caret-color:var(--sy-role-action)}
 .workbench-controls.member-surface {font-family:var(--sy-font-ui);font-size:var(--sy-text-body);line-height:1.6;color:var(--sy-ink);gap:var(--sy-space-5)}
@@ -234,24 +240,24 @@ body:has(.workbench-controls) .workbench-receipt[data-receipt-state=backup-pendi
 .workbench-controls .trial-member-home .trial-notice-context {padding:16px;background:var(--sy-role-action-soft);border-radius:var(--sy-radius-control);margin:0 0 16px}
 .workbench-controls .member-live .trial-member-secondary {margin-top:24px;border-top:1px solid var(--sy-line);padding-top:16px}
 .workbench-controls [data-testid=member-other-tasks] > h2 {margin-bottom:8px}
-.workbench-controls details > summary:not(.trial-navigation-group-title) {
+:is(.workbench-controls, .weave-workspace) details > summary:not(.trial-navigation-group-title) {
   position:relative;display:block;list-style:none;min-block-size:44px;box-sizing:border-box;
   padding:10px 44px 10px 12px;cursor:pointer;font-weight:600;overflow-wrap:anywhere;
   color:var(--sy-ink);background:var(--sy-surface);
   border:1px solid var(--sy-control-boundary);border-radius:var(--sy-radius-control)
 }
-.workbench-controls details > summary:not(.trial-navigation-group-title)::-webkit-details-marker {display:none}
-.workbench-controls details > summary:not(.trial-navigation-group-title)::after {
+:is(.workbench-controls, .weave-workspace) details > summary:not(.trial-navigation-group-title)::-webkit-details-marker {display:none}
+:is(.workbench-controls, .weave-workspace) details > summary:not(.trial-navigation-group-title)::after {
   content:"";position:absolute;inset-inline-end:17px;top:calc(50% - 5px);
   width:8px;height:8px;border:solid var(--sy-role-action);border-width:0 2px 2px 0;
   transform:rotate(45deg);pointer-events:none
 }
-.workbench-controls details[open] > summary:not(.trial-navigation-group-title)::after {transform:translateY(3px) rotate(225deg)}
-.workbench-controls details > summary:not(.trial-navigation-group-title):hover {background:var(--sy-role-action-soft)}
-.workbench-controls details > summary:not(.trial-navigation-group-title):focus-visible {outline:2px solid var(--sy-focus);outline-offset:2px}
+:is(.workbench-controls, .weave-workspace) details[open] > summary:not(.trial-navigation-group-title)::after {transform:translateY(3px) rotate(225deg)}
+:is(.workbench-controls, .weave-workspace) details > summary:not(.trial-navigation-group-title):hover {background:var(--sy-role-action-soft)}
+:is(.workbench-controls, .weave-workspace) details > summary:not(.trial-navigation-group-title):focus-visible {outline:2px solid var(--sy-focus);outline-offset:2px}
 @media (forced-colors:active) {
-  .workbench-controls details > summary:not(.trial-navigation-group-title),
-  .workbench-controls details > summary:not(.trial-navigation-group-title)::after {border-color:ButtonText}
+  :is(.workbench-controls, .weave-workspace) details > summary:not(.trial-navigation-group-title),
+  :is(.workbench-controls, .weave-workspace) details > summary:not(.trial-navigation-group-title)::after {border-color:ButtonText}
 }
 .workbench-controls .attendance-history {list-style:none;margin:0;padding:0;max-width:44rem}
 .workbench-controls .attendance-history > li {position:relative;padding-inline-start:24px;overflow-wrap:anywhere}
@@ -350,6 +356,11 @@ body:has(.workbench-controls) :is(.q-dialog,.q-menu) :focus-visible {outline:2px
 .duty-change-person {font-weight:650}
 .workbench-controls .sy-person-search>.q-field {flex:1 1 9.5rem;min-width:0}
 .workbench-controls .sy-person-search>.q-btn {flex:0 0 auto;max-width:100%}
+.workbench-controls .sy-transfer-fields {display:grid;grid-template-columns:minmax(0,1fr)}
+.workbench-controls .sy-transfer-fields>.q-field {min-width:0}
+@media(min-width:72rem) {
+  .workbench-controls .sy-transfer-fields {grid-template-columns:minmax(0,1fr) minmax(0,1.3fr) minmax(0,1fr)}
+}
 .workbench-controls :is([data-testid=attribution-resources],[data-testid=scheduling-editor],[data-testid=correction-impact]):empty {display:none}
 .sy-identity-names,.sy-identity-totals {display:grid;gap:.375rem 1.25rem;width:100%;margin:0 0 .75rem;overflow-wrap:anywhere}
 .sy-identity-names {grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -594,3 +605,13 @@ body:has(.workbench-controls) :is(.q-dialog,.q-menu) :focus-visible {outline:2px
   .sy-demo :is([data-testid=demo-publish],[data-testid=demo-generate],[data-testid=demo-member-view]) { width: 100%; }
   .sy-demo .sy-demo-rules { font-size: 15px; }
 }
+
+.sy-head-term-note {
+  width: 100%;
+  border-inline-start: 3px solid var(--sy-accent);
+  padding-inline-start: .75rem;
+  white-space: pre-line;
+  text-wrap: pretty;
+  line-height: 1.6;
+}
+.sy-head-term-note::first-line { font-weight: 600; }

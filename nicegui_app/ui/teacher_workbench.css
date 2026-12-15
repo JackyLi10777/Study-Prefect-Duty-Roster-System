@@ -4,10 +4,9 @@
 .teacher-workbench .teacher-reader-name {font-size:14px;color:var(--sy-muted);overflow-wrap:anywhere}
 .teacher-workbench .teacher-reader-actions a {display:inline-flex;align-items:center;min-height:44px}
 .teacher-workbench [data-testid=reader-content] {gap:16px}
-.teacher-workbench .teacher-roster-navigation {display:flex;flex-wrap:wrap;gap:4px 24px;width:100%;border-block:1px solid var(--sy-line);padding-block:8px}
-.teacher-workbench .teacher-roster-navigation a {font-size:15px}
-.teacher-workbench .teacher-publication {width:100%;min-width:0;scroll-margin-top:24px;padding-top:12px}
-.teacher-workbench .teacher-publication+.teacher-publication {margin-top:24px;padding-top:28px;border-top:1px solid var(--sy-line)}
+.teacher-workbench .teacher-roster-picker {width:min(100%,10.5rem);margin-inline-start:auto}
+.teacher-workbench .teacher-publication {width:100%;min-width:0}
+.teacher-workbench .teacher-publication-heading {border-top:1px solid var(--sy-line);padding-top:16px}
 .teacher-workbench .teacher-publication-heading {display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:12px 24px;margin-bottom:16px}
 .teacher-workbench .teacher-publication-heading>.column {min-width:0;flex:1 1 220px}
 .teacher-workbench .teacher-publication-title[role=heading] {font-size:var(--sy-text-section);line-height:1.35;font-weight:700;margin:0;overflow-wrap:anywhere}
@@ -30,10 +29,8 @@
 @media(max-width:600px) {
  .teacher-workbench .member-workbench-header-actions {gap:8px}
  .teacher-workbench .teacher-publication-title[role=heading] {font-size:var(--sy-text-section)}
- .teacher-workbench .teacher-publication-heading {gap:8px;margin-bottom:12px}
- .teacher-workbench .teacher-publication-heading>.column {flex-basis:100%}
- .teacher-workbench .teacher-roster-navigation {flex-wrap:nowrap;overflow-x:auto;max-width:100%;gap:0 20px;scroll-padding-inline:4px}
- .teacher-workbench .teacher-roster-navigation a {flex:0 0 auto;white-space:nowrap}
+ .teacher-workbench .teacher-publication-heading {gap:8px;margin-bottom:12px;padding-top:12px}
+ .teacher-workbench .teacher-publication-heading>.column {flex-basis:160px}
  .teacher-workbench .weave-day-row {padding:8px 12px;gap:8px}
 }
 @media(forced-colors:active) {

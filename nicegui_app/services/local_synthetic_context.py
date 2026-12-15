@@ -72,10 +72,11 @@ def _command_proof(workflow, context_id):
             "backupPolicyVersion": row.backup_policy_version}
 
 
-def _templates(workflow, context_id):
+def _templates(workflow, context_id, *, legacy=False):
     result = {}
     with workflow._session() as session:
-        for role in ROLES:
+        # Validate the complete original seal before retiring a former synthetic role.
+        for role in (*ROLES, "system_administrator") if legacy else ROLES:
             provider = "local-synthetic:" + context_id + ":" + role
             subject = federated_subject("synthetic", provider)
             mailbox = member_subject(context_id + "-" + role + "@demo.example.test")
@@ -111,13 +112,14 @@ def prepare_identities(workflow, *, secret, directory, source):
             raise PermissionError("The durable synthetic bootstrap manifest is invalid.")
         context_id = value["contextId"]
         if (plain_file(started_path).read_text(encoding="ascii") != context_id
-                or value["templates"] != _templates(workflow, context_id)
+                or type(value["templates"]) is not dict
+                or value["templates"] != _templates(workflow, context_id, legacy="system_administrator" in value["templates"])
                 or value["commandProof"] != _command_proof(workflow, context_id)):
             raise PermissionError("The local database no longer matches its original synthetic identity proof.")
         completion = read_sealed(complete_path, key)
         if completion != {"contextId": context_id, "manifestSha256": hashlib.sha256(canonical(value)).hexdigest()}:
             raise PermissionError("Local first-use bootstrap did not complete; retain all partial artifacts.")
-        return value
+        return {**value, "templates": {role: value["templates"][role] for role in ROLES}}
     if started_path.exists() or complete_path.exists():
         raise PermissionError("Interrupted local bootstrap requires explicit recovery; it will not be reseeded.")
     from sqlalchemy import func
@@ -150,25 +152,31 @@ def prepare_identities(workflow, *, secret, directory, source):
     return value
 
 
-def authorize_role(workflow, template, role, principal, guard):
-    """The template selects an identity, never grants a role on restart/login."""
-    guard(principal)
+def resolve_synthetic_role(session, template, role, principal):
+    """Check the sealed binding within the current read or write transaction."""
+    if role not in ROLES:
+        raise PermissionError("Choose an available trial role.")
     if (principal.subject != template["subject"] or principal.identity_issuer != "synthetic"
             or principal.identity_subject != template["providerSubject"]
             or principal.verified_mailbox != template["mailbox"]):
         raise PermissionError("The synthetic provider binding differs.")
+    actor = resolve_actor(session, principal, head=role == "head",
+        require_team=role in {"head", "member", "member_counterpart"},
+        allow_reader=role == "teacher")
+    if (actor.identity.id != template["identityId"] or actor.account.id != template["accountId"]
+            or actor.person.id != template["personId"]):
+        raise PermissionError("The original synthetic identity was rebound.")
+    if role == "teacher" and actor.account.account_kind != "teacher_reader":
+        raise PermissionError("The prepared teacher must retain its restricted reader identity.")
+    return actor
+
+
+def authorize_role(workflow, template, role, principal, guard):
+    """The template selects an identity, never grants a role on restart/login."""
+    guard(principal)
     with workflow._session() as session:
         workflow._begin_consistent_read(session)
-        actor = resolve_actor(session, principal, head=role == "head",
-            system_admin=role == "system_administrator", require_team=role in {"head", "member", "member_counterpart"},
-            allow_reader=role == "teacher")
-        if (actor.identity.id != template["identityId"] or actor.account.id != template["accountId"]
-                or actor.person.id != template["personId"]):
-            raise PermissionError("The original synthetic identity was rebound.")
-        if role == "head" and actor.global_grant is not None:
-            raise PermissionError("This test Head must retain Head-only authority.")
-        if role == "teacher" and actor.account.account_kind != "teacher_reader":
-            raise PermissionError("The prepared teacher must retain its restricted reader identity.")
+        resolve_synthetic_role(session, template, role, principal)
     # Same current reader-history/publication checks as the actual reader page.
     if role == "teacher":
         context = PageContext.create(principal, request_reference="local-provider")
