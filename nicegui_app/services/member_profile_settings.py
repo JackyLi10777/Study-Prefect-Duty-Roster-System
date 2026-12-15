@@ -57,7 +57,7 @@ def head_contact_in_session(session):
         account = session.get(MemberAccountRecord, row.actor_account_id)
         verified = session.scalar(select(MemberAccountRecord.id).where(MemberAccountRecord.id == row.actor_account_id,
             has_verified_login()))
-        if (account and account.status == 'active' and account.authority == 'head' and verified
+        if (account and account.status == 'active' and account.account_kind == 'member' and account.authority == 'head' and verified
                 and account.prefect_id == row.person_id and member.active and member.role_code == 'head'
                 and member.starts_on <= today < member.ends_before):
             head = {**json.loads(row.review)['values'], 'scope': json.loads(row.review)['scope'], 'revision': row.revision}

@@ -13,7 +13,7 @@ from nicegui_app.demo_contract import DemoUnavailable, DemoCapacityError
 
 _MEMBER_ROLES = frozenset({"member", "member_counterpart"})
 OPERATIONS = {
-    "view": (False, frozenset({"head", "member", "member_counterpart", "teacher", "system_administrator", "workspace"})),
+    "view": (False, frozenset({"head", "member", "member_counterpart", "teacher", "workspace"})),
     "head.generate": (True, {"head"}), "head.publish": (True, {"head"}),
     "head.nonservice.snapshot": (False, {"head"}), "head.nonservice.record": (True, {"head"}),
     "head.availability.preview": (False, {"head"}), "head.availability.decide": (True, {"head"}),
@@ -24,7 +24,7 @@ OPERATIONS = {
     "member.exchange.act": (True, _MEMBER_ROLES),
     "member.cover.choices": (False, _MEMBER_ROLES), "member.cover.preview": (False, _MEMBER_ROLES),
     "member.cover.submit": (True, _MEMBER_ROLES),
-    "sa.reader.preview": (False, {"system_administrator"}), "sa.reader.apply": (True, {"system_administrator"}),
+    "sa.reader.preview": (False, {"head"}), "sa.reader.apply": (True, {"head"}),
     "workspace.import.preview": (False, {"workspace"}), "workspace.import.commit": (True, {"workspace"}),
     "workspace.clock.advance": (False, {"workspace"}),
 }
@@ -119,10 +119,8 @@ def seed_synthetic_roles(workflow, *, scenario_date: date, context_id: str, life
             selected["member"] = person
         elif item["role"] == "study_prefect" and "member_counterpart" not in selected:
             selected["member_counterpart"] = person
-    for role, name, rank in (("head", "合成首席", "head"),
-            ("system_administrator", "合成系統管理員", "study_prefect")):
-        selected[role] = operator.create_prefect(PrefectInput(name_zh=name, form="F.6", class_name="6A",
-            role_code=rank, available_days=(), year_start=year_start), command_id="synthetic-person-" + role)
+    selected["head"] = operator.create_prefect(PrefectInput(name_zh="合成首席", form="F.6", class_name="6A",
+        role_code="head", available_days=(), year_start=year_start), command_id="synthetic-person-head")
     account_ids = {}
     for role, person in selected.items():
         email = context_id + "-" + role + "@demo.example.test"
@@ -133,16 +131,13 @@ def seed_synthetic_roles(workflow, *, scenario_date: date, context_id: str, life
     def authorities(session):
         require_context(context_id, bootstrap=True)
         head = session.get(MemberAccountRecord, account_ids["head"])
-        manager = session.get(MemberAccountRecord, account_ids["system_administrator"])
-        if head is None or manager is None:
+        if head is None:
             raise DemoUnavailable("Synthetic fixture authority is incomplete.")
         head.authority = "head"
         head.version += 1
         head.command_id = "synthetic-role-authority"
-        session.add(GlobalGrantRecord(account_id=manager.id, grant="system_administrator", active=True,
-            version=1, command_id="synthetic-role-authority"))
         return {"contextId": context_id, "synthetic": True, "headAccount": head.id,
-            "headVersion": head.version, "administratorAccount": manager.id}
+            "headVersion": head.version}
     local._command("local_synthetic_roles_initialized", "synthetic-role-authority",
         {"contextId": context_id, "synthetic": True}, authorities, setup=True)
     from roster_core.collaboration_policy import CollaborationPolicy, v10_self_service
@@ -151,9 +146,9 @@ def seed_synthetic_roles(workflow, *, scenario_date: date, context_id: str, life
         expected_revision=0, command_id="synthetic-collaboration-policy")
     reader_id = str(uuid4())
     teacher_email = context_id + "-teacher@demo.example.test"
-    review = portals["system_administrator"].teacher_readers().preview(reader_id, expected_version=0,
+    review = portals["head"].teacher_readers().preview(reader_id, expected_version=0,
         action="grant", name="合成老師", email=teacher_email, reason="Explicit local fictional reader")
-    portals["system_administrator"].teacher_readers().apply(review=review["review"], fingerprint=review["fingerprint"],
+    portals["head"].teacher_readers().apply(review=review["review"], fingerprint=review["fingerprint"],
         confirmed=True, command_id="synthetic-reader-preparation")
     teacher = portal("teacher")
     teacher.activate(command_id="synthetic-reader-activate")
@@ -225,13 +220,11 @@ def invoke(registry, workspace, lease, operation, payload, command_id):
                 drafts.append({**item, "version": snapshot.version, "plan": snapshot.draft})
             return {"openingPolicy": portal.head_roster_policy(workspace.fixture["yearStart"]), "drafts": drafts,
                 "publications": publications, "availabilityRequests": portal.head_availability_request_page(),
-                "authority": portal.security().page()}
+                "authority": portal.security().page(), "readers": portal.teacher_readers().directory()}
         if lease.role in _MEMBER_ROLES:
             return {"home": portal.home_snapshot(), "availability": portal.my_availability(),
                 "requests": portal.my_availability_request_page(), "exchanges": portal.exchange_requests(),
                 "notifications": portal.notification_page()}
-        if lease.role == "system_administrator":
-            return {"authority": portal.security().page(), "readers": portal.teacher_readers().directory()}
         return {"limits": asdict(registry.limits), "people": workspace.fixture["operator"].prefects(),
             "scenarioTimeUtc": workspace.scenario.isoformat() + "Z"}
     if operation == "head.generate":

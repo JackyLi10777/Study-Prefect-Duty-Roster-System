@@ -110,6 +110,10 @@
 
 /* Explicit trial task views preserve panel state without stacking whole workflows. */
 .head-desk-trial .head-desk-grid {grid-template-columns:minmax(0,1fr);gap:16px}
+.head-desk-trial .head-desk-grid:has(>.head-desk-main:empty),
+.head-desk-trial .head-desk-status:not(:has(>:not(:empty))) {display:none}
+.head-desk-trial .head-task-overview {border-top:1px solid var(--sy-line);padding-top:24px}
+.head-desk-trial .head-queue-clear {font-size:var(--sy-text-body,16px);color:var(--sy-muted)}
 .head-workbench .head-task-overview {
   display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--sy-space-6);
   padding-block:var(--sy-space-4)
@@ -139,7 +143,7 @@
 .head-desk-rail .head-desk-management a+a {border-top:0}
 .head-desk-rail .head-desk-management {border-block:1px solid var(--sy-line)}
 @media(max-width:1000px) {
-  .head-workbench .head-task-overview {grid-template-columns:minmax(0,1fr);gap:20px;padding-block:0}
+  .head-workbench .head-task-overview {grid-template-columns:minmax(0,1fr);gap:20px;padding-block:16px 0}
   .head-desk-rail .head-desk-management {grid-template-columns:minmax(0,1fr);gap:0}
   .head-desk-rail .head-desk-management a+a {border-top:1px solid var(--sy-line)}
   .head-review-start {border:0;border-top:1px solid var(--sy-line);padding:16px 0 0}

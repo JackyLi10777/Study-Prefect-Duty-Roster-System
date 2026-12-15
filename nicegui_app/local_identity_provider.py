@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass, asdict, replace
 import hashlib
 import hmac
 from http.cookies import SimpleCookie, CookieError
@@ -32,10 +32,10 @@ ROLES = {
     "member": ("成員 A / Member A", "/members"),
     "member_counterpart": ("成員 B / Member B", "/members"),
     "teacher": ("老師 / Teacher", "/members/rosters"),
-    "system_administrator": ("System Administrator", "/members/security/manage"),
 }
 OPERATOR_ROLE = "operator"
-OPERATOR_ENTRY = ("本機合成維護操作者 / Local synthetic operator", "/")
+MAINTENANCE_PATH = "/local/maintenance"
+_RETIRED_ADMIN = "system_administrator"
 COOKIE = "sw_local_session"
 CHALLENGE = "sw_local_challenge"
 _TOKEN = re.compile(r"^[A-Za-z0-9_-]{43}$")
@@ -141,8 +141,8 @@ class LocalIdentityProvider:
         self.templates = templates
         self.authorize, self.revoke = authorize, revoke
         self.operator_authorize = operator_authorize
-        self.operator_subject = "local-synthetic-operator:" + derive(secret, "operator-subject").hex()
-        self.roles = {**ROLES, **({OPERATOR_ROLE: OPERATOR_ENTRY} if operator_authorize is not None else {})}
+        self.roles = dict(ROLES)
+        self.operator_subject = templates["head"]["subject"]
         self.stopped = stopped or (lambda _: None)
         self.boot = secrets.token_hex(16)
         self.signing = derive(secret, "origin-signing").hex()
@@ -173,7 +173,7 @@ class LocalIdentityProvider:
                 raise ValueError("Session evidence is invalid.")
             # A disabled optional operator may remain in authenticated history.
             # It can be retired, but active()/login()/token() must not admit it.
-            if (type(row["role"]) is not str or row["role"] not in {*ROLES, OPERATOR_ROLE} or type(row["sid"]) is not str
+            if (type(row["role"]) is not str or row["role"] not in {*ROLES, OPERATOR_ROLE, _RETIRED_ADMIN} or type(row["sid"]) is not str
                     or not _SID.fullmatch(row["sid"])
                     or not re.fullmatch(r"[a-f0-9]{32}", str(row["boot"]))
                     or type(row["ended"]) is not bool or type(row["issued"]) is not int or type(row["expires"]) is not int
@@ -199,7 +199,7 @@ class LocalIdentityProvider:
             return digest, self.rows.get(digest)
 
     def token(self, row, method, target):
-        if row.role not in self.roles:
+        if row.role not in self.roles and not (row.role == OPERATOR_ROLE and self.operator_authorize is not None):
             raise PermissionError("This local identity is not enabled in the current composition.")
         return self._signed_token(row, method, target)
 
@@ -230,10 +230,23 @@ class LocalIdentityProvider:
         self._authorize(row, principal)
         return row
 
+    def maintenance_identity(self, principal):
+        """Re-open the issued Head session for a retained operator callback."""
+        if self.operator_authorize is None or principal.subject != self.operator_subject or principal.mode.value != "admin":
+            raise PermissionError("Head maintenance is not available.")
+        with self.lock:
+            sessions = self._read()
+        row = next((item for item in sessions.values() if item.sid == principal.session_id and
+                    item.boot == self.boot and not item.ended and item.role == OPERATOR_ROLE), None)
+        if row is None or row.expires <= int(time.time()):
+            raise PermissionError("This maintenance session has ended.")
+        return self.principal(replace(row, role="head"))
+
     def _authorize(self, row, principal):
         if row.role == OPERATOR_ROLE:
             if self.operator_authorize is None:
                 raise PermissionError("The local synthetic operator is not enabled.")
+            self.authorize("head", self.principal(replace(row, role="head")))
             self.operator_authorize(principal)
         else:
             self.authorize(row.role, principal)
@@ -253,7 +266,7 @@ class LocalIdentityProvider:
         row = matches[0]
         self._authorize(row, self.principal(row))
 
-    def end(self, cookie, *, view_scope=None):
+    def end(self, cookie, *, view_scope=None, switching=False):
         digest, row = self._known(cookie)
         now = int(time.time())
         if view_scope is not None and (row is None or row.expires <= now):
@@ -266,16 +279,22 @@ class LocalIdentityProvider:
             # Commit the existing durable denial before cookie removal. A known
             # sealed operator can be retired after its composition was disabled;
             # that proof is never returned as current request authority.
-            if row.role == OPERATOR_ROLE and self.operator_authorize is None:
+            if row.role == _RETIRED_ADMIN:
+                # An older sealed row is never admissible in this boot. Its
+                # provider subject is no longer in the current chooser.
+                if view_scope is not None:
+                    raise _SessionChanged
+            elif row.role == OPERATOR_ROLE and self.operator_authorize is None:
                 target = "/auth/status"
                 principal = verify_origin_principal(self._signed_token(row, "GET", target),
                     expected_binding=origin_request_binding(method="GET", public_host=self.host, path_and_query=target),
                     environment=self.environment)
             else:
                 principal = self.principal(row)
-            if view_scope is not None and view_scope != session_view_scope(principal):
-                raise _SessionChanged
-            self.revoke(principal)
+            if row.role != _RETIRED_ADMIN:
+                if view_scope is not None and view_scope != session_view_scope(principal):
+                    raise _SessionChanged
+                self.revoke(principal)
         # Never hold the provider lock while stopping owner-bound Demo work.
         # Retain the issued SID if cleanup fails, so explicit retry can finish it.
         cleanup = self.stopped(self.demo_owner(row))
@@ -283,7 +302,9 @@ class LocalIdentityProvider:
             raise RuntimeError("Owned Demo cleanup is incomplete; retain the session identity for explicit retry.")
         with self.lock:
             self.rows = self._read()
-            self.rows[digest] = Session(row.role, row.sid, row.issued, row.expires, row.boot, True)
+            if switching and (self.rows.get(digest) != row or row.ended):
+                raise _SessionChanged
+            self.rows[digest] = replace(row, ended=True)
             self._save()
 
     def login(self, role, old_cookie):
@@ -291,8 +312,24 @@ class LocalIdentityProvider:
             raise PermissionError("Choose one of the fixed synthetic roles.")
         now = int(time.time())
         row = Session(role, secrets.token_urlsafe(16), now, now + 3600, self.boot)
+        return self._issue(row, old_cookie)
+
+    def switch_maintenance(self, current, view_scope):
+        if self.operator_authorize is None:
+            raise PermissionError("Local maintenance is disabled.")
+        old = self.active(current)
+        if old.role not in {"head", OPERATOR_ROLE}:
+            raise PermissionError("Only a current Head may use maintenance.")
+        if not hmac.compare_digest(session_view_scope(self.principal(old)), view_scope):
+            raise _SessionChanged
+        mode = OPERATOR_ROLE if old.role == "head" else "head"
+        # No new login or extension of the original credential lifetime.
+        return self._issue(replace(old, role=mode, sid=secrets.token_urlsafe(16)), current, view_scope=view_scope)
+
+    def _issue(self, row, old_cookie, *, view_scope=None):
         self._authorize(row, self.principal(row))
-        self.end(old_cookie)
+        self.end(old_cookie, view_scope=view_scope, switching=view_scope is not None)
+        now = int(time.time())
         cookie = secrets.token_urlsafe(32)
         with self.lock:
             self.rows = self._read()
@@ -442,7 +479,7 @@ class LocalIdentityMiddleware:
                 page = trial_sign_in_document(self.provider.roles, nonce, demo_enabled=show_demo)
                 return await _reply(send, 200, page, content_type="text/html; charset=utf-8",
                     headers=[_cookie(CHALLENGE, challenge), (b"content-security-policy", b"default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")])
-            if not websocket and scope.get("path") == "/local/login" and method == "POST":
+            if not websocket and scope.get("path") in {"/local/login", MAINTENANCE_PATH} and method == "POST":
                 if headers.get("content-type", "").split(";", 1)[0] != "application/x-www-form-urlencoded":
                     raise PermissionError("Use the fixed local role form.")
                 body = bytearray()
@@ -457,6 +494,13 @@ class LocalIdentityMiddleware:
                         if not message.get("more_body", False):
                             break
                 fields = _unique(parse_qsl(body.decode("ascii"), strict_parsing=True, max_num_fields=2))
+                if scope["path"] == MAINTENANCE_PATH:
+                    if self.demo_enabled or set(fields) != {"view"} or not _HEX.fullmatch(fields["view"]):
+                        raise PermissionError("Use the Head workspace to change mode.")
+                    cookie, row = await asyncio.to_thread(self.provider.switch_maintenance, current, fields["view"])
+                    destination = "/" if row.role == OPERATOR_ROLE else ROLES["head"][1]
+                    return await _reply(send, 200, {"destination": destination},
+                        headers=[_cookie(COOKIE, cookie), _cookie(CHALLENGE, "", clear=True)])
                 if set(fields) != {"role", "csrf"}:
                     raise PermissionError("Use only the fixed role and CSRF fields.")
                 self.provider.consume(cookies.get(CHALLENGE, ""), fields["csrf"], current)
@@ -506,6 +550,7 @@ class LocalIdentityMiddleware:
             inner["state"] = {**scope.get("state", {}), "service_weave_local_demo_owner": self.provider.demo_owner(row)}
             if not self.demo_enabled:
                 inner["state"].update(service_weave_trial_role=row.role,
+                    service_weave_trial_maintenance=self.provider.operator_authorize is not None and row.role in {"head", OPERATOR_ROLE},
                     service_weave_trial_navigation_key=hashlib.sha256((self.provider.boot + row.sid).encode()).hexdigest())
             if websocket:
                 async def guarded_receive():

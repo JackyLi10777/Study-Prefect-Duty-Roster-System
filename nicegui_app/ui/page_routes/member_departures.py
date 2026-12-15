@@ -35,7 +35,7 @@ async def departure_page(identity: str = ""):
             initial = await run.io_bound(service.page, membership_id=identity or None)
         except PermissionError:
             if not protected.is_deleted:
-                ui.label(L("需要本隊 Head 或另行授予的系統管理員權限。", "Own-team Head or separate System Administrator authority is required.")).props("role=alert data-testid=departure-denied")
+                ui.label(L("只有現任 Head 可處理離隊安排。", "Only a current Head can manage departures.")).props("role=alert data-testid=departure-denied")
             return
         except ValueError:
             if not protected.is_deleted:
@@ -50,8 +50,8 @@ async def departure_page(identity: str = ""):
             return
         if identity and not initial["items"]:
             ui.label(L("未能查閱指定隊籍。可搜尋目前有權查看的隊籍。", "This membership is unavailable. You can search memberships currently in scope.")).props("role=status")
-        ui.label(L("離隊日期是首個不屬於本隊的日子。結束隊籍後，身分、帳戶、已安排的當值和未完成的補當值責任仍會保留。",
-            "Ending membership does not delete the person, suspend the account, cancel duties or fulfil obligations. The end date is the first day outside this membership."))
+        ui.label(L("由離隊日期起不再屬於本隊。人員資料和帳戶會保留，已排的當值和補當值仍須處理。",
+            "Membership ends on the date you choose. The profile and account stay in place. Review any duties and return duties."))
         state = {"rows": {item["membershipId"]: item for item in initial["items"]}, "page":1,
             "has_next":initial["hasNext"], "search_term":"", "search_turn":0, "searching":False, "review":None,
             "base":None, "choices":{}, "waivers":{}, "groups":{}, "command":None, "busy":False, "generation":0,
@@ -138,8 +138,7 @@ async def departure_page(identity: str = ""):
             selected = state["rows"].get(person.value)
             if selected and selected["departureId"]:
                 end.set_value(selected["endsBefore"])
-                mode.set_options({"followup": L("處理已結束隊籍的剩餘影響", "Handle remaining impacts of committed departure")})
-                mode.set_value("followup")
+                mode.set_options({"followup": L("處理已結束隊籍的剩餘影響", "Handle remaining impacts of committed departure")}, value="followup")
             else:
                 mode.set_options({"later": L("先結束隊籍，稍後處理影響", "End membership; handle impacts later"),
                     "atomic": L("結束隊籍並一併處理所選影響", "End membership with selected adjustments")})
@@ -161,36 +160,45 @@ async def departure_page(identity: str = ""):
         pager.set_visibility(initial["hasNext"])
         previous.disable()
         following.set_enabled(initial["hasNext"])
-        authorities = {}
-        if initial["headAuthority"]:
-            authorities["team_head"] = L("本隊 Head", "Own-team Head")
-        if initial["globalAuthority"]:
-            authorities["system_administrator"] = "System Administrator"
-        authority = ui.radio(authorities, value=next(iter(authorities)) if len(authorities) == 1 else None, on_change=lambda _: selection()).props("data-testid=departure-authority")
-        authority.set_visibility(len(authorities) > 1)
         end = ui.input(L("隊籍結束日期（不包括當日）", "Membership end date (exclusive)"), on_change=lambda _: changed(impacts=True)).props("type=date data-testid=departure-end").classes("w-full")
         mode = ui.radio({"later":L("先結束隊籍，稍後處理影響", "End membership; handle impacts later"),
             "atomic":L("結束隊籍並一併處理所選影響", "End membership with selected adjustments")}, on_change=lambda _: changed(impacts=True)).props("data-testid=departure-mode")
         reason = ui.textarea(L("原因（選填）", "Reason (optional)"), on_change=lambda _: changed()).props("autogrow rows=2 maxlength=2000 data-testid=departure-reason").classes("w-full")
         details = ui.column().classes("w-full gap-2")
-        status = ui.label().style("overflow-wrap:anywhere").props("role=status aria-live=polite tabindex=-1 data-testid=departure-status")
+        status = ui.label().style("overflow-wrap:anywhere;white-space:pre-line").props("role=status aria-live=polite tabindex=-1 data-testid=departure-status")
         followup = ui.row()
 
         def terminal():
             state["generation"] += 1
             state["search_turn"] += 1
 
+        def latest_receipt(selected):
+            last = mutation.settled_receipt
+            if (last and selected and last["departureId"] == selected["departureId"]
+                    and last["caseVersion"] == selected["departureVersion"]):
+                return last
+
+        def resolved(receipt):
+            return bool(receipt and not (receipt["unresolvedAssignmentCount"] or receipt["unresolvedObligationCount"]))
+
         def sync():
             if not mutation.alive():
                 return
             locked = state["busy"] or mutation.navigation_locked()
-            for control in (query, person, authority, mode, reason):
+            for control in (query, person, mode, reason):
                 if not control.is_deleted:
                     control.set_enabled(not locked)
             selected = state["rows"].get(person.value)
             end.set_enabled(bool(not locked and (not selected or not selected["departureId"])))
-            inspect_button.set_enabled(bool(not locked and selected and authority.value and end.value and mode.value))
-            review_button.set_enabled(not locked and state["base"] is not None and not mutation.blocked())
+            inspect_button.set_enabled(bool(not locked and selected and end.value and mode.value))
+            follow = mode.value == "followup"
+            complete = follow and (resolved(latest_receipt(selected)) if state["base"] is None
+                                   else not (state["groups"] or state["waivers"]))
+            chosen = any(box.value for box in state["groups"].values()) or any(box.value for _, box in state["waivers"].values())
+            for control in (mode, reason, review_button, confirm, submit):
+                control.set_visibility(not complete)
+            review_button.set_enabled(not locked and state["base"] is not None and not mutation.blocked()
+                                      and (not follow or chosen))
             can_confirm = not locked and not mutation.blocked() and state["review"] is not None
             confirm.set_enabled(can_confirm)
             submit.set_enabled(bool(can_confirm and confirm.value))
@@ -198,14 +206,24 @@ async def departure_page(identity: str = ""):
             previous.set_enabled(browsing and state["page"] > 1)
             following.set_enabled(browsing and state["has_next"])
 
+        def describe_departure(result):
+            message = L("離隊處理已提交；帳戶保留。", "Departure handling committed; account retained.")
+            changes = result["publications"]
+            if len(changes) == 1:
+                version = changes[0]["version"]
+                message += "\n" + L(f"更表已更新至 v{version}。", f"Roster updated to v{version}.")
+            elif changes:
+                message += "\n" + L(f"已更新 {len(changes)} 份更表。", f"Updated {len(changes)} rosters.")
+            message += "\n" + L(f"未處理當值 {result['unresolvedAssignmentCount']} 項，待處理補當值 {result['unresolvedObligationCount']} 項",
+                f"Outstanding duties: {result['unresolvedAssignmentCount']}, return obligations: {result['unresolvedObligationCount']}")
+            return message
+
         mutation = AccountMutation(protected, status, test_id="departure", concise=True,
-            describe=lambda result: L("離隊處理已提交；帳戶保留。", "Departure handling committed; account retained.")
-                + f" v{result['caseVersion']} · "
-                + L(f"未處理當值 {result['unresolvedAssignmentCount']} 項，未完成的補當值 {result['unresolvedObligationCount']} 項",
-                    f"Unresolved duties: {result['unresolvedAssignmentCount']}, return obligations: {result['unresolvedObligationCount']}")
-                + " · " + backup_label(result, L("備份已核對", "Backup verified"), L("備份待修復", "Backup repair pending")),
+            describe=describe_departure,
             describe_details=lambda result: (
-                L("離隊個案參考編號：", "Departure reference: ") + result["departureId"] + "\n"
+                backup_label(result, L("備份已核對", "Backup verified"), L("備份待修復", "Backup repair pending")) + "\n"
+                + L("離隊個案版本：", "Departure case version: ") + str(result["caseVersion"]) + "\n"
+                + L("離隊個案參考編號：", "Departure reference: ") + result["departureId"] + "\n"
                 + L("操作參考編號：", "Command reference: ") + result["commandId"] + "\n"
                 + L("隊籍參考編號：", "Membership reference: ") + result["membershipId"]),
             validator=departure_receipt_matches, on_terminal=terminal, on_idle=sync, retry_backup=True)
@@ -213,9 +231,9 @@ async def departure_page(identity: str = ""):
         confirm = ui.checkbox(L("我已核對受影響的當值及處理方式", "I reviewed the affected duties and how to handle them")).props("data-testid=departure-confirm")
         def arguments():
             row = state["rows"].get(person.value)
-            if not row or not authority.value or not end.value or not mode.value:
-                raise ValueError("Select membership, authority, date and transaction choice.")
-            values = dict(expected_version=row["version"], ends_before=end.value, authority=authority.value)
+            if not row or not end.value or not mode.value:
+                raise ValueError("Select membership, end date and how to handle the change.")
+            values = dict(expected_version=row["version"], ends_before=end.value, authority=row["departureAuthority"])
             if row["departureId"]:
                 values.update(departure_id=row["departureId"], case_version=row["departureVersion"])
             return values
@@ -227,8 +245,8 @@ async def departure_page(identity: str = ""):
         async def inspect():
             if not mutation.alive() or mutation.navigation_locked() or state["busy"]:
                 return
-            if not person.value or not authority.value or not end.value or not mode.value:
-                mutation.note(L("請選擇隊籍、使用的權限、結束日期及處理方式。", "Choose the membership, acting authority, end date and transaction choice."))
+            if not person.value or not end.value or not mode.value:
+                mutation.note(L("請選擇隊籍、結束日期及處理方式。", "Choose a membership, an end date and how to handle the change."))
                 return
             changed(impacts=True)
             generation = state["generation"]
@@ -243,11 +261,14 @@ async def departure_page(identity: str = ""):
                 details.clear()
                 with details:
                     duties, obligations = len(data["affected"]), len(data["obligations"])
-                    ui.label(L(f"受影響的當值 {duties} 項，補當值安排 {obligations} 項",
-                               f"Affected duties · {duties} · Return duties · {obligations}")).classes("font-medium")
+                    if selected_mode != "followup" or duties or obligations:
+                        ui.label(L(f"受影響的當值 {duties} 項，補當值安排 {obligations} 項",
+                                   f"Affected duties · {duties} · Return duties · {obligations}")).classes("font-medium")
                     selected = state["rows"][selected_person]
-                    reference_details((L("隊籍參考編號", "Membership reference"), selected["membershipId"]),
-                                      (L("人員參考編號", "Person reference"), selected["personId"]))
+                    last = latest_receipt(selected)
+                    if not last:
+                        reference_details((L("隊籍參考編號", "Membership reference"), selected["membershipId"]),
+                                          (L("人員參考編號", "Person reference"), selected["personId"]))
                     if data["pendingRequests"]:
                         ui.label(L("待處理調更須重新核對：", "Pending changes to review: ") + str(len(data["pendingRequests"])))
                     if selected_mode == "later":
@@ -311,14 +332,20 @@ async def departure_page(identity: str = ""):
                         if args["authority"] == "system_administrator" and not initial["studyScopeSelected"]:
                             guarded_navigation_link(ui.link(L("選擇學年和隊伍，核對補當值安排", "Select the current team work scope to review return arrangements"),
                                 "/members/security/manage?task=study").classes("min-h-11"))
-                mutation.note(L("影響已載入。選定處理方式後再核對提交內容。", "Impacts loaded. Review the final submission after choosing dispositions."))
+                if selected_mode == "followup" and not (duties or obligations):
+                    mutation.note(L("已重新核對。", "Checked again.") if resolved(last)
+                        else L("沒有待處理的當值或補當值。", "No duties or return duties remain."))
+                elif selected_mode == "followup":
+                    mutation.note(L("影響已載入。請選擇這次處理的更表或補當值。", "Impacts loaded. Choose a roster or return duty to review."))
+                else:
+                    mutation.note(L("影響已載入。選定處理方式後再核對提交內容。", "Impacts loaded. Review the final submission after choosing dispositions."))
                 sync()
             except PermissionError:
                 mutation.deny()
             except Exception:
                 if mutation.alive() and generation == state["generation"]:
-                    mutation.note(L("無法核對：請確認隊籍版本、日期及權限；離隊 Head 需要 System Administrator。",
-                        "Review unavailable: check membership version, date and authority. A departing Head needs a System Administrator."))
+                    mutation.note(L("請核對結束日期並重新載入隊籍。最後一位 Head 離隊前，請先完成交接。",
+                        "Check the end date and reload the membership. Complete the handover before the last Head leaves."))
         async def review():
             if not mutation.alive() or mutation.navigation_locked() or state["busy"] or state["base"] is None:
                 return
@@ -344,8 +371,13 @@ async def departure_page(identity: str = ""):
                                     " needs a choice. Select a replacement or Explicit vacancy."))
                                 field.run_method("focus")
                                 return
-                        adjustments.extend({**item, "personId":None if field.value == "__vacant__" else field.value} for item, field in chosen)
+                        adjustments.extend({
+                        "scheduleId": item["scheduleId"], "version": item["version"], "seat": item["seat"],
+                        "personId": None if field.value == "__vacant__" else field.value,
+                    } for item, field in chosen)
                     waivers = [{"id":item["id"], "version":item["version"]} for item, field in state["waivers"].values() if field.value]
+                if selected_mode == "followup" and not (adjustments or waivers):
+                    return
                 args.update(adjustments=adjustments, waivers=waivers)
                 captured_args = deepcopy(args)
                 data = await run.io_bound(lambda: service.preview(selected_person, **captured_args))
@@ -393,6 +425,10 @@ async def departure_page(identity: str = ""):
                     state["generation"] += 1
                     details.clear()
                     confirm.set_value(False)
+                    state["rows"][identity].update(version=result["membershipVersion"], departureId=result["departureId"],
+                        departureVersion=result["caseVersion"], endsBefore=result["endsBefore"])
+                    mode.set_options({"followup": L("處理已結束隊籍的剩餘影響", "Handle remaining impacts of committed departure")}, value="followup")
+                    reason.set_value("")
                     # A confirmed departure owns this page. The matching generation was
                     # checked above and the form stays locked until this callback ends.
                     ui.run_javascript("document.body.dataset.syFormDirty = 'false'")

@@ -10,6 +10,23 @@
 .member-workbench .member-live-toolbar {display:flex;align-items:center;flex-wrap:wrap;gap:4px 16px}
 .member-workbench .member-live:has(>.member-task-grid) {display:flex;flex-wrap:wrap;align-items:center;gap:4px 20px}
 .member-workbench .member-live>.member-live-links {margin-inline-start:auto;gap:16px}
+@media(max-width:540px) {
+    .member-workbench .member-live:has(>.member-task-grid) {column-gap:8px}
+    .member-workbench .member-live>.member-live-links {gap:4px 12px}
+    .member-quick-refresh .member-read-status {max-width:8em}
+}
+.member-workbench .member-live .member-quick-refresh {width:auto;gap:2px;flex-wrap:nowrap}
+.member-workbench .member-live .member-quick-refresh button {
+    display:grid;place-items:center;min-width:44px;min-height:44px;padding:0;
+    color:var(--sy-role-action);background:transparent;box-shadow:none;border:0
+}
+.member-workbench .member-live .member-quick-refresh button:is(:hover,:focus-visible) {background:var(--sy-role-action-soft)}
+.member-quick-refresh .member-read-status {font-size:14px;font-variant-numeric:tabular-nums}
+.member-workbench .member-live:has(>.member-quick-refresh) {column-gap:12px}
+.member-workbench .member-live:has(>.member-quick-refresh)>.member-live-links {
+    width:auto;flex:1 1 auto;justify-content:space-between;gap:6px 12px;border-top:0;min-width:0
+}
+.member-workbench .member-live:has(>.member-quick-refresh)>.member-live-links p {margin:0;overflow-wrap:anywhere}
 .member-workbench .member-live>.member-live-links [data-testid=member-notifications] {font-weight:600;text-decoration:none}
 .member-workbench .member-live>.member-live-links [data-testid=member-notifications]:hover {text-decoration:underline}
 .member-workbench .member-live>:is([role=status],[role=alert],.member-task-grid) {width:100%}
@@ -50,6 +67,8 @@
 .member-workbench .member-duty-when time {color:var(--sy-role-action);font-weight:650;line-height:1.5}
 .member-workbench .member-duty-when strong {font-size:18px;line-height:1.5;font-weight:500}
 .member-workbench .member-duty-when strong span {display:inline-block}
+.member-workbench .member-duty-when strong .member-duty-divider {display:none}
+.member-workbench .member-duty-when strong {display:flex;align-items:baseline;gap:0 12px;flex-wrap:wrap}
 .member-workbench .member-duty-hours {font-weight:700}
 .member-workbench .member-duty-place>span:first-child {font-weight:600}
 .member-workbench .member-task-main>.member-live-duty {padding-block:20px}
@@ -112,7 +131,8 @@
 .member-workbench [data-testid=notification-item] {padding:20px 0;border-color:var(--sy-line);gap:8px;overflow-wrap:anywhere}
 .member-workbench [data-testid=notification-item]>.font-semibold {font-size:16px;line-height:1.5}
 .member-workbench [data-testid=notification-item]>.row:first-child>.text-lg {font-size:var(--sy-text-section);line-height:1.4}
-.member-workbench [data-testid=notification-publication-period] {font-variant-numeric:tabular-nums}
+.member-workbench :is([data-testid=notification-publication-period],[data-testid=notification-publication-arrangements]) {font-variant-numeric:tabular-nums}
+.member-workbench [data-testid=notification-publication-arrangements]::first-line {font-weight:600}
 .member-workbench [data-testid=notification-publication-message] {max-width:65ch}
 .member-workbench [data-testid=notification-item]>.row {margin-top:4px;gap:8px 12px}
 .member-workbench [data-testid=notification-publication-current] {font-size:14px;color:var(--sy-muted)}
@@ -138,6 +158,136 @@
  .member-workbench .member-live .member-live-toolbar button {font-size:14px;padding:6px 10px}
  .member-workbench .member-live>.member-live-links {border-top:1px solid var(--sy-line)}
  .member-workbench .member-live .member-task-rail h2 {margin-bottom:8px}
+}
+/* The whole duty opens its own choices. Keep help, exceptions and reservations outside the control. */
+.member-workbench .member-live .member-duty-info {display:block;min-width:0;overflow-wrap:anywhere}
+.member-workbench .member-live .member-duty-info .member-duty-place {margin-top:4px}
+.member-workbench .member-live-duty .member-change-options {margin:0}
+.member-workbench .member-live-duty .member-change-options .member-duty-actions {margin-top:12px}
+@container (min-width:36rem) {
+    .member-workbench .member-live .member-task-main .member-duty-info {
+        display:grid;grid-template-columns:minmax(10.5rem,auto) 1fr;gap:3px 20px;align-items:baseline
+    }
+    .member-task-main .member-duty-info :is(.member-duty-when,.member-duty-when strong) {display:contents}
+    .member-task-main .member-duty-date {grid-area:1/1;font-size:18px;font-weight:650}
+    .member-task-main .member-duty-when time {grid-area:2/1;font-weight:500}
+    .member-task-main .member-duty-hours {grid-area:1/2;font-size:18px}
+    .member-workbench .member-live .member-task-main .member-duty-info .member-duty-place {grid-area:2/2;margin-top:0}
+}
+.member-workbench .member-live-duty .member-change-options>summary:not(.trial-navigation-group-title) {
+    display:flex;align-items:center;justify-content:space-between;gap:8px 16px;
+    background:transparent;border:0;padding:0;font-weight:inherit;color:var(--sy-ink)
+}
+.member-workbench .member-live-duty .member-change-options>summary::after {content:none}
+.member-change-label {
+    display:inline-flex;align-items:center;justify-content:center;gap:12px;min-height:44px;
+    padding:8px 16px;color:var(--sy-role-action);background:var(--sy-role-action-soft);
+    font-weight:600;line-height:1.35;border-radius:var(--sy-radius-control);flex:none
+}
+.member-change-label::after {
+    content:"";width:8px;height:8px;border:solid currentColor;border-width:0 2px 2px 0;
+    transform:translateY(-2px) rotate(45deg)
+}
+.member-change-options[open] .member-change-label::after {transform:translateY(2px) rotate(225deg)}
+.member-change-options[open] .member-change-label,
+.member-change-options>summary:is(:hover,:focus-visible) .member-change-label {background:var(--sy-role-action);color:var(--sy-on-action)}
+.member-workbench .member-live .member-reply-prompt {
+    display:flex;width:100%;align-items:baseline;flex-wrap:wrap;gap:4px 16px;margin:10px 0 2px;
+    min-height:48px;padding:12px 16px;border-inline-start:3px solid var(--sy-role-stable);
+    border-radius:2px var(--sy-radius-control) var(--sy-radius-control) 2px;
+    background:var(--sy-role-stable-soft);color:var(--sy-ink);text-decoration:none
+}
+.member-reply-prompt time {font-variant-numeric:tabular-nums}
+.member-reply-prompt>span {display:flex;align-items:baseline;gap:4px 16px;min-width:0;flex-wrap:wrap;overflow-wrap:anywhere}
+.member-reply-decision {flex:1 1 auto}
+.member-reply-day {display:inline-block;white-space:nowrap}
+.member-reply-day::before {content:"· ";color:var(--sy-muted)}
+@media(max-width:700px) {
+    .member-workbench .member-live .member-reply-prompt {gap:6px;padding:10px 12px}
+    .member-reply-prompt>span {width:100%;gap:4px 12px}
+    .member-reply-decision time {font-size:14px}
+}
+.member-reply-prompt strong,.member-reply-open {color:var(--sy-role-stable);font-weight:650}
+.member-reply-open {margin-inline-start:auto}
+.member-reply-open span {margin-inline-start:6px}
+.member-reply-prompt:is(:hover,:focus-visible) .member-reply-open {text-decoration:underline;text-underline-offset:4px}
+.member-workbench .member-task-grid:not(:has(>.member-team))>.member-task-main {grid-column:1/-1}
+.member-workbench .member-task-rail.member-team {font-variant-numeric:tabular-nums}
+.member-workbench .member-live .member-team details {margin:0}
+.member-workbench .member-live .member-team details>summary:not(.trial-navigation-group-title) {
+    display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;gap:6px;
+    background:transparent;padding:4px 0;border:0;font-weight:400
+}
+.member-workbench .member-live .member-team details>summary::after {top:auto;bottom:14px;inset-inline-end:6px}
+.member-team-data {display:contents}
+.member-team-period {grid-area:1/2}
+.member-team-title {font-size:18px;font-weight:650}
+.member-team-period,.member-team-total {font-size:14px;color:var(--sy-muted);text-align:end}
+.member-team-mine,.member-team [data-mine] {font-weight:650;color:var(--sy-role-stable)}
+.member-bars {
+    grid-column:1/-1;display:flex;align-items:stretch;justify-content:center;gap:6px;height:122px;
+    margin-block:6px;color:var(--sy-muted);font-size:14px
+}
+.member-bin {display:flex;flex:1;flex-direction:column;align-items:center;justify-content:flex-end;gap:3px;white-space:nowrap}
+.member-column {
+    display:block;width:min(90%,34px);height:calc(var(--share) * 70px);flex:none;min-height:2px;border-radius:3px 3px 0 0;
+    background:color-mix(in srgb,var(--sy-role-action) 66%,var(--sy-surface))
+}
+.member-bin[data-mine] .member-column {background:var(--sy-role-stable)}
+.member-team-open,.member-team-close {grid-column:1/-1;padding-inline-end:28px;color:var(--sy-role-action);font-weight:550}
+.member-team details[open] .member-team-open,.member-team details:not([open]) .member-team-close {display:none}
+.member-team summary:is(:hover,:focus-visible) :is(.member-team-open,.member-team-close) {text-decoration:underline;text-underline-offset:4px}
+.member-team table {width:100%;border-collapse:collapse;margin:10px 0}
+.member-team caption {font-size:14px;color:var(--sy-muted);text-align:start;padding-block:6px}
+.member-workbench .member-live .member-team :is(th,td) {text-align:start;padding:6px 8px;border-bottom:1px solid var(--sy-line)}
+.member-workbench .member-live .member-team tr>:last-child {text-align:end}
+.member-workbench .member-live .member-team tr[data-mine]>* {color:var(--sy-role-stable);background:var(--sy-role-stable-soft)}
+.member-team tbody th {font-weight:inherit}
+.member-workbench .member-live .member-team p {font-size:14px;text-wrap:pretty;line-height:1.6}
+@media(min-width:1001px) {
+    .member-workbench .member-task-grid:has(>.member-team):has(>.member-roster-preview details:not([open])) {
+        grid-template-rows:min-content 1fr;row-gap:16px
+    }
+    .member-workbench .member-task-grid:has(>.member-roster-preview details:not([open]))>.member-team {grid-row:1/3}
+    .member-workbench .member-task-grid:has(>.member-team)>.member-roster-preview:has(details:not([open])) {grid-column:1}
+    .member-workbench .member-live .member-task-grid>.member-activity {border-top:1px solid var(--sy-line);padding-top:16px}
+    .member-workbench .member-activity>details {max-width:100%}
+    .member-workbench .member-activity>details[open] {flex-basis:100%}
+}
+@media(max-width:1000px) {
+    .member-workbench .member-live .member-task-grid .member-team {padding-top:8px}
+    .member-workbench .member-live .member-team details>summary:not(.trial-navigation-group-title) {
+        grid-template-columns:1fr minmax(40px,24%) 20px;align-items:center;gap:3px 12px
+    }
+    .member-team-title {font-size:16px;grid-column:1}
+    .member-team-data {display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 12px;grid-column:1;font-size:14px}
+    .member-team-period {order:2}
+    .member-team-period,.member-team-total {text-align:start}
+    .member-team-open,.member-team-close {display:none}
+    .member-team-total {order:3}
+    .member-team details:not([open]) .member-team-total {display:none}
+    .member-bars {grid-area:1/2/3/3;align-self:center;height:32px;gap:3px;margin:0}
+    .member-bin .member-column {width:100%;height:calc(var(--share) * 32px)}
+    .member-bin span:not(.member-column) {display:none}
+    .member-workbench .member-live .member-team details>summary::after {top:calc(50% - 5px);bottom:auto}
+}
+@container (max-width:32rem) {
+    .member-workbench .member-live-duty .member-change-options>summary:not(.trial-navigation-group-title) {
+        display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:4px 8px
+    }
+    .member-workbench .member-live .member-change-options .member-duty-info {display:contents}
+    .member-workbench .member-live .member-change-options .member-duty-place {grid-column:1/-1;margin:0}
+    .member-change-label {grid-area:1/2;padding-inline:12px;gap:9px}
+}
+@container (max-width:20rem) {
+    .member-workbench .member-live-duty .member-change-options>summary:not(.trial-navigation-group-title) {
+        display:flex;align-items:center;flex-wrap:wrap
+    }
+    .member-workbench .member-live .member-change-options .member-duty-info {display:block}
+}
+@media(forced-colors:active) {
+    .member-change-label,.member-column {border:1px solid ButtonText}
+    .member-team [data-mine] {text-decoration:underline}
 }
 @media(prefers-reduced-motion:reduce) {
  .member-workbench *, .member-workbench *::before,.member-workbench *::after {scroll-behavior:auto!important;transition:none!important;animation:none!important}

@@ -124,16 +124,20 @@ class HeadDesk:
                 ui.link(L('通知', 'Notifications'), '/members/notifications').props('tabindex=0')
                 ui.link(L('使用說明', 'Help'), '/members/help').props('tabindex=0')
         own_header.set_visibility(not self.trial)
-        ui.label(L('Head 工作台', 'Head workbench')).classes('head-desk-title').props('role=heading aria-level=1')
+        query = ui.context.client.request.query_params
+        task = query.get('task', 'published' if query.get('publication') else 'overview')
+        self.task = task if task in {'overview', 'published', 'settings'} else 'overview'
+        heading = {'published': L('已發布更表', 'Published rosters'),
+                   'settings': L('隊伍聯絡與協作設定', 'Team contact and collaboration settings')}
+        ui.label(heading.get(self.task, L('Head 工作台', 'Head workbench'))).classes(
+            'head-desk-title').props('role=heading aria-level=1')
         self.year = ui.label().classes('head-desk-year')
         self.status = ui.column().classes('head-desk-status')
         self.viewbar = ui.row().classes('head-task-navigation').props('aria-label="'+L('Head 工作區', 'Head work areas')+'"')
         self.overview = ui.column().classes('head-task-overview w-full').props('data-testid=head-overview')
         self.views, self.owner, self.settings_editor = {}, None, lambda: None
-        query = ui.context.client.request.query_params
-        task = query.get('task', 'published' if query.get('publication') else 'overview')
-        self.task = task if task in {'overview', 'published', 'settings'} else 'overview'
-        self.viewbar.set_visibility(self.trial);self.overview.set_visibility(self.trial)
+        self.viewbar.set_visibility(False)
+        self.overview.set_visibility(False)
         with ui.element('div').classes('head-desk-grid'):
             self.main = ui.column().classes('head-desk-main')
             self.rail = ui.column().classes('head-desk-rail')
@@ -147,39 +151,42 @@ class HeadDesk:
         self.views['overview'] = self.overview
         if registration is not None:
             self.views['published'] = registration
-        self.viewbar.set_visibility(True)
-        with self.viewbar:
-            self.view_buttons = {}
-            for task, label in (
-                    ('overview', L('Head 概覽', 'Head overview')),
-                    ('published', L('已發布更表', 'Published rosters')),
-                    ('prepare', L('排表與發布', 'Prepare and publish')),
-                    ('settings', L('聯絡資料與設定', 'Contact and settings'))):
-                self.view_buttons[task] = ui.button(label,
-                    on_click=lambda _event, value=task:self.select_view(value)).props(
-                        f'flat no-caps data-testid=head-view-{task}')
-        with self.overview:
-            with ui.element('section').classes('head-roster-start'):
-                ui.label(L('編排當值', 'Duty planning')).props('role=heading aria-level=2')
-                with ui.row().classes('head-overview-actions'):
-                    ui.button(L('建立或繼續草稿', 'Start or continue a draft'), icon='edit_calendar',
-                        on_click=self.open_workspace).props('no-caps data-testid=head-desk-generate')
-                    ui.button(L('查看更表或登記調更', 'View rosters or record a change'), icon='calendar_month',
-                        on_click=lambda:self.select_view('published')).props('outline no-caps data-testid=head-desk-published')
-                    from nicegui_app.ui.trial_navigation import guarded_navigation_link
-                    with guarded_navigation_link(ui.link(target='/members/head/rosters?task=leave').props(
-                            'data-testid=head-queue-leave')):
-                        ui.icon('event_busy').props('aria-hidden=true')
-                        ui.label(L('排表前請假', 'Leave before scheduling'))
-        with self.rail:
-            with ui.element('nav').classes('head-desk-management head-desk-task-links').props(
-                    f'aria-label="{attr(L("隊伍管理", "Team management"))}"'):
-                ui.link(L('全部調更申請', 'All duty change requests'), '/members/head/exchanges')
-                ui.link(L('學年隊籍與分類', 'School-year memberships and classification'), '/members/head/memberships').props(
-                    'data-testid=head-desk-memberships')
-                ui.link(L('問卷收集與進度', 'Questionnaire progress'), '/members/head/availability-collections')
-            from nicegui_app.ui.devotional import render_daily_summary
-            render_daily_summary()
+        self.view_buttons = {}
+        if not self.trial:
+            self.viewbar.set_visibility(True)
+            with self.viewbar:
+                for task, label in (
+                        ('overview', L('Head 概覽', 'Head overview')),
+                        ('published', L('已發布更表', 'Published rosters')),
+                        ('prepare', L('排表與發布', 'Prepare and publish')),
+                        ('settings', L('聯絡資料與設定', 'Contact and settings'))):
+                    self.view_buttons[task] = ui.button(label,
+                        on_click=lambda _event, value=task:self.select_view(value)).props(
+                            f'flat no-caps data-testid=head-view-{task}')
+        if self.task == 'overview':
+            with self.overview:
+                with ui.element('section').classes('head-roster-start'):
+                    ui.label(L('編排當值', 'Duty planning')).props('role=heading aria-level=2')
+                    with ui.row().classes('head-overview-actions'):
+                        ui.button(L('建立或繼續草稿', 'Start or continue a draft'), icon='edit_calendar',
+                            on_click=self.open_workspace).props('no-caps data-testid=head-desk-generate')
+                        ui.button(L('查看更表或登記調更', 'View rosters or record a change'), icon='calendar_month',
+                            on_click=lambda:self.select_view('published')).props('outline no-caps data-testid=head-desk-published')
+                        from nicegui_app.ui.trial_navigation import guarded_navigation_link
+                        with guarded_navigation_link(ui.link(target='/members/head/rosters?task=leave').props(
+                                'data-testid=head-queue-leave')):
+                            ui.icon('event_busy').props('aria-hidden=true')
+                            ui.label(L('排表前請假', 'Leave before scheduling'))
+        if not self.trial and self.task == 'overview':
+            with self.rail:
+                with ui.element('nav').classes('head-desk-management head-desk-task-links').props(
+                        f'aria-label="{attr(L("隊伍管理", "Team management"))}"'):
+                    ui.link(L('全部調更申請', 'All duty change requests'), '/members/head/exchanges')
+                    ui.link(L('學年隊籍與分類', 'School-year memberships and classification'), '/members/head/memberships').props(
+                        'data-testid=head-desk-memberships')
+                    ui.link(L('問卷收集與進度', 'Questionnaire progress'), '/members/head/availability-collections')
+                from nicegui_app.ui.devotional import render_daily_summary
+                render_daily_summary()
         self.select_view(self.task, initial=True)
 
     def bind_settings(self, section, editor=lambda: None):
@@ -207,6 +214,8 @@ class HeadDesk:
                 clear = queue is not None and not (any(queue['reviews'].values()) or queue['application'] or queue['availability'])
 
                 def link(label, route, key, count=None):
+                    if self.trial and count == 0:
+                        return
                     text = label if count is None else L(f'{label} · {count} 項', f'{label} · {count}')
                     with guarded_navigation_link(ui.link(target=route).props(
                             f'data-testid=head-queue-{key} aria-label="{attr(text)}"')):
@@ -220,6 +229,8 @@ class HeadDesk:
                     with ui.row().classes('head-queue-clear').props('role=status'):
                         ui.icon('check_circle_outline').props('aria-hidden=true')
                         ui.label(L('暫無待處理申請', 'No requests pending'))
+                    if self.trial:
+                        return
                 if queue is not None and any(queue['reviews'].values()):
                     for key, label in review_groups().items():
                         if queue['reviews'][key]:
@@ -250,11 +261,10 @@ class HeadDesk:
             return open_full_workspace(self.owner, lambda:destination, editor=self.settings_editor)
         self.task = task
         for name, section in self.views.items():section.set_visibility(name == task)
-        self.rail.set_visibility(task == 'overview')
+        self.rail.set_visibility(not self.trial and task == 'overview')
         for name, button in self.view_buttons.items():
             button.props('aria-pressed='+str(name == task).lower())
             button.classes('head-task-current' if name == task else '', remove='' if name == task else 'head-task-current')
-        self.view_buttons['overview'].set_text(L('Head 概覽', 'Head overview'))
         # This is presentation state only. Reload still re-authorizes every read.
         ui.run_javascript('''const url=new URL(location.href);
             if(url.pathname==='/members/head'){url.searchParams.set('task', '''+json.dumps(task)+''');

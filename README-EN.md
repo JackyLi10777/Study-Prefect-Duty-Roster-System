@@ -63,7 +63,7 @@ $env:SING_YIN_LOG_DIR = 'data/practice/logs'
 .\.venv\Scripts\python.exe -B -X utf8 -m nicegui_app.launcher
 ```
 
-Open the [practice site](http://127.0.0.1:8090/). Press Ctrl+C to stop. Practice saves your changes to the sample data in `data/practice/`. Demo sessions are temporary.
+Open the [practice site](http://127.0.0.1:8090/). Press Ctrl+C to stop. This entry lets you practise scheduling with sample data. It saves changes in `data/practice/`. Switching roles requires a separately configured demo.
 
 School sign-in and email notifications require separate setup.
 

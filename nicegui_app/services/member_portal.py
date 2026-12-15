@@ -24,7 +24,7 @@ from nicegui_app.persistence.models import (
     PublicationRevisionRecord, ExchangeReservationRecord, MemberExchangeRecord,
     LoginIdentityRecord, TeamMembershipRecord,
 )
-from nicegui_app.services.member_authorization import collaboration_policy, login_credential_is_fresh, resolve_actor, member_business_time
+from nicegui_app.services.member_authorization import collaboration_policy, is_reader_only, login_credential_is_fresh, resolve_actor, member_business_time
 from nicegui_app.services.operation_context import OperationActor, bind_operation_actor
 from nicegui_app.services.workflow_types import WorkflowConflictError
 
@@ -100,10 +100,10 @@ class MemberPortal(StudyWorkAccess):
                             and not login_credential_is_fresh(identity, principal)):
                         return {"status": "unavailable", "loginNeedsVerification": True}
                     return {"status": "unavailable"}
-                if account.account_kind == "teacher_reader" and not (actor.membership and actor.membership.active) and actor.global_grant is None:
+                if is_reader_only(account, actor.membership):
                     return {"status": "reader", "name": person.name_zh}
                 result = {"status": "active", "name": person.name_zh,
-                    "head": bool(actor.membership and actor.membership.active and account.authority == "head" and actor.membership.role_code == "head")}
+                    "head": actor.global_grant is not None}
                 result["studyWorkYear"] = self._selected_study_year(session, actor)
                 if actor.membership is None or not actor.membership.active:
                     result["membershipActive"] = False
@@ -803,13 +803,12 @@ class MemberPortal(StudyWorkAccess):
             self._workflow._begin_consistent_read(session)
             actor = resolve_actor(session, principal, require_team=False, allow_reader=True)
             membership = actor.membership if actor.membership and actor.membership.active else None
-            grants = {"teamHead": bool(membership and membership.role_code == "head"
-                        and actor.account.authority == "head"),
+            grants = {"teamHead": actor.global_grant is not None,
                       "systemAdministrator": actor.global_grant is not None,
                       "studyWorkYear": self._selected_study_year(session, actor)}
             if grants["teamHead"]:
                 grants["headMembershipYear"] = membership.year_start
-            if actor.account.account_kind == "teacher_reader" and not membership and actor.global_grant is None:
+            if is_reader_only(actor.account, membership):
                 grants["readerOnly"] = True
             if include_preference_scope:
                 # Used only on the server, from the same authorized read as the menu.
@@ -910,9 +909,12 @@ class MemberPortal(StudyWorkAccess):
         def action(session):
             actor, _ = self._study_head(session)
             account = actor.account
-            revision, _ = self._policy(session)
+            clock = member_business_time(session)
+            revision = clock.policy_revision
             if revision != expected_revision:
                 raise WorkflowConflictError("The policy changed; review the current revision.")
+            from nicegui_app.services.member_directory_guard import preserve_head_timezone
+            preserve_head_timezone(session, clock.utc_now, clock.membership_date, policy.timezone)
             session.add(CollaborationPolicyRecord(revision=revision + 1, document=document,
                 actor_id=account.id, command_id=command_id, created_at=self._workflow._now()))
             session.flush()

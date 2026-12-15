@@ -21,10 +21,10 @@ _TEACHER_TOPICS = (
     ("reader-access", "teacher", ("授權失效或無法核對時", "When reader access cannot be verified"), (
         """如未能核對最新安排，請在原頁按「重新核對」。核對完成前，請勿依照舊畫面當值。
 
-如登入已失效，請重新登入。若仍未能閱表，請聯絡系統管理員核對閱表權限。「記錄出席例外」只會向已獲相關授權的老師顯示。""",
+如登入已失效，請重新登入。若仍未能閱表，請聯絡 Head 核對閱表權限。「記錄出席例外」只會向已獲相關授權的老師顯示。""",
         """Select **Refresh** on the roster page. Wait for the latest arrangements before relying on an older view.
 
-If your session has expired, sign in again. If you still cannot see rosters, ask the system administrator to check your access. **Record attendance exceptions** appears only for teachers with that permission.""")),
+If your session has expired, sign in again. If you still cannot see rosters, ask a Head to check your access. **Record attendance exceptions** appears only for teachers with that permission.""")),
 )
 
 

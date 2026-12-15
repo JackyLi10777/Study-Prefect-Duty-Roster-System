@@ -6,6 +6,15 @@ export function dutyDateText(isoDate, locale = 'zh-HK') {
   return `${day} ${months[month - 1]} ${year}`;
 }
 
+function dutyRangeText(first, last, locale) {
+  if (first === last) return dutyDateText(first, locale);
+  const [y, m, d] = first.split('-').map(Number);
+  const [ey, em, ed] = last.split('-').map(Number);
+  if (locale !== 'en') return dutyDateText(first, locale) + '至' + (y !== ey ? `${ey}年` : '') + (y !== ey || m !== em ? `${em}月` : '') + `${ed}日`;
+  if (y !== ey) return dutyDateText(first, locale) + ' – ' + dutyDateText(last, locale);
+  return (m === em ? `${d}–` : dutyDateText(first, locale).replace(` ${y}`, '') + ' – ') + dutyDateText(last, locale);
+}
+
 export function dutyPeriodText(values, locale = 'zh-HK') {
   const dates = [...new Set(values)].sort();
   const spans = [];
@@ -14,14 +23,7 @@ export function dutyPeriodText(values, locale = 'zh-HK') {
     if (last && Date.parse(day + 'T00:00:00Z') - Date.parse(last[1] + 'T00:00:00Z') === 86400000) last[1] = day;
     else spans.push([day, day]);
   }
-  function range(first, last) {
-    if (first === last) return dutyDateText(first, locale);
-    const [y, m, d] = first.split('-').map(Number);
-    const [ey, em, ed] = last.split('-').map(Number);
-    if (locale !== 'en') return dutyDateText(first, locale) + '至' + (y !== ey ? `${ey}年` : '') + (y !== ey || m !== em ? `${em}月` : '') + `${ed}日`;
-    if (y !== ey) return dutyDateText(first, locale) + ' – ' + dutyDateText(last, locale);
-    return (m === em ? `${d}–` : dutyDateText(first, locale).replace(` ${y}`, '') + ' – ') + dutyDateText(last, locale);
-  }
+  const range = (first, last) => dutyRangeText(first, last, locale);
   function weekdays(first, last) {
     if (Date.parse(last) - Date.parse(first) >= 7 * 86400000) return '';
     const a = new Date(first + 'T00:00:00Z').getUTCDay();
@@ -106,15 +108,87 @@ function displayedRoster(vm) {
     ? vm.notice.roster : null;
 }
 
+function replyPrompt(reply, labels, reference) {
+  const {h} = Vue, en = labels.locale === 'en';
+  const {sender, action, due, count} = reply;
+  const today = reference.slice(0, 10);
+  const shortDate = day => {
+    if (day.slice(0, 4) !== today.slice(0, 4)) return dutyDateText(day, labels.locale);
+    const [, month, date] = day.split('-').map(Number);
+    return en ? date + ' ' + ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][month - 1]
+      : month + '月' + date + '日';
+  };
+  let request = action === 'return' ? (en ? 'Return duty request' : '補當值申請') : labels.requestExchange;
+  if (sender && reply.date) {
+    const invitation = action === 'swap'
+      ? (en ? sender + ' would like to swap duties' : sender + '想和你互調')
+      : (en ? sender + ' needs cover' : sender + '想請你代崗');
+    request = [invitation, ' ', h('time', {class: 'member-reply-day', datetime: reply.date}, shortDate(reply.date))];
+  }
+  const dueDay = due && (due.slice(0, 10) === today ? (en ? 'today' : '今天') : shortDate(due.slice(0, 10)));
+  return h('a', {class: 'member-reply-prompt', href: reply.href, 'data-testid': 'member-next-reply'}, [
+    h('span', {class: 'member-reply-subject'}, [
+      h('strong', count > 1 ? labels.replyNeeded + ' (' + count + ')' : labels.replyNeeded),
+      h('span', request),
+    ]),
+    h('span', {class: 'member-reply-decision'}, [
+      due ? h('time', {datetime: due}, en ? 'Reply by ' + due.slice(11, 16) + ' ' + dueDay : dueDay + ' ' + due.slice(11, 16) + ' 前回覆') : null,
+      h('span', {class: 'member-reply-open'}, [labels.viewReply, h('span', {'aria-hidden': 'true'}, ' ›')]),
+    ]),
+  ]);
+}
+
+function teamDistribution(team, labels) {
+  const {h} = Vue, en = labels.locale === 'en';
+  const {mine, groups, total, start, end} = team;
+  const shortTerm = start.endsWith('-09-01') && Date.parse(end) - Date.parse(start) < 27 * 86400000;
+  const duties = n => en ? n + (n === 1 ? ' duty' : ' duties') : n + ' 次';
+  const people = n => en ? n + (n === 1 ? ' member' : ' members') : n + ' 人';
+  // Keep the compact chart legible. The table always preserves each exact count.
+  const bins = groups.length <= 6 ? groups : [...groups.slice(0, 5), {
+    count: groups[5].count, people: groups.slice(5).reduce((sum, g) => sum + g.people, 0), more: true,
+  }];
+  const highest = Math.max(...bins.map(g => g.people));
+  return h('aside', {class: 'member-task-rail member-team', 'aria-label': labels.teamDuties}, [
+    h('details', {'data-testid': 'member-distribution'}, [
+      h('summary', [
+        h('span', {class: 'member-team-title'}, labels.teamDuties),
+        h('span', {class: 'member-team-data'}, [
+          h('span', {class: 'member-team-period'}, shortTerm ? labels.teamSinceTerm : labels.teamPeriod),
+          h('span', {class: 'member-team-mine'}, labels.teamMine + (en ? ' · ' : ' ') + duties(mine)),
+          h('span', {class: 'member-team-total'}, (en ? '' : '共 ') + people(total)),
+        ]),
+        h('span', {class: 'member-bars', 'aria-hidden': 'true'}, bins.map(g =>
+          h('span', {class: 'member-bin', 'data-mine': (g.more ? mine >= g.count : g.count === mine) || null}, [
+            h('span', g.people + (en ? '' : '人')),
+            h('span', {class: 'member-column', style: {'--share': g.people / highest}}),
+            h('span', g.count + (g.more ? '+' : '') + (en ? '' : '次')),
+          ]))),
+        h('span', {class: 'member-team-open'}, labels.teamDetails),
+        h('span', {class: 'member-team-close'}, labels.teamHide),
+      ]),
+      h('table', [
+        h('caption', dutyRangeText(start, end, labels.locale)),
+        h('thead', h('tr', [h('th', {scope: 'col'}, labels.teamCount), h('th', {scope: 'col'}, labels.teamHeadcount)])),
+        h('tbody', groups.map(g => h('tr', {'data-mine': g.count === mine || null}, [
+          h('th', {scope: 'row'}, [String(g.count), g.count === mine ? ' · ' + labels.teamMine : '']),
+          h('td', String(g.people)),
+        ]))),
+      ]),
+      h('p', labels.teamBasis),
+    ]),
+  ]);
+}
+
 // Reads only. No mutation, consent, or command retry is performed by this clock.
 export default {
-  props: {initial: Object, labels: Object, home: Boolean, presentation: String, trialNavigation: Boolean, noticePublication: String, initialNotice: Object},
+  props: {initial: Object, labels: Object, home: Boolean, presentation: String, trialNavigation: Boolean, shellNavigation: Boolean, noticePublication: String, initialNotice: Object},
   emits: ["refresh", "calendar", "duty_concern", "share_roster"],
   data() {return {snapshot: this.initial, state: "ok", sequence: 0, inFlight: false,
     dutyView: "list", calendarMonth: null, calendarDate: null, calendarSnapshot: null, calendarState: "idle", calendarSequence: 0, calendarPending: false, calendarQueued: false,
     notice: this.initialNotice, noticeSeat: null, noticeReading: false, focusCalendar: false, revealOnLoad: null,
     concern: null, concernSequence: 0, concernReason: 'correction', concernDetail: '', concernFeedback: '', retainedNotes: [],
-    queued: false, rosterOpen: false, dutiesOpen: !this.trialNavigation, caption: '', captionNotice: '', checkedAt: new Date().toISOString(), disposed: false, presentationDiscarded: false};},
+    queued: false, rosterOpen: false, dutiesOpen: !this.trialNavigation && (!this.shellNavigation || !!this.presentation || this.initial.ownDuties?.length <= 2), caption: '', captionNotice: '', checkedAt: new Date().toISOString(), disposed: false, presentationDiscarded: false};},
   mounted() {
     if (this.presentation && !window.__syMemberPresentation?.attach(this)) {this.discardPresentation(); return;}
     this.onFocus = () => this.refresh("focus");
@@ -611,17 +685,27 @@ export default {
     const sameRoster = (d, r) => r && d.scheduleId === r.scheduleId && d.version === r.version;
     const noticeRoster = this.noticeRequested && state === 'ok' ? this.notice : null;
     const dutiesIdentifyRoster = roster && this.visibleDuties.length && this.visibleDuties.every(d => sameRoster(d, roster));
+    const currentHome = state === 'ok' && this.home && !this.noticeRequested && s?.membershipActive;
+    const team = currentHome ? s.dutyDistribution : null;
     const hasOtherDuties = this.dutyView === 'list' && !this.noticeRequested
       && s?.ownDuties?.length > (this.next ? 1 : 0);
     const noticeChecking = this.noticeReading && (state !== 'ok' || this.notice?.status === 'failed');
     const checkingLabel = this.home ? l.homeChecking : l.checking;
     const checkedLabel = this.home ? l.homeChecked : l.checked;
+    const compact = this.shellNavigation && !this.presentation && !!s && state === 'ok';
+    const displayTime = s?.referenceTime || (compact ? this.checkedAt : null);
+    const checkedAt = displayTime ? referenceTimeText(displayTime, l.locale)
+      : this.presentation ? l.unknownTime : clientCheckTime(this.checkedAt);
     const children = [
-      h('div', {class: 'member-live-toolbar'}, [
-        button(this.home ? l.homeRefresh : l.refresh, () => {if (!this.inFlight) this.refresh('manual');},
-          {disabled: state === 'denied', 'aria-disabled': this.inFlight ? 'true' : null, 'data-testid': 'member-refresh'}),
-        h('span', {class: 'member-live-muted member-read-status', role: 'status'}, this.inFlight ? checkingLabel
-          : state === 'ok' ? `${checkedLabel} · ${s.referenceTime ? referenceTimeText(s.referenceTime, l.locale) : this.presentation ? l.unknownTime : clientCheckTime(this.checkedAt)}` : ''),
+      h('div', {class: ['member-live-toolbar', {'member-quick-refresh': compact}]}, [
+        button(compact ? h('svg', {width: 19, height: 19, viewBox: '0 0 24 24', 'aria-hidden': 'true',
+          fill: 'none', stroke: 'currentColor', 'stroke-width': 1.8, 'stroke-linecap': 'round', 'stroke-linejoin': 'round'},
+          [h('path', {d: 'M20 11a8 8 0 1 0-2 6M20 5v6h-6'})]) : this.home ? l.homeRefresh : l.refresh,
+          () => {if (!this.inFlight) this.refresh('manual');},
+          {disabled: state === 'denied', 'aria-disabled': this.inFlight ? 'true' : null, 'data-testid': 'member-refresh',
+           'aria-label': compact ? l.homeRefresh : null, title: compact ? l.homeRefresh : null}),
+        h('span', {class: 'member-live-muted member-read-status', role: 'status', title: compact ? checkedAt : null}, this.inFlight ? checkingLabel
+          : state === 'ok' ? `${checkedLabel} · ${compact ? checkedAt.split(' · ').at(-1) : checkedAt}` : ''),
       ]),
       state === 'stale' ? p(this.home ? l.homeStale : l.stale, {role: 'status', 'data-testid': 'member-stale'}) : null,
       state === 'denied' ? h('div', {role: 'alert', 'data-testid': 'member-denied'}, [l.denied, ' ', a('/auth/member', l.signIn)]) : null,
@@ -638,6 +722,7 @@ export default {
         a('/members/notifications', s.unreadCount ? `${l.notifications} · ${s.unreadCount} ${l.unread}` : l.notifications, {'data-testid': 'member-notifications'}),
       ]),
       !s.membershipActive ? p(l.departed, {role: 'status'}) : null,
+      currentHome && s.nextReply ? replyPrompt(s.nextReply, l, s.referenceTime) : null,
       h('div', {class: 'member-task-grid'}, [
       h('div', {class: 'member-task-main'}, [
       ...(state === 'ok' ? this.retainedNotes.map(note => this.originalNote(note, true)) : []),
@@ -651,38 +736,49 @@ export default {
       ]) : null,
       h('div', {class: 'member-duty-views'}, [
         this.noticeRequested || this.dutyView === 'calendar' ? null : h('h2', {'data-testid': 'member-next-duty'},
-          hasOtherDuties && this.dutiesOpen ? l.allDutyHeading
+          hasOtherDuties && this.dutiesOpen ? (compact && this.next && s.ownDuties.every(
+            d => d.date + 'T' + d.serviceEnd > s.referenceTime.slice(0, 16)) ? l.upcoming : l.allDutyHeading)
             : this.next && this.next.date + 'T' + this.next.serviceStart <= s.referenceTime.slice(0, 16) ? l.inProgress : l.next),
         h('div', {class: 'member-live-links member-view-switch', role: 'group', 'aria-label': l.dutyView}, [
           button(l.listView, () => this.selectDutyView('list'), {'aria-pressed': this.dutyView === 'list', 'data-testid': 'member-duty-list-view'}),
           button(l.calendarView, () => this.selectDutyView('calendar'), {'aria-pressed': this.dutyView === 'calendar', 'data-testid': 'member-duty-calendar-view'}),
         ]),
-        hasOtherDuties ? button(this.dutiesOpen ? l.nextOnly : l.allDuties, () => {this.dutiesOpen = !this.dutiesOpen;}, {'aria-expanded': this.dutiesOpen, 'data-testid': 'member-all-duties'}) : null,
       ]),
       this.noticeRequested || this.dutyView === 'calendar' || state !== 'ok' ? null : !s.referenceTime ? p(l.unknownTime, {role: 'status'}) : !this.next ? p(
         s.ownDuties.length ? (this.dutiesOpen || this.dutyView === "calendar" ? l.empty : l.emptyCollapsed)
           : s.latestPublishedRoster ? l.noAssigned : l.noPublished,
         {'data-testid': 'member-empty'}) : null,
-      ...this.visibleDuties.map(d => h('article', {key: d.scheduleId + d.seat, 'data-testid': 'member-duty', class: 'member-live-duty',
-        'data-seat': d.seat, 'data-publication': d.scheduleId, 'data-notice-match': d.scheduleId === this.noticePublication ? 'true' : null}, [
-        h('div', {class: 'member-duty-when'}, [
-          h('time', {datetime: d.date}, dutyWeekday(d.date, state === 'ok' ? s.referenceTime : null, l.locale)),
-          h('strong', [h('span', dutyDateText(d.date, l.locale)), ' · ',
-            h('span', {class: 'member-duty-hours'}, d.serviceStart + '–' + d.serviceEnd)]),
-        ]),
-        p([
-          h('span', `${serviceLabel(d, s.posts, this.labels.locale)}${this.noticeRequested ? ' · ' + l.calendarSeat + ' ' + d.seatIndex : ''} · ${d.room || '—'}`),
-          sameRoster(d, noticeRoster) ? null : h('span', {class: 'member-live-muted'}, `${l.version} v${d.version}`),
-        ], {class: 'member-duty-place'}),
-        this.noticeRequested ? button(l.viewCalendarDay, () => this.viewDutyDate(d), {'data-testid': 'notice-duty-calendar', 'data-seat': d.seat, 'aria-label': `${l.viewCalendarDay} · ${dutyDateText(d.date, this.labels.locale)} · ${d.serviceStart}`}) : null,
-        this.concernButton(d),
-        dutyException(d, l),
-        ...externalDutyMessages(d, l, p),
-        this.dutyActions(d),
-      ])),
+      ...this.visibleDuties.map(d => {
+        const whenAndWhere = h('span', {class: 'member-duty-info'}, [
+          h('span', {class: 'member-duty-when'}, [
+            h('time', {datetime: d.date}, dutyWeekday(d.date, state === 'ok' ? s.referenceTime : null, l.locale)),
+            h('strong', [h('span', {class: 'member-duty-date'}, dutyDateText(d.date, l.locale)), h('span', {class: 'member-duty-divider'}, ' · '),
+              h('span', {class: 'member-duty-hours'}, d.serviceStart + '–' + d.serviceEnd)]),
+          ]),
+          h('span', {class: 'member-duty-place'}, [
+            h('span', `${serviceLabel(d, s.posts, this.labels.locale)}${this.noticeRequested ? ' · ' + l.calendarSeat + ' ' + d.seatIndex : ''} · ${d.room || '—'}`),
+            sameRoster(d, noticeRoster) ? null : h('span', {class: 'member-live-muted'}, `${l.version} v${d.version}`),
+          ]),
+        ]);
+        const offerChange = state === 'ok' && d.canSwap && !d.reservation && !this.noticeRequested && !this.presentation;
+        const actions = this.dutyActions(d);
+        return h('article', {key: d.scheduleId + d.seat, 'data-testid': 'member-duty', class: 'member-live-duty',
+          'data-seat': d.seat, 'data-publication': d.scheduleId, 'data-notice-match': d.scheduleId === this.noticePublication ? 'true' : null}, [
+          offerChange ? h('details', {class: 'member-change-options', 'data-testid': 'member-change-options'}, [
+            h('summary', [whenAndWhere, h('span', {class: 'member-change-label'}, l.changeDuty)]), actions,
+          ]) : whenAndWhere,
+          this.noticeRequested ? button(l.viewCalendarDay, () => this.viewDutyDate(d), {'data-testid': 'notice-duty-calendar', 'data-seat': d.seat, 'aria-label': `${l.viewCalendarDay} · ${dutyDateText(d.date, this.labels.locale)} · ${d.serviceStart}`}) : null,
+          this.concernButton(d),
+          dutyException(d, l),
+          ...externalDutyMessages(d, l, p),
+          offerChange ? null : actions,
+        ]);
+      }),
+      hasOtherDuties ? button(this.dutiesOpen ? l.nextOnly : l.allDuties, () => {this.dutiesOpen = !this.dutiesOpen;}, {'aria-expanded': this.dutiesOpen, 'data-testid': 'member-all-duties'}) : null,
       this.dutyView === 'calendar' ? this.renderCalendar() : null,
       s.blockers.some(b => b.code === 'EXCHANGE_POLICY_REQUIRED') ? p(l.policy, {role: 'status'}) : null,
       ]),
+      team ? teamDistribution(team, l) : null,
       roster ? h('div', {class: 'member-roster-preview', 'data-testid': 'member-latest-roster'}, [
         sameRoster(roster, noticeRoster) ? null : p(dutyPeriodText(roster.dates, l.locale)
           + (dutiesIdentifyRoster ? '' : ` · ${l.version} v${roster.version}`),
@@ -711,24 +807,23 @@ export default {
           ]) : null,
         ]),
       ]) : !this.noticeRequested && s.ownDuties.length ? h('div', {class: 'member-roster-preview'}, [h('h2', l.roster), p(l.noRoster)]) : null,
-      h('aside', {class: 'member-task-rail', 'aria-label': l.requests}, [
-      h('h2', l.requests),
-      s.requests.length ? h('details', {'data-testid': 'member-request-progress'}, [
-        h('summary', `${l.requestProgress} (${s.requests.length})`),
-        h('ul', s.requests.map(r => h('li', {key: r.type + r.id}, [
-          a(r.href, `${r.type === 'exchange' ? l.requestExchange : l.requestAvailability} · ${s.requestLabels[r.id]}`),
-        ]))),
-      ]) : p(l.noRequests),
-      s.membershipActive ? h('nav', {class: 'sy-page-shortcuts', 'aria-label': l.dutyShortcuts}, [
-        a('/members/exchanges', l.exchangeRequests),
-        a('/members/reciprocal', l.obligations, {'data-testid': 'member-obligations'}),
-        a('/members/availability', l.availability),
+      !this.shellNavigation && (s.membershipActive || s.requests.length) ? h('section', {class: 'member-task-rail trial-member-secondary member-activity', 'aria-label': l.requests}, [
+        s.requests.length ? h('details', {'data-testid': 'member-request-progress'}, [
+          h('summary', `${l.requestProgress} (${s.requests.length})`),
+          h('ul', s.requests.map(r => h('li', {key: r.type + r.id}, [
+            a(r.href, `${r.type === 'exchange' ? l.requestExchange : l.requestAvailability} · ${s.requestLabels[r.id]}`),
+          ]))),
+        ]) : null,
+        s.membershipActive ? h('nav', {class: 'sy-page-shortcuts', 'aria-label': l.dutyShortcuts}, [
+          a('/members/exchanges', l.exchangeRequests),
+          a('/members/reciprocal', l.obligations, {'data-testid': 'member-obligations'}),
+          a('/members/availability', l.availability),
+        ]) : null,
+        s.head && !this.trialNavigation ? h('nav', {class: 'sy-page-shortcuts', 'aria-label': l.head}, [
+          a('/members/head', l.head), a('/members/head/exchanges', l.headReviews), a('/members/head/reciprocal', l.headObligations),
+        ]) : null,
       ]) : null,
-      s.head && !this.trialNavigation ? h('nav', {class: 'sy-page-shortcuts', 'aria-label': l.head}, [
-        a('/members/head', l.head), a('/members/head/exchanges', l.headReviews), a('/members/head/reciprocal', l.headObligations),
-      ]) : null,
-      ]),
-      h('section', {class: 'member-task-rail trial-member-secondary', 'data-testid': 'member-other-tasks'}, [
+      this.shellNavigation ? null : h('section', {class: 'member-task-rail trial-member-secondary', 'data-testid': 'member-other-tasks'}, [
         h('h2', l.otherTasks),
         h('nav', {class: 'sy-page-shortcuts', 'aria-label': l.otherTasks}, [
           a('/members/security', l.security, {'data-testid': 'member-security'}),

@@ -1,6 +1,6 @@
 """Local host maintenance seam, installed only after the real M4 Svc check.
 
-Current SA authority and a protected host capability are both required. The
+Current Head authority and a protected host capability are both required. The
 three closed actions never accept a path, command, snapshot or role argument.
 """
 from __future__ import annotations
@@ -47,6 +47,9 @@ def recovery_authority(session, *, observed_at):
     session.info['member_utc_clock'] = lambda: utc
     try:
         security = capture_security(session)
+        # Compare durable terms and logins across observations, including midnight.
+        # Restore checks retain both clock fields in their own capture.
+        del security["head_utc"], security["head_day"]
     finally:
         if clock is None:
             session.info.pop('member_utc_clock')
@@ -163,10 +166,10 @@ class LocalOperations:
         self.context = None
         self._shutdown_nonces = set()
 
-    def _sa(self, cookie):
+    def _head(self, cookie):
         from nicegui_app.services.member_authorization import resolve_actor
         row = self.provider.active(cookie)
-        require(row.role == 'system_administrator', 'current SA and host capability are both required')
+        require(row.role == 'head', 'a current Head and the host capability are both required')
         principal = self.provider.principal(row, 'POST', CONTROL_PATH)
         with self.workflow._session() as session:
             actor = resolve_actor(session, principal, system_admin=True, require_team=False)
@@ -179,7 +182,7 @@ class LocalOperations:
     def _perform(self, value, cookie):
         path = app_receipt_path(self.contract, value['nonce'])
         intent = path.with_name(value['nonce'] + '.intent.json')
-        self._sa(cookie)
+        self._head(cookie)
         if path.exists():
             result = unseal(read(path, limit=1024 * 1024), self.secret)
             require(result['requestDigest'] == digest(value), 'nonce belongs to a different original operation')
@@ -189,7 +192,7 @@ class LocalOperations:
         entered = False
         try:
             app_request(value, self.contract)
-            actor = self._sa(cookie)
+            actor = self._head(cookie)
             result = {'schema': SCHEMA, 'requestDigest': digest(value), 'request': value,
                 'pid': os.getpid(), 'contractSha256': sha(CONTRACT_PATH), 'actor': actor,
                 'identity': self._identity(), 'loadedRuntime': loaded_runtime(self.contract)}
@@ -200,7 +203,7 @@ class LocalOperations:
                 entered = True
                 # Same maintenance-owner thread can resolve the current grant.
                 # A revocation that won before the fence is not bypassed.
-                result['actor'] = self._sa(cookie)
+                result['actor'] = self._head(cookie)
                 purpose = 'release_update' if value['action'] != 'checkpoint' else 'candidate_readiness'
                 snapshot = self.workflow.create_verified_maintenance_backup(purpose=purpose)
                 verified = self.workflow.verify_backup(snapshot)
@@ -213,7 +216,7 @@ class LocalOperations:
                 result['state'] = private_state(self.workflow)
                 # Demo databases are separate real synthetic command owners.
                 # Capture before their normal close/purge, using their original
-                # leases rather than substituting this host-SA identity.
+                # leases rather than substituting this Head identity.
                 evidence = physical(self.directory / value['nonce'], exists=False)
                 evidence.mkdir()
                 result['state']['demoEvidence'] = self.registry.capture_and_close_for_local_acceptance(
@@ -273,7 +276,7 @@ class LocalOperations:
         require(hmac.compare_digest(signature, signed(value, self.secret, purpose='request')),
             'protected host capability refused')
         # Authorization precedes queue admission and every original-result read.
-        await asyncio.to_thread(self._sa, cookie)
+        await asyncio.to_thread(self._head, cookie)
         with self.lock:
             require(not self.running, 'an original local operation is still settling')
             self.running = True
@@ -390,10 +393,10 @@ class LocalOperationsMiddleware:
                 if message['type'] in ('http.response.start','http.response.body'):
                     # Same maintenance-owner executor can read current grants
                     # while its own quiesce fence is held. Never forward late
-                    # private receipt bytes after the SA session ends.
+                    # private receipt bytes after the Head session ends.
                     try:
                         await asyncio.get_running_loop().run_in_executor(self.owner.executor,
-                            self.owner._sa,_cookies(headers).get(COOKIE,''))
+                            self.owner._head,_cookies(headers).get(COOKIE,''))
                     except Exception as error:
                         raise RuntimeError('The original local host authority ended.') from error
                 await send(message)

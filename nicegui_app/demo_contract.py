@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 import stat
 
-ROLES = frozenset({"head", "member", "member_counterpart", "teacher", "system_administrator", "workspace"})
+ROLES = frozenset({"head", "member", "member_counterpart", "teacher", "workspace"})
 OWNER = re.compile(r"[0-9a-f]{64}\Z")
 CONTEXT = re.compile(r"[0-9a-f]{32}\Z")
 

@@ -19,6 +19,5 @@ async def devotional_page():
         home, label = {
             'head': ('/members/head', L('返回 Head 工作台', 'Back to the Head workbench')),
             'teacher': ('/members/rosters', L('返回已發布更表', 'Back to published rosters')),
-            'system_administrator': ('/members/security/manage', L('返回系統管理', 'Back to system administration')),
         }.get(role, ('/members', L('返回我的當值', 'Back to my duties')))
         render_devotional_reading(return_to=home, return_label=label)

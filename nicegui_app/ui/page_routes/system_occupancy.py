@@ -20,7 +20,7 @@ from roster_policy.configurable import BusinessId
 async def system_occupancy(request_id: str = "", version: int = 0, disposition: str = "", publication: str = ""):
     retiring = bool(request_id and disposition == "retire")
     selected_publication = publication if publication and not request_id else None
-    with surface(L("系統管理員 · 當值衝突例外", "System Administrator · Duty conflict exceptions")) as protected:
+    with surface(L("當值衝突例外", "Duty conflict exceptions")) as protected:
         ui.label(L("核對結束申請", "Review request closure") if retiring else
                  L("核對更表行政例外", "Review an administrative roster exception")).classes("text-2xl font-semibold")
         if not getattr(protected, '_trial_navigation_enabled', False):
@@ -31,7 +31,7 @@ async def system_occupancy(request_id: str = "", version: int = 0, disposition: 
             initial = await run.io_bound(lambda: service.page(publication=selected_publication))
         except PermissionError:
             if not protected.is_deleted:
-                ui.label(L("只有系統管理員可處理這項例外。", "Only system administrators can handle this exception.")).props("role=alert data-testid=occupancy-denied")
+                ui.label(L("只有現任 Head 可處理這項例外。", "Only a current Head can handle this exception.")).props("role=alert data-testid=occupancy-denied")
             return
         except Exception:
             if not protected.is_deleted:
@@ -265,10 +265,10 @@ async def system_occupancy(request_id: str = "", version: int = 0, disposition: 
                         from .member_exchanges import duty_label, status_label
                         ui.label(L("按原申請核對行政安排", "Administrative arrangement based on the original request")).classes("font-semibold")
                         ui.label(f"v{source['version']} · {status_label(source['status'], source['kind'])}").style("overflow-wrap:anywhere")
-                        ui.label(L("本次只以管理員身份作正式安排。原申請的同意與審批歷史照實保留。",
-                                   "This changes the official roster under administrator authority. The request keeps its actual consent and review history."))
+                        ui.label(L("這次會直接更改已發布更表，原有回覆及審核紀錄會保留。",
+                                   "This changes the published roster. Earlier replies and decisions stay on record."))
                         if source["status"] == "WAITING_RECIPIENT":
-                            ui.label(L("仍欠對方回覆。此安排由系統管理員明示決定。", "The counterpart has not replied. The System Administrator is explicitly deciding the arrangement."))
+                            ui.label(L("對方尚未回覆。確認後會記錄為 Head 的決定。", "The other person has not replied. This will be recorded as your decision as Head."))
                         elif source["status"] == "WAITING_HEAD":
                             ui.label(L("原申請仍待審批。行政安排會保留既有審批紀錄。", "The original request is awaiting review. The administrative arrangement preserves its review history."))
                         if source["obligation"]:
@@ -428,12 +428,12 @@ async def system_occupancy(request_id: str = "", version: int = 0, disposition: 
         review_button = ui.button(L("核對整組影響", "Review complete impact"), on_click=review).props("outline data-testid=occupancy-review")
         review_button.disable()
         impact = ui.column().classes("w-full gap-2")
-        consent = ui.checkbox(L("我以系統管理員身份確認以上例外及對正式更表的影響", "As System Administrator, I confirm the listed exceptions and changes to the published roster"),
+        consent = ui.checkbox(L("我確認以上例外及對正式更表的影響", "I confirm the listed exceptions and changes to the published roster"),
             on_change=sync).props("data-testid=occupancy-confirm")
         submit = ui.button(L("確認行政例外", "Confirm administrative exception"), on_click=apply).props("data-testid=occupancy-submit")
         submit.disable()
         if retiring:
-            consent.set_text(L("我以系統管理員身份確認結束這宗申請", "As System Administrator, I confirm closing this request"))
+            consent.set_text(L("我確認結束這宗申請", "I confirm closing this request"))
             submit.set_text(L("確認結束申請", "Confirm request closure"))
         if selected_publication:
             publication.set_value(selected_publication)

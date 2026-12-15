@@ -21,7 +21,7 @@ async def delivery():
         except PermissionError:
             if protected.is_deleted:
                 return
-            ui.label(L("需要目前有效的 System Administrator 權限。", "Current System Administrator authority is required.")).props("role=alert data-testid=delivery-denied")
+            ui.label(L("只有現任 Head 可使用此功能。", "Only a current Head can use this feature.")).props("role=alert data-testid=delivery-denied")
             return
         except Exception:
             if not protected.is_deleted:
@@ -40,7 +40,7 @@ async def delivery():
                 state["denied"] = True
                 protected.clear()
                 with protected:
-                    ui.label(L("登入或系統管理權限已失效。", "Sign-in or system administrator access is no longer valid.")).props("role=alert data-testid=delivery-denied")
+                    ui.label(L("請重新登入並核對 Head 任期。", "Sign in again and check your Head term.")).props("role=alert data-testid=delivery-denied")
                     ui.link(L("重新登入", "Sign in again"), "/auth/member")
 
         status = ui.label().props("role=status aria-live=polite tabindex=-1 data-testid=delivery-status").style("overflow-wrap:anywhere")

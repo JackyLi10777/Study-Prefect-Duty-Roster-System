@@ -25,7 +25,7 @@ from roster_policy.configurable import parse_business_id
 def _role_labels():
     return {"head": "Head Study Prefect", "member": L("成員甲", "Member A"),
             "member_counterpart": L("成員乙", "Member B"), "teacher": L("老師", "Teacher"),
-            "system_administrator": "System Administrator", "workspace": L("演示設定", "Demo settings")}
+            "workspace": L("演示設定", "Demo settings")}
 
 
 def _week_label(monday):
@@ -354,12 +354,13 @@ class _DemoPage:
                     "sy-demo-muted").props("role=status data-testid=demo-fictional")
                 if lease.role == "head":
                     self.head(data, ticket)
+                    with ui.expansion(L("老師閱表權", "Teacher reader access"), icon="school").classes("w-full").props(
+                            "data-testid=demo-head-readers"):
+                        self.administrator(data, ticket)
                 elif lease.role in {"member", "member_counterpart"}:
                     self.member(data, ticket)
                 elif lease.role == "teacher":
                     self.teacher(data["reader"], ticket)
-                elif lease.role == "system_administrator":
-                    self.administrator(data, ticket)
                 else:
                     self.workspace(data, ticket)
         except PermissionError:
@@ -709,8 +710,6 @@ class _DemoPage:
             RosterWorkspace(with_period_heading(reader_workspace_model(roster)), on_action=_read_only).props("data-testid=demo-teacher-roster")
 
     def administrator(self, data, ticket):
-        ui.label(L("老師閱表權", "Teacher reader access")).props("role=heading aria-level=2")
-        ui.label(L("此權限由 System Administrator 管理；Head 身份本身不足。", "System Administrator authority is required; Head-only authority is insufficient."))
         for reader in data["readers"]:
             ui.label(reader["name"] + " · " + (L("可閱表", "Reader active") if reader["active"] else L("已撤銷", "Revoked")))
             async def change(reader=deepcopy(reader)):

@@ -40,7 +40,7 @@ def link(href, label, test_id="", *, classes=""):
     return f'<a href="{text(href)}" data-testid="{text(test_id)}"{css}>{text(label)}</a>'
 
 
-def render(snapshot, wording):
+def render(snapshot, wording, *, shell_navigation=False):
     """Escape the same whitelisted, localized projection consumed by MemberLive."""
     s, l = snapshot, wording
     p = lambda value: f'<p>{text(value)}</p>'
@@ -131,6 +131,8 @@ def render(snapshot, wording):
         parts += ['</tbody></table></div>', f'<button type="button" disabled>{text(l["caption"])}</button></details></div>']
     elif s["ownDuties"]:
         parts += [f'<h2>{text(l["roster"])}</h2>', p(l["noRoster"])]
+    if shell_navigation:
+        return ''.join(parts)
     parts.append(f'<h2>{text(l["requests"])}</h2>')
     if s["requests"]:
         parts.append(f'<details data-b-requests data-testid="member-request-progress"><summary>{text(l["requestProgress"])} ({len(s["requests"])})</summary><ul>')
@@ -189,7 +191,7 @@ def install(surface, snapshot):
               '<section class="member-live w-full"><div class="member-live-toolbar">'
               f'<button type="button" disabled>{text(wording["homeRefresh"])}</button><span class="member-live-muted">{text(wording["homeChecked"])} · {text(checked)}</span></div>'
               f'<div class="member-b-status" role="status"><span data-b-pending>{text(wording["presentationPending"])}</span><span class="member-b-reserve" aria-hidden="true">{text(wording["presentationReady"])}</span></div>'
-              + render(projected, wording) + '</section></main></div></template>')
+              + render(projected, wording, shell_navigation=getattr(surface, '_trial_navigation_enabled', False)) + '</section></main></div></template>')
     guard = Path(__file__).with_suffix('.js').read_text(encoding='utf-8')
     ui.add_body_html(markup + '<script data-member-b-guard>' + guard + '</script>', shared=False)
     return {"presentation": token, "projected": projected, "wording": wording}

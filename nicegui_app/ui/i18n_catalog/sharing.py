@@ -64,24 +64,24 @@ MESSAGES = {
         "en": "Sign out",
     },
     "access_guest_mode": {
-        "zh-HK": "訪客示範模式",
-        "en": "Guest demo mode",
+        "zh-HK": "演示模式",
+        "en": "Demo mode",
     },
     "access_guest_signed_in": {
-        "zh-HK": "DEMO・臨時工作區",
-        "en": "DEMO · Temporary workspace",
+        "zh-HK": "演示模式",
+        "en": "Demo mode",
     },
     "access_guest_mode_body": {
-        "zh-HK": "你正在使用只含虛構中文姓名的臨時工作區；可完整試用排班流程，但資料不會寫入正式名單、帳本、備份或外部服務。",
-        "en": "You are using a temporary workspace containing fictional Chinese names only. You can try the full roster flow, but nothing is written to the official directory, ledger, backups, or external services.",
+        "zh-HK": "姓名均屬虛構。改動只供今次試用，不會寫入正式紀錄或對外傳送。",
+        "en": "Names are fictional. Changes stay in this demo, separate from school records and external services.",
     },
     "access_restricted_title": {
-        "zh-HK": "RESTRICTED・訪客模式不會執行此操作",
-        "en": "RESTRICTED · Not executed in guest mode",
+        "zh-HK": "演示模式未開放此功能",
+        "en": "Unavailable in demo mode",
     },
     "access_restricted_body": {
-        "zh-HK": "這項功能涉及上載、外部連接或永久資料。你仍可使用已核准的虛構資料完成其餘示範流程。",
-        "en": "This feature uses uploads, an external connection, or permanent data. Continue the demonstration with the approved fictional dataset.",
+        "zh-HK": "你可以用示例名單練習排更。上載檔案、對外分享及更改正式資料須使用獲授權的帳戶。",
+        "en": "You can practise with the sample roster. Uploads, external sharing and changes to school records require an authorised account.",
     },
     "access_select_roster": {
         "zh-HK": "選擇已發布週表",

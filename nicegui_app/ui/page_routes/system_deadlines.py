@@ -26,7 +26,7 @@ def _expiry_input(value):
 
 @ui.page("/members/security/deadlines")
 async def system_deadlines():
-    with surface(L("System Administrator · 期限例外", "System Administrator · Deadline exceptions")) as protected:
+    with surface(L("期限例外", "Deadline exceptions")) as protected:
         ui.label(L("核對一筆期限延長", "Review one deadline extension")).classes("text-2xl font-semibold")
         if not getattr(protected, '_trial_navigation_enabled', False):
             ui.link(L("系統管理", "System administration"), "/members/security/manage").classes("min-h-11")
@@ -36,7 +36,7 @@ async def system_deadlines():
         except Exception:
             if protected.is_deleted:
                 return
-            ui.label(L("需要獨立授予的 System Administrator 權限。", "A separate System Administrator grant is required.")).props("role=alert data-testid=deadline-denied")
+            ui.label(L("只有現任 Head 可使用此功能。", "Only a current Head can use this feature.")).props("role=alert data-testid=deadline-denied")
             return
         if protected.is_deleted:
             return

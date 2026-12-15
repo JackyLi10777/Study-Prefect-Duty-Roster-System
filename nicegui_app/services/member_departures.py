@@ -10,7 +10,7 @@ from dataclasses import replace
 import json
 import re
 from sqlalchemy import func, select, or_
-from roster_core.publication import correct_publication, effective_occupancy
+from roster_core.publication import continuing_duty_fact, correct_publication, effective_occupancy
 from roster_core.schedule_draft import encode_draft, edit_draft
 from nicegui_app.persistence.models import (TeamMembershipRecord, TeamRecord, PersonRecord, PersonMergeRecord, PersonCorrectionRecord,
     PersonNoticeRecord, MemberAccountRecord, MemberExchangeRecord, ReciprocalObligationRecord, OperationCommandRecord)
@@ -83,7 +83,7 @@ class MemberDepartures:
         else:
             actor = resolve_actor(session, self.portal._guard(), system_admin=True, require_team=False)
         if authority == "team_head" and member.role_code == "head":
-            raise PermissionError("Heads handle their own team only. A departing Head requires superior System Administrator handling.")
+            raise PermissionError("Use the handover action for a departing Head.")
         return actor
 
     def page(self, *, query="", page=1, membership_id=None):
@@ -128,10 +128,17 @@ class MemberDepartures:
             rows = rows[:20]
             cases = {item.membership_id: item for item in session.scalars(select(MembershipDepartureRecord).where(
                 MembershipDepartureRecord.membership_id.in_([member.membership_id for member, *_ in rows])))}
+            def departure_authority(member):
+                # Regular Study departures retain their existing team waiver history.
+                if (not self.portal._study_scope.selection and member.team_id == "study_prefects"
+                        and member.year_start == actor.membership.year_start and member.role_code != "head"):
+                    return "team_head"
+                return "system_administrator"
+
             return {"page": page, "hasNext": has_next, "globalAuthority": actor.global_grant is not None,
                 "studyScopeSelected": self.portal._study_scope.selection is not None,
-                "headAuthority": bool(not self.portal._study_scope.selection and actor.membership and actor.membership.active and actor.membership.role_code == "head" and actor.account.authority == "head"),
-                "items": [{"membershipId": member.membership_id,
+                "headAuthority": bool(not self.portal._study_scope.selection and actor.global_grant),
+                "items": [{"membershipId": member.membership_id, "departureAuthority": departure_authority(member),
                 "personId": person.id, "name": person.name_zh, "teamId": member.team_id, "teamName": team_name,
                 "yearStart": member.year_start, "className": member.class_name, "form": member.form,
                 **({"matchCode": f"{number:02d}"} if count > 1 else {}),
@@ -160,6 +167,66 @@ class MemberDepartures:
                 for person in review_candidates(value.plan, cell.key, people=people, leaves=leaves, occupied=occupied, **history).eligible
                 if person.id != member.person_id] for cell in value.plan.cells if cell.prefect_id == member.person_id}
 
+    def _pending_people(self, session, value, changes, people):
+        """Keep another recorded departure's original duties pending, without reassigning them."""
+        receiving = {(person, key.duty_date) for key, person in changes.items() if person is not None}
+        missing = {(p.id, d.duty_date) for p in people for d in p.dated_availability or ()
+            if d.blocker == "membership_not_effective" and d.membership_id is None} - receiving
+        pending = {}
+        for cell in value.plan.cells:
+            pair = (cell.prefect_id, cell.key.duty_date)
+            if cell.key not in changes and pair in missing:
+                pending.setdefault(pair, set()).add(cell.key)
+        if not pending:
+            return people
+
+        # Only a confirmed, committed departure for the original membership can
+        # preserve a duty. Ordinary inactive memberships remain ineligible.
+        originals = {(p.id, d.duty_date): d for p in value.plan.people for d in p.dated_availability or ()}
+        memberships = {originals[pair].membership_id for pair in pending if pair in originals}
+        retained = {}
+        history = {}
+        for case, member, command in session.execute(
+                select(MembershipDepartureRecord, TeamMembershipRecord, OperationCommandRecord)
+                .join(TeamMembershipRecord, TeamMembershipRecord.membership_id == MembershipDepartureRecord.membership_id)
+                .join(OperationCommandRecord, OperationCommandRecord.command_id == MembershipDepartureRecord.command_id)
+                .where(MembershipDepartureRecord.membership_id.in_(memberships),
+                       OperationCommandRecord.status == "committed",
+                       OperationCommandRecord.operation_type.in_(("membership_ended", "membership_ended_with_adjustments")))):
+            review, receipt = json.loads(case.document), json.loads(command.result_json)
+            if (not member.active or member.team_id != "study_prefects" or review["personId"] != member.person_id
+                    or review["endsBefore"] != member.ends_before.isoformat() or review["confirmed"] is not True
+                    or receipt["terminationCommitted"] is not True or receipt["departureId"] != case.command_id
+                    or receipt["membershipId"] != review["membershipId"] or review["membershipId"] != member.membership_id
+                    or receipt["terminationDigest"] != digest(review)):
+                continue
+            affected = {seat(row["seat"]): row["version"] for row in review["affected"]
+                if row["scheduleId"] == value.identity.value and row["personId"] == member.person_id}
+            for pair, keys in pending.items():
+                person, day = pair
+                if (person != member.person_id or day < member.ends_before or pair not in originals
+                        or originals[pair].membership_id != member.membership_id or not keys <= affected.keys()):
+                    continue
+                first = min(affected[k] for k in keys)
+                for version in range(first, value.version):
+                    if version not in history:
+                        prior = self.workflow._read_publication(session, value.identity, version)
+                        history[version] = {c.key: continuing_duty_fact(prior, c) for c in prior.plan.cells
+                                            if c.state == "assigned"} if prior.status == "published" else {}
+                # A name correction can update the printed label without moving this duty.
+                if first <= value.version and all(
+                        history[v].get(c.key) == continuing_duty_fact(value, c)
+                        for c in value.plan.cells if c.key in keys for v in range(first, value.version)):
+                    retained[pair] = originals[pair]
+        result = []
+        for p in people:
+            facts = tuple(retained.get((p.id, d.duty_date), d) for d in p.dated_availability or ())
+            if facts and facts != p.dated_availability:
+                p = replace(p, dated_availability=facts,
+                    availability_fingerprint=digest([p.availability_fingerprint, [d.payload() for d in facts]]))
+            result.append(p)
+        return tuple(result)
+
     def _review(self, session, identity, expected_version, end, authority, *, adjustments=(), waivers=(), departure_id=None, case_version=None):
         member = session.get(TeamMembershipRecord, identity)
         if member is None or type(expected_version) is not int or member.membership_version != expected_version:
@@ -176,6 +243,11 @@ class MemberDepartures:
                 raise WorkflowConflictError("The original termination proof requires recovery review.")
         elif existing or not member.starts_on < end < member.ends_before:
             raise ValueError("Choose an exclusive end date inside this membership; existing departures use follow-up handling.")
+        if not departure_id and member.team_id == "study_prefects" and member.role_code == "head":
+            from nicegui_app.services.member_directory_guard import preserve_last_head
+            day = max(end, member_business_time(session).membership_date)
+            if day < member.ends_before:
+                preserve_last_head(session, member.person_id, on=day)
         merged = session.get(PersonMergeRecord, member.person_id)
         if merged and merged.active:
             raise WorkflowConflictError("Review canonical identity before changing this membership.")
@@ -225,7 +297,9 @@ class MemberDepartures:
                 continue
             people, leaves, occupied = self.workflow._publication_inputs(session, value.plan, exclude=value.identity, publications=current)
             occupied = tuple(item for item in occupied if not item.assignment or item.assignment.schedule_id not in selected_rosters)
-            updated = correct_publication(value, {key[1]: choice for key, choice in changes.items() if key[0] == value.identity.value},
+            selected = {key[1]: choice for key, choice in changes.items() if key[0] == value.identity.value}
+            people = self._pending_people(session, value, selected, people)
+            updated = correct_publication(value, selected,
                 reason="Explicit departure adjustment", command_id=publications.child_command("departure-preview", value.identity.value),
                 people=people, leaves=leaves, occupied=occupied, retained_weekdays=current_retentions(session, value),
                 **ordinary_history_arguments(value.plan, tuple(item for item in current
@@ -289,6 +363,8 @@ class MemberDepartures:
                 session.add(case)
             else:
                 case = session.get(MembershipDepartureRecord, case_id)
+                if not review["adjustments"] and not review["waivers"]:
+                    raise ValueError("Choose at least one remaining duty or return arrangement to resolve.")
                 case.version += 1
             prepared = tuple((old, replace(new, command_id=publications.child_command(command_id, new.identity.value))) for old, new in prepared)
             # Exact selected publications are already validated against current

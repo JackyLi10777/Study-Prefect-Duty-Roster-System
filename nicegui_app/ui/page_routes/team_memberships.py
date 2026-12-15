@@ -1,6 +1,8 @@
 """School-year participation without creating another identity or account."""
 from roster_core.command_backup_policy import receipt_backup_valid
 from copy import deepcopy
+from datetime import date, timedelta
+from nicegui_app.ui.date_display import date_range_text
 from uuid import UUID, uuid4
 from nicegui import ui, run
 from nicegui_app.ui.workflow_navigation import ChoicePager
@@ -9,7 +11,7 @@ from nicegui_app.ui.search_suggestions import attach_suggestions
 from nicegui_app.ui.member_surface import L, surface, has_study_work_access
 from nicegui_app.ui.member_mutation import MemberMutation
 from nicegui_app.ui.components import dialog
-from nicegui_app.ui.person_labels import person_label
+from nicegui_app.ui.person_labels import head_overlap_notice, person_label
 from nicegui_app.ui.i18n import role_label
 from nicegui_app.ui.reference_search_select import ReferenceSearchSelect
 from nicegui_app.ui.page_shared import _delete_dialog_after_close
@@ -28,7 +30,7 @@ def blocker_label(code):
         "merged_person_requires_correction": L("此身份已合併，請先核對身份更正。", "This identity is merged; resolve the correction first."),
         "membership_year_already_exists": L("該學年已有隊籍，不能重複建立。", "A membership already exists for that school year."),
         "membership_dates_overlap": L("隊籍日期重疊，請修正日期。", "Membership dates overlap; correct the dates."),
-        "head_membership_requires_system_administrator": L("首席隊籍須由系統管理員處理。", "Head membership requires a system administrator."),
+        "head_membership_requires_system_administrator": L("請由現任 Head 處理新任 Head 的隊籍。", "A current Head must confirm the new Head’s membership."),
         "assist_weekday_already_owned": L("該學年的 Assist. in charge 固定星期已有負責人。", "That year's fixed Assist. in charge weekday already has an owner."),
         "confirmed_availability_required": L("未找到可沿用的已確認可當值日。請核對成員資料後另行確認。", "No confirmed recurring availability was found. Review the member's information before confirming new values."),
     }.get(code, code)
@@ -70,7 +72,7 @@ async def membership_page(person_id: str = '', membership_id: str = ''):
             if protected.is_deleted:
                 return
             membership_chrome(protected, roles=roles)
-            ui.label(L("需要本隊 Head 或另行授予的系統管理員權限。", "The team's Head or a separate System Administrator grant is required.")).props("role=alert data-testid=membership-denied")
+            ui.label(L("只有現任 Head 可管理隊籍。", "Only a current Head can manage memberships.")).props("role=alert data-testid=membership-denied")
             return
         if protected.is_deleted:
             return
@@ -180,8 +182,8 @@ async def membership_page(person_id: str = '', membership_id: str = ''):
                 return
             if not has_study_work_access(roles):
                 with classification_root:
-                    ui.label(L('如要調整分類，請由現任 Head 處理，或在系統管理選擇本學年的導學風紀隊工作範圍。',
-                        'Classification requires the current Head or a system administrator working in this school year’s Study Prefects scope.'))
+                    ui.label(L('請由現任 Head 調整分類。',
+                        'Ask a current Head to change the classification.'))
                 return
             state['classificationLoading'] = True
             try:
@@ -330,18 +332,26 @@ async def membership_page(person_id: str = '', membership_id: str = ''):
                 state.update(review=result, command="membership:"+uuid4().hex)
                 evidence.clear()
                 with evidence:
-                    ui.label(_person_label({**option, "name": result["name"]})).style("overflow-wrap:anywhere")
-                    ui.label(f"{proposed['yearStart']}–{proposed['yearStart']+1} · {proposed['className']} · {role.options[proposed['roleCode']]}")
-                    ui.label(L(f"由 {proposed['startsOn']} 起生效，{proposed['endsBefore']} 起失效。",
-                        f"Effective from {proposed['startsOn']}. Ends before {proposed['endsBefore']}."))
+                    person_text = _person_label({**option, "name": result["name"]})
+                    new_class = proposed["className"]
+                    if new_class != option.get("className"):
+                        person_text += (" → " if option.get("className") else " · ") + new_class
+                    ui.label(f"{person_text} · {role.options[proposed['roleCode']]}").classes("font-semibold").style(
+                        "overflow-wrap:anywhere")
+                    ui.label(date_range_text(proposed["startsOn"], date.fromisoformat(proposed["endsBefore"]) - timedelta(days=1)))
+                    if result.get("headOverlaps"):
+                        ui.label(head_overlap_notice(result["headOverlaps"])).classes("sy-head-term-note").props(
+                            "role=status data-testid=membership-head-overlap")
                     source = result.get('recurringAvailabilitySource')
                     if source:
                         ui.label(L(f"沿用 {source['yearStart']}–{source['yearStart']+1} 已確認的恆常可當值日。",
                             f"Carry forward confirmed recurring availability from {source['yearStart']}–{source['yearStart']+1}."))
-                    ui.label(L('本學年恆常可當值日：', 'Recurring availability for this year: ') +
-                        ('、'.join(day_names[day] for day in result['effectiveAvailableDays']) or L('沒有可當值日', 'None available')))
-                    ui.label(L("新學年的手動起始點數為零；過往已發布的公平紀錄保留。", "Manual starting points are zero for the new school year; fairness records from past publications are retained."))
-                    ui.label(L("名冊顯示選擇不會改變登入權限或實際日期資格。", "Directory selection does not change login authority or actual-date eligibility."))
+                    weekdays = L("、", ", ").join(day_names[day] for day in result["effectiveAvailableDays"])
+                    ui.label(L("可當值日 · ", "Available · ") + weekdays if weekdays else
+                             L("沒有恆常可當值日", "No recurring availability"))
+                    ui.label(L("手動起始分為零，保留過往當值紀錄。", "Manual starting points are zero. Previous duty records are kept."))
+                    if proposed["selectDirectory"]:
+                        ui.label(L("名冊會顯示這學年的資料。", "The directory will show this year's profile."))
                     for code in result["blockers"]:
                         ui.label(blocker_label(code)).props("role=alert")
                 status.set_text(L("已核對，尚未儲存。", "Reviewed; not saved."))
@@ -373,6 +383,7 @@ async def membership_page(person_id: str = '', membership_id: str = ''):
                 if state['command'] == command:
                     state.update(review=None, command=None)
                     confirmation.set_value(False)
+                    evidence.clear()
                 # A receipt never overwrites a newer person projection, especially on replay.
                 if not await search(pager.page):
                     if mutation.alive():
@@ -386,6 +397,9 @@ async def membership_page(person_id: str = '', membership_id: str = ''):
                     fingerprint=captured['fingerprint'], confirmed=True, reason=reason_text,
                     command_id=command), expected={'kind': 'enrolment', 'review': captured},
                     after=presented, result_path=None)
+                if (mutation.alive() and state['command'] == command and mutation.attempt
+                        and mutation.attempt["state"] == "not_committed"):
+                    changed()
             finally:
                 state['busy'] = False
                 mutation.controls(controls, submit=(submit,))

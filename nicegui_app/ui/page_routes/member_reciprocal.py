@@ -388,7 +388,7 @@ async def obligations(*, head=False, identity=None):
                             ui.label(L("Head 例外：", "Head exception: ")+(item["exception"]["evidence"]["reason"] or L("未填寫原因", "No reason provided"))).style("overflow-wrap:anywhere").props("data-testid=obligation-exception")
                         if item["waiver"]:
                             if item["waiver"]["basis"] == "system_administrator_override":
-                                ui.label(L("System Administrator 行政豁免；不是雙方同意。", "System Administrator override; not bilateral consent."))
+                                ui.label(L("已獲行政豁免，未記作雙方同意。", "Administrative waiver. Mutual consent was not recorded."))
                             elif item["waiver"]["basis"] == "team_head_departure_waiver":
                                 ui.label(L("本隊 Head 離隊行政豁免；不是雙方同意，也不是一般豁免權限。", "Own-team Head departure waiver; not bilateral consent or general waiver authority."))
                             ui.label(L("豁免原因：", "Waiver reason: ")+(item["waiver"]["evidence"]["reason"] or L("未填寫原因", "No reason provided"))).style("overflow-wrap:anywhere").props("data-testid=obligation-waiver")

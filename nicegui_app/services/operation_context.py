@@ -37,6 +37,14 @@ _CURRENT_ACTOR: ContextVar[OperationActor | None] = ContextVar(
     default=None,
 )
 
+# Keep the live principal out of OperationActor and its serialised audit data.
+_PAGE_PRINCIPAL: ContextVar[Any] = ContextVar("service_weave_page_principal", default=None)
+
+
+def current_workflow_principal():
+    return _PAGE_PRINCIPAL.get()
+
+
 # Only the fixed MemberPortal roster methods establish this transient scope.
 # Keep it outside OperationActor, whose fields are serialized in existing audit.
 _HEAD_ROSTER: ContextVar[Any] = ContextVar('sing_yin_head_roster', default=None)
@@ -144,8 +152,12 @@ class PageContextWorkflowAdapter:
                 kwargs["command_id"] = command_id
             else:
                 command_id = f"ui-{uuid4().hex}"
-            with bind_operation_actor(replace(self._actor, command_id=command_id)):
-                return attribute(*args, **kwargs)
+            token = _PAGE_PRINCIPAL.set(self._principal)
+            try:
+                with bind_operation_actor(replace(self._actor, command_id=command_id)):
+                    return attribute(*args, **kwargs)
+            finally:
+                _PAGE_PRINCIPAL.reset(token)
 
         return invoke
 

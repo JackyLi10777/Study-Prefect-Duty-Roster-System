@@ -75,10 +75,10 @@ def show_backup_recovery(label):
         from nicegui_app.access_context import AccessMode
         from nicegui_app.runtime import current_page_context
         if current_page_context().principal.mode is AccessMode.MEMBER:
-            ui.label(L('已儲存的資料需要原獲授權維護操作者修復備份；請勿重新提交這項操作。',
-                'The saved operation needs backup repair by the authorized maintenance operator. Do not submit it again.'))
+            ui.label(L('請聯絡負責備份的人員，毋須重新提交已儲存的操作。',
+                       'Contact the person responsible for backups. Leave saved changes as they are.'))
             return
-        ui.button(L("前往備份與恢復", "Open backup and recovery"), on_click=lambda: navigate_to("/settings")).props("outline data-testid=dated-backup-recovery")
+        ui.button(L("前往備份與復原", "Open backup and recovery"), on_click=lambda: navigate_to("/settings")).props("outline data-testid=dated-backup-recovery")
 
 
 def show_receipt(label, result):

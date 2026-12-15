@@ -1,4 +1,4 @@
-"""System Administrator identity review; technical Admin is not this grant."""
+"""Identity review for current Heads."""
 from nicegui_app.ui.search_suggestions import attach_suggestions
 from nicegui_app.ui.backup_presentation import backup_label
 from uuid import uuid4
@@ -26,7 +26,7 @@ def blocker_label(code):
         "obligation_ownership_review_required": L("請核對雙方的身分。兩人須為不同的成員，首次代崗的成員須與獲接替的一方相符。已結束的紀錄會保留，系統不會自動豁免。", "Review obligation ownership: parties must be distinct, closed obligations stay historical, and the first cover duty must match the current entitled person. No automatic waiver."),
         "assignment_constraints": L("安排不符合目前資格、可當值日期或崗位限制；請更改歸屬。", "The proposed assignments fail current eligibility, availability or seat constraints; revise attribution."),
         "assist_weekday_already_owned": L("另一份隊籍已負責這個 Assist. in charge 固定星期；請保留停用，或先明確處理現有負責人。", "Another membership owns this fixed Assist. in charge weekday. Keep this membership inactive or explicitly resolve its current owner first."),
-        "use_independent_administrator": L("不能在這項更正中停用自己的帳戶，請由另一位管理員處理。", "Use an independent administrator to suspend this account."),
+        "use_independent_administrator": L("你不能在這次更正中停用自己的帳戶。如需停用，請另一位現任 Head 處理。", "Another current Head must suspend your account."),
         "resolve_linked_merge_first": L("請先分離已連結的合併，再重新核對。", "Separate the linked merge first, then review again."),
         "choose_membership_disposition": L("請確認保留目標身份的隊籍設定。", "Confirm keeping the target membership profile."),
         "account_disposition_executor_not_implemented": L("已有帳戶／信箱：請改用「核對並合併身份」並逐項選擇帳戶處理方式。", "Existing account/mailbox: use reviewed identity merge and choose each account disposition explicitly."),
@@ -90,7 +90,7 @@ async def identity_correction_page():
         except Exception:
             if protected.is_deleted:
                 return
-            ui.label(L("需要另行授予的系統管理員權限。", "A separately granted System Administrator role is required.")).props("role=alert data-testid=correction-denied")
+            ui.label(L("只有現任 Head 可更正身份資料。", "Only a current Head can correct identity records.")).props("role=alert data-testid=correction-denied")
             return
         if protected.is_deleted:
             return

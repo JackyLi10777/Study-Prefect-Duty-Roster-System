@@ -18,7 +18,7 @@ from nicegui_app.ui.workflow_navigation import render_page_shortcuts
 from nicegui_app.ui.person_notice import presentation
 from .member_exchanges import status_label
 from .member_reciprocal import obligation_status
-from nicegui_app.ui.date_display import date_selection_text
+from nicegui_app.ui.date_display import date_selection_text, weekday_text
 from nicegui_app.ui.business_labels import business_label
 from .member_availability import _pager, _history_time
 
@@ -186,6 +186,34 @@ def notification_presentation(item):
             return L('調更安排已獲同意', 'Duty change agreed'), None
     return status_label(item['kind'], item['proposalKind'], awaiting_your_reply=item['needsAction']
                         and item.get('needsActionReason') == 'exchange_response_required'), None
+
+
+def _duty_place(duty):
+    post = business_label(duty['post'], duty.get('postLabel'), duty.get('postLabelZh'))
+    return ' · '.join(part for part in (post, duty['room']) if part)
+
+
+def _publication_summary(current, notice_version):
+    dates = current['dates']
+    count = len(current['duties'])
+    single = current['status'] == 'assigned' and count == 1 and current['version'] == notice_version
+    period = date_selection_text(dates, include_weekdays=not single or len(dates) == 1)
+    if current['status'] != 'assigned':
+        return period, L(*{
+            'empty': ('已核對，此更表目前沒有你的當值。', 'Checked: you have no current assignments on this roster.'),
+            'withdrawn': ('此更表已撤回。', 'This roster has been withdrawn.'),
+            'unavailable': ('未能查閱此更表。', 'This roster is unavailable to you.'),
+        }[current['status']])
+
+    if not single:
+        return period, L(f'你有 {count} 項當值。', 'You have one duty.' if count == 1 else f'You have {count} duties.')
+    duty = current['duties'][0]
+    when = f"{duty['serviceStart']}–{duty['serviceEnd']}"
+    if len(dates) > 1:
+        # Keep gaps in the roster dates. The weekday below refers only to this person's duty.
+        day = datetime.fromisoformat(duty['date']).date()
+        when = f'{weekday_text(day)} {day.day}/{day.month} · {when}'
+    return period, f'{when}\n{_duty_place(duty)}'
 
 
 def _action_label(item):
@@ -380,9 +408,9 @@ async def notifications():
                 if mutation.alive() and turn == generation and selected_view() == (view, order):
                     body.props('aria-busy=false')
                     read_status.set_text(L('未能更新通知。下方顯示上次的結果，可按「更新通知」重試。',
-                        'Could not update notifications. The previous results are shown below. Select Refresh notifications to try again.')
+                        'Could not update notifications. The previous results are shown below. Select Refresh to try again.')
                         if showing_previous else L('未能載入這個分類的通知。請按「更新通知」重試。',
-                        'Could not load this inbox view. Select Refresh notifications to try again.'))
+                        'Could not load this inbox view. Select Refresh to try again.'))
                 return
             if (not mutation.alive() or mutation.unresolved() or turn != generation
                     or selected_view() != (view, order)):
@@ -400,10 +428,9 @@ async def notifications():
                 elif due:
                     ui.label(L('即將開始的當值', 'Upcoming duties')).classes('font-semibold')
                     for duty in due:
-                        label = business_label(duty['post'], duty.get('postLabel'), duty.get('postLabelZh'))
                         dates = date_selection_text((duty['date'],)).splitlines()[0]
                         time_range = f"{duty['serviceStart']}–{duty['serviceEnd']}"
-                        caption = ' · '.join(part for part in (dates, time_range, label, duty['room']) if part)
+                        caption = ' · '.join(part for part in (dates, time_range, _duty_place(duty)) if part)
                         destination = '/members?' + urlencode({'publication': duty['scheduleId']}) if trial else '/members'
                         guarded_navigation_link(ui.link(caption, destination).classes('min-h-11 break-words').props(
                             'data-testid=notification-duty-reminder'))
@@ -469,20 +496,10 @@ async def notifications():
                         if publication:
                             if trial and data['publicationDuties'] is not None:
                                 current = data['publicationDuties'][publication['scheduleId']]
-                                if current['dates']:
-                                    period = date_selection_text(current['dates'])
-                                    ui.label(period).classes('font-semibold whitespace-pre-line')\
-                                        .props('data-testid=notification-publication-period')
-                                if current['status'] == 'assigned':
-                                    count = len(current['duties'])
-                                    text = L(f'你有 {count} 項當值。', 'You have one duty.' if count == 1 else f'You have {count} duties.')
-                                else:
-                                    text = L(*{
-                                        'empty': ('已核對，此更表目前沒有你的當值。', 'Checked: you have no current assignments on this roster.'),
-                                        'withdrawn': ('此更表已撤回。', 'This roster has been withdrawn.'),
-                                        'unavailable': ('未能查閱此更表。', 'This roster is unavailable to you.'),
-                                    }[current['status']])
-                                ui.label(text).props('data-testid=notification-publication-arrangements')
+                                period, text = _publication_summary(current, publication['publicationVersion'])
+                                if period:
+                                    ui.label(period).classes('whitespace-pre-line').props('data-testid=notification-publication-period')
+                                ui.label(text).classes('whitespace-pre-line').props('data-testid=notification-publication-arrangements')
                             status = L('已撤回', 'withdrawn') if publication['currentStatus'] == 'withdrawn' else L('已發布', 'published')
                             current_version = publication['currentVersion']
                             notice_version = publication['publicationVersion']
@@ -518,7 +535,7 @@ async def notifications():
                             if inbox_task_allowed(detail_path):
                                 detail_path = InboxOrigin(view, order, data['page'], detail_focus, position).task(detail_path)
                             if publication:
-                                label = L('查看我在這份更表的當值', 'View my current duties on this roster') if trial else L('核對我的當值', 'Check my current duties')
+                                label = L('核對我的當值', 'Check my duties')
                             elif personal:
                                 label = L(*{
                                     '/members': ('查看我的當值', 'View my duties'),
@@ -538,13 +555,14 @@ async def notifications():
                         with ui.element('div').classes('member-notice-footer'):
                             TextElement(tag='time', text=_history_time(item['createdAt'])).props(
                                 'datetime="'+item['createdAt']+'" data-testid=notification-time')
-                            for action in (('read' if state['readAt'] is None else 'unread'),
-                                    ('archive' if state['archivedAt'] is None else 'restore')):
-                                caption = {'read': ('標記已讀', 'Mark read'), 'unread': ('標記未讀', 'Mark unread'),
-                                    'archive': ('封存', 'Archive'), 'restore': ('還原通知', 'Restore notification')}[action]
-                                control = ui.button(L(*caption), on_click=item_action(state, action, turn, data['page'], portal))\
-                                    .classes('min-h-11').props(f'flat no-caps data-testid=notification-{action}')
-                                action_controls.append((control, True, turn))
+                            with ui.element('div').classes('flex flex-wrap gap-2'):
+                                for action in (('read' if state['readAt'] is None else 'unread'),
+                                        ('archive' if state['archivedAt'] is None else 'restore')):
+                                    caption = {'read': ('標記已讀', 'Mark read'), 'unread': ('標記未讀', 'Mark unread'),
+                                        'archive': ('封存', 'Archive'), 'restore': ('還原通知', 'Restore notification')}[action]
+                                    control = ui.button(L(*caption), on_click=item_action(state, action, turn, data['page'], portal))\
+                                        .classes('min-h-11').props(f'flat no-caps data-testid=notification-{action}')
+                                    action_controls.append((control, True, turn))
                 if not data['items']:
                     ui.label(_notification_empty_text(view)).props('data-testid=notification-empty')
                     ui.label(_notification_empty_next(view)).props('data-testid=notification-empty-next')
@@ -570,7 +588,7 @@ async def notifications():
                     + ', ' + json.dumps(position) + ')')
 
         with toolbar:
-            refresh = ui.button(L('更新通知', 'Refresh notifications'), on_click=lambda: load(refresh_page)).props('flat no-caps data-testid=notification-refresh')
+            refresh = ui.button(L('更新通知', 'Refresh'), on_click=lambda: load(refresh_page)).props('flat no-caps data-testid=notification-refresh')
             if preference_key:
                 async def choose_preferences():
                     nonlocal preferences
@@ -585,7 +603,7 @@ async def notifications():
                     if not preferences_button.is_deleted:
                         await client.run_javascript(
                             "document.querySelector('[data-testid=notification-preferences]')?.focus({preventScroll:true})")
-                preferences_button = ui.button(L('通知偏好', 'Notification preferences'), on_click=choose_preferences).props(
+                preferences_button = ui.button(L('通知偏好', 'Preferences'), on_click=choose_preferences).props(
                     'flat no-caps data-testid=notification-preferences')
             from nicegui_app.ui.picture_guide import picture_guide_button
             picture_guide_button("status")

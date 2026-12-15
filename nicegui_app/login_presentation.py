@@ -18,12 +18,10 @@ def _mark(theme):
 
 
 _PURPOSES = {
-    'head': ('編排、核對和發布更表', 'Prepare and publish the roster'),
+    'head': ('編排更表、管理隊伍和帳戶', 'Manage rosters, the team and accounts'),
     'member': ('查看當值及申請調更', 'Check duties and request a change'),
     'member_counterpart': ('從通知回覆調更邀請', 'Reply to a request in Notifications'),
     'teacher': ('查閱獲授權的已發布更表', 'View published rosters'),
-    'system_administrator': ('管理帳戶和權限', 'Manage accounts and access'),
-    'operator': ('維護資料和備份', 'Maintain data and backups'),
 }
 
 

@@ -7,9 +7,9 @@ from copy import deepcopy
 from nicegui import ui, run
 from nicegui_app.runtime import get_member_portal
 from nicegui_app.ui.member_surface import surface, L
-from nicegui_app.ui.date_display import history_time_text
+from nicegui_app.ui.date_display import date_range_text, history_time_text
 from nicegui_app.ui.person_notice import ADMINISTRATOR_NOTICE_LABELS
-from nicegui_app.ui.person_labels import person_options
+from nicegui_app.ui.person_labels import head_overlap_notice, person_options
 from nicegui_app.ui.account_mutation import AccountMutation
 from nicegui_app.ui.account_mutation_receipts import security_receipt_matches
 
@@ -25,16 +25,13 @@ async def member_security():
             data = await run.io_bound(security.page)
         except Exception:
             if not protected.is_deleted:
-                ui.label(L("登入不可用，請重新驗證或聯絡管理人員。",
-                    "Sign-in is unavailable. Verify again or contact an administrator.")).props(
+                ui.label(L("登入不可用，請重新驗證或聯絡 Head。",
+                    "Sign-in is unavailable. Verify again or contact a Head.")).props(
                     "role=alert data-testid=security-denied")
             return
         if protected.is_deleted:
             return
         shared_controls = getattr(protected, '_trial_navigation_enabled', False)
-        if data.get("appointment"):
-            _appointment_panel(protected, security, data["appointment"],
-                               on_handover=lambda: governance_link.set_visibility(False))
         with ui.column().classes("sy-settings-panel w-full gap-3").props("data-testid=personal-sign-in-status"):
             ui.label(L("我的登入帳戶", "My sign-in account")).classes("text-lg font-semibold")
             ui.label(data["name"]).classes("font-semibold")
@@ -79,7 +76,7 @@ async def member_security():
             if not shared_controls:
                 from nicegui_app.ui.shell import _sign_out
                 ui.button(L("登出目前帳戶", "Sign out"), on_click=_sign_out).props("outline data-testid=personal-sign-out")
-        if data["teamHead"]:
+        if data["teamHead"] and not shared_controls:
             render_page_shortcuts((
                 (L("學年隊籍與交接", "Membership and handover"), "/members/head/memberships"),
                 (L("離隊及後續安排", "Departure arrangements"), "/members/head/departures"),
@@ -87,74 +84,6 @@ async def member_security():
         if data["systemAdministrator"]:
             governance_link = ui.link(L("系統管理", "System administration"), "/members/security/manage")
             governance_link.classes("min-h-11").props("data-testid=personal-governance-link")
-
-
-def _appointment_panel(protected, security, review, *, on_handover):
-    from datetime import datetime
-    from zoneinfo import ZoneInfo
-    from roster_core.command_backup_policy import receipt_backup_valid
-
-    action = review["action"]
-    title = {
-        "initial": L("委任首位系統管理員", "Appoint the first system administrator"),
-        "handover": L("移交系統管理權", "Hand over system administration"),
-        "recovery": L("復原系統管理權", "Recover system administration"),
-    }[action]
-
-    def matches(result, attempt):
-        return (isinstance(result, dict) and receipt_backup_valid(result)
-                and result.get("commandId") == attempt["kwargs"]["command_id"]
-                and result.get("fingerprint") == review["fingerprint"] and result.get("action") == action
-                and type(result.get("verificationNotBefore")) is int)
-
-    def describe(result):
-        when = datetime.fromtimestamp(result["verificationNotBefore"], ZoneInfo("Asia/Hong_Kong"))
-        stamp = when.strftime("%d/%m\u00a0%H:%M:%S")
-        return L(f"已委任{review['name']}。請接任人於 {stamp} 後重新登入。",
-                 f"{review['name']} is now the administrator. Ask them to sign in again after {stamp}.")
-
-    with ui.column().classes("sy-settings-panel w-full gap-3").props("data-testid=admin-appointment"):
-        ui.label(title).classes("text-lg font-semibold")
-        with ui.column().classes("w-full gap-2") as form:
-            if review["previousName"]:
-                ui.label(L(f"確認後，{review['previousName']} 即時失去系統管理權。原有職務及當值安排不變。",
-                           f"{review['previousName']} will immediately lose administrator access. Roles and duties stay unchanged."))
-            ui.label(L("接任人", "New administrator") + " · " + review["name"]).classes("font-semibold")
-            for email in review["emails"]:
-                ui.label(email).style("overflow-wrap:anywhere")
-            ui.label(L("此帳戶可管理全站權限。所有列出的登入均須重新驗證。",
-                       "This account can manage access across the site. All listed sign-ins will require fresh verification."))
-            consent = ui.checkbox(L("已核實接任人及登入帳戶", "I have verified the recipient and sign-ins")
-                                  ).props("data-testid=appointment-confirm")
-            submit = ui.button(L("確認委任", "Confirm appointment"), icon="verified_user").props(
-                "no-caps data-testid=appointment-apply")
-        status = ui.label().props("role=status aria-live=polite data-testid=appointment-status")
-
-        def sync():
-            if owner.alive():
-                if action == "handover" and owner.settled_receipt is not None:
-                    on_handover()
-                form.set_visibility(owner.settled_receipt is None)
-                submit.set_enabled(bool(consent.value) and not owner.blocked())
-                consent.set_enabled(not owner.blocked())
-
-        owner = AccountMutation(protected, status, describe=describe, test_id="appointment", concise=True,
-            validator=matches, retry_backup=True, on_idle=sync, receipt_feedback=True)
-
-        async def confirm():
-            if not consent.value or owner.blocked():
-                return
-            submit.disable()
-            consent.disable()
-            try:
-                await owner.submit(security.appoint_administrator, (), dict(fingerprint=review["fingerprint"],
-                    confirmed=True, command_id="security:" + uuid4().hex), expected=review, result_path=None)
-            finally:
-                sync()
-
-        submit.on_click(confirm)
-        consent.on_value_change(sync)
-        sync()
 
 
 @ui.page("/members/security/manage")
@@ -177,7 +106,7 @@ async def member_security_manage(task: str = ""):
             data = await run.io_bound(security.page)
         except PermissionError:
             if not protected.is_deleted:
-                ui.label(L("登入不可用，請重新驗證或聯絡管理人員。", "Sign-in is unavailable. Verify again or contact an administrator.")).props("role=alert data-testid=security-denied")
+                ui.label(L("登入不可用，請重新驗證或聯絡 Head。", "Sign-in is unavailable. Verify again or contact a Head.")).props("role=alert data-testid=security-denied")
             return
         except Exception:
             if not protected.is_deleted:
@@ -187,8 +116,8 @@ async def member_security_manage(task: str = ""):
         if protected.is_deleted:
             return
         if not data["systemAdministrator"]:
-            ui.label(L("此頁需要另行授予的系統管理員權限。",
-                "This page requires a separate System Administrator grant.")).props("role=alert data-testid=security-management-denied")
+            ui.label(L("只有現任 Head 可管理系統。",
+                "Only current Heads can manage the system.")).props("role=alert data-testid=security-management-denied")
             return
         trial = bool(getattr(protected, '_trial_navigation_enabled', False))
         if selected == "study":
@@ -221,6 +150,18 @@ async def member_security_manage(task: str = ""):
                 # leave confirmation. Never discard its page-owned recovery.
                 return not protected.is_deleted and not blocked()
             register_page_leave_guard(leave_task)
+            return
+        if trial:
+            with ui.element('nav').classes('admin-home').props('aria-label="'+title+'" data-testid=admin-hub'):
+                for task, icon, text in (
+                        ('accounts', 'manage_accounts', L('管理帳戶與登入權限', 'Manage accounts and sign-in')),
+                        ('teacher-access', 'calendar_month', L('管理老師閱表權限', 'Manage teacher roster access')),
+                        ('study', 'groups', L('選擇隊伍工作範圍', 'Choose team scope'))):
+                    with guarded_navigation_link(ui.link(target='/members/security/manage?task='+task).props(
+                            'data-testid=admin-task-'+task)):
+                        ui.icon(icon).props('aria-hidden=true')
+                        ui.label(text)
+                        ui.icon('chevron_right').props('aria-hidden=true')
             return
         groups = (
             ("team-work", L('隊伍工作', 'Team operations'), (
@@ -260,7 +201,7 @@ async def study_scope_picker(portal, protected):
         scope = await run.io_bound(portal.study_work_scope)
     except PermissionError:
         if not protected.is_deleted:
-            ui.label(L('目前沒有處理隊伍工作的管理權限。', 'Current administrator access is required for team operations.')).props('role=alert')
+            ui.label(L('目前沒有處理隊伍工作的管理權限。', 'Only a current Head can manage this team.')).props('role=alert')
         return
     except Exception:
         if not protected.is_deleted:
@@ -271,8 +212,8 @@ async def study_scope_picker(portal, protected):
         return
     year = scope['yearStart']
     ui.label(L(f'導學風紀隊 · {year}–{year+1} 學年', f'Study Prefects · {year}–{year+1}')).classes('text-lg font-semibold')
-    ui.label(L('以你的系統管理員身份處理這一學年的隊伍工作，操作會記在你的帳戶。',
-               'Team operations for this school year are recorded under your own administrator account.'))
+    ui.label(L('選定後，管理隊籍及離隊安排時只會顯示本學年的導學風紀。',
+               'Limit memberships and departures to Study Prefects in this school year.'))
     status = ui.label().props('role=status aria-live=polite')
     pending = False
 
@@ -318,6 +259,7 @@ _SECURITY_EVENTS = {
     "suspend": ("帳戶已暫停", "Account suspended"), "resume": ("帳戶已恢復", "Account resumed"),
     "disable_login": ("登入已停用", "Sign-in disabled"), "enable_login": ("登入已啟用", "Sign-in enabled"),
     "add_login": ("已加入待驗證登入", "Unverified sign-in added"),
+    "confirm_head": ("已核實 Head 身份", "Head identity verified"),
     "login_transfer_prepared": ("已登記登入綁定轉移", "Login transfer prepared"),
     "login_transfer_cancelled": ("登入綁定轉移已取消", "Login transfer cancelled"),
     "login_transfer_completed": ("登入綁定轉移已完成", "Login transfer completed"),
@@ -338,25 +280,19 @@ def _session_impact(value, *, committed=False):
     if identities is None or action == "add_login":
         return ""
     if not identities:
-        return L("沒有登入的會話柵欄被更改。" if committed else "這項操作不會更改任何登入的會話柵欄。",
-                 "No sign-in session cutoff changed." if committed else "This action changes no sign-in session cutoff.")
-    if action in {"disable_login", "enable_login"}:
-        scope = L("只限所選登入，其他登入可繼續。", "Only the selected sign-in is affected. Other sign-ins can continue.")
-    else:
-        n = len(identities)
-        scope = L(f"此帳戶的 {n} 個已啟用登入受影響。", f"Enabled sign-ins affected for this account: {n}.")
-    if action in {"resume", "enable_login"}:
+        return ""
+    if action in {"resume", "enable_login", "confirm_head"}:
         if committed:
             from datetime import datetime, timezone
+            from zoneinfo import ZoneInfo
             cutoff = datetime.fromtimestamp(value["sessionVerificationNotBefore"], timezone.utc)
-            when = cutoff.strftime("%Y-%m-%d %H:%M:%S UTC")
-            return scope + L(f" 舊憑據仍然失效。請在 {when} 或之後取得新憑據。",
-                             f" Old credentials remain invalid. Obtain a new credential at or after {when}.")
-        return scope + L(" 恢復後，須待時鐘偏差的保護時段過後重新驗證；舊憑據仍會失效。",
-                         " After access is restored, wait for the clock-skew window, then verify again. Old credentials will remain invalid.")
-    return scope + L(" 舊憑據已失效，恢復後須重新驗證。" if committed else " 舊憑據會失效，恢復後須重新驗證。",
-                     " Old credentials are invalid and fresh verification is required after restoration." if committed
-                     else " Old credentials will be invalid and fresh verification will be required after restoration.")
+            when = cutoff.astimezone(ZoneInfo("Asia/Hong_Kong")).strftime("%d/%m %H:%M:%S")
+            return L(f"請通知對方於 {when} 起重新登入。", f"Ask them to sign in again from {when}.")
+        return L("對方需要重新登入。", "They will need to sign in again.")
+    if action == "disable_login":
+        return L("只有所選電郵會停用，其他登入仍可使用。", "Other sign-ins will still work.")
+    return L("帳戶已暫停，所有登入已失效。" if committed else "此帳戶的所有登入都會失效。",
+             "All sign-ins have ended." if committed else "All sign-ins for this account will end.")
 
 
 async def account_controls(security, *, protected, section=None):
@@ -370,11 +306,12 @@ async def account_controls(security, *, protected, section=None):
         state["searchGeneration"] += 1
         state["historyGeneration"] += 1
     mutation = AccountMutation(protected, status, test_id="security", concise=True,
-        describe=lambda result: L("帳戶變更已提交，通知已記錄", "Account change committed; notification recorded")
-            + f" · v{result['version']} · " + (
-                backup_label(result, L("備份已核對", "Backup verified"), L("備份待修復", "Backup repair pending")))
-            + (" · " + impact if (impact := _session_impact(result, committed=True)) else ""),
-        describe_details=lambda result: L("指令編號 ", "Command ID ") + result["commandId"],
+        describe=lambda result: (L("已核實 Head 身份，管理權只在任內生效。", "Head identity verified. Access applies during the term.")
+            if result["action"] == "confirm_head" else L("帳戶變更已提交，通知已記錄。", "Account change saved and notification recorded."))
+            + (" " + impact if (impact := _session_impact(result, committed=True)) else ""),
+        describe_details=lambda result: f"v{result['version']} · "
+            + backup_label(result, L("備份已核對", "Backup verified"), L("備份待修復", "Backup repair pending"))
+            + " · " + L("指令編號 ", "Command ID ") + result["commandId"],
         validator=security_receipt_matches, on_terminal=terminal, on_idle=lambda: sync())
     if section is not None:
         from nicegui_app.ui.head_workbench import keep_recovery_visible
@@ -412,6 +349,7 @@ async def account_controls(security, *, protected, section=None):
         preview_button.set_visibility(selected and not reviewed)
         preview_button.set_enabled(active_target and reviewable and not mutation.blocked())
         ui_summary.set_visibility(reviewed)
+        sharing.set_visibility(bool(reviewed and state["review"].get("headOverlaps")))
         consent.set_visibility(reviewed)
         submit.set_visibility(reviewed)
         submit.set_enabled(bool(active_target and not mutation.blocked() and reviewed and consent.value))
@@ -549,6 +487,10 @@ async def account_controls(security, *, protected, section=None):
                 raise ValueError("Account projection did not match the selected identity")
             state["target"], state["loading"] = target, True
             try:
+                choices = dict(actions)
+                if target.get("pendingHead"):
+                    choices["confirm_head"] = L("核實 Head 身份", "Verify Head identity")
+                action.set_options(choices, value=None)
                 logins.set_options({row["id"]: row["email"] for row in target["logins"] if row["bound"]}, value=None)
             finally:
                 state["loading"] = False
@@ -690,11 +632,21 @@ async def account_controls(security, *, protected, section=None):
                 raise ValueError("Security review does not match the captured intent")
             address = kwargs["email"] or logins.options.get(kwargs["login_id"])
             summary = f"{state['target']['name']} · {action.options[selected_action]}"
-            ui_summary.set_text(f"{summary}\n{address}" if address else summary)
-            state.update(review=deepcopy(result), reviewArgs=deepcopy(kwargs), command="security:" + uuid4().hex)
+            if selected_action == "confirm_head":
+                from datetime import date, timedelta
+                period = "\n".join(date_range_text(term["start"], date.fromisoformat(term["end"]) - timedelta(days=1))
+                                   for term in result["headTerms"])
+                address = ", ".join(row["email"] for row in state["target"]["logins"]
+                    if row["bound"] and row["enabled"] and row["verified"])
+                summary += L(f"\n管理全站帳戶及資料的任期\n{period}",
+                             f"\nAccess to all accounts and data\n{period}")
+            if address:
+                summary += f"\n{address}"
             impact = _session_impact(result)
-            mutation.note(L("已核對：隊籍及當值維持原狀。請確認後提交。",
-                "Reviewed: memberships and duties remain. Confirm to submit.") + (" · " + impact if impact else ""))
+            ui_summary.set_text(summary + ("\n" + impact if impact else ""))
+            sharing.set_text(head_overlap_notice(result["headOverlaps"]) if result.get("headOverlaps") else "")
+            state.update(review=deepcopy(result), reviewArgs=deepcopy(kwargs), command="security:" + uuid4().hex)
+            mutation.note(L("已核對，隊籍及當值維持原狀。", "Reviewed. Memberships and duties remain unchanged."))
         except PermissionError:
             mutation.deny()
         except Exception:
@@ -703,6 +655,14 @@ async def account_controls(security, *, protected, section=None):
         finally:
             state["busy"] = False
             sync()
+            if mutation.alive() and generation == state["generation"] and state["review"]:
+                ui.run_javascript('''requestAnimationFrame(() => {
+                    const summary = document.querySelector('[data-testid="security-review-change"]');
+                    if (summary?.getClientRects().length) {
+                        summary.focus({preventScroll: true});
+                        summary.scrollIntoView({block: 'center', behavior: 'instant'});
+                    }
+                })''')
 
     async def apply():
         if (not mutation.alive() or state["busy"] or state["searching"] or state.get("searchFailed")
@@ -738,6 +698,10 @@ async def account_controls(security, *, protected, section=None):
             state.update(target=target, review=None, reviewArgs=None, command=None)
             state["loading"] = True
             try:
+                choices = dict(actions)
+                if target.get("pendingHead"):
+                    choices["confirm_head"] = L("核實 Head 身份", "Verify Head identity")
+                action.set_options(choices, value=None)
                 logins.set_options({row["id"]: row["email"] for row in target["logins"] if row["bound"]}, value=None)
                 consent.set_value(False)
             finally:
@@ -752,6 +716,10 @@ async def account_controls(security, *, protected, section=None):
                 dict(**kwargs, fingerprint=captured["fingerprint"], confirmed=True,
                     command_id=command, reason=selected_reason),
                 expected={"kind": "security", "review": captured}, after=presented, result_path=None)
+            if (mutation.alive() and command == state["command"] and mutation.attempt
+                    and mutation.attempt["state"] == "not_committed"):
+                state.update(review=None, reviewArgs=None, command=None)
+                consent.set_value(False)
         finally:
             state["busy"] = False
             sync()
@@ -791,14 +759,16 @@ async def account_controls(security, *, protected, section=None):
         history_ref.on_value_change(lambda _: history_filters_changed())
     access_timer = ui.timer(15, recheck_open_history, active=False)
     history.on_value_change(history_toggle)
-    action = ui.radio({"suspend": L("暫停帳戶", "Suspend account"), "resume": L("恢復帳戶", "Resume account"),
+    actions = {"suspend": L("暫停帳戶", "Suspend account"), "resume": L("恢復帳戶", "Resume account"),
         "disable_login": L("停用單一登入", "Disable one login"), "enable_login": L("啟用單一登入", "Enable one login"),
-        "add_login": L("加入待驗證信箱", "Add email for verification")}, on_change=changed).props("data-testid=security-action")
+        "add_login": L("加入待驗證信箱", "Add email for verification")}
+    action = ui.radio(dict(actions), on_change=changed).props("data-testid=security-action")
     logins = ui.select({}, label=L("選擇登入信箱", "Select login email"), with_input=True, on_change=changed).classes("sy-choice-wrap w-full").props(remove="hide-selected fill-input")
     email = ui.input(L("待驗證的新信箱", "New email to verify"), on_change=changed).classes("w-full").props("type=email data-testid=security-email")
     reason = ui.textarea(L("原因（選填）", "Reason (optional)"), on_change=changed).classes("w-full").props("autogrow rows=2")
     preview_button = ui.button(L("核對變更", "Review change"), on_click=preview).props("outline data-testid=security-preview")
-    ui_summary = ui.label().props("role=status data-testid=security-review-change").classes("font-semibold").style("white-space:pre-line;overflow-wrap:anywhere")
+    ui_summary = ui.label().props("role=status tabindex=-1 data-testid=security-review-change").style("white-space:pre-line;overflow-wrap:anywhere")
+    sharing = ui.label().classes("sy-head-term-note").props("role=status data-testid=security-head-overlap")
     consent = ui.checkbox(L("我確認這項存取權變更", "I confirm this access change"), on_change=lambda: sync()).props("data-testid=security-confirm")
     submit = ui.button(L("確認提交", "Confirm change"), on_click=apply).props("data-testid=security-submit")
     controls = (search, search_button, targets, action, logins, email, reason, consent, preview_button, submit)

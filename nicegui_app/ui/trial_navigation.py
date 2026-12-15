@@ -130,7 +130,7 @@ def _navigation_destination(value, *, operator=False, trial=False):
     if parsed.scheme or parsed.netloc:
         return None
     path = parsed.path
-    if path == '/auth/member/help' or trial and path == '/local':
+    if path == '/auth/member/help' or trial and path in {'/local', '/local/maintenance'}:
         return path if not parsed.query and not parsed.fragment else None
     member = re.fullmatch(r'/members(?:/[A-Za-z0-9_-]+)*/?', path)
     operator_path = operator and (path in _operator_navigation()[0]
@@ -238,6 +238,37 @@ async def navigate_with_page_guard(destination, *, inbox_next=False):
         if (allowed is not True or guard is not getattr(client, '_sy_page_leave_guard', confirm_native_page_leave)
                 or not _navigation_identity_active(client) or _navigation_locked(client)):
             return
+        if destination == '/local/maintenance':
+            from nicegui_app.runtime import current_page_context
+            from nicegui_app.access_context import session_view_scope
+            context = navigation_context()
+            if not context or not context.get('maintenance'):
+                return
+            view = session_view_scope(current_page_context().principal)
+            # Browsers send Origin: null on a form POST under our no-referrer policy.
+            # Keep strict same-origin validation. Share only the local origin on this request.
+            message = _word('未能切換工作區，請重新載入。', 'Could not switch workspace. Reload the page.')
+            ui.run_javascript("""(async (view, message) => {
+              const control = document.querySelector('[data-testid="trial-maintenance"]');
+              if (!control || control.disabled) return;
+              control.disabled = true;
+              try {
+                const response = await fetch('/local/maintenance', {
+                  method: 'POST', mode: 'same-origin', credentials: 'same-origin',
+                  referrerPolicy: 'origin', redirect: 'error', body: new URLSearchParams({view})
+                });
+                if (response.ok) {
+                  const {destination} = await response.json();
+                  if (destination === '/' || destination === '/members/head') {
+                    window.location.replace(destination);
+                    return;
+                  }
+                }
+              } catch {}
+              control.disabled = false;
+              window.Quasar?.Notify?.create({message, type:'warning'});
+            })("""+json.dumps(view)+","+json.dumps(message)+")")
+            return
         # A draft's browser-owned beforeunload may wait for the user. Navigation
         # dispatch does not await a JS result after that prompt.
         ui.run_javascript('''(() => {
@@ -307,6 +338,9 @@ def _routes(locale=None):
         '/members/head/policy-migration': word('政策更新核對', 'Policy migration review'),
         '/members/attendance': word('出席紀錄', 'Attendance records'),
         '/members/help': word('使用說明', 'Help'),
+        '/members/help#contacts': word('聯絡方式', 'Contacts'),
+        '/members/help#published-rosters': word('閱表說明', 'Reader guide'),
+        '/members/help#system-admin': word('管理操作說明', 'Administration guide'),
         '/members/devotional': word('經文與默想', 'Scripture and reflection'),
         '/members/support': word('報告問題', 'Report a problem'),
     }
@@ -318,16 +352,17 @@ def navigation_context(*, personal=False):
         state = getattr(ui.context.client.request, 'state', None)
         role = getattr(state, 'service_weave_trial_role', None)
         key = getattr(state, 'service_weave_trial_navigation_key', '')
-        if role not in {'head', 'member', 'member_counterpart', 'teacher', 'system_administrator', 'operator'} or len(key) != 64:
+        if role not in {'head', 'member', 'member_counterpart', 'teacher', 'operator'} or len(key) != 64:
             return None
         if role == 'operator':
             from nicegui_app.access_context import AccessMode
             from nicegui_app.runtime import current_page_context
             # The provider's presentation role must agree with the independently
-            # verified principal. A Head/SA label never becomes ADMIN authority.
+            # verified principal. A role label never becomes ADMIN authority.
             if current_page_context().principal.mode is not AccessMode.ADMIN:
                 return None
             return {'role': role, 'key': key, 'trial': True,
+                'maintenance': bool(getattr(state, 'service_weave_trial_maintenance', False)),
                 'teamHead': False, 'systemAdministrator': False}
         from nicegui_app.access_context import AccessMode
         from nicegui_app.runtime import current_page_context, get_member_portal
@@ -339,14 +374,15 @@ def navigation_context(*, personal=False):
             grants = get_member_portal().help_context(include_preference_scope=True) if personal else get_member_portal().help_context()
         except PermissionError:
             return None
-        role = ('system_administrator' if grants['systemAdministrator'] else
-            'head' if grants['teamHead'] else 'teacher' if grants.get('readerOnly') else
+        maintenance = role == 'head' and grants['teamHead'] and bool(
+            getattr(state, 'service_weave_trial_maintenance', False))
+        role = ('head' if grants['teamHead'] else 'teacher' if grants.get('readerOnly') else
             'member_counterpart' if role == 'member_counterpart' else 'member')
-        scope_key = [grants['studyWorkYear']] if grants.get('studyWorkYear') is not None else []
+        scope_key = ([grants['studyWorkYear']] if grants.get('studyWorkYear') is not None else []) + (['member'] if grants.get('alsoMember') else [])
         correlation = json.dumps([key, role, grants['teamHead'], grants['systemAdministrator'], *scope_key],
             separators=(',', ':'))
         return {**grants, 'role': role, 'key': hashlib.sha256(correlation.encode('utf8')).hexdigest(),
-            'trial': True}
+            'trial': True, 'maintenance': maintenance}
     from nicegui_app.access_context import AccessMode
     from nicegui_app.runtime import current_page_context, get_member_portal
     try:
@@ -359,9 +395,8 @@ def navigation_context(*, personal=False):
     except PermissionError:
         # The route keeps its existing sign-in/denial presentation.
         return None
-    role = ('system_administrator' if grants['systemAdministrator'] else
-        'head' if grants['teamHead'] else 'teacher' if grants.get('readerOnly') else 'member')
-    scope_key = [grants['studyWorkYear']] if grants.get('studyWorkYear') is not None else []
+    role = 'head' if grants['teamHead'] else 'teacher' if grants.get('readerOnly') else 'member'
+    scope_key = ([grants['studyWorkYear']] if grants.get('studyWorkYear') is not None else []) + (['member'] if grants.get('alsoMember') else [])
     correlation = json.dumps([principal.session_id, principal.auth_epoch, role,
         grants['teamHead'], grants['systemAdministrator'], *scope_key], separators=(',', ':'))
     return {**grants, 'role': role, 'trial': False,
@@ -389,21 +424,38 @@ def _operator_navigation():
 def _secondary_navigation(context):
     """Expose existing tools only for their current independent grants."""
     groups = []
-    if context['role'] in {'member', 'member_counterpart'}:
-        groups.append((_word('調更紀錄', 'Duty change records'), ('/members/reciprocal',)))
     if has_study_work_access(context):
-        groups.append((_word('Head 審核與安排', 'Head reviews and arrangements'), (
-            '/members/head/exchanges', '/members/head/availability', '/members/head/reciprocal')))
-        groups.append((_word('人員與隊籍', 'People and memberships'), (
-            '/members/head/memberships', '/members/head/departures')))
-    if context['systemAdministrator']:
-        groups.append((_word('隊伍工作', 'Team operations'), ('/members/security/manage?task=study',)))
+        groups.append((_word('更表與審核', 'Rosters and reviews'), (
+            '/members/head?task=published', '/members/head/exchanges',
+            '/members/head/availability', '/members/head/reciprocal')))
+        groups.append((_word('隊伍管理', 'Team management'), (
+            '/members/head/memberships', '/members/head/departures',
+            '/members/head/availability-collections', '/members/head?task=settings')))
+    if context['role'] in {'member', 'member_counterpart'}:
+        groups.append((_word('補當值與問卷', 'Return duties and forms'), (
+            '/members/reciprocal', '/members/availability-collections')))
+    elif context['teamHead'] or context.get('alsoMember'):
+        groups.append((_word('我的申請與登記', 'My requests and availability'), (
+            '/members/exchanges', '/members/reciprocal', '/members/availability',
+            '/members/availability-collections')))
+    if context['teamHead'] and context['systemAdministrator']:
+        groups.append((_word('帳戶與權限', 'Accounts and access'), (
+            '/members/security/manage?task=accounts', '/members/security/manage?task=teacher-access',
+            '/members/security/identities', '/members/security/transfers',
+            '/members/security/manage?task=study')))
+        groups.append((_word('當值例外', 'Duty exceptions'), (
+            '/members/security/attendance', '/members/security/deadlines',
+            '/members/security/obligations', '/members/security/occupancy')))
+        groups.append((_word('資料與紀錄', 'Data and records'), (
+            '/members/security/data-lifecycle', '/members/security/coordination',
+            '/members/security/delivery')))
     return tuple(groups)
 
 
 def page_location(path, query, context, roots, labels):
     """Logical task ownership, independent of URL prefixes or visit history."""
-    key = path
+    # The old bookmark opens the same reader and already has its own return action.
+    key = '/members/devotional' if path == '/members/reading' else path
     if path == '/members/head':
         task = query.get('task')
         if task == 'published' or not task and query.get('publication'):
@@ -419,7 +471,6 @@ def page_location(path, query, context, roots, labels):
         '/members/head/availability-collections': '/members/head/availability',
         '/members/head/policy-migration': '/members/head?task=settings',
         '/members/availability-collections': '/members/availability',
-        '/members/reading': '/members/devotional',
         '/members/attendance': '/members/rosters',
         '/members/security/manage?task=accounts': '/members/security/manage',
         '/members/security/manage?task=teacher-access': '/members/security/manage',
@@ -445,8 +496,6 @@ def page_location(path, query, context, roots, labels):
         parents['/members/reciprocal'] = '/members'
     for suffix in ('identities','transfers','data-lifecycle','attendance','coordination','delivery','deadlines','obligations','occupancy'):
         parents['/members/security/'+suffix] = '/members/security/manage'
-    if context['systemAdministrator'] and not context['teamHead'] and context.get('studyWorkYear') is None:
-        parents.update({route:'/members/security/manage' for route in ('/members/head/memberships','/members/head/departures')})
     # These are registered object families, not an arbitrary prefix fallback.
     families = (
         (r'/members/head/availability/manage/[^/]+', '/members/head/availability/manage'),
@@ -554,6 +603,8 @@ def _feature_search_entries(context):
         '/members/availability': '不能當值 可出席 請假 問卷 unavailable leave questionnaire',
         '/members/head/availability': '可出席 請假 問卷 收集 unavailable leave questionnaire',
         '/members/head?task=published': '已發布週表 當值表 更表 published roster',
+        '/members/head?task=settings': '聯絡人 隊伍設定 協作 審批政策 contact policy collaboration',
+        '/members/availability-collections': '登記 可當值日 問卷 questionnaire registration',
         '/members/rosters': '已發布值勤表 當值表 更表 published roster',
         '/members/notifications': '消息 收件匣 未讀 inbox notice unread notification',
         '/members/security': '帳戶 安全 偏好 設定 account security preference settings',
@@ -712,34 +763,31 @@ def _render_feature_search():
 def _navigation_menu(context):
     """One projection for the sidebar and search, selected by live grants."""
     role = context['role']
-    home = {'head': '/members/head', 'teacher': '/members/rosters',
-        'system_administrator': '/members/security/manage'}.get(role, '/members')
+    home = {'head': '/members/head', 'teacher': '/members/rosters'}.get(role, '/members')
     routes = _routes()
     secondary_groups = ()
     operator_icons = {}
     if role == 'operator':
         routes, operator_icons, primary, secondary_groups = _operator_navigation()
         home = '/'
-    if role == 'operator':
-        pass
     elif context['teamHead']:
         home = '/members/head'
         primary = ('/members/head', '/members/head/rosters', '/members/head/reports',
             '/members', '/members/notifications')
     elif role == 'teacher':
         primary = ('/members/rosters',)
-    elif role == 'system_administrator':
-        primary = ('/members/security/manage',)
-        if context.get('studyWorkYear') is not None:
-            primary += ('/members/head', '/members/head/rosters', '/members/head/reports')
     else:
         primary = ('/members', '/members/exchanges', '/members/availability', '/members/notifications')
     if role != 'operator':
         secondary_groups = _secondary_navigation(context)
-        if context['systemAdministrator'] and '/members/security/manage' not in primary:
+        if context['teamHead'] and context['systemAdministrator']:
             secondary_groups += ((_word('系統管理', 'System administration'), ('/members/security/manage',)),)
+        guides = (('/members/help#published-rosters',) if role == 'teacher' else
+                  ('/members/help', '/members/help#contacts'))
+        if context['teamHead'] and context['systemAdministrator']:
+            guides = ('/members/help#system-admin', *guides)
         secondary_groups += ((_word('說明與支援', 'Help and support'),
-            ('/members/help', '/members/support', '/members/devotional')),)
+            (*guides, '/members/support', '/members/devotional')),)
     navigation_roots = tuple(routes) if role == 'operator' else (
         *primary, '/members/security',
         *(destination for _, destinations in secondary_groups for destination in destinations))
@@ -879,6 +927,13 @@ def render(root, title, *, dark_mode, context=None, on_language_toggle=None):
                         '/members/support': 'campaign', '/members/devotional': 'menu_book',
                         '/members/security/manage': 'manage_accounts',
                         '/members/security/manage?task=study': 'groups',
+                        '/members/security/manage?task=accounts': 'manage_accounts',
+                        '/members/security/manage?task=teacher-access': 'admin_panel_settings',
+                        '/members/head?task=published': 'calendar_month',
+                        '/members/head?task=settings': 'manage_accounts',
+                        '/members/availability-collections': 'fact_check',
+                        '/members/help#contacts': 'badge', '/members/help#system-admin': 'help_outline',
+                        '/members/help#published-rosters': 'help_outline',
                         '/members/security/identities': 'badge', '/members/security/data-lifecycle': 'inventory_2',
                         '/members/head/exchanges': 'swap_horiz', '/members/head/availability': 'date_range',
                         '/members/head/availability/manage': 'date_range',
@@ -907,6 +962,11 @@ def render(root, title, *, dark_mode, context=None, on_language_toggle=None):
                     for destination in primary:
                         render_link(destination)
                     for group_name, destinations in secondary_groups:
+                        # Administration details stay searchable from any Head page.
+                        # Show those groups within their own workspace.
+                        if (context['teamHead'] and not path.startswith('/members/security/')
+                                and len(destinations) > 1 and destinations[0].startswith('/members/security/')):
+                            continue
                         if len(destinations) == 1 and routes[destinations[0]] == group_name:
                             render_link(destinations[0])
                             continue
@@ -919,13 +979,17 @@ def render(root, title, *, dark_mode, context=None, on_language_toggle=None):
                 role_label = {'head': 'Head', 'member': _word('成員 A', 'Member A') if trial else _word('成員', 'Member'),
                     'member_counterpart': _word('成員 B', 'Member B'), 'teacher': _word('老師', 'Teacher'),
                     'system_administrator': _word('管理員', 'Administrator'),
-                    'operator': _word('本機合成維護操作者', 'Local synthetic operator')}[role]
-                if context['teamHead'] and context['systemAdministrator']:
-                    role_label = _word('Head／系統管理員', 'Head / System administrator')
+                    'operator': _word('Head · 本機維護', 'Head · Local maintenance')}[role]
                 if (year := context.get('studyWorkYear')) is not None:
                     role_label += _word(f' · 導學風紀隊 {year}–{year+1}', f' · Study Prefects {year}–{year+1}')
                 with ui.row().classes('trial-session-actions'):
                     ui.label(role_label).classes('trial-role-label')
+                    if context.get('maintenance'):
+                        returning = role == 'operator'
+                        label = _word('返回 Head 工作台', 'Back to Head workspace') if returning else _word('本機維護', 'Local maintenance')
+                        ui.button(label, icon='arrow_back' if returning else 'build',
+                            on_click=lambda: navigate_with_page_guard('/local/maintenance')).props(
+                                f'flat no-caps align=left data-testid=trial-maintenance aria-label="{attr(label)}" title="{attr(label)}"')
                     if trial:
                         label = _word('切換試用角色', 'Switch trial role')
                         with guarded_navigation_link(ui.link(target='/local').props(

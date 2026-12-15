@@ -142,8 +142,8 @@ async def attendance_page(*, reviewer, page=1):
             try:
                 policy_data = await run.io_bound(service.policy)
             except PermissionError:
-                ui.label(L('需要目前有效的 System Administrator 權限。',
-                    'Current System Administrator authority is required.')).props('role=alert')
+                ui.label(L('只有現任 Head 可使用此功能。',
+                    'Only a current Head can use this feature.')).props('role=alert')
                 return
             except Exception:
                 ui.label(L('未能核對政策；請稍後重新載入。', 'Policy could not be verified; reload later.')).props('role=alert')
@@ -200,10 +200,10 @@ async def attendance_page(*, reviewer, page=1):
                 with protected:
                     if reviewer:
                         ui.label(L('未能開啟紀錄，請核對管理權限及出席例外規則。',
-                            'Check your administrator access and the attendance policy.')).props('role=alert')
+                            'Check your Head access and the attendance policy.')).props('role=alert')
                     else:
-                        ui.label(L('暫時無法記錄出席例外。請聯絡系統管理員核對閱表及出席紀錄權限。',
-                            'Attendance recording is unavailable. Ask the system administrator to check your roster and attendance access.')).props('role=alert')
+                        ui.label(L('暫時無法記錄出席例外。請聯絡 Head 核對閱表及出席紀錄權限。',
+                            'Attendance recording is unavailable. Ask a Head to check your roster and attendance access.')).props('role=alert')
                         attendance_back(False)
             return
         except Exception:

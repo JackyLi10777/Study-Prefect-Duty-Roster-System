@@ -57,7 +57,19 @@ def labels():
         ("captionPolicy", "如需 Head 協助調更，須在當值週前的星期六中午十二時前提出。其後請在 WhatsApp 私訊可當值的風紀議定互調，再通知 Head。", "If you need the Head to arrange a change, please ask before 12:00 noon on the Saturday before your duty week. After that, please arrange a swap by private message with another available Study Prefect and inform the Head."),
         ("noRoster", "目前沒有可查看的已發布常規更表。", "No published Regular roster is available."),
         ("requests", "我的申請與回覆", "My requests and replies"), ("noRequests", "目前沒有與你有關的申請。", "There are no requests involving you yet."),
-        ("requestProgress", "查看最近的申請", "View recent requests"),
+        ("requestProgress", "最近的申請", "Recent requests"),
+        ("changeDuty", "調更", "Change duty"),
+        ("replyNeeded", "待我回覆", "Awaiting my reply"),
+        ("viewReply", "查看申請", "View request"),
+        ("teamDuties", "全隊當值次數", "Team duties"),
+        ("teamPeriod", "近四週", "Last 4 weeks"),
+        ("teamSinceTerm", "本學年", "This school year"),
+        ("teamDetails", "查看分布", "View breakdown"),
+        ("teamHide", "收起分布", "Hide breakdown"),
+        ("teamMine", "我", "You"),
+        ("teamHeadcount", "人數", "Members"),
+        ("teamCount", "當值次數", "Duties"),
+        ("teamBasis", "按已發布的常規更表計算，已扣除確認未當值的次數。", "Counts use published weekly rosters for current team members, adjusted for duties not served."),
         ("requestExchange", "調更申請", "Duty change"), ("requestAvailability", "可當值日變更", "Availability change"),
         ("availability", "我的可當值日", "My availability"),
         ("reserved", "已有調更申請；當值責任未改變。", "Exchange pending; your duty remains effective."),
@@ -79,7 +91,7 @@ def labels():
         ("post", "崗位", "Post"), ("date", "日期", "Date"), ("checked", "上次核對", "Last checked"),
         ("allDuties", "顯示更多當值", "Show more duties"), ("nextOnly", "收起其他當值", "Hide other duties"),
         ("emptyCollapsed", "暫時沒有即將開始或進行中的當值。按「顯示更多當值」可查看過往安排。", "No upcoming or current duties. Show more duties to view past duties."),
-        ("allDutyHeading", "個人當值清單", "Personal duty list"),
+        ("allDutyHeading", "個人當值清單", "Personal duty list"), ("upcoming", "接下來", "Coming up"),
         ("relatedDuty", "這份更表中你的最新當值", "Your current duties on this roster"),
         ("relatedEmpty", "已核對，你在這份更表沒有當值。", "Checked. You have no duties on this roster."),
         ("relatedWithdrawn", "這份更表已撤回。", "This roster has been withdrawn."),
@@ -158,13 +170,15 @@ async def notice_arrangements(portal, publication):
 
 class MemberLive(Element, component="member_live.js"):
     def __init__(self, portal, snapshot, *, home=True, on_change=None, on_stale=None, on_denied=None,
-                 presentation=None, projected=None, wording=None, notice_publication=None, notice=None):
+                 presentation=None, projected=None, wording=None, notice_publication=None, notice=None, shell_navigation=False):
         if home:
             ui.add_css(Path(__file__).with_name("member_calendar.css").read_text(encoding="utf8"))
         super().__init__()
         self._props.update({"initial": projected if projected is not None else present(snapshot) if home else snapshot,
                             "labels": wording if wording is not None else labels(), "home": home})
         self._props['trialNavigation'] = bool(getattr(app.state, 'service_weave_owner_trial', None))
+        if home:
+            self._props['shellNavigation'] = shell_navigation
         if home and notice_publication is not None:
             self._props.update({"noticePublication": notice_publication, "initialNotice": notice})
         if presentation is not None:

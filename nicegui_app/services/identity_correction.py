@@ -161,14 +161,13 @@ class IdentityCorrection:
                 choices = values["dispositions"]
                 attribution["mergeLinks"] = identity_links.preview(links,items,choices,source=person_id,target=target_id,separating=separating)
                 blockers.extend(attribution["mergeLinks"]["blockers"])
-                for item in items:
-                    if item["kind"] == "account" and choices[item["key"]] == "SUSPEND_BOUND":
-                        if item["reference"] == actor.account.id:
-                            blockers.append("use_independent_administrator")
-                        # Reuse final-admin protection and current security evidence.
-                        self.portal.security()._preview(session, principal, item["reference"], "suspend",
-                            expected_version=item["evidence"]["account"]["version"])
+                from nicegui_app.services.member_directory_guard import preserve_last_head
+                suspended = {item["reference"] for item in items
+                             if item["kind"] == "account" and choices[item["key"]] == "SUSPEND_BOUND"}
+                if actor.account.id in suspended:
+                    blockers.append("use_independent_administrator")
                 activity = attribution_service.membership_activity(items, choices)
+                preserve_last_head(session, activity=activity, suspended=suspended)
                 attribution["leaveConflicts"] = attribution_service.leave_conflicts(session, items, choices)
                 if attribution["leaveConflicts"]:
                     blockers.append("leave_attribution_conflict")

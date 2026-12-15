@@ -88,8 +88,7 @@ class StudyWorkAccess:
             return dict(teamId="study_prefects", yearStart=self._study_year(session),
                         selected=self._selected_study_year(session, actor) is not None,
                         systemAdministrator=actor.global_grant is not None,
-                        teamHead=bool(actor.membership and actor.membership.active and
-                                      actor.membership.role_code == "head" and actor.account.authority == "head"))
+                        teamHead=actor.global_grant is not None)
 
     def select_study_work_scope(self, team_id, year_start):
         # An already-admitted write settles before its originating page loses its scope.
