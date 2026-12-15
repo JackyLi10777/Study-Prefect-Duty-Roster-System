@@ -645,9 +645,23 @@ def _render_admin_support(source_path: str) -> None:
                    test_id="support-history-lookup", render=render_lookup).classes("sy-operations-panel sy-support-lookup")
 
 
+def _member_report_status(state):
+    labels = {
+        "new": ("已收到", "Received"), "validated": ("已核實", "Validated"),
+        "triaged": ("已分類", "Triaged"), "reproduced": ("已重現", "Reproduced"),
+        "fixed": ("已修正", "Fixed"), "verified": ("已核對修正", "Fix verified"),
+        "released": ("已發布", "Released"), "closed": ("已結束", "Closed"),
+        "needs_information": ("待補充資料", "More details needed"),
+        "duplicate": ("重複報告", "Duplicate report"), "rejected": ("未獲接納", "Declined"),
+        "quarantined": ("已隔離", "Quarantined"), "deferred": ("稍後處理", "Deferred"),
+    }
+    return L(*labels.get(state, ("待核對", "Awaiting review")))
+
+
 @ui.page("/members/support")
 async def member_support_page():
     """Authenticated text support has its own narrow service, not admin access."""
+    from nicegui_app.ui.date_display import history_time_text
     with surface(L("問題回報與我的收據", "Report a problem and my receipts")) as protected:
         ui.label(L("問題回報與我的收據", "Report a problem and my receipts")).classes(
             "text-2xl font-semibold").props("role=heading aria-level=1")
@@ -676,10 +690,10 @@ async def member_support_page():
         with ui.column().classes("w-full gap-3").props("id=member-support-form"):
             category = ui.select({key: _option_label(key) for key in sorted(ALLOWED_ROUTE_CATEGORIES)},
                 value="other", label=L("問題所在", "Area")).classes("w-full").props("data-testid=member-support-category")
-            expected = ui.textarea(L("原本預期怎樣", "What you expected")).classes("w-full").props("maxlength=1200 data-testid=member-support-expected")
-            actual = ui.textarea(L("實際發生甚麼", "What happened")).classes("w-full").props("maxlength=1200 data-testid=member-support-actual")
-            steps = ui.textarea(L("重現步驟（每行一步）", "Steps to reproduce (one per line)")).classes("w-full").props("maxlength=1600 data-testid=member-support-steps")
-            impact = ui.textarea(L("影響（選填）", "Impact (optional)")).classes("w-full").props("maxlength=800 data-testid=member-support-impact")
+            expected = ui.textarea(L("預期結果", "What you expected")).classes("w-full").props("autogrow rows=2 maxlength=1200 data-testid=member-support-expected")
+            actual = ui.textarea(L("實際情況", "What happened")).classes("w-full").props("autogrow rows=2 maxlength=1200 data-testid=member-support-actual")
+            steps = ui.textarea(L("操作步驟（每行一步）", "Steps to reproduce (one per line)")).classes("w-full").props("autogrow rows=2 maxlength=1600 data-testid=member-support-steps")
+            impact = ui.textarea(L("影響（選填）", "Impact (optional)")).classes("w-full").props("autogrow rows=2 maxlength=800 data-testid=member-support-impact")
             for control in (expected, actual, steps, impact):
                 control.on("compositionstart", js_handler="e => { e.target.dataset.supportComposing = 'true'; }")
                 control.on("compositionend", js_handler="e => { delete e.target.dataset.supportComposing; }")
@@ -707,6 +721,9 @@ async def member_support_page():
                 editing = state["phase"] == "editing"
                 for control in (category, expected, actual, steps, impact, consent, submit):
                     control.set_enabled(editing)
+                submit.set_visibility(editing or state["phase"] in ("capturing", "submitting"))
+                retry.set_visibility(state["phase"] == "unresolved")
+                new.set_visibility(state["phase"] == "saved")
                 retry.set_enabled(state["phase"] == "unresolved" and not state["inflight"])
                 new.set_enabled(state["phase"] == "saved" and not state["inflight"])
 
@@ -715,11 +732,19 @@ async def member_support_page():
                     return
                 history.clear()
                 with history:
+                    if not receipts:
+                        ui.label(L("暫無收據。", "No receipts yet.")).classes("text-sm")
+                        return
                     for receipt in receipts:
-                        with ui.column().classes("w-full gap-1 py-3 border-b"):
+                        when = history_time_text(receipt["createdAt"])
+                        area = _option_label(receipt.get("routeCategory", "other"))
+                        progress = _member_report_status(receipt["status"])
+                        with ui.element("details").classes("w-full"):
+                            with ui.element("summary"):
+                                ui.label(f"{area} · {progress}")
+                                ui.label(when).classes("text-sm font-normal")
+                            ui.label(L("跟進編號", "Report reference")).classes("text-sm")
                             ui.label(receipt["incidentId"]).props("data-testid=member-support-incident-id").classes("font-mono")
-                            ui.label(receipt["createdAt"] + " · " + receipt["status"])
-                            ui.label(L("已保存於本機；未對外傳送。", "Stored locally; not sent externally."))
 
             async def readback():
                 if not alive():
@@ -752,7 +777,7 @@ async def member_support_page():
                         state.update(receipt=match, phase="saved")
                 show_receipts()
                 if state["receipt"]:
-                    message.set_text(L("原提交已保存：", "Original submission saved: ") + state["receipt"]["incidentId"])
+                    message.set_text(L("已確認報告保存在本機。", "Report confirmed as saved locally."))
                 sync()
 
             async def dispatch():
@@ -776,9 +801,9 @@ async def member_support_page():
                         return
                     try:
                         with protected:
-                            message.set_text((L("已保存：", "Saved: ") + state["receipt"]["incidentId"])
-                                if state["receipt"] else L("結果尚未確認。可讀回我的收據，或明確重試同一份提交；不要另建副本。",
-                                    "The result is unresolved. Read your receipts or explicitly retry this same submission; do not create a duplicate."))
+                            message.set_text(L("問題報告已保存於本機。", "Report saved locally.")
+                                             if state["receipt"] else L("未能確認結果。請先更新收據，或重試原提交。",
+                                                                        "Could not confirm the result. Refresh receipts or retry the original submission."))
                             show_receipts()
                             sync()
                     except Exception as error:
@@ -791,8 +816,8 @@ async def member_support_page():
                 # A progress UI failure can return before the worker settles.
                 # Only the actual settlement callback releases this attempt.
                 if result is _OPERATION_FAILED and state["inflight"] and alive():
-                    message.set_text(L("提交仍在處理或結果不明；已鎖定原提交，請先讀回我的收據。",
-                        "The submission is still processing or unresolved. The original submission is locked; read your receipts first."))
+                    message.set_text(L("提交仍在處理或結果不明；已鎖定原提交，請先更新收據。",
+                        "The submission is still processing or unresolved. The original submission is locked; refresh receipts first."))
 
             async def save():
                 if not alive() or state["phase"] != "editing":
@@ -850,8 +875,9 @@ async def member_support_page():
                 submit = action(L("保存問題報告", "Save problem report"), on_click=save, test_id="member-support-submit")
                 retry = action(L("重試原提交", "Retry original submission"), on_click=dispatch, variant="secondary", test_id="member-support-retry")
                 new = action(L("建立新報告", "New report"), on_click=new_report, variant="secondary", test_id="member-support-new")
-                action(L("讀回我的收據", "Read my receipts"), on_click=readback, variant="secondary", test_id="member-support-readback")
-            ui.label(L("我的近期收據", "My recent receipts")).classes("text-lg font-semibold")
+            with ui.row().classes("w-full items-center justify-between gap-1"):
+                ui.label(L("我的近期收據", "Recent receipts")).classes("text-lg font-semibold").props("role=heading aria-level=2")
+                action(L("更新收據", "Refresh receipts"), on_click=readback, variant="quiet", test_id="member-support-readback")
             history = ui.column().classes("w-full").props("data-testid=member-support-receipts")
             show_receipts()
             sync()
