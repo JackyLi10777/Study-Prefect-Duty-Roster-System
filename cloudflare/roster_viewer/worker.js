@@ -388,10 +388,6 @@ function viewerHtml(env, guest = false) {
             <span><strong>演示模式</strong><small lang="en">Demo · No data saved</small></span>
             <span class="entry-indicator" aria-hidden="true"><span class="entry-arrow">→</span><span class="entry-spinner"></span></span>
           </a>
-          ${school ? `<details class="secondary-access">
-            <summary>其他登入 <span lang="en">· Other sign-in options</span></summary>
-            ${admin}
-          </details>` : ''}
           <p id="mobileEntryStatus" class="mobile-entry-status" aria-live="polite"></p>
         </nav>
 
@@ -1232,26 +1228,13 @@ button, input, select, textarea { font: inherit; }
   transition: border-color 140ms ease, background-color 140ms ease, transform 100ms ease;
 }
 
-.secondary-access summary {
-  min-height: 44px;
-  padding: 11px 4px;
-  color: var(--portal-story-ink);
-  font-size: .92rem;
-  cursor: pointer;
-}
-.secondary-access .mobile-entry-action:first-of-type {
-  color: var(--portal-story-ink);
-  background: var(--surface);
-  border-color: var(--line);
-}
-.secondary-access summary:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 2px; }
 .mobile-entry-action > span:first-child { display: grid; gap: 1px; }
 .mobile-entry-action strong { font-size: 1rem; }
 .mobile-entry-action small { color: inherit; font-size: .875rem; font-weight: 450; }
-.mobile-entry-action:first-of-type { border-color: var(--action); background: var(--action); color: var(--action-ink); }
+.mobile-entry-actions > .mobile-entry-action:first-of-type { border-color: var(--action); background: var(--action); color: var(--action-ink); }
 .mobile-entry-action:not(:first-of-type) { background: color-mix(in srgb, var(--surface) 88%, transparent); }
 .mobile-entry-action:hover { border-color: currentColor; }
-.mobile-entry-action:first-of-type:hover { background: var(--action-hover); }
+.mobile-entry-actions > .mobile-entry-action:first-of-type:hover { background: var(--action-hover); }
 .mobile-entry-action:active { transform: scale(0.985); }
 .mobile-entry-action:focus-visible { outline: 3px solid var(--focus-ring); outline-offset: 3px; }
 .mobile-entry-status { margin: 0; color: var(--portal-story-muted); font-size: .9rem; line-height: 1.45; }
