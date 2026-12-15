@@ -25,7 +25,8 @@ def main() -> None:
     os.chdir(ROOT)
     if any(os.path.lexists(p) for p in (".env", "data/runtime", "data/backups", "data/practice", "data/support", "logs")):
         raise SystemExit("This folder already contains site settings or data. Use a new clone. Nothing was changed.")
-    if any(k.startswith(("SING_YIN_", "MEMBER_", "NICEGUI_")) for k in os.environ):
+    site_settings = ("SING_YIN_", "MEMBER_", "NICEGUI_", "ORIGIN_PRINCIPAL_", "SMTP_")
+    if any(k == "AUTH_EPOCH" or k.startswith(site_settings) for k in os.environ):
         raise SystemExit("Start in a clean shell without site settings.")
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))

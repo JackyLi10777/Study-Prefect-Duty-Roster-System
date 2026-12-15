@@ -106,12 +106,15 @@ def _new_head_setup() -> None:
         ui.label(L('Windows x64 · 從 GitHub 安裝。新站的名冊、更表及當值次數由零開始。',
                    'Windows x64 · Install from GitHub with an empty team, roster and duty history.'))
         guide = PROJECT_ROOT / 'docs' / 'HEAD_HANDOVER.md'
-        if not guide.is_file():
+        text = guide.read_text(encoding='utf-8') if guide.is_file() else ''
+        _, _, block = text.partition('```text')
+        prompt, closing, _ = block.partition('```')
+        prompt = prompt.strip()
+        if not closing or not prompt:
             ui.link(L('查看英文安裝指引', 'Open the setup guide'),
                     'https://github.com/JackyLi10777/Study-Prefect-Duty-Roster-System/blob/main/docs/HEAD_HANDOVER.md',
                     new_tab=True).props('rel="noopener noreferrer"')
             return
-        prompt = guide.read_text(encoding='utf-8').split('```text\n', 1)[1].split('\n```', 1)[0]
         copy = ui.button(L('複製 AI 安裝指令', 'Copy setup prompt'), icon='content_copy').props(
             'outline no-caps data-testid=head-setup-copy')
         result = ui.label().classes('text-sm').props('role=status aria-live=polite')
