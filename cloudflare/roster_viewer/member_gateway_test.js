@@ -333,6 +333,28 @@ Deno.test('stale member cookie never falls back to admin; disabled member access
     Cookie: await fixtureSession(MEMBER_COOKIE,member.token), Origin: 'https://roster.example.test'}}), {...env, MEMBER_ACCESS_ENABLED: '0'}, {});
   assert(disabled.status === 303 && !proxied);
 });
+Deno.test('Member picture guides reach the signed origin for reading only', async () => {
+  const env = environment(), member = await session(env), seen = [];
+  const headers = {Cookie: await fixtureSession(MEMBER_COOKIE, member.token)};
+  env.ROSTER_ORIGIN = {fetch: async req => {
+    seen.push(req);
+    return new Response(null, {headers: {'Content-Type': 'image/png'}});
+  }};
+  for (const [method, file] of [['GET', 'home-help-zh.png'], ['HEAD', 'availability-help-en.png']]) {
+    const path = '/assets/help/' + file + '?v=0123456789abcdef';
+    const response = await worker.fetch(request(path, {headers, method}), env, {});
+    assert(response.status === 200, method + ' guide returned ' + response.status);
+    const forwarded = seen.at(-1);
+    assert(forwarded.method === method && new URL(forwarded.url).pathname === path.split('?')[0]);
+    assert(decode(forwarded.headers.get('X-Sing-Yin-Origin-Principal')).mode === 'member');
+  }
+  for (const path of ['/assets/help/copy-clarifications.manifest.json', '/assets/help/nested/home-help-zh.png']) {
+    assert((await worker.fetch(request(path, {headers}), env, {})).status === 403);
+  }
+  assert(!memberPathAllowed('/assets/help/home-help-zh.png', 'POST'));
+  assert(seen.length === 2);
+});
+
 // The form's one public NiceGUI dependency is not a general library grant.
 Deno.test('availability validator library is an exact read-only Member asset', () => {
   const asset='/_nicegui/3.17.1/libraries/94a880270ed7807c5a4d7b7ec78ecfeb/availability_form_validation.js';

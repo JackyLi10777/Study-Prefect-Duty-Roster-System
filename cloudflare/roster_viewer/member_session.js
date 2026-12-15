@@ -132,5 +132,6 @@ export function memberPathAllowed(path, method) {
   return path === '/assets/runtime/music/sing-yin-music-controller.js'
     || /^\/_nicegui\/[^/]+\/libraries\/[a-f0-9]{32}\/availability_form_validation\.js$/.test(path)
     || /^\/_nicegui\/[^/]+\/(static|components)\//.test(path)
+    || /^\/assets\/help\/[a-z0-9]+(?:-[a-z0-9]+)*-(?:zh|en)\.png$/.test(path)
     || /^\/assets\/(brand|workflow|atmosphere|fonts|css|materials|motion|vendor)\//.test(path);
 }
