@@ -11,6 +11,8 @@ from nicegui_app.ui.trial_navigation import guarded_navigation_link
 def handover_contacts(*, audience: str, contacts: dict | None = None) -> None:
     """Only include destinations and contact fields available on the hosting surface."""
     directory = audience in ('head', 'operator', 'guest')
+    if directory:
+        _new_head_setup()
     title = L('交接聯絡人', 'Handover contacts') if directory else L('聯絡與支援', 'Contacts and support')
     with ui.element('section').classes('w-full space-y-2').props(
         'aria-labelledby=handover-directory-heading data-testid=handover-directory'
@@ -19,8 +21,8 @@ def handover_contacts(*, audience: str, contacts: dict | None = None) -> None:
             'id=handover-directory-heading role=heading aria-level=2')
         with ui.column().classes('w-full gap-3').props('data-testid=handover-directory-body') as body:
             if directory:
-                ui.label(L('換屆後由新任 Head 跟進隊務。網站及備份仍由專人管理。',
-                           'The new Head takes over team duties. Website operation and backups remain with their designated contacts.'))
+                ui.label(L('交接時只分享程式連結。舊站資料及備份由校方指定人員保管。',
+                           'Share only the code link. The school’s designated custodian keeps the existing data and backups.'))
             with ui.element('article').classes('w-full').props('data-testid=handover-directory-roster'):
                 ui.label(L('更表或名冊更正 · 當屆 Head Study Prefect',
                            'Roster or member list corrections · Current Head Study Prefect')).classes('font-semibold')
@@ -95,6 +97,42 @@ def handover_contacts(*, audience: str, contacts: dict | None = None) -> None:
         }""" % (body.id, copied.id, json.dumps(L('已複製聯絡資料。', 'Contact details copied.')),
                 json.dumps(L('請選取並複製聯絡資料。', 'Select and copy the contact details.')),
                 json.dumps(L('可手動複製聯絡資料。', 'You can copy the contact details manually.'))))
+
+def _new_head_setup() -> None:
+    from nicegui_app.config import PROJECT_ROOT
+
+    with ui.expansion(L('新任 Head 在新機安裝', 'Set up a new Head’s PC'), icon='laptop_windows').classes(
+        'w-full').props('data-testid=head-device-setup'):
+        ui.label(L('Windows x64 · 從 GitHub 安裝。新站的名冊、更表及當值次數由零開始。',
+                   'Windows x64 · Install from GitHub with an empty team, roster and duty history.'))
+        guide = PROJECT_ROOT / 'docs' / 'HEAD_HANDOVER.md'
+        text = guide.read_text(encoding='utf-8') if guide.is_file() else ''
+        _, _, block = text.partition('```text')
+        prompt, closing, _ = block.partition('```')
+        prompt = prompt.strip()
+        if not closing or not prompt:
+            ui.link(L('查看英文安裝指引', 'Open the setup guide'),
+                    'https://github.com/JackyLi10777/Study-Prefect-Duty-Roster-System/blob/main/docs/HEAD_HANDOVER.md',
+                    new_tab=True).props('rel="noopener noreferrer"')
+            return
+        copy = ui.button(L('複製 AI 安裝指令', 'Copy setup prompt'), icon='content_copy').props(
+            'outline no-caps data-testid=head-setup-copy')
+        result = ui.label().classes('text-sm').props('role=status aria-live=polite')
+        field = ui.textarea(value=prompt).classes('w-full').props(
+            'outlined readonly rows=7 lang=en aria-label="AI setup prompt" spellcheck=false data-testid=head-setup-prompt')
+        copy.on('click', js_handler="""async () => {
+            const field = document.getElementById('c%s');
+            const result = document.getElementById('c%s');
+            try {
+                await navigator.clipboard.writeText(field.value);
+                result.textContent = %s;
+            } catch {
+                field.focus();
+                field.select();
+                result.textContent = %s;
+            }
+        }""" % (field.id, result.id, json.dumps(L('已複製英文指令。', 'Setup prompt copied.')),
+                json.dumps(L('已選取指令，請手動複製。', 'Prompt selected. Copy it manually.'))))
 
 
 def contact_fields(value, kind):

@@ -232,3 +232,13 @@ def test_cli_report_never_exposes_a_sensitive_filename(tmp_path: Path) -> None:
     assert payload["status"] == "fail"
     assert payload["tracked_sensitive_count"] == 1
     assert private_filename not in result.stdout
+
+
+def test_readme_setup_prompt_matches_the_in_app_english_guide() -> None:
+    readme = (PROJECT_ROOT / "README.md").read_text(encoding="utf-8")
+    guide = (PROJECT_ROOT / "docs" / "HEAD_HANDOVER.md").read_text(encoding="utf-8")
+    block = guide.split("```text\n", 1)[1].split("\n```", 1)[0]
+    assert block.strip() and block.isascii()
+    assert f"```text\n{block}\n```" in readme
+    for script in ("install_windows.py", "prepare_new_head.py"):
+        assert script in block and (PROJECT_ROOT / "scripts" / script).is_file()

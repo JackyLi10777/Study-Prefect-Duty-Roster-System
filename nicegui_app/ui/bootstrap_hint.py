@@ -46,7 +46,7 @@ def quasar_bootstrap_url(request: Request) -> str | None:
 
 def add_quasar_bootstrap_hint() -> bool:
     """Use public page context/head HTML only for the verified production pin."""
-    if nicegui.__version__ not in {"3.17.1"} or not app.config.prod_js:
+    if nicegui.__version__ not in {"3.17.1", "3.17.1+swstdjson1"} or not app.config.prod_js:
         return False
     request = ui.context.client.request
     if not measured_bootstrap_route(request):

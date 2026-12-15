@@ -32,6 +32,7 @@ RELEASE_SOURCE_FILES = (
     PROJECT_ROOT / ".gitattributes",
     PROJECT_ROOT / ".gitignore",
     PROJECT_ROOT / "daily_verses.py",
+    PROJECT_ROOT / "docs" / "HEAD_HANDOVER.md",  # The handover view uses the embedded prompt.
     PROJECT_ROOT / "requirements.txt",
     PROJECT_ROOT / "requirements-dev.txt",
     PROJECT_ROOT / "requirements.lock",
