@@ -199,6 +199,7 @@
 .text-white{--un-text-opacity:1;color:rgb(255 255 255 / var(--un-text-opacity));}
 .font-bold{font-weight:700;}
 .font-medium{font-weight:500;}
+.font-normal{font-weight:400;}
 .font-semibold{font-weight:600;}
 .leading-5{line-height:1.25rem;}
 .leading-6{line-height:1.5rem;}
