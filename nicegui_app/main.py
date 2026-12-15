@@ -61,6 +61,23 @@ from nicegui_app.ui import pages as _pages  # noqa: F401 - registers @ui.page ro
 from nicegui_app.ui.product_identity import PRODUCT_IDENTITY
 
 
+@app.exception_handler(OriginPrincipalError)
+async def sign_in_required(_request: Request, _error: OriginPrincipalError) -> Response:
+    from nicegui_app.login_presentation import sign_in_required_document
+
+    return Response(
+        sign_in_required_document(),
+        status_code=403,
+        media_type="text/html",
+        headers={
+            "Cache-Control": "no-store",
+            "Referrer-Policy": "no-referrer",
+            "X-Robots-Tag": "noindex, nofollow, noarchive, nosnippet",
+            "Content-Security-Policy": "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
+        },
+    )
+
+
 @app.get("/healthz", include_in_schema=False)
 def healthz() -> JSONResponse:
     """Process liveness only. Use /readyz for current service/write readiness."""

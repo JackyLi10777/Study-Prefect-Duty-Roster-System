@@ -1,0 +1,34 @@
+# New Head setup on Windows
+
+The incoming Head Study Prefect starts with a fresh copy of Service Weave. The outgoing Head shares the [GitHub repository](https://github.com/JackyLi10777/Study-Prefect-Duty-Roster-System) and any school-approved commit. Existing records stay with the school's designated custodian.
+
+## Copy this prompt into your AI agent
+
+Use an agent with local terminal access on the new PC. Copy only the text in the box.
+
+```text
+Set up Service Weave for the incoming Head Study Prefect on this Windows x64 PC. Install the code and start with an empty site. Leave the previous site untouched.
+
+1. Check Git and standard 64-bit CPython 3.15. Use a new local folder outside cloud sync. Clone https://github.com/JackyLi10777/Study-Prefect-Duty-Roster-System.git from main. If the school supplied a release commit, use that exact revision. Verify the origin, record the full commit SHA and read AGENTS.md and docs/HEAD_HANDOVER.md at that revision.
+2. Review the setup scripts and lock files. Run these PowerShell commands one at a time from the repository root. If py is unavailable, use the verified Python 3.15 executable for the first command.
+   py -3.15 -I -m venv .venv
+   .\.venv\Scripts\python.exe -I -B scripts\install_windows.py
+   .\.venv\Scripts\python.exe -I -B scripts\prepare_new_head.py
+3. Require exit code 0 after each command. Check that pip check passed, the result is LOCAL_EMPTY, writeReady is true, anonymousHome is 403 and every reported count is zero. Confirm the temporary server stopped and git status --porcelain is empty.
+
+Do not import data, backups, accounts, keys or .env files. Keep practice mode, external access and messaging off. Do not grant roles or change any live service. If a prerequisite is missing, the target already exists or a check fails, preserve it and report the next safe step. Keep authentication and hash verification enabled.
+
+Report the commit, local folder, Python version and observed results without personal data or secrets. List school sign-in, Head activation and launch approval separately as pending.
+```
+
+## What to expect
+
+- **Install** uses the public source, a new virtual environment and [hash-checked wheels](https://pip.pypa.io/en/stable/topics/secure-installs/). The installer builds the pinned NiceGUI package locally with its built-in Python JSON backend. It retains the upstream code and licence files.
+- **Prepare** starts a short local check on loopback, verifies write readiness and checks that an anonymous visitor sees the sign-in message. It closes the server and checks the new database. `LOCAL_EMPTY` means the local checks passed. The new database stays in `data/runtime/` on this PC.
+- **On an existing installation**, keep the folder intact. Do not rerun setup there, delete records or copy a working directory between devices. Use a separate clone for a rehearsal.
+
+## Before the first school login
+
+Ask the school to confirm the incoming Head's term, the trusted sign-in route, and who will look after the new installation and its backups. Prepare the new Head's identity on the new site through the approved process. Verify the correct access with the Head's own school account. The first person to sign in does not automatically become Head.
+
+Keep the existing site available until the changeover is approved. Confirm the old site's access arrangements separately. A blank installation starts its own records and duty counts. Recovery copies of the previous site remain under the school's retention policy.

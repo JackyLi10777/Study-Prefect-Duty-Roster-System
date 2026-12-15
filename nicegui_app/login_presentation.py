@@ -1,4 +1,4 @@
-"""Data-free sign-in presentation for the explicitly launched synthetic trial.
+"""Data-free sign-in guidance and the local trial's role chooser.
 
 The existing provider owns challenges, signed sessions, revocation and CSRF.
 Nothing in this module authenticates a school account or selects a live IdP.
@@ -69,6 +69,18 @@ def trial_sign_in_document(roles, nonce=None, *, help=False, demo_enabled=False,
             content += '<a href="/demo">開啟演示模式 <span lang="en">Open demo mode</span></a>'
         content += '</nav></section>'
 
+    return _access_document(title, content, '<div>本機試用<small lang="en">Local trial</small></div>')
+
+
+def sign_in_required_document() -> str:
+    return _access_document("請先登入", '''<section class="note">
+<h1>請先登入 <span lang="en">Sign in required</span></h1>
+<p>請從學校提供的連結登入，再開啟此頁。</p>
+<p lang="en">Use your school’s sign-in link, then return to this page.</p>
+</section>''', "")
+
+
+def _access_document(title: str, content: str, context: str) -> str:
     document = '''<!doctype html><html lang="zh-Hant-HK"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="same-origin">
 <meta name="robots" content="noindex,nofollow"><meta name="color-scheme" content="light dark">
@@ -122,5 +134,5 @@ header{padding-bottom:.85rem}.brand img{width:2.16rem;height:2.16rem}.brand stro
 }
 @media(forced-colors:active){.role{color:ButtonText;border-bottom:1px solid ButtonText}.primary{border:1px solid LinkText}}
 </style></head><body><main><header><div class="brand"><img src="MARK_LIGHT" alt=""><div><strong>服事經緯</strong><span lang="en">Service Weave</span></div></div>
-<div>本機試用<small lang="en">Local trial</small></div></header>''' + content + '</main></body></html>'
+''' + context + '''</header>''' + content + '</main></body></html>'
     return document.replace('MARK_LIGHT', _mark('light')).replace('MARK_DARK', _mark('dark'))

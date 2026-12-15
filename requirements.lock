@@ -1,4 +1,4 @@
-# Windows x64 CPython 3.15.2. Public PyPI wheels only.
+# Windows x64 CPython 3.15. Run scripts/install_windows.py to build the pinned NiceGUI wheel.
 aiofiles==25.1.0 \
     --hash=sha256:abe311e527c862958650f9438e859c1fa7568a141b22abcd015e120e86a85695
 aiohappyeyeballs==2.7.1 \
@@ -69,12 +69,10 @@ markupsafe==3.0.4 \
     --hash=sha256:d882a373d8093c2941e01291b7ced96e9cbe4781da9a7751ca7e6c70385e5214
 multidict==6.9.1 \
     --hash=sha256:59c123d0e948d760a5f930f316cfefa07e8d632ab84327c0693ee6a88171154f
-nicegui==3.17.1 \
-    --hash=sha256:06760e0b36f75c45d43d990b75fe241e9e723623df119b47ee539c339bcc361d
+nicegui==3.17.1+swstdjson1 \
+    --hash=sha256:303e4bb9613a4187b9db1c79d7f91731a35b3129c0bb3d4af52af7182d551081
 openpyxl==3.1.5 \
     --hash=sha256:5282c12b107bffeef825f4617dc029afaf41d0ea60823bbb665ef3079dc79de2
-orjson==3.13.0 \
-    --hash=sha256:7804dd1d6161da0e53b284c2aebf20f23e78eaac617300803e1467d1828d987f
 pillow==13.0.0 \
     --hash=sha256:d4737f50d23ddd11d6685faacbb9252887dde0bc7997127757247983d74399d6
 propcache==0.5.2 \
@@ -95,8 +93,8 @@ python-multipart==0.0.32 \
     --hash=sha256:ff6d3f776f16878c894e52e107296ffc890e913c611b1a4ec6c44e2821fe2e23
 python-socketio[asyncio-client]==5.16.4 \
     --hash=sha256:0eb9c7687e7fbf59e60d714fd62afba77dfaf8ef8a06a0bff05a86c351accc2f
-pyyaml==6.0.3 \
-    --hash=sha256:e51200dad6194b518ffaec788e9d4862fea97507f460ba12f48ebdf3bba0c99e
+pyyaml==6.0.5 \
+    --hash=sha256:e5e6d932c47ac683ea3d13749264b9d79595bf0dc0bf8d978fb118f10c6b9f32
 reportlab==4.4.10 \
     --hash=sha256:5abc815746ae2bc44e7ff25db96814f921349ca814c992c7eac3c26029bf7c24
 simple-websocket==1.1.0 \

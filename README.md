@@ -8,6 +8,30 @@
 
 新版可[在本機試用](#在本機試用)，校內網站有待啟用。
 
+<details>
+<summary><strong>新任 Head 安裝 Service Weave · 複製英文 AI 指令</strong></summary>
+
+在新機開啟能執行本機指令的 AI Agent，複製下方整段英文。需使用 Windows x64、Git 和 Python 3.15。
+
+```text
+Set up Service Weave for the incoming Head Study Prefect on this Windows x64 PC. Install the code and start with an empty site. Leave the previous site untouched.
+
+1. Check Git and standard 64-bit CPython 3.15. Use a new local folder outside cloud sync. Clone https://github.com/JackyLi10777/Study-Prefect-Duty-Roster-System.git from main. If the school supplied a release commit, use that exact revision. Verify the origin, record the full commit SHA and read AGENTS.md and docs/HEAD_HANDOVER.md at that revision.
+2. Review the setup scripts and lock files. Run these PowerShell commands one at a time from the repository root. If py is unavailable, use the verified Python 3.15 executable for the first command.
+   py -3.15 -I -m venv .venv
+   .\.venv\Scripts\python.exe -I -B scripts\install_windows.py
+   .\.venv\Scripts\python.exe -I -B scripts\prepare_new_head.py
+3. Require exit code 0 after each command. Check that pip check passed, the result is LOCAL_EMPTY, writeReady is true, anonymousHome is 403 and every reported count is zero. Confirm the temporary server stopped and git status --porcelain is empty.
+
+Do not import data, backups, accounts, keys or .env files. Keep practice mode, external access and messaging off. Do not grant roles or change any live service. If a prerequisite is missing, the target already exists or a check fails, preserve it and report the next safe step. Keep authentication and hash verification enabled.
+
+Report the commit, local folder, Python version and observed results without personal data or secrets. List school sign-in, Head activation and launch approval separately as pending.
+```
+
+[查看完整英文指引](docs/HEAD_HANDOVER.md) · 新站從空白開始。校方會另行安排登入和啟用。
+
+</details>
+
 ## 從排更到當值
 
 **Head**　在「更表」開啟或建立草稿，核對人選、停開安排和待處理的補當值，再發布更表。[查看發布畫面](nicegui_app/assets/help/guide-head-publish-zh.png)
@@ -47,8 +71,8 @@ Head 可在發布後按「分享更表」，修改英文訊息，再複製或連
 使用 Windows x64 和 Python 3.15。在專案根目錄開啟新的 PowerShell 視窗，執行以下指令。
 
 ```powershell
-py -3.15 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install --only-binary=:all: --require-hashes -r requirements.lock
+py -3.15 -I -m venv .venv
+.\.venv\Scripts\python.exe -I -B scripts\install_windows.py
 $env:SING_YIN_APP_MODE = 'practice'
 $env:SING_YIN_HOST = '127.0.0.1'
 $env:SING_YIN_PORT = '8090'

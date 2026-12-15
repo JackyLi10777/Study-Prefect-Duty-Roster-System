@@ -25,6 +25,12 @@ jobs:
       - run: "python -m pip install --only-binary=:all: --require-hashes -r requirements-tests.txt"
       - run: python -B scripts/check_repository_hygiene.py
       - run: python -B -m pytest -p no:cacheprovider
+      - name: Create a clean environment for the incoming Head
+        run: python -I -m venv .venv
+      - name: Install the Windows runtime
+        run: .\.venv\Scripts\python.exe -I -B scripts\install_windows.py
+      - name: Verify an empty site on loopback and stop it
+        run: .\.venv\Scripts\python.exe -I -B scripts\prepare_new_head.py
       - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
           deno-version: 2.9.2

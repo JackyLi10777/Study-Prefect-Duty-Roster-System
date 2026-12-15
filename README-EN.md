@@ -8,6 +8,10 @@ Service Weave helps the Study Prefect Team plan duties around each member’s av
 
 [Try Service Weave locally](#local-practice) while we prepare the school site.
 
+## New Head setup
+
+[Copy the English setup prompt](docs/HEAD_HANDOVER.md) to install the code on a new Windows x64 PC. The new site starts with no accounts, rosters or duty history. The school arranges sign-in and activation separately.
+
 ## From a draft to a duty
 
 **Head Study Prefect** — Open or create a draft in **Rosters**. Check assignments, closures and pending return duties before publishing. [See the confirmation screen](nicegui_app/assets/help/guide-head-publish-en.png)
@@ -47,8 +51,8 @@ Check the saved version and follow the backup instructions on screen. There is n
 On Windows x64 with Python 3.15, open a new PowerShell window in the project folder and run these commands.
 
 ```powershell
-py -3.15 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install --only-binary=:all: --require-hashes -r requirements.lock
+py -3.15 -I -m venv .venv
+.\.venv\Scripts\python.exe -I -B scripts\install_windows.py
 $env:SING_YIN_APP_MODE = 'practice'
 $env:SING_YIN_HOST = '127.0.0.1'
 $env:SING_YIN_PORT = '8090'

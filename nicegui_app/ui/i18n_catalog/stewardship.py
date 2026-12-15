@@ -147,24 +147,22 @@ MESSAGES = {'start_step_opened': {'zh-HK': '已開啟系統', 'en': 'System open
  'fairness_explanation': {'zh-HK': '累計點數會跨週保留；系統優先安排較低點數的合資格風紀。只有發布或已記錄的請假調整會改變點數。',
                           'en': 'History weight persists across weeks. The system prioritizes eligible prefects with lower weight. Only '
                                 'publication or an audited leave adjustment changes it.'},
- 'handover_intro': {'zh-HK': '交接不是交出密碼或資料庫，而是讓下一位首席導學風紀能安全地理解、核對和承擔。',
-                    'en': 'Handover is not passing on passwords or a database; it enables the next Head Study Prefect to understand, '
-                          'verify, and serve safely.'},
- 'handover_step_one': {'zh-HK': '1. 在「導學風紀名單」核對本學年名單、職務與可當值日。', 'en': "1. In Prefects, verify this year's names, roles, and available days."},
- 'handover_step_two': {'zh-HK': '2. 用草稿週表演練生成、請假登記、發布及請假調整；不要直接以真實資料試錯。',
-                       'en': '2. Rehearse drafting, leave recording, publishing, and adjustment with a test week; do not learn through '
-                             'real-data mistakes.'},
- 'handover_step_three': {'zh-HK': '3. 在「公平審核」向繼任者解釋累計點數，並保留已發布與調整紀錄。',
-                         'en': '3. In Fairness audit, explain persistent history weights and retain published and adjustment records.'},
+ 'handover_intro': {'zh-HK': '接任人在新機從 GitHub 安裝，名冊、更表和當值次數由零開始。舊站資料由校方指定人員保管。',
+                    'en': 'Install from GitHub on the new Head’s PC. Start with an empty team, roster and duty history. The school keeps the old records.'},
+ 'handover_step_one': {'zh-HK': '1. 展開「新任 Head 在新機安裝」，將英文指令貼給新機上的 AI Agent。',
+                       'en': '1. Open “Set up a new Head’s PC” and paste the prompt into the AI agent on the new PC.'},
+ 'handover_step_two': {'zh-HK': '2. 確認新站沒有舊資料。按校方安排啟用接任人的帳戶，核對任期及管理權。',
+                       'en': '2. Check that the new site is empty. Arrange the new Head’s school sign-in and check the term and access.'},
+ 'handover_step_three': {'zh-HK': '3. 獲准啟用後，在新站登記本學年名單、職務和可當值日。',
+                         'en': '3. After approval, enter the new school-year directory, roles and available days on the new site.'},
  'handover_step_four': {'zh-HK': '4. 在「系統設定」確認最新備份已驗證；另依學校政策保存加密、離機副本。',
                         'en': '4. In Settings, confirm the latest backup is verified; keep an encrypted off-device copy under school '
                               'policy.'},
 'handover_steps_title': {'zh-HK': '交接步驟', 'en': 'Handover steps'},
-'handover_readiness_title': {'zh-HK': '交接準備狀態', 'en': 'Handover readiness'},
+'handover_readiness_title': {'zh-HK': '現有網站紀錄', 'en': 'Current site records'},
 'school_year_rollover_title': {'zh-HK': '新學年名單交接', 'en': 'New-school-year directory handover'},
- 'school_year_rollover_intro': {'zh-HK': '在下一任首席導學風紀接手前，將目前名單移出日常工作區，再由新一任匯入新學年名單。',
-                                'en': 'Before the next Head Study Prefect takes over, remove the current directory from the active workspace, '
-                                      'then let the successor import the new school-year directory.'},
+ 'school_year_rollover_intro': {'zh-HK': '如需在這個網站沿用舊紀錄，可封存現有名單後再匯入新學年名單。新機從空白開始，毋須封存舊站名單。',
+                                'en': 'To keep using this site, archive the current directory before importing the new school-year directory. Skip this step for a fresh installation.'},
  'school_year_rollover_safety': {'zh-HK': '系統會先鎖定所有寫入並建立已驗證備份，然後封存現有名單及撤回尚未使用的生成前請假；舊週表、公平帳本及審計紀錄會完整保留。完成後會再建立一份已驗證備份。',
                                  'en': 'The system first locks all writes and creates a verified backup, then archives the active directory '
                                        'and cancels unused pre-generation leave. Existing rosters, the fairness ledger, and audit history '
