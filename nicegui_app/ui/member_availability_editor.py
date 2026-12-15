@@ -84,8 +84,8 @@ def render_affected(rows, *, passive=True):
 
 
 class AvailabilityEditor:
-    def __init__(self, portal, snapshot, *, protected, parent=None, person_id=None, on_saved=None):
-        self.portal, self.person_id, self.on_saved = portal, person_id, on_saved
+    def __init__(self, portal, snapshot, *, protected, parent=None, person_id=None, refresh_history=None):
+        self.portal, self.person_id, self.refresh_history = portal, person_id, refresh_history
         self.client = ui.context.client
         self.base, self.pending = snapshot, None
         self.head = person_id is not None
@@ -170,6 +170,7 @@ class AvailabilityEditor:
         if not self.alive() or self.busy or self.mutation.blocked():
             return
         if self.keep.value:
+            self.show_result(False)
             self.coordinating = False
             self.coordination_holder.set_visibility(False)
             self.save_button.set_text(L("確認儲存可當值日", "Save available days"))
@@ -195,6 +196,7 @@ class AvailabilityEditor:
             self.mutation.note(L("輸入已變更；請先重新核對星期和原因。", "Input changed; review weekdays and reason again first."))
             return
         self.keep.set_value(False)
+        self.show_result(False)
         self.coordinating = True
         self.coordination_holder.set_visibility(True)
         if self.coordination is None:
@@ -218,12 +220,12 @@ class AvailabilityEditor:
     def pending_days(self, days):
         self.waiting = tuple(days)
         self.waiting_label.set_text(L("已申請減少，待 Head 批准：", "Pending Head approval to remove: ") + days_label(days) if days else "")
-        self.show_result(self.pending is None)
+        self.show_result(self.remote is None and self.desired() == tuple(self.base["days"]))
 
     def show_result(self, unchanged):
         last = self.mutation.settled_receipt
         requested = set(last.get("pendingRemovals", ())) if last else set()
-        visible = unchanged and bool(last) and requested.issubset(self.waiting)
+        visible = unchanged and bool(last) and last["version"] == self.base["version"] and requested.issubset(self.waiting)
         if not self.head:
             self.waiting_label.set_visibility(bool(self.waiting) and (not visible or requested != set(self.waiting)))
         if not self.mutation.blocked():
@@ -459,11 +461,21 @@ class AvailabilityEditor:
                 self.reconcile_button.set_visibility(True)
                 return
             self.remote = latest
+            if self.refresh_history:
+                self.pending_days(())
+                await self.refresh_history()
+                if not self.alive():
+                    return
             self.reconcile_button.set_visibility(False)
             self.edit_status.set_text(L("尚未提交", "Not submitted"))
             self.effective.set_text(L("目前生效：", "Currently effective: ") + days_label(latest["days"]))
             merged = rebase_weekday_intent(original["days"], local, latest["days"])
             self.recovery.clear()
+            if not self.head and local == tuple(latest["days"]) and not self.reason_text():
+                self.base, self.remote = latest, None
+                self.show_result(True)
+                self.edit_status.set_text(L("已是最新設定", "Up to date"))
+                return
             with self.recovery:
                 ui.label(L("編輯期間，設定已有更新。", "Availability changed while you were editing.")).classes("font-semibold")
                 ui.label(L("保留你的修改後：", "With your edits: ") + days_label(merged))
@@ -509,7 +521,10 @@ class AvailabilityEditor:
                 self.mutation.note(L("請填寫不超過 1000 字的原因。", "Enter a reason of at most 1000 characters."))
                 return
             if self.head and not self.coordinating and not self.keep.value:
-                self.mutation.note(L("請選擇保留已發布的當值安排，或逐項處理受影響當值。", "Choose whether to keep published duties or review each affected duty."))
+                self.receipt.set_text(
+                    L("請選擇保留已發布的當值安排，或逐項處理受影響當值。", "Choose whether to keep published duties or review each affected duty.")
+                    if self.pending[3]["affected"] else
+                    L("請先勾選「保留已發布的當值安排」。", "Select “Keep published duties unchanged” first."))
                 return
             resolutions, reviewed = None, self.pending[3]
             if self.coordinating:
@@ -551,8 +566,8 @@ class AvailabilityEditor:
                 self.recovery.clear()
                 self.selection_id += 1
                 self.edit_status.set_text("")
-                if self.on_saved:
-                    await self.on_saved()
+                if self.refresh_history:
+                    await self.refresh_history(1)
                 if self.alive():
                     self.mutation.projection_loaded()
                     projection_presented = True

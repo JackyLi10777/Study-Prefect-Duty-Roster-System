@@ -360,9 +360,6 @@ async def availability_page():
                 if sequence == history_sequence:
                     loading = False
 
-        async def saved():
-            await refresh_history(1)
-
         async def dated_saved():
             # An added date creates no request. Keep the current history page
             # and its active restriction controls in place.
@@ -373,7 +370,7 @@ async def availability_page():
             if not questionnaire.get('managed'):
                 ui.label(L("每週安排", "Weekly availability")).classes("text-lg font-semibold").props("role=heading aria-level=2")
                 with ui.column().classes("w-full gap-2 member-availability-editor") as editor_root:
-                    weekly = AvailabilityEditor(portal, current, protected=editor_root, parent=lifetime, on_saved=saved)
+                    weekly = AvailabilityEditor(portal, current, protected=editor_root, parent=lifetime, refresh_history=refresh_history)
                     editors.append(weekly)
             with ui.expansion(L("指定日期請假／新增可當值日", "Request time off / add available dates")).classes("w-full").props("data-testid=dated-availability-open") as dated:
                 dated_body = ui.column().classes("w-full gap-2")

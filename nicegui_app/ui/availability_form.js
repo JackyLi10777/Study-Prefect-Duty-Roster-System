@@ -21,7 +21,7 @@ export default {
   computed: {
     unresolved() {return !!this.captured && ['submitting', 'unknown'].includes(this.state);},
     canSubmit() {return !this.disposed && this.connected && this.contextValid && !this.requiresCheck && !this.unresolved && !this.checking && this.view?.state === 'ready';},
-    committedReceipt() {return this.state === 'committed' && !!this.receipt;},
+    committedReceipt() {return !!this.receipt;},
     receiptIsLatest() {
       return this.committedReceipt && this.receipt.responseRevision > (this.view.response?.revision || 0);
     },

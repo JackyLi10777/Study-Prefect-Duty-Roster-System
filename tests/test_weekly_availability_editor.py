@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, Mock
 from uuid import uuid4
 
 import pytest
+from roster_core.member_availability import rebase_weekday_intent
 
 
 class Field:
@@ -28,6 +29,7 @@ def editor():
     cls = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == 'AvailabilityEditor')
     ui = Mock()
     env = dict(ui=ui, L=lambda zh, en: en, days_label=', '.join, uuid4=uuid4,
+               rebase_weekday_intent=rebase_weekday_intent,
                run=SimpleNamespace(io_bound=AsyncMock(side_effect=lambda read: read())))
     exec(compile(ast.Module(body=[cls], type_ignores=[]), str(path), 'exec'), env)
     page = object.__new__(env['AvailabilityEditor'])
@@ -36,6 +38,7 @@ def editor():
         setattr(page, name, MagicMock())
     page.mutation = Mock(attempt=None, settled_receipt=None, submit=AsyncMock())
     page.mutation.blocked.return_value = False
+    page.mutation.unresolved.return_value = False
     page.mutation.alive.return_value = True
     page.base = {'days': ('MONDAY',), 'version': 7}
     page.checks = {'MONDAY': Field(True), 'TUESDAY': Field(False)}
@@ -46,8 +49,24 @@ def editor():
     page.selection_id = 0
     page.prefix = 'availability'
     page.waiting = ()
+    page.refresh_history = AsyncMock()
     page.timer = ui.timer
     return page
+
+
+def test_matching_remote_days_refresh_history_without_another_submission(editor):
+    editor.checks['TUESDAY'].value = True
+    editor.pending_days(('MONDAY',))
+    editor.portal.my_availability.return_value = {'days': ('MONDAY', 'TUESDAY'), 'version': 8}
+    editor.refresh_history.side_effect = lambda: editor.pending_days(('TUESDAY',))
+    editor.set_busy = Mock()
+    asyncio.run(editor.compare())
+    editor.refresh_history.assert_awaited_once_with()
+    assert editor.waiting == ('TUESDAY',)
+    assert editor.base['version'] == 8 and editor.remote is None
+    editor.edit_status.set_text.assert_called_with('Up to date')
+    asyncio.run(editor.save())
+    editor.mutation.submit.assert_not_awaited()
 
 
 def test_undo_invalidates_queued_check_and_preserves_pending_request(editor):

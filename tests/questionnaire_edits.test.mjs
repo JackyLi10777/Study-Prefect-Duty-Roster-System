@@ -66,6 +66,32 @@ test('correcting a saved reply reads once and separates the receipt from current
   assert.equal(events.length, 2);
 });
 
+test('invalid corrections and undo retain the saved receipt and pending backup', t => {
+  const {vm, events} = questionnaire(t);
+  vm.$nextTick = callback => callback();
+  vm.$el = {querySelector: () => null};
+  vm.draft.explanation = 'Corrected';
+  vm.edited();
+  vm.submit();
+  const {commandId} = events[0].payload.intent;
+  vm.acknowledge(vm.generation, commandId, {outcome: 'committed', receipt: {
+    commandId, committed: true, personId: 'example', collectionId: 'sample',
+    responseRevision: 2, backupStatus: 'pending',
+  }});
+  vm.reloadContext();
+  const {readId, connectionEpoch} = events[1].payload;
+  vm.contextResult(vm.generation, {...vm.view, response: vm.saved}, readId, connectionEpoch);
+  vm.toggleDay('MONDAY', false);
+  vm.submit();
+  assert.equal(vm.state, 'invalid');
+  assert.ok(vm.committedReceipt);
+  vm.restore();
+  assert.ok(vm.committedReceipt);
+  assert.equal(vm.receipt.commandId, commandId);
+  assert.equal(vm.receipt.backupStatus, 'pending');
+  assert.deepEqual(events.map(e => e.name), ['submit', 'reload_context']);
+});
+
 test('a conflict keeps unsaved days and requires a fresh confirmation against the new reply', t => {
   const {vm, events} = questionnaire(t);
   vm.toggleDay('FRIDAY', true);

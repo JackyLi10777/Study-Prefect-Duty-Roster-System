@@ -688,7 +688,8 @@ async def head_settings(publication: str = ''):
                 version = [snapshot["revision"]]
                 def policy_version():
                     return L(f"目前政策 v{version[0]}", f"Current policy v{version[0]}")
-                current_policy = ui.label(policy_version()).props("data-testid=member-policy-current")
+                with ui.row().classes("w-full items-center justify-between gap-1") as current_row:
+                    current_policy = ui.label(policy_version()).props("data-testid=member-policy-current")
                 views = ui.toggle({
                     'rules': L('調更', 'Rules'), 'time': L('時限', 'Time'),
                     'cover': L('補當值', 'Cover'), 'notices': L('通知', 'Notices')
@@ -832,7 +833,7 @@ async def head_settings(publication: str = ''):
                     if values['duty_reminder_lead_minutes'] and values['timezone'] is None:
                         if reveal:
                             views.set_value('time')
-                            mutation.note(L('請先填寫學校時區，再啟用當值提醒。',
+                            receipt.set_text(L('請先填寫學校時區，再啟用當值提醒。',
                                             'Set the school time zone before enabling duty reminders.'))
                             fields['timezone'].run_method('focus')
                         return
@@ -849,7 +850,7 @@ async def head_settings(publication: str = ''):
                             if reveal:
                                 views.set_value('notices')
                                 notice_type.set_value(kind)
-                                mutation.note(L('請填齊繁體中文和英文通知文字，或將兩欄留空。',
+                                receipt.set_text(L('請填齊繁體中文和英文通知文字，或將兩欄留空。',
                                                 'Enter both Traditional Chinese and English notice text, or leave both fields blank.'))
                             return
                         if zh:
@@ -866,11 +867,9 @@ async def head_settings(publication: str = ''):
                     with preview:
                         ui.label(L("核對變更（尚未儲存）", "Review changes (not saved)") if reviewing
                                  else L("尚未儲存", "Unsaved changes")).classes("font-semibold")
-                        changed = False
                         for key in fields:
                             before, after = getattr(original, key), getattr(policy, key)
                             if before != after:
-                                changed = True
                                 with ui.element('div').classes('head-policy-change'):
                                     ui.label(fields[key].label)
                                     ui.label(f"{policy_value_label(key, before)} → {policy_value_label(key, after)}")
@@ -879,7 +878,6 @@ async def head_settings(publication: str = ''):
                         for kind, labels in ROSTER_NOTICE_LABELS.items():
                             if before_text.get(kind) == after_text.get(kind):
                                 continue
-                            changed = True
                             ui.label(L(*labels)).classes('font-semibold')
                             if not reviewing:
                                 continue
@@ -889,20 +887,19 @@ async def head_settings(publication: str = ''):
                                         'data-testid=member-policy-notice-preview')
                             else:
                                 ui.label(L('使用原有通知文字', 'Use the standard notice text'))
-                        if not changed:
-                            ui.label(L("設定內容不變；確認後會記錄新修訂。", "Settings are unchanged; confirmation records a new revision."))
 
                 def edited():
                     if restoring or not mutation.alive():
                         return
-                    if pending[0] is not None:
-                        pending[0] = None
-                        mutation.note("")
+                    pending[0] = None
+                    if not mutation.blocked():
+                        receipt.set_text("")
                     button.set_text(L("核對修改", "Review changes"))
                     try:
                         policy = draft_policy(reveal=False)
                     except (ValueError, TypeError):
                         policy = None
+                    button.set_visibility(policy != original)
                     undo.set_visibility(policy != original)
                     if policy is None:
                         preview.clear()
@@ -946,14 +943,17 @@ async def head_settings(publication: str = ''):
                         policy = draft_policy(reveal=True)
                         if policy is None:
                             return
+                        if policy == original:
+                            edited()
+                            return
                         if pending[0] is None or pending[0][0] != policy or pending[0][1] != version[0]:
                             pending[0] = (policy, version[0], f"member-policy:{uuid4().hex}")
                             display_changes(policy, reviewing=True)
                             if original.timezone != policy.timezone:
-                                mutation.note(L("儲存後會立即按新時區判斷今天是哪一天及誰在任。請核對時區。",
+                                receipt.set_text(L("儲存後會立即按新時區判斷今天是哪一天及誰在任。請核對時區。",
                                                 "The new time zone takes effect immediately. Check which memberships are active today."))
                             else:
-                                mutation.note(L("請核對變更。新設定由下一份申請或通知開始生效。",
+                                receipt.set_text(L("請核對變更。新設定由下一份申請或通知開始生效。",
                                                 "Review the changes. New settings apply to future requests or notices."))
                             button.set_text(L("確認儲存設定", "Confirm and save settings"))
                             return
@@ -968,7 +968,7 @@ async def head_settings(publication: str = ''):
                     except PermissionError:
                         mutation.deny()
                     except ValueError:
-                        mutation.note(L("請核對時區、期限及雙語通知文字，然後再試。", "Check the timezone, cutoffs and bilingual notice text, then try again."))
+                        receipt.set_text(L("請核對時區、期限及雙語通知文字，然後再試。", "Check the timezone, cutoffs and bilingual notice text, then try again."))
                     except Exception:
                         mutation.note(L("未能核對政策；輸入仍保留。", "The policy could not be reviewed; input retained."))
                     finally:
@@ -980,7 +980,9 @@ async def head_settings(publication: str = ''):
                     button = ui.button(L("核對修改", "Review changes"), on_click=save).props("data-testid=member-policy-save")
                     undo = ui.button(L("還原變更", "Undo changes"), on_click=use_current).props("flat data-testid=member-policy-undo")
                     undo.set_visibility(False)
-                    ui.button(L("重新讀取設定", "Refresh settings"), on_click=refresh_policy).props("flat data-testid=member-policy-refresh")
+                    button.set_visibility(False)
+                with current_row:
+                    ui.button(L("重新讀取", "Refresh"), on_click=refresh_policy).props("flat data-testid=member-policy-refresh")
 
                 def show_custom_fields():
                     automatic = fields['self_service_version'].value == 2
