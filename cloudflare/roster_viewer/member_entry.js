@@ -30,8 +30,9 @@ export function memberExitHtml(cancelled) {
 <nav><a href="/logout">登出 Cloudflare Access <span lang="en">Sign out of Cloudflare Access</span></a></nav>`);
 }
 
-export function memberEntryHtml({enabled = false, help = false, failed = false, logout = false, signOutScope, homeIsSignIn = false, returnTo = '/members'} = {}) {
-  const suffix = '?returnTo=' + encodeURIComponent(safeMemberReturn(returnTo) || '/members');
+export function memberEntryHtml({enabled = false, help = false, failed = false, logout = false, signOutScope, homeIsSignIn = false, returnTo = null} = {}) {
+  const destination = safeMemberReturn(returnTo);
+  const suffix = destination ? '?returnTo=' + encodeURIComponent(destination) : '';
   const title = logout ? '確認登出 · Confirm sign-out' : help ? '成員登入協助 · Member sign-in help' : '成員登入 · Member sign-in';
   const message = failed
     ? '<p role="alert">未能驗證學校電郵。請重新登入。</p><p lang="en">We couldn’t verify your school email. Please sign in again.</p>'

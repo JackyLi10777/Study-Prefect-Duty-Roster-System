@@ -4312,7 +4312,7 @@ async function memberEntryResponse(request, env, {help = false, failed = false, 
   }
   const html = memberEntryHtml({enabled: env.MEMBER_ACCESS_ENABLED === '1', help, failed, logout, signOutScope,
     homeIsSignIn: env.SING_YIN_RELEASE_PROFILE === 'internal',
-    returnTo: safeMemberReturn(new URL(request.url).searchParams.get('returnTo')) || '/members'});
+    returnTo: safeMemberReturn(new URL(request.url).searchParams.get('returnTo'))});
   return staticResponse(request, await contentAddressedHtml(publicOperatorHtml(html, env)), status, {
     'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
   });
@@ -4329,7 +4329,7 @@ async function memberLoginResponse(request, env) {
     // cookies change. A failed revocation cannot be reported as a new login.
     const pending = await revokePreviousGatewaySession(request, env);
     if (pending) return pending;
-    const result = redirectResponse(safeMemberReturn(new URL(request.url).searchParams.get('returnTo')) || '/members', request.url, 303);
+    const result = redirectResponse(safeMemberReturn(new URL(request.url).searchParams.get('returnTo')) || '/members?start=1', request.url, 303);
     await issueSession(result.headers, request, session, memberCookie);
     return result;
   } catch (error) {

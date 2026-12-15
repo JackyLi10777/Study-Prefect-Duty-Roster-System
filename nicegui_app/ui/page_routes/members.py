@@ -456,6 +456,13 @@ async def member_home():
         if status['status'] == 'reader':
             ui.run_javascript("window.location.replace('/members/rosters')")
             return
+        entry_query = ui.context.client.request.query_params
+        initial = entry_query.multi_items() == [('start', '1')]
+        if initial and status['status'] == 'active':
+            if status.get('head') is True:
+                ui.run_javascript("window.location.replace('/members/head')")
+                return
+            ui.run_javascript("history.replaceState(history.state, '', '/members')")
         if status["status"] != "active":
             _member_home_support(status)
             if status["status"] != "eligible":
@@ -481,8 +488,13 @@ async def member_home():
             mutation = MemberMutation(surface, receipt,
                 describe=lambda _: L("帳戶已啟用", "Account activated"),
                 validator=_activation_receipt_matches, test_id="member-activation")
-            destination = ui.link(L('查看已發布更表', 'View published rosters') if status.get('readerPreparation') else L("查看我的當值", "View my duties"),
-                '/members/rosters' if status.get('readerPreparation') else "/members").props("data-testid=member-activation-duties")
+            if status.get('readerPreparation'):
+                title, target = L('查看已發布更表', 'View published rosters'), '/members/rosters'
+            elif initial:
+                title, target = L('進入首頁', 'Go to home page'), '/members?start=1'
+            else:
+                title, target = L('查看我的當值', 'View my duties'), '/members'
+            destination = ui.link(title, target).props("data-testid=member-activation-duties")
             destination.set_visibility(False)
             command = f"member-activate:{uuid4().hex}"
             def presented(_result):
@@ -500,7 +512,7 @@ async def member_home():
             button = ui.button(L('啟用唯讀帳戶', 'Activate read-only account') if status.get('readerPreparation') else L("確認登入轉移", "Confirm login transfer") if status.get("bindingTransfer") else L("啟用我的成員帳戶", "Activate my member account"), on_click=activate).props("data-testid=member-activate")
             return
         from nicegui_app.ui.member_live import MemberLive, notice_arrangements
-        queries = ui.context.client.request.query_params.getlist('publication')
+        queries = entry_query.getlist('publication')
         publication = queries[0] if len(queries) == 1 else '' if queries else None
         try:
             snapshot = await run.io_bound(portal.home_snapshot)

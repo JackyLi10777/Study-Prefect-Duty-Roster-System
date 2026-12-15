@@ -70,7 +70,7 @@ The visual direction is inspired by the discipline behind contemporary iOS and A
 
 ### New Head setup and sign-in
 
-公開入口啟用學校登入（`MEMBER_ACCESS_ENABLED=1`）時，風紀、Head 和老師共用「以學校電郵登入」。登入後按已核實的身份及有效授權顯示工作頁面，現任 Head 從導覽開啟「系統管理」。演示模式獨立列作次要選項。
+公開入口啟用學校登入（`MEMBER_ACCESS_ENABLED=1`）時，風紀、Head 和老師共用「以學校電郵登入」。從首頁登入後，現任 Head 進入「Head 工作台」，風紀進入「我的當值」，只獲閱表權的老師直接查看已發布更表。從支援回程的指定連結登入則返回原頁。Head 可從導覽查看自己的當值或開啟「系統管理」。演示模式獨立列作次要選項。
 
 校內專用入口保留「驗證學校電郵」和「登入協助」，協助頁保留原來的登入去向。獨立維護入口沿用原有驗證，只有未啟用學校登入的公開頁才顯示管理員登入。
 
