@@ -12,6 +12,7 @@ from nicegui import run, ui
 
 from nicegui_app.runtime import get_member_portal
 from nicegui_app.services.availability_collection_types import collection_id
+from nicegui_app.ui.html_safety import attr
 from nicegui_app.ui.member_surface import surface, L
 from nicegui_app.ui.i18n import current_locale, t, toggle_locale
 from nicegui_app.ui.availability_form import AvailabilityForm, command_error
@@ -859,7 +860,7 @@ async def head_collection_page(identifier: str):
             ui.link(L('成員填寫連結', 'Member form link'), INDEX + '/' + identifier).props('data-testid=head-member-form-link')
             copy_label = L('複製問卷連結', 'Copy form link')
             copy_link = ui.button(icon='content_copy').props(
-                f'flat round aria-label="{copy_label}" data-testid=head-copy-form-link')
+                f'flat round aria-label="{attr(copy_label)}" data-testid=head-copy-form-link')
             copy_link.tooltip(copy_label)
 
             def copied(event):
