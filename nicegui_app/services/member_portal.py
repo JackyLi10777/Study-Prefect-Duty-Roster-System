@@ -130,8 +130,11 @@ class MemberPortal(StudyWorkAccess):
                     return {"status": "unavailable", "loginNeedsVerification": True}
                 return {"status": "eligible"}
             mailbox = session.scalar(select(MemberEmailRecord).where(MemberEmailRecord.subject == (principal.verified_mailbox or principal.subject)))
+            from nicegui_app.services.member_registration import registration_allowed
             person = session.get(PrefectRecord, mailbox.prefect_id) if mailbox else None
-            return {"status": "eligible" if person is not None and person.active else "unmatched"}
+            allowed = (person is not None and person.active
+                       and registration_allowed(session, person.id, mailbox.subject))
+            return {"status": "eligible" if allowed else "unmatched"}
 
     def _setup_actions(self):
         from nicegui_app.services.member_setup import MemberSetup
@@ -463,8 +466,9 @@ class MemberPortal(StudyWorkAccess):
                 pending.version += 1
                 return {"status": "active", "accountId": account.id}
             mailbox = session.scalar(select(MemberEmailRecord).where(MemberEmailRecord.subject == (principal.verified_mailbox or principal.subject)))
+            from nicegui_app.services.member_registration import registration_allowed
             person = session.get(PrefectRecord, mailbox.prefect_id) if mailbox else None
-            if person is None or not person.active:
+            if person is None or not person.active or not registration_allowed(session, person.id, mailbox.subject):
                 raise PermissionError("This verified identity cannot activate membership. Contact the trusted operator.")
             # Explicit protected host configuration, never the first signup or posted rank.
             head_subject = os.getenv("SING_YIN_INITIAL_HEAD_SUBJECT", "")

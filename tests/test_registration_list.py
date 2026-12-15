@@ -1,0 +1,109 @@
+from io import BytesIO
+from itertools import permutations
+from zipfile import ZipFile
+
+import pytest
+
+pytest.importorskip("openpyxl", reason="Requires the spreadsheet runtime")
+pytest.importorskip("sqlalchemy", reason="Requires the installed application runtime")
+from openpyxl import Workbook, load_workbook
+
+from nicegui_app.utils.prefect_file_import import PrefectFileImportError
+from nicegui_app.utils.registration_list import read_school_list, school_list_template, StudentRow
+
+
+def workbook(rows):
+    book = Workbook()
+    for row in rows:
+        book.active.append(row)
+    output = BytesIO()
+    book.save(output)
+    return output.getvalue()
+
+
+FIRST = ('示範甲', '4A', 'example1@syss.edu.hk')
+SECOND = ('示範乙', '5B', 'example2@syss.edu.hk')
+
+
+@pytest.mark.parametrize('permutation', tuple(permutations(range(3))))
+@pytest.mark.parametrize('heading', [(), ('班別', '校內電郵', '中文姓名'), ('Class', 'School e-mail', 'Chinese Name')])
+def test_order_and_first_row(permutation, heading):
+    values = [[person[i] for i in permutation] for person in (FIRST, SECOND)]
+    if heading:
+        values.insert(0, [heading[(i + 2) % 3] for i in permutation])
+    sheet = read_school_list('list.xlsx', workbook(values))
+    assert sheet.align() == (StudentRow(1 + bool(heading), *FIRST), StudentRow(2 + bool(heading), *SECOND))
+
+
+def test_normalize_skip_empty_preserve_source_and_sheet():
+    book = Workbook()
+    book.active.append(['Other'])
+    sheet = book.create_sheet('名單')
+    for row in (['本學年導學風紀'], ['座號', '班別', '中文姓名', '電郵', '備註'], [],
+                [1, ' F.４ a ', ' 示範甲 ', ' EXAMPLE1@SYSS.EDU.HK ', '導學風紀']):
+        sheet.append(row)
+    stream = BytesIO()
+    book.save(stream)
+    data = read_school_list('a.xlsx', stream.getvalue(), sheet='名單')
+    assert data.selected == '名單'
+    assert data.align() == (StudentRow(4, *FIRST),)
+
+
+def test_align_inside_rows_only_and_csv():
+    src = '中文姓名,班別,校內電郵\n示範甲,4A,example1@syss.edu.hk\nexample2@syss.edu.hk,示範乙,5B'
+    data = read_school_list('abc.csv', src.encode('utf-8-sig'))
+    assert data.per_row
+    assert data.align() == (StudentRow(2, *FIRST), StudentRow(3, *SECOND))
+    assert data.align({'name': 0, 'class': 1, 'email': 2})[1].issue() == 'invalid_name'
+
+
+def test_unclear_columns_are_not_guessed():
+    data = read_school_list('a.xlsx', workbook([(*FIRST, 'example3@syss.edu.hk')]))
+    assert data.columns == {'name': 0, 'class': 1}
+    with pytest.raises(PrefectFileImportError):
+        data.align()
+    with pytest.raises(PrefectFileImportError):
+        data.align({'name': 0, 'class': 1, 'email': 1})
+    assert data.align({'name': 0, 'class': 1, 'email': 2}) == (StudentRow(1, *FIRST),)
+
+
+def test_no_skipped_incomplete_students_or_untrusted_contents():
+    rows = [FIRST, ('示範乙', '5B'), (None, '4A', 'wrong'), ('示範丙', '2C', FIRST[-1]),
+            ('示範丁', '6B', 'staff@example.org'), ('示範戊', '6C', 'student@syss.edu.hk.example.org')]
+    value = read_school_list('x.xlsx', workbook(rows))
+    assert [r.issue() for r in value.align()] == [None, 'invalid_email', 'invalid_name', 'invalid_class',
+                                                 'invalid_email', 'invalid_email']
+    with pytest.raises(PrefectFileImportError, match='formula'):
+        read_school_list('x.xlsx', workbook([FIRST, ('示範乙', '6A', '=A3')]))
+    with pytest.raises(PrefectFileImportError):
+        read_school_list('x.xlsm', workbook([FIRST]))
+
+
+@pytest.mark.parametrize('english', [False, True])
+def test_template_has_no_sample_students_and_round_trips(english):
+    raw = school_list_template(english=english)
+    with ZipFile(BytesIO(raw)) as archive:
+        assert not any('externalLinks' in name for name in archive.namelist())
+    book = load_workbook(BytesIO(raw))
+    assert book.active.max_row == 1
+    for i in range(50):
+        book.active.append(['示範甲', '4A', f'example{i}@syss.edu.hk'])
+    stream = BytesIO()
+    book.save(stream)
+    sheet = read_school_list('template.xlsx', stream.getvalue())
+    assert len(sheet.align()) == 50 and sheet.align()[1] == StudentRow(3, *FIRST)
+
+
+def test_sheet_choice_after_empty_cover_page_and_school_column_among_other_contacts():
+    from nicegui_app.utils.registration_list import WorksheetProblem
+    book = Workbook()
+    sheet = book.create_sheet('Prefects')
+    sheet.append(['Email', 'Name', 'Class', 'Name (Chinese)', 'Email'])
+    sheet.append(['parent@example.org', 'Example', 'F.4A', FIRST[0], FIRST[2]])
+    stream = BytesIO()
+    book.save(stream)
+    raw = stream.getvalue()
+    with pytest.raises(WorksheetProblem) as error:
+        read_school_list('file.xlsx', raw)
+    assert error.value.sheets == ('Sheet', 'Prefects')
+    assert read_school_list('file.xlsx', raw, sheet='Prefects').align() == (StudentRow(2, *FIRST),)

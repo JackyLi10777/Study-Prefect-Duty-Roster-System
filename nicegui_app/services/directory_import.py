@@ -79,6 +79,8 @@ def source_key(item):
            or len(value) > limit or any(ord(char) < 32 for char in value)
            for value, limit in zip(pair, (120, 160), strict=True)):
         raise WorkflowError("Supply a stable source namespace and row key together.")
+    if pair[0].startswith("study-registration:"):
+        raise WorkflowError("Use the Head questionnaire to review a school registration list.")
     return pair
 
 

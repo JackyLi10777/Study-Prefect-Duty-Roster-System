@@ -182,8 +182,8 @@ async def availability_collection_index():
             return
         _render_language_control(main)
         if not rows:
-            ui.label(L('目前沒有可填寫的學年問卷。請聯絡受信任的管理人員核對。',
-                'No questionnaire is available for your appointment. Contact the trusted operator to check.'))
+            ui.label(L('暫時沒有問卷。如需登記，請聯絡 Head 核對本學年的名單。',
+                'No questionnaire is available. To register, ask the Head to check this year’s list.'))
         for row in rows:
             ui.link(f'{row.year_start}/{row.year_start + 1} · ' + (L('收集中', 'Open') if row.is_open else L('已暫停', 'Closed')),
                 INDEX + '/' + row.collection_id).props('data-testid=collection-link')
@@ -208,13 +208,15 @@ async def availability_collection_page(identifier: str):
         if protected.is_deleted:
             return
         if view['state'] == 'denied':
-            ui.label(L('未能核對本學年隊籍或登入綁定，請聯絡受信任的管理人員。',
-                'This year’s membership or login binding could not be verified. Contact the trusted operator.')).props('role=alert data-testid=collection-denied')
+            ui.label(L('未能核對本學年風紀名單。請用校內帳戶登入，或聯絡 Head 核對電郵。',
+                'Sign in with your school account, or ask the Head to check your email on this year’s list.')).props('role=alert data-testid=collection-denied')
             ui.link(L('成員登入', 'Member sign-in'), '/auth/member?' + urlencode({'returnTo': INDEX + '/' + identifier}))
             return
         if view['state'] == 'activation_required':
-            ui.label(L('核對身份後，確認啟用以提交本學年資料。', 'After identity verification, confirm activation to submit for this academic year.')).props('data-testid=collection-activation')
-            ui.label(f"{view['identity']['displayName']} · {view['identity']['className']} · {view['collection']['yearStart']}/{view['collection']['yearStart']+1}")
+            ui.label(L('確認風紀資料', 'Check your details')).classes('text-2xl font-semibold').props(
+                'role=heading aria-level=1 data-testid=collection-activation')
+            ui.label(f"{view['identity']['displayName']}　{view['identity']['className']}　{view['collection']['yearStart']}/{view['collection']['yearStart']+1}")
+            ui.label(L('資料有誤，請先聯絡 Head 核對。', 'If any details are incorrect, check with the Head before continuing.'))
             command = f'collection-activate:{uuid4().hex}'
             status = ui.label().props('role=status aria-live=polite data-testid=collection-activation-status')
             mutation = MemberMutation(protected, status,
@@ -235,6 +237,8 @@ async def availability_collection_page(identifier: str):
                 try:
                     await mutation.submit(service.activate, (identifier,), dict(
                         expected_collection_version=view['collection']['version'],
+                        expected_person_id=view['identity']['personId'],
+                        expected_membership_id=view['identity']['membershipId'],
                         expected_person_version=view['identity']['personVersion'],
                         expected_membership_version=view['identity']['membershipVersion'], command_id=command),
                         expected={'kind': 'activation'}, after=presented, result_path=None)
@@ -272,7 +276,7 @@ async def head_collection_index():
         render_head_availability_tasks(main, 'collections', blocked=lambda:
             state['denied'] or state['busy'] or state['createOutcome'] in {'submitting', 'unknown'},
             initial_year=initial_year)
-        ui.label(L('學年問卷', 'Academic-year questionnaires')).classes('text-lg font-semibold').props('role=heading aria-level=2')
+        ui.label(L('風紀名單與學年問卷', 'Prefect list and questionnaire')).classes('text-lg font-semibold').props('role=heading aria-level=2')
         _render_language_control(main)
         status = ui.label().props('role=status aria-live=polite data-testid=head-collection-result')
         state = {'page': 1, 'busy': False, 'createIntent': None, 'createOutcome': None,
@@ -298,9 +302,9 @@ async def head_collection_index():
             button.set_visibility(not data['total'])
             with rows:
                 if not data['items']:
-                    ui.label(L('尚未建立學年問卷。', 'No questionnaires created yet.')).props('role=status tabindex=-1 data-testid=head-collections-empty')
+                    ui.label(L('建立問卷後，即可匯入風紀名單。', 'Create a questionnaire to import your prefect list.')).props('role=status tabindex=-1 data-testid=head-collections-empty')
                 for item in data['items']:
-                    ui.link(f"{item['yearStart']}/{item['yearStart']+1} · " + (L('收集中', 'Open') if item['isOpen'] else L('已暫停', 'Closed')),
+                    ui.link(f"{item['yearStart']}/{item['yearStart']+1} · " + L('風紀名單與問卷 · ', 'Prefect list and questionnaire · ') + (L('收集中', 'Open') if item['isOpen'] else L('已暫停', 'Closed')),
                         HEAD_INDEX + '/' + item['collectionId']).props('data-testid=head-collection-link')
             pager.clear()
             with pager:
@@ -369,7 +373,7 @@ async def head_collection_index():
                 status.set_text(L('問卷已建立，建立時為暫停收集。',
                     'Questionnaire created. Its initial state was closed.') + ' ' + _collection_backup_text(receipt))
                 with rows:
-                    ui.link(L('管理這份問卷', 'Manage this collection'), HEAD_INDEX + '/' + receipt['collectionId'])
+                    ui.link(L('匯入名單及管理問卷', 'Import list and manage questionnaire'), HEAD_INDEX + '/' + receipt['collectionId'])
             elif result['outcome'] in ('not_committed', 'invalid'):
                 status.set_text(L('此次建立未提交。請核對現有問卷及學年，再決定下一步。',
                     'This creation was not committed. Check existing collections and the year before proceeding.'))
@@ -395,6 +399,43 @@ async def head_collection_index():
         render(initial)
 
 
+def _progress_row(item, show):
+    from nicegui_app.ui.member_profile_settings import classification_label
+    with ui.element('tr').props('data-testid=head-expected-row'):
+        with ui.element('th').props('scope=row'):
+            ui.label(item['displayName'])
+            ui.label(item['className']).classes('registration-class')
+        with ui.element('td'):
+            if item['revision']:
+                label = L('查看回覆', 'View response') if item['expected'] else L('查看過往回覆', 'View past response')
+                ui.button(label, on_click=lambda: show(item['personId'])).props('flat data-testid=head-view-response')
+            else:
+                ui.label(L('尚未提交', 'No submission'))
+            if item['revision']:
+                availability = {'awaiting_response': '—',
+                    'content_disposed': L('原回覆已移除', 'Response removed'),
+                    'none_available': L('暫無可當值日', 'No available days'),
+                    'application_pending': L('可當值日待處理', 'Availability pending'),
+                    'applied': L('已生效', 'Applied')}
+                ui.label(availability.get(item.get('availabilityStatus'), L('請核對', 'Review'))).props(
+                    'data-testid=head-availability-status')
+            if item['pendingReduction']:
+                ui.link(L('查看更改申請', 'View request'), '/members/head/availability')
+                reference_details((L('申請參考編號', 'Request reference'), item['pendingReduction']['id']))
+        with ui.element('td'):
+            access = {'not_activated': L('尚未啟用', 'Not activated'), 'active': L('已啟用', 'Active'),
+                      'unavailable': L('登入不可用', 'Access unavailable'), 'not_listed': L('待匯入名單', 'Not on list')}
+            ui.label(L('未設定電郵', 'Email needed') if item['binding'] == 'unmapped' and item['access'] != 'not_listed'
+                     else access[item['access']])
+        with ui.element('td'):
+            projection = item['classification']
+            ui.link(classification_label(projection['effective']) +
+                    (L(' · Head 調整', ' · Head adjustment') if projection['manual'] else ''),
+                    '/members/head/memberships?' + urlencode({'person_id': item['personId'],
+                                                            'membership_id': item['membershipId']})).props(
+                'data-testid=head-person-classification').tooltip(L('核對或調整分類', 'Review or adjust classification'))
+
+
 @ui.page(HEAD_INDEX + '/{identifier}')
 async def head_collection_page(identifier: str):
     with surface(L('Head 問卷進度', 'Head collection progress'), home=True) as main:
@@ -408,20 +449,25 @@ async def head_collection_page(identifier: str):
             ui.label(L('此問卷不可用，或權限已失效。', 'This collection is unavailable or access is no longer valid.')).props('role=alert data-testid=head-collection-denied')
             return
         if main.is_deleted:return
-        ui.label(f"{initial['collection']['yearStart']}/{initial['collection']['yearStart']+1} · " + L('問卷進度', 'Collection progress')).classes('text-2xl font-semibold').props('role=heading aria-level=1')
+        ui.label(f"{initial['collection']['yearStart']}/{initial['collection']['yearStart']+1} · " + L('風紀名單與問卷', 'Prefect list and questionnaire')).classes('text-2xl font-semibold').props('role=heading aria-level=1')
         _render_language_control(main)
-        ui.link(L('成員填寫連結', 'Member form link'), INDEX + '/' + identifier).props('data-testid=head-member-form-link')
-        ui.label(L('暫停收集後，成員不能再提交或修改回覆。你仍可核對及套用已收到的回覆，已發布的當值安排維持不變。',
-            'Closing pauses submissions and corrections, retaining responses. Review pending availability before explicitly applying it; published duties are not changed directly.')).classes('text-sm')
-        status = ui.label().props('role=status aria-live=polite data-testid=head-collection-result')
-        summary = ui.label().props('data-testid=head-collection-counts')
+        from nicegui_app.ui.member_registration import registration_panel
+        main.classes('registration-page')
+        tools = ui.column().classes('w-full gap-1')
+        progress = ui.column().classes('w-full gap-3')
+        with progress:
+            status = ui.label().props('role=status aria-live=polite data-testid=head-collection-result')
+            summary = ui.label().classes('registration-counts').props('data-testid=head-collection-counts')
+            switches = ui.row().classes('registration-switches items-center gap-2')
+            filters = ui.row().classes('registration-filters w-full items-center gap-2')
+            application_controls = ui.column().classes('w-full').props('data-testid=head-application-recovery')
+            change_recovery = ui.column().classes('w-full').props('data-testid=head-change-recovery')
+            details = ui.column().classes('w-full gap-2').props('tabindex=-1 data-testid=head-response-detail')
+            rows = ui.column().classes('registration-grid w-full').props('tabindex=0')
+            pager = ui.column().classes('w-full')
         state = {'context': initial['collection'], 'contextFresh': True, 'page': 1, 'busy': False, 'generation': 0,
                  'changeIntent': None, 'changeOutcome': None, 'changeDialog': None,
                  'denied': False, 'applicationIntent': None, 'applicationOutcome': None, 'applicationDialog': None}
-        application_controls = ui.column().classes('w-full').props('data-testid=head-application-recovery')
-        change_recovery = ui.column().classes('w-full').props('data-testid=head-change-recovery')
-        rows = ui.column().classes('w-full')
-        details = ui.column().classes('w-full gap-2').props('data-testid=head-response-detail')
 
         def invalidate():
             if state['denied']:return
@@ -429,6 +475,7 @@ async def head_collection_page(identifier: str):
             clear_suggestions()
             state['denied'] = True
             state['generation'] += 1
+            clear_registration()
             state['applicationIntent'] = None
             state['changeIntent'] = None
             change_dialog = state['changeDialog']
@@ -620,6 +667,8 @@ async def head_collection_page(identifier: str):
                             ui.button(L('重新核對可當值日', 'Review pending availability'),
                                 on_click=lambda: review_application(person_id,
                                     f"{response['displayName']} · {response['className']}")).props('outline data-testid=head-application-review')
+                    ui.button(L('收起回覆', 'Close response'), on_click=details.clear).props('flat')
+                details.run_method('focus')
             except PermissionError:
                 invalidate()
             except Exception:
@@ -631,38 +680,32 @@ async def head_collection_page(identifier: str):
             state['context'] = data['collection']
             state['contextFresh'] = True
             state['page'] = data['page']
-            summary.set_text(L(f"整份問卷：應填 {data['expectedCount']} · 已收到 {data['receivedCount']} · 待跟進 {data['followupCount']}（待套用 {data['applicationPendingCount']}）· 名冊外歷史 {data['historicalCount']}。本篩選共 {data['total']} 人。",
-                f"Whole collection: expected {data['expectedCount']} · received {data['receivedCount']} · follow-up {data['followupCount']} (application pending {data['applicationPendingCount']}) · historical outside expected set {data['historicalCount']}. Filter matches {data['total']} people."))
+            counts = [L(f"已交 {data['receivedCount']} / {data['expectedCount']} 人",
+                        f"{data['receivedCount']} of {data['expectedCount']} received"),
+                      L(f"待跟進 {data['followupCount']} 人", f"Follow up {data['followupCount']}")]
+            if data['applicationPendingCount']:
+                counts.append(L(f"待套用 {data['applicationPendingCount']} 人", f"{data['applicationPendingCount']} pending"))
+            if data['historicalCount']:
+                counts.append(L(f"往年或已離隊 {data['historicalCount']} 人", f"{data['historicalCount']} outside the current list"))
+            if search.value or followup.value:
+                counts.append(L(f"符合條件 {data['total']} 人", f"{data['total']} matches"))
+            summary.set_text('　·　'.join(counts))
             toggle.set_text(L('暫停收集', 'Close collection') if data['collection']['isOpen'] else L('開放收集', 'Open collection'))
             rows.clear()
             with rows:
-                for item in data['items']:
-                    with ui.column().classes('w-full border-b py-3 gap-1').props('data-testid=head-expected-row'):
-                        ui.label(f"{item['displayName']} · {item['className']}").classes('font-semibold')
-                        label = L('名冊外 · 歷史回覆', 'Outside expected set · historical response') if not item['expected'] else (
-                            L('尚未提交', 'No submission') if not item['revision'] else L('已收到 · 待核對', 'Received · clarification needed')
-                            if item['needsClarification'] else L('已收到', 'Received'))
-                        ui.label(label)
-                        from nicegui_app.ui.member_profile_settings import classification_label
-                        projection = item['classification']
-                        ui.label(classification_label(projection['effective']) +
-                            (L(' · Head 調整', ' · Head adjustment') if projection['manual'] else '')).props('data-testid=head-person-classification')
-                        ui.link(L('核對／調整分類', 'Review / adjust classification'),
-                            '/members/head/memberships?' + urlencode({'person_id': item['personId'], 'membership_id': item['membershipId']})).classes('min-h-11')
-                        availability = {'awaiting_response': L('等待回覆', 'Awaiting response'),
-                            'content_disposed': L('問卷原文已移除，已生效的可當值日另行保留', 'Original content disposed; effective availability retained separately'),
-                            'none_available': L('「暫無可當值日」已生效', 'No availability applied'),
-                            'application_pending': L('可當值日待處理', 'Availability pending'),
-                            'applied': L('常規及 Duty Supervisor 的可當值日已生效', 'Regular and Duty Supervisor availability applied')}
-                        ui.label(availability.get(item.get('availabilityStatus'), L('請核對可當值日', 'Availability status needs checking'))).props('data-testid=head-availability-status')
-                        binding = {'unmapped': L('未設定信箱', 'Mailbox not prepared'), 'mapped': L('已有綁定', 'Binding prepared')}
-                        access = {'not_activated': L('尚未啟用', 'Not activated'), 'active': L('登入可用', 'Access active'), 'unavailable': L('登入不可用', 'Access unavailable')}
-                        ui.label(binding[item['binding']] + ' · ' + access[item['access']]).classes('text-sm')
-                        if item['revision']:
-                            ui.button(L('查看回覆', 'View response'), on_click=lambda _, pid=item['personId']: show(pid)).props('outline data-testid=head-view-response')
-                        if item['pendingReduction']:
-                            ui.link(L('查看另一份更改可當值日的申請', 'Separate availability reduction request'), '/members/head/availability')
-                            reference_details((L('申請參考編號', 'Request reference'), item['pendingReduction']['id']))
+                if data['items']:
+                    with ui.element('table').classes('registration-members').props('data-testid=registration-members'):
+                        with ui.element('thead'), ui.element('tr'):
+                            for title in (L('姓名／班別', 'Name / class'), L('問卷', 'Response'),
+                                          L('帳戶', 'Account'), L('隊員分類', 'Classification')):
+                                with ui.element('th').props('scope=col'):
+                                    ui.label(title)
+                        with ui.element('tbody'):
+                            for item in data['items']:
+                                _progress_row(item, show)
+                else:
+                    ui.label(L('找不到符合條件的風紀。', 'No matching prefects.') if search.value or followup.value
+                             else L('請先匯入風紀名單。', 'Import your prefect list to get started.'))
             pager.clear()
             with pager:
                 _pager(data, lambda page: refresh(page=page), prefix='head-collection-progress', alive=lambda: not state['denied'])
@@ -793,15 +836,39 @@ async def head_collection_page(identifier: str):
             state.update(changeIntent=intent, changeOutcome='ready')
             await dispatch_change(intent)
 
-        toggle = ui.button('', on_click=change_open).props('data-testid=head-collection-toggle')
+        with tools:
+            clear_registration = registration_panel(main, service, identifier, progress=progress, switches=switches, refresh=refresh,
+                invalidate=invalidate, locked=lambda: state['denied'] or state['busy'] or
+                state['changeOutcome'] == 'unknown' or state['applicationOutcome'] == 'unknown')
+        with switches:
+            toggle = ui.button('', on_click=change_open).props('outline data-testid=head-collection-toggle')
+            ui.link(L('成員填寫連結', 'Member form link'), INDEX + '/' + identifier).props('data-testid=head-member-form-link')
+            copy_label = L('複製問卷連結', 'Copy form link')
+            copy_link = ui.button(icon='content_copy').props(
+                f'flat round aria-label="{copy_label}" data-testid=head-copy-form-link')
+            copy_link.tooltip(copy_label)
+
+            def copied(event):
+                if event.args is True:
+                    ui.notify(L('已複製問卷連結', 'Form link copied'), timeout=2000)
+                else:
+                    ui.notify(L('請長按或右擊「成員填寫連結」，選擇複製連結。',
+                                'Press and hold or right-click the member form link to copy it.'), timeout=5000)
+
+            copy_link.on('click', copied, js_handler='''async () => {
+                const link = document.querySelector('[data-testid="head-member-form-link"]')
+                try {
+                    await navigator.clipboard.writeText(link.href)
+                    emit(true)
+                } catch {
+                    emit(false)
+                }
+            }''')
         async def change_followup():
             clear_suggestions()
             state['page'] = 1
             await refresh()
-        followup = ui.checkbox(L('只顯示待跟進：未交、全不能、待套用',
-            'Follow-up only: missing, no days, application pending'), value=False,
-            on_change=change_followup).props('data-testid=head-followup-only')
-        with ui.row().classes('w-full items-end'):
+        with filters:
             search = ui.input(L('搜尋姓名或班別', 'Search name or class')).props('maxlength=100 data-testid=head-collection-search').classes('grow min-w-0')
             clear_suggestions = attach_suggestions(search,
                 lambda term, followup_only: [item['displayName'] for item in service.expected(
@@ -809,5 +876,6 @@ async def head_collection_page(identifier: str):
                 submit=lambda: refresh(page=1), active=lambda: not main.is_deleted and not state['denied'] and not state['busy'],
                 scope=lambda: followup.value)
             ui.button(L('搜尋／核對', 'Search / refresh'), on_click=lambda: refresh(page=1)).props('outline data-testid=head-collection-search-submit')
-        pager = ui.column().classes('w-full')
+            followup = ui.checkbox(L('只顯示待跟進', 'Follow-up only'), value=False,
+                                   on_change=change_followup).props('data-testid=head-followup-only')
         render(initial)

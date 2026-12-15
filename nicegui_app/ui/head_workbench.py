@@ -184,7 +184,7 @@ class HeadDesk:
                     ui.link(L('全部調更申請', 'All duty change requests'), '/members/head/exchanges')
                     ui.link(L('學年隊籍與分類', 'School-year memberships and classification'), '/members/head/memberships').props(
                         'data-testid=head-desk-memberships')
-                    ui.link(L('問卷收集與進度', 'Questionnaire progress'), '/members/head/availability-collections')
+                    ui.link(L('風紀名單與問卷', 'Prefect list and questionnaire'), '/members/head/availability-collections')
                 from nicegui_app.ui.devotional import render_daily_summary
                 render_daily_summary()
         self.select_view(self.task, initial=True)

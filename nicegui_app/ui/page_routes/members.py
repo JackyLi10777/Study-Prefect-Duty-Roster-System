@@ -476,14 +476,14 @@ async def member_home():
                         "This login has a pending transfer. Sign out and obtain fresh member verification; changed accounts or privileges require administrator review."))
                     ui.link(L("重新驗證", "Verify again"), "/auth/member").classes("min-h-11")
                     return
-                ui.label(L("目前無法啟用成員存取，請聯絡受信任的管理人員核對。",
-                    "Member access is unavailable. Contact the trusted operator for resolution."))
+                ui.label(L("請用校內帳戶登入。如仍未能啟用，請聯絡 Head 核對登記資料。",
+                    "Sign in with your school account. If you still cannot activate it, ask the Head to check your details."))
                 return
-            ui.label(L('信箱已預備並獲唯讀授權。請確認以這次可信登入啟用帳戶；不會建立 prefect 隊籍。',
-                'Your mailbox is prepared for read-only access. Confirm activation with this trusted sign-in; no prefect membership is created.') if status.get('readerPreparation') else L("這次新驗證符合已核對的登入轉移。確認後只轉移登入綁定，不合併帳戶、當值或權限。",
+            ui.label(L('這個帳戶可查閱已發布的更表。請確認啟用。',
+                'Activate this account to view published duty rosters.') if status.get('readerPreparation') else L("這次新驗證符合已核對的登入轉移。確認後只轉移登入綁定，不合併帳戶、當值或權限。",
                 "This new verification matches the reviewed transfer. Confirmation transfers only this login binding, not accounts, duties or privileges.") if status.get("bindingTransfer") else
-                L("驗證身份已匹配授權名冊；啟用後可查看自己的當值，無需逐人審批。",
-                  "Your verified identity matches the authorized directory. Activate your own access without individual approval."))
+                L("已核對校內電郵。啟用帳戶後，即可查看當值及填寫問卷。",
+                  "Your school email is verified. Activate your account to see your duties and complete the questionnaire."))
             receipt = ui.label().props("role=status aria-live=polite data-testid=member-activation-status")
             mutation = MemberMutation(surface, receipt,
                 describe=lambda _: L("帳戶已啟用。", "Account activated."),

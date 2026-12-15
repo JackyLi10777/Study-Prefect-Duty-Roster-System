@@ -316,7 +316,7 @@ def _routes(locale=None):
         '/members/head/exchanges': word('調更審批', 'Exchange reviews'),
         '/members/head/availability': word('可當值日管理', 'Availability management'),
         '/members/head/availability/manage': word('人員可當值日', "People's availability"),
-        '/members/head/availability-collections': word('問卷收集與進度', 'Questionnaire progress'),
+        '/members/head/availability-collections': word('風紀名單與問卷', 'Prefect list and questionnaire'),
         '/members/head/memberships': word('學年隊籍', 'School-year memberships'),
         '/members/head/departures': word('離隊安排', 'Departure arrangements'),
         '/members/head/reciprocal': word('管理補當值安排', 'Return-cover management'),
