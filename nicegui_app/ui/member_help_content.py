@@ -127,13 +127,13 @@ TOPICS = (
     ("questionnaire", "member", ("學年問卷：填寫、修改與查閱", "Annual questionnaire: submit, correct and check"), (
         """1. 從「我的當值」開啟「學年可當值日問卷」，選學年。先核對姓名、班別及該學年隊籍；資料有誤或沒有問卷，請聯絡 Head。學校信箱不會自動授予隊籍。
 2. 回答該學年是否首次擔任導學風紀，選可當值日或「暫無可當值日」，簡述未能當值／特殊情況。只有全週均可且無其他情況才填「無」或「N/A」。
-3. 按「提交資料」一次，核對儲存及可用日狀態。收集中可修改；儲存後若要再改，先按「核對目前版本（保留輸入）」，比較後「儲存修改」。暫停收集後仍可查看已儲存資料。
+3. 按「提交可當值日」，核對回覆是否已儲存及可當值日是否已生效。收集期間可直接修改，核對畫面列出的差異後按「儲存可當值日修改」。按「還原變更」可取回已儲存的答案。暫停收集後仍可查看回覆。
 
 **怎樣看結果：**
 - **資料已儲存、不另建備份：** 本次提交已儲存；此操作依政策不要求備份，不是備份已核實。
 - **已收到、備份已核實：** 舊政策操作已儲存，所需備份已完成。
 - **資料已儲存、備份待處理：** 保留收據，交由維護者處理；不要重複提交。
-- **此次資料未儲存：** 依提示修正或「核對目前版本（保留輸入）」，比較後再儲存。
+- **未儲存**　修正標示的項目。如有其他更新，先核對已儲存的回覆。如連線中斷，恢復後可按「重新讀取回覆」。
 - **暫時未能確認：** 留在本頁用「查閱提交結果」核對原提交，不要另送一筆。重新查看最新回覆不能單獨證明原提交的結果。
 
 **可用日：**「已生效」用於常規／Assist. in charge 排班；「待 Head 跟進」保留原可用日，不會直接更改已公布當值。CP 另選日子；若「暫無可當值日」已生效，常規、Assist. in charge 及 CP 均不能排班。
@@ -141,13 +141,13 @@ TOPICS = (
 **注意：** 未儲存輸入只保留在目前頁面，不保證離開後可找回。權限失效不表示原提交已取消。""",
         """1. From **My duties**, open **Annual availability questionnaires** and select the academic year. Check your name, class and verified membership for that year. Ask Head about incorrect details or a missing questionnaire; a school mailbox does not grant membership.
 2. Answer whether the selected academic year is your first year as a Study Prefect, select available weekdays or **No available weekday**, and briefly explain unavailable days or special circumstances. Use “None” or “N/A” only when available all week with nothing else to add.
-3. Choose **Submit details** once and check both the save outcome and availability status. Corrections are allowed while collection is open. After a save, **Check current version (keep input)** and compare before **Save changes**. Saved responses remain readable when collection closes.
+3. Select **Submit available days**. Check that the response was saved and whether your days have taken effect. While collection is open, edit your answers, check the differences and select **Save availability changes**. **Undo changes** restores the saved response. You can still read it after collection closes.
 
 **Read the outcome:**
 - **Saved, no additional backup required:** this submission is saved under a policy that does not require a backup. This is not a verified backup.
 - **Received, backup verified:** a legacy-policy submission is saved and its required backup is complete.
 - **Saved, backup repair pending:** keep the receipt and ask the maintainer to resolve the backup; do not submit again.
-- **Not saved:** correct the indicated issue or **Check current version (keep input)**, compare, then save.
+- **Not saved**　Correct the marked fields. Check any newer response before saving. After a disconnection, select **Refresh response** when back online.
 - **Cannot yet confirm:** stay on this page and **Check submission result** for the original command; do not send another submission. Reading the latest response alone does not establish that command's outcome.
 
 **Availability:** **Applied** sets Regular/Assist. in charge availability. **Head follow-up needed** keeps previous availability; published duties are not changed directly. CP days are selected separately. Applied **No available weekday** prevents Regular, Assist. in charge and CP scheduling.

@@ -15,21 +15,40 @@ export default {
     const view = copy(this.initial);
     return {view, draft: draftFrom(view.response), saved: view.response, words: this.labels, locale: this.initialLocale,
       generation: this.initialGeneration, days: DAYS, errors: {}, editSequence: 0, capturedSequence: 0, captured: null,
-      receipt: null, state: 'editing', notice: '', dirty: false, checking: false, requiresCheck: false, contextValid: true,
+      receipt: null, state: 'editing', notice: '', dirty: false, reviewTimer: null, newerSaved: false, checking: false, requiresCheck: false, contextValid: true,
       disposed: false, connected: false, connectionEpoch: 0, pendingReadId: null, timer: null, socketTimer: null, listeners: [], channel: null, socket: null};
   },
   computed: {
     unresolved() {return !!this.captured && ['submitting', 'unknown'].includes(this.state);},
     canSubmit() {return !this.disposed && this.connected && this.contextValid && !this.requiresCheck && !this.unresolved && !this.checking && this.view?.state === 'ready';},
     committedReceipt() {return this.state === 'committed' && !!this.receipt;},
+    receiptIsLatest() {
+      return this.committedReceipt && this.receipt.responseRevision > (this.view.response?.revision || 0);
+    },
+    changes() {
+      if (!this.saved || !this.dirty) return [];
+      const before = draftFrom(this.saved);
+      const added = this.draft.weekdays.filter(day => !before.weekdays.includes(day));
+      const removed = before.weekdays.filter(day => !this.draft.weekdays.includes(day));
+      const words = this.words;
+      const describe = days => days.map(d => words[d]).join(this.locale === 'en' ? ', ' : '、');
+      const changes = [];
+      if (added.length) changes.push(words.added + describe(added));
+      if (removed.length) changes.push(words.removed + describe(removed));
+      if (before.firstEver !== this.draft.firstEver) changes.push(words.firstChanged + (this.draft.firstEver ? words.yes : words.no));
+      if (normalizeExplanation(before.explanation) !== normalizeExplanation(this.draft.explanation)) changes.push(words.reasonChanged);
+      return changes;
+    },
     count() {try {return countCodePoints(normalizeExplanation(this.draft.explanation));} catch {return '—';}},
     resultText() {
+      if (this.state === 'committed' && (!this.receiptIsLatest || this.dirty)) return '';
       if (this.state === 'committed') return this.words[this.receipt?.needsClarification ? 'clarify' : 'committed'];
+      if (this.state === 'not_committed' && (this.notice === 'reloaded' || this.newerSaved)) return '';
       return this.words[this.state === 'not_committed' ? (this.notice || 'notCommitted') : this.state] || '';
     },
     applicationText() {
-      const application = this.committedReceipt ? this.receipt.application : this.saved?.application;
-      const prefix = this.words[this.committedReceipt ? 'applicationReceiptPrefix' : 'applicationSavedPrefix'];
+      const application = this.receiptIsLatest ? this.receipt.application : this.saved?.application;
+      const prefix = this.words[this.receiptIsLatest ? 'applicationReceiptPrefix' : 'applicationSavedPrefix'];
       if (application?.status === 'pending') return prefix + this.words.applicationPending;
       if (application?.status === 'applied' && Array.isArray(application.afterDays))
         return prefix + this.words[application.afterDays.length ? 'applicationApplied' : 'applicationNone'];
@@ -74,7 +93,34 @@ export default {
       } catch {return false;}
     },
     bind(target, name, callback) {target.addEventListener(name, callback); this.listeners.push([target, name, callback]);},
-    edited() {if (this.disposed) return; this.editSequence++; this.dirty = true; this.errors = {};},
+    edited() {
+      if (this.disposed) return;
+      this.editSequence++;
+      this.errors = {};
+      if (this.state === 'invalid') this.state = 'editing';
+      this.dirty = !this.draftMatchesSaved();
+      if (!this.dirty && !this.unresolved) {
+        this.newerSaved = false;
+        if (this.state === 'not_committed') this.state = 'editing';
+      }
+      this.checkBeforeCorrection();
+    },
+    restore() {
+      if (this.disposed || this.unresolved || this.checking || !this.saved) return;
+      this.draft = draftFrom(this.saved);
+      this.newerSaved = false;
+      this.edited();
+    },
+    checkBeforeCorrection() {
+      clearTimeout(this.reviewTimer);
+      this.reviewTimer = null;
+      // One fresh read after a save. Subsequent edits compare locally against that response.
+      if (!this.dirty || !this.committedReceipt || this.contextValid || this.requiresCheck || !this.connected || this.checking) return;
+      this.reviewTimer = setTimeout(() => {
+        this.reviewTimer = null;
+        this.reloadContext();
+      }, 180);
+    },
     toggleNone(checked) {
       this.draft.answerKind = checked ? 'none_available' : null;
       if (checked) this.draft.weekdays = [];
@@ -110,7 +156,7 @@ export default {
       return normalized;
     },
     submit() {
-      if (!this.canSubmit) return;
+      if (!this.canSubmit || (this.saved && !this.dirty)) return;
       const response = this.validate();
       if (!response) return;
       const intent = freeze({collectionId: this.view.collection.collectionId,
@@ -118,7 +164,7 @@ export default {
         identity: copy(this.view.identity), definitionVersion: this.view.collection.definitionVersion,
         response, commandId: 'availability-response:' + crypto.randomUUID()});
       this.captured = intent; this.capturedSequence = this.editSequence; this.receipt = null;
-      this.state = 'submitting'; this.notice = '';
+      this.state = 'submitting'; this.notice = ''; this.newerSaved = false;
       const generation = this.generation;
       this.timer = setTimeout(() => {this.timer = null; if (!this.disposed && this.generation === generation && this.state === 'submitting') this.state = 'unknown';}, 20000);
       this.$emit('submit', {generation, editSequence: this.capturedSequence, intent: copy(intent)});
@@ -133,13 +179,18 @@ export default {
         this.receipt = copy(result.receipt); this.state = 'committed'; this.contextValid = false;
         // A read started before this commit cannot establish the next intent's context.
         this.pendingReadId = null;
-        if (!this.saved || result.receipt.responseRevision >= this.saved.revision)
+        if (!this.saved || result.receipt.responseRevision > this.saved.revision)
           this.saved = {...copy(this.captured.response), revision: result.receipt.responseRevision,
             receivedAt: result.receipt.receivedAt, application: result.receipt.application ? copy(result.receipt.application) : null};
         this.dirty = !this.draftMatchesSaved();
+        this.checkBeforeCorrection();
       } else if (result.outcome === 'not_committed' || result.outcome === 'invalid') {
         this.state = result.outcome; this.notice = result.code || 'notCommitted';
-        if (result.code === 'conflict') this.requiresCheck = true;
+        if (result.code === 'conflict') {
+          this.requiresCheck = true;
+          this.contextValid = false;
+          this.reloadContext();
+        }
       } else if (!['committed', 'not_committed', 'invalid'].includes(this.state)) this.state = 'unknown';
       if (result._sound && ['committed', 'not_committed'].includes(this.state)) {
         const packet = result._sound;
@@ -152,11 +203,13 @@ export default {
     },
     lookup() {
       if (this.disposed || !this.connected || !this.captured || this.checking || this.state === 'submitting') return;
+      clearTimeout(this.reviewTimer); this.reviewTimer = null;
       this.checking = true;
       this.$emit('lookup', {generation: this.generation, intent: copy(this.captured)});
     },
     reloadContext() {
       if (this.disposed || !this.connected || this.checking || this.state === 'submitting') return;
+      clearTimeout(this.reviewTimer); this.reviewTimer = null;
       this.checking = true;
       this.pendingReadId = crypto.randomUUID();
       this.$emit('reload_context', {generation: this.generation, readId: this.pendingReadId, connectionEpoch: this.connectionEpoch});
@@ -168,9 +221,15 @@ export default {
       this.checking = false; this.pendingReadId = null;
       if (connectionEpoch !== this.connectionEpoch) {this.requiresCheck = true; this.contextValid = false; return;}
       if (!['ready', 'closed'].includes(view.state) || view.collection?.collectionId !== this.view.collection.collectionId ||
-          view.identity?.personId !== this.view.identity.personId) {this.requiresCheck = true; this.contextValid = false; return;}
-      this.view = copy(view); this.saved = view.response; this.requiresCheck = false; this.contextValid = true; this.notice = 'reloaded';
+          view.identity?.personId !== this.view.identity.personId ||
+          (view.response?.revision || 0) < (this.saved?.revision || 0)) {this.requiresCheck = true; this.contextValid = false; return;}
+      if (view.response?.contentDisposition === 'LOGICALLY_ERASED') {this.invalidate('denied'); return;}
+      const changed = (view.response?.revision || 0) !== (this.saved?.revision || 0);
+      this.view = copy(view); this.saved = this.view.response; this.requiresCheck = false; this.contextValid = true;
       this.dirty = !this.draftMatchesSaved();
+      this.newerSaved = this.dirty && (changed || this.newerSaved || this.notice === 'conflict');
+      if (!this.dirty && this.state === 'not_committed') this.state = 'editing';
+      if (this.notice !== 'conflict') this.notice = 'reloaded';
       // An authorized latest read does not settle the separately retained command.
     },
     changeLocale() {
@@ -183,6 +242,7 @@ export default {
     },
     disconnect() {
       if (this.disposed) return;
+      clearTimeout(this.reviewTimer); this.reviewTimer = null;
       this.connectionEpoch++;
       this.connected = false; this.requiresCheck = true; this.contextValid = false;
       if (this.state === 'submitting') this.state = 'unknown';
@@ -195,6 +255,7 @@ export default {
       if (this.disposed) return;
       const generation = this.generation;
       this.disposed = true; this.generation = null;
+      clearTimeout(this.reviewTimer); this.reviewTimer = null;
       clearTimeout(this.timer); this.timer = null;
       clearTimeout(this.socketTimer); this.socketTimer = null;
       for (const [target, name, callback] of this.listeners) target.removeEventListener(name, callback);
@@ -212,42 +273,74 @@ export default {
     <div v-if="!sharedControls" class="availability-toolbar"><button type="button" @click="changeLocale" :disabled="disposed" data-testid="form-language">{{locale === 'en' ? '中文' : 'English'}}</button>
       <button type="button" @click="signOut" data-testid="form-sign-out">{{words.signOut}}</button></div>
     <template v-if="view">
-      <h1>{{words.title}}</h1><p>{{view.collection.yearStart}}/{{view.collection.yearStart + 1}} · {{locale === 'en' ? 'Study Prefects' : '導學風紀'}}</p>
-      <dl class="availability-identity"><div><dt>{{words.name}}</dt><dd data-testid="form-name">{{view.identity.displayName}}</dd></div><div><dt>{{words.className}}</dt><dd>{{view.identity.className}}</dd></div></dl>
+      <header class="availability-title">
+        <h1>{{words.title}}</h1>
+        <span>{{view.collection.yearStart}}/{{view.collection.yearStart + 1}} · {{locale === 'en' ? 'Study Prefects' : '導學風紀'}}</span>
+      </header>
+      <dl class="availability-identity">
+        <div><dt>{{words.name}}</dt><dd data-testid="form-name">{{view.identity.displayName}}</dd></div>
+        <div><dt>{{words.className}}</dt><dd>{{view.identity.className}}</dd></div>
+      </dl>
       <p class="availability-hint">{{words.identityHelp}}</p>
       <p v-if="view.state === 'closed'" role="status" data-testid="form-closed">{{words.closed}}</p>
-      <p v-if="!connected || requiresCheck" role="status">{{words.disconnected}}</p>
-      <p v-else-if="!contextValid" role="status" data-testid="form-context-required">{{words.contextRequired}}</p>
+      <div class="availability-content">
       <form @submit.prevent="submit" novalidate>
-        <fieldset><legend>{{words.firstEver}}</legend>
+        <fieldset :disabled="view.state === 'closed'"><legend>{{words.firstEver}}</legend>
           <label><input type="radio" :name="generation+'-first'" :value="true" v-model="draft.firstEver" @change="edited" :aria-invalid="!!errors.firstEver" :aria-describedby="errors.firstEver ? generation+'-first-error' : undefined" data-testid="form-first-yes">{{words.yes}}</label>
           <label><input type="radio" :name="generation+'-first'" :value="false" v-model="draft.firstEver" @change="edited" :aria-invalid="!!errors.firstEver" :aria-describedby="errors.firstEver ? generation+'-first-error' : undefined" data-testid="form-first-no">{{words.no}}</label>
           <p v-if="errors.firstEver" :id="generation+'-first-error'" class="availability-error">{{words[errors.firstEver]}}</p>
         </fieldset>
-        <fieldset><legend>{{words.days}}</legend><p :id="generation+'-days-help'" class="availability-hint">{{words.intro}}</p><div class="availability-days">
-          <label v-for="day in days" :key="day"><input type="checkbox" :checked="draft.weekdays.includes(day)" @change="toggleDay(day,$event.target.checked)" :aria-invalid="!!errors.days" :aria-describedby="generation+'-days-help'+(errors.days ? ' '+generation+'-days-error' : '')" :data-testid="'form-day-'+day">{{words[day]}}</label>
+        <fieldset :disabled="view.state === 'closed'"><legend>{{words.days}}</legend><p :id="generation+'-days-help'" class="availability-hint">{{words.intro}}</p><div class="availability-days">
+          <label v-for="day in days" :key="day"><input type="checkbox" :aria-label="words[day]" :checked="draft.weekdays.includes(day)" @change="toggleDay(day,$event.target.checked)" :aria-invalid="!!errors.days" :aria-describedby="generation+'-days-help'+(errors.days ? ' '+generation+'-days-error' : '')" :data-testid="'form-day-'+day"><span class="long-name">{{words[day]}}</span><span class="short-name">{{locale === 'en' ? words[day].slice(0,3) : '週'+words[day].slice(-1)}}</span></label>
         </div><label><input type="checkbox" :checked="draft.answerKind === 'none_available'" @change="toggleNone($event.target.checked)" :aria-invalid="!!errors.days" :aria-describedby="generation+'-days-help'+(draft.answerKind === 'none_available' ? ' '+generation+'-none-help' : '')+(errors.days ? ' '+generation+'-days-error' : '')" data-testid="form-none">{{words.none}}</label>
           <p v-if="draft.answerKind === 'none_available'" :id="generation+'-none-help'" class="availability-hint">{{words.noneEffect}}</p>
           <p v-if="errors.days" :id="generation+'-days-error'" class="availability-error">{{words[errors.days]}}</p>
         </fieldset>
         <label :for="generation+'-explanation'" class="availability-field-label">{{words.explanation}}</label>
         <p :id="generation+'-explanation-help'" class="availability-hint">{{words.explanationHelp}}</p>
-        <textarea :id="generation+'-explanation'" v-model="draft.explanation" @input="edited" rows="4" :aria-invalid="!!errors.explanation" :aria-describedby="generation+'-explanation-help '+generation+'-explanation-error'" data-testid="form-explanation"></textarea>
-        <p class="availability-counter">{{count}} / 1,000</p><p :id="generation+'-explanation-error'" class="availability-error">{{words[errors.explanation] || ''}}</p>
-        <p class="availability-hint">{{words.effect}}</p>
-        <button type="submit" :disabled="!canSubmit" data-testid="form-submit">{{saved ? words.correct : words.submit}}</button>
-      </form>
-      <div role="status" aria-live="polite" tabindex="-1" data-testid="form-result">
-        <p>{{resultText}}</p><p v-if="saved" data-testid="form-application-status">{{applicationText}}</p><template v-if="committedReceipt"><p>{{words[receipt.backupStatus === 'not_required' && receipt.backupPolicyVersion === 2 ? 'notRequired' : receipt.backupStatus === 'verified' ? 'verified' : 'pending']}}</p><small>v{{receipt.responseRevision}}</small></template>
-        <p v-if="dirty">{{state === 'committed' ? words.newerDraft : words.unsaved}}</p>
-        <p v-if="notice === 'reloaded'">{{words.reloaded}}</p><p v-if="checking">{{words.checking}}</p>
-      </div>
-      <details v-if="committedReceipt"><summary>{{words.reference}}</summary>
-        <p class="availability-private-text">{{words.commandReference}} · {{receipt.commandId}}</p>
-      </details>
-      <div class="availability-toolbar"><button v-if="captured" type="button" @click="lookup" :disabled="!connected || checking || state === 'submitting'" data-testid="form-lookup">{{words.lookup}}</button>
-        <button type="button" @click="reloadContext" :disabled="!connected || checking || state === 'submitting'" data-testid="form-reload">{{words.reload}}</button></div>
-      <details v-if="saved" data-testid="form-saved"><summary>{{words.currentSaved}} · v{{saved.revision}}</summary><p>{{saved.firstEver === null ? '—' : saved.firstEver ? words.yes : words.no}}</p><p>{{saved.answerKind === 'none_available' ? words.none : saved.weekdays.map(d=>words[d]).join(' · ')}}</p><p class="availability-private-text">{{saved.explanation}}</p></details>
+        <textarea :disabled="view.state === 'closed'" :id="generation+'-explanation'" v-model="draft.explanation" @input="edited" rows="3" :aria-invalid="!!errors.explanation" :aria-describedby="generation+'-explanation-help '+generation+'-explanation-error'" data-testid="form-explanation"></textarea>
+        <div class="availability-counts">
+          <p :id="generation+'-explanation-error'" class="availability-error">{{words[errors.explanation] || ''}}</p>
+          <span class="availability-counter">{{count}} / 1,000</span>
+        </div>
+        <p v-if="!saved || dirty" class="availability-hint">{{words.effect}}</p>
+        <div class="availability-draft" role="status" data-testid="form-draft">
+          <strong v-if="dirty && !unresolved">{{words.unsaved}}</strong>
+          <span v-for="item in changes" :key="item">{{item}}</span>
+          <span v-if="!connected">{{words.disconnected}}</span>
+          <span v-else-if="checking">{{words.checking}}</span>
+          <span v-else-if="requiresCheck" data-testid="form-context-required">{{words.contextRequired}}</span>
+          <span v-else-if="newerSaved">{{words.remoteChanged}}</span>
+        </div>
+        <div class="availability-toolbar">
+          <button v-if="!saved || dirty || unresolved" type="submit" :disabled="!canSubmit" data-testid="form-submit">{{saved ? (newerSaved ? words.replace : words.correct) : words.submit}}</button>
+          <button v-if="saved && dirty && !unresolved" @click="restore" :disabled="checking" type="button" data-testid="form-undo">{{words.undo}}</button>
+        </div>
+        </form>
+        <aside v-if="saved || state !== 'editing' || requiresCheck" class="availability-outcome" :aria-label="words.outcome">
+          <div role="status" aria-live="polite" tabindex="-1" data-testid="form-result">
+            <p v-if="resultText">{{resultText}}</p>
+            <p v-if="saved" data-testid="form-application-status">{{applicationText}}</p>
+            <p v-if="committedReceipt && receipt.backupStatus === 'pending'">{{words.pending}}</p>
+            <details v-if="saved" data-testid="form-saved" :open="newerSaved">
+              <summary>{{words.currentSaved}} · {{saved.answerKind === 'none_available' ? words.none : saved.weekdays.map(d=>words[d]).join(locale === 'en' ? ', ' : '、')}}</summary>
+              <dl class="availability-answers">
+                <div><dt>{{words.savedFirst}}</dt><dd>{{saved.firstEver === null ? '—' : saved.firstEver ? words.yes : words.no}}</dd></div>
+                <div><dt>{{words.savedDays}}</dt><dd>{{saved.answerKind === 'none_available' ? words.none : saved.weekdays.map(d=>words[d]).join(' · ')}}</dd></div>
+                <div><dt>{{words.savedReason}}</dt><dd class="availability-private-text">{{saved.explanation}}</dd></div>
+              </dl>
+            </details>
+            <details v-if="committedReceipt" data-testid="form-receipt">
+              <summary>{{words.reference}} · <small>v{{receipt.responseRevision}}</small></summary>
+              <p v-if="receipt.backupStatus !== 'pending'">{{words[receipt.backupStatus === 'not_required' && receipt.backupPolicyVersion === 2 ? 'notRequired' : receipt.backupStatus === 'verified' ? 'verified' : 'pending']}}</p>
+              <p class="availability-private-text">{{words.commandReference}} · {{receipt.commandId}}</p>
+              <button v-if="receipt.backupStatus !== 'pending'" type="button" @click="lookup" :disabled="!connected || checking" data-testid="form-lookup">{{words.lookup}}</button>
+            </details>
+          </div>
+          <button v-if="captured && (state === 'unknown' || (committedReceipt && receipt.backupStatus === 'pending'))" type="button" @click="lookup" :disabled="!connected || checking" data-testid="form-lookup">{{words.lookup}}</button>
+          <button v-if="!unresolved" type="button" @click="reloadContext" :disabled="!connected || checking" data-testid="form-reload">{{words.reload}}</button>
+        </aside>
+        </div>
     </template>
     <template v-else><p role="alert" data-testid="form-denied">{{words.denied}}</p><a href="/auth/member">{{words.signIn}}</a></template>
   </section>`,

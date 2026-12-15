@@ -248,13 +248,12 @@ body:has(.workbench-controls) .workbench-receipt[data-receipt-state=backup-pendi
 .workbench-controls [data-testid=member-other-tasks] > h2 {margin-bottom:8px}
 :is(.workbench-controls, .weave-workspace) details > summary:not(.trial-navigation-group-title) {
   position:relative;display:block;list-style:none;min-block-size:44px;box-sizing:border-box;
-  padding:10px 44px 10px 12px;cursor:pointer;font-weight:600;overflow-wrap:anywhere;
-  color:var(--sy-ink);background:var(--sy-surface);
-  border:1px solid var(--sy-control-boundary);border-radius:var(--sy-radius-control)
+  padding:10px 36px 10px 0;cursor:pointer;font-weight:600;overflow-wrap:anywhere;
+  color:var(--sy-role-action);background:transparent;border:0;border-radius:0
 }
 :is(.workbench-controls, .weave-workspace) details > summary:not(.trial-navigation-group-title)::-webkit-details-marker {display:none}
 :is(.workbench-controls, .weave-workspace) details > summary:not(.trial-navigation-group-title)::after {
-  content:"";position:absolute;inset-inline-end:17px;top:calc(50% - 5px);
+  content:"";position:absolute;inset-inline-end:10px;top:calc(50% - 5px);
   width:8px;height:8px;border:solid var(--sy-role-action);border-width:0 2px 2px 0;
   transform:rotate(45deg);pointer-events:none
 }
