@@ -1,7 +1,9 @@
 // Public explanation only: no mailbox entry, account lookup, OTP, or enrolment.
-// Narrower than the member route allowlist: no query, credentials or privileged path.
+// A published roster ID selects a week. The origin checks access after sign-in.
 export function safeMemberReturn(value) {
-  return typeof value === 'string' && /^(?:\/members|\/members\/(?:exchanges|availability-collections)(?:\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?)$/.test(value) ? value : null;
+  if (typeof value !== 'string') return null;
+  if (/^\/members\?publication=ROSTER-[0-9a-f]{32}$/.test(value)) return value;
+  return /^(?:\/members|\/members\/(?:exchanges|availability-collections)(?:\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?)$/.test(value) ? value : null;
 }
 
 function memberPage(title, content, logout = false) {

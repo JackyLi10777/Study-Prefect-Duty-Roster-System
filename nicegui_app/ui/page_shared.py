@@ -100,6 +100,21 @@ _DIALOG_DISMISSAL_SECONDS = 0.35
 _PROGRESS_REVEAL_DELAY_SECONDS = 0.14
 
 
+def set_settings_dirty(root, value: bool, *, policy: bool, parent_dirty=False) -> None:
+    """Keep each editor's flag while its inactive tab is detached from the DOM."""
+    flag = str(value).lower()
+    key = "syPolicyDirty" if policy else "syProfileDirty"
+    root.props(f'data-dirty={flag}')
+    ui.run_javascript(f"""(() => {{
+        const state = document.body.dataset;
+        state.{key} = '{flag}';
+        const root = document.getElementById('c{root.id}');
+        if (root) root.dataset.dirty = '{flag}';
+        state.syFormDirty = String(state.syPolicyDirty === 'true' || state.syProfileDirty === 'true'
+            || {str(parent_dirty).lower()} || window.__syDraftDirty === true);
+    }})()""")
+
+
 def _operation_error_message(reference: str) -> str:
     return f"{t('operation_error')} {t('error_reference', reference=reference)}"
 
@@ -243,6 +258,7 @@ async def _run_with_progress(
     wait_kind: str = "operation",
     on_conflict: Callable[[WorkflowConflictError], None] | None = None,
     on_failure: Callable[[Exception], None] | None = None,
+    on_denied: Callable[[], None] | None = None,
     success_feedback: bool = True,
     feedback: _ExportFeedback | None = None,
     on_settled: Callable[[_OperationResult | object], None] | None = None,
@@ -375,6 +391,9 @@ async def _run_with_progress(
         record_operator_failure(error, action=working_key, reference=reference, started_at=started_at)
         if feedback is None:
             emit_interface_feedback("error")
+        if on_denied is not None and isinstance(error, PermissionError):
+            on_denied()
+            return _OPERATION_FAILED
         ownership = error if isinstance(error, AssistOwnershipError) else error.__cause__
         if isinstance(ownership, AssistOwnershipError):
             fields = ", ".join(f"{day + 1}/{seat}" for day, seat in ownership.seats[:10])

@@ -15,7 +15,7 @@ from nicegui_app.ui.components import dialog
 from nicegui_app.ui.html_safety import attr
 from nicegui_app.ui.i18n import current_locale
 from nicegui_app.ui.roster_context import navigate_to
-from nicegui_app.ui.page_shared import _OPERATION_FAILED, _run_with_progress
+from nicegui_app.ui.page_shared import _OPERATION_FAILED, _run_with_progress, set_settings_dirty
 from nicegui_app.ui.business_labels import business_label
 
 
@@ -256,7 +256,7 @@ def _render_editor(workflow, year, *, on_return=None, on_saved=None, parent_dirt
             profile_button.disable()
             save_button.set_enabled(not state["busy"] and not state["blocked"] and not state["presentation_failed"])
             discard_button.set_enabled(not state["busy"] and not state["presentation_failed"])
-            ui.run_javascript(f"document.getElementById('c{root.id}').dataset.dirty = 'true'; document.body.dataset.syFormDirty = 'true';")
+            set_settings_dirty(root, True, policy=True)
         def reset_dirty():
             state["dirty"] = False
             discard_button.set_visibility(False)
@@ -266,7 +266,7 @@ def _render_editor(workflow, year, *, on_return=None, on_saved=None, parent_dirt
             save_button.disable()
             discard_button.disable()
             profile_button.set_enabled(state['base'] is not None and not state['blocked'] and not state['presentation_failed'])
-            ui.run_javascript(f"document.getElementById('c{root.id}').dataset.dirty = 'false'; document.body.dataset.syFormDirty = String({str(parent_dirty).lower()} || window.__syDraftDirty === true);")
+            set_settings_dirty(root, False, policy=True, parent_dirty=parent_dirty)
         def mount_row(identity):
             if identity in state["controls"]:
                 return
@@ -899,13 +899,15 @@ def _render_editor(workflow, year, *, on_return=None, on_saved=None, parent_dirt
             discard_button = ui.button(L("放棄本頁修改", "Discard page changes"), on_click=lambda: discard()).props("flat no-caps data-testid=policy-discard")
             discard_button.disable()
             discard_button.set_visibility(False)
-        ui.run_javascript(f"""(() => {{
-          const root = document.getElementById('c{root.id}');
+        root.on("vnodeMounted", js_handler=f"""node => {{
+          const root = node.el;
           const start = () => root.dataset.composing = 'true';
           const end = () => root.dataset.composing = 'false';
-          const yearField = document.getElementById('c{year_input.id}');
+          const yearField = root.querySelector('#c{year_input.id}');
           const edited = event => {{
-            if (event.isTrusted && !yearField?.contains(event.target)) {{root.dataset.dirty = 'true'; document.body.dataset.syFormDirty = 'true';}}
+            if (event.isTrusted && !yearField?.contains(event.target)) {{
+              root.dataset.dirty = document.body.dataset.syPolicyDirty = document.body.dataset.syFormDirty = 'true';
+            }}
           }};
           root.addEventListener('compositionstart', start);
           root.addEventListener('compositionend', end);
@@ -920,10 +922,11 @@ def _render_editor(workflow, year, *, on_return=None, on_saved=None, parent_dirt
             window.removeEventListener('beforeunload', guard);
             window.removeEventListener('pagehide', cleanup);
             delete root.__syPolicyCleanup;
+            if (document.body.__syPolicyCleanup === cleanup) delete document.body.__syPolicyCleanup;
           }};
-          root.__syPolicyCleanup = cleanup;
+          document.body.__syPolicyCleanup = root.__syPolicyCleanup = cleanup;
           window.addEventListener('beforeunload', guard);
           window.addEventListener('pagehide', cleanup, {{once:true}});
-        }})()""")
+        }}""")
         ui.timer(.05, load, once=True)
     return {'root': root, 'return': return_action}

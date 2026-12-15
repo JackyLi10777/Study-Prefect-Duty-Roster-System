@@ -1612,13 +1612,14 @@ async def render_rebuild(workflow, publication, entry, receipt, *, from_task='',
     modal.open()
 
 
-async def _read_publish_reviews(workflow, reviewed, entry, *, reconcile=True):
+async def _read_publish_reviews(workflow, reviewed, entry, *, reconcile=True, on_denied=None):
     return_review = {"items": [], "ready": True}
     review_returns = getattr(workflow, "reconcile_draft_return_publication", None) if reconcile else None
     if review_returns is None:
         review_returns = getattr(workflow, "draft_return_publication_review", None)
     if review_returns is not None:
-        return_review = await _run(lambda: review_returns(reviewed.schedule_id, expected_draft_version=reviewed.version))
+        return_review = await _run(lambda: review_returns(reviewed.schedule_id, expected_draft_version=reviewed.version),
+                                   on_denied=on_denied)
         if return_review is _OPERATION_FAILED:
             return None
     initial_review = None
@@ -1626,7 +1627,8 @@ async def _read_publish_reviews(workflow, reviewed, entry, *, reconcile=True):
     if (review_exception is not None and getattr(workflow, "can_review_initial_publication_exception", False)
             and not entry.publication_id and return_review["ready"]
             and return_review.get("routingBackupStatus") != "pending"):
-        initial_review = await _run(lambda: review_exception(reviewed.schedule_id, expected_draft_version=reviewed.version))
+        initial_review = await _run(lambda: review_exception(reviewed.schedule_id, expected_draft_version=reviewed.version),
+                                    on_denied=on_denied)
         if initial_review is _OPERATION_FAILED:
             return None
     return return_review, initial_review
@@ -1641,7 +1643,8 @@ async def render_publish(workflow, editor, entry, receipt, refresh, *, on_vacanc
             "Use the existing maintenance workflow to republish a withdrawn and rebuilt roster."))
         return
     reviewed, generation = editor.snapshot, editor.generation
-    reviews = await _read_publish_reviews(workflow, reviewed, entry)
+    reviews = await _read_publish_reviews(workflow, reviewed, entry,
+                                          on_denied=export_owner.deny if export_owner else None)
     if (reviews is None or receipt.is_deleted or editor.dirty or editor.saving or editor.recovery_pending
             or editor.generation != generation or editor.snapshot != reviewed):
         return
@@ -1695,6 +1698,17 @@ def _render_publish_dialog(workflow, editor, entry, receipt, reviewed, generatio
         return_consent = override = override_reason = None
         prior_bases = None
 
+        def deny_review():
+            if modal.is_deleted:
+                return
+            modal.delete()
+            for owner in owners:
+                owner.dispose()
+            if export_owner is not None:
+                export_owner.deny()
+            elif not receipt.is_deleted:
+                receipt.set_text(L("目前無權核對這份草稿，請重新登入。", "Access changed. Please sign in again."))
+
         def decision_locked():
             return (checking or loading_decision or decision_in_flight
                     or any(owner.navigation_locked() for owner in owners))
@@ -1747,6 +1761,9 @@ def _render_publish_dialog(workflow, editor, entry, receipt, reviewed, generatio
             try:
                 request_data = await run.io_bound(lambda: portal.exchange_request(waiting["id"], head=True))
                 current = await run.io_bound(lambda: workflow.dated_draft_snapshot(reviewed.schedule_id))
+            except PermissionError:
+                deny_review()
+                return
             except Exception:
                 if not modal.is_deleted:
                     require_refresh()
@@ -1811,7 +1828,7 @@ def _render_publish_dialog(workflow, editor, entry, receipt, reviewed, generatio
                 owner = InlineDecision(panel, outcome,
                     describe=lambda result: status_label(result["status"], "DRAFT_RECIPROCAL_RETURN"),
                     test_id="inline-return", concise=True, retry_backup=True, receipt_feedback=True,
-                    on_terminal=lambda: require_refresh() if owner.denied and not modal.is_deleted else None)
+                    on_terminal=lambda: deny_review() if owner.denied else None)
                 owners.append(owner)
                 active_owner = owner
                 actions = active_actions = ui.column().classes("w-full")
@@ -1896,7 +1913,8 @@ def _render_publish_dialog(workflow, editor, entry, receipt, reviewed, generatio
                     return
                 # Automatic refreshes only read. Explicit review retains
                 # the operator-owned routing reconciliation when it is due.
-                reviews = await _read_publish_reviews(workflow, reviewed, entry, reconcile=not automatic)
+                reviews = await _read_publish_reviews(workflow, reviewed, entry, reconcile=not automatic,
+                                                      on_denied=deny_review)
                 if modal.is_deleted:
                     return
                 if source_changed():
@@ -1917,8 +1935,7 @@ def _render_publish_dialog(workflow, editor, entry, receipt, reviewed, generatio
                 refresh_needed = False
                 draw_requirements()
             except PermissionError:
-                message = L("目前無權核對這份草稿；已填內容保留。",
-                            "This draft cannot be reviewed with the current access. Your input is retained.")
+                deny_review()
             except Exception:
                 message = L("未能確認目前草稿及審核資料；已填內容保留。",
                             "Could not verify the current draft or review data. Your input is retained.")
@@ -2349,10 +2366,10 @@ def render_withdraw(workflow, publication, receipt, *, on_commit=None, receipt_a
 
 def render_adjustment(workflow, publication, key, receipt, *, on_close=None, on_commit=None, receipt_actions=None, return_focus=None, from_task='', page=1):
     from nicegui_app.ui.publication_transfer import adjustment_label, adjustment_request, confirm_restore
-    if PublicationDialogAttempt.blocked(receipt, publication):
-        return
     before = next(cell for cell in publication.plan.cells if cell.key == key)
-    if before.state not in {"assigned", "vacant"}:
+    if before.state not in {"assigned", "vacant"} or PublicationDialogAttempt.blocked(receipt, publication):
+        if on_close is not None:
+            on_close()
         return
     seat_label = adjustment_label(publication.plan.schedule, key)
     next_panel = [None]

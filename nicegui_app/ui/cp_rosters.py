@@ -444,7 +444,7 @@ def render_creation(workflow, *, reviewed=None, custom_profile=None, copy_source
             async def read_policy():
                 if profile_blocked():
                     return None
-                args, _exceptions, _schedule, _signature = await parsed_settings()
+                args, *_ = await parsed_settings()
                 return None if profile_blocked() else args[0].policy
 
             async def stage(policy):

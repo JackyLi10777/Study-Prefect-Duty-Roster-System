@@ -43,6 +43,25 @@ Deno.test('collection return accepts only index or canonical UUID and survives v
   } finally {globalThis.fetch=previous;}
 });
 
+Deno.test('a shared roster keeps the exact week across login', async () => {
+  const path = '/members?publication=ROSTER-0123456789abcdef0123456789abcdef';
+  const env = environment(), token = await jwt(claims(env));
+  const start = await worker.fetch(request(path), env, {});
+  const next = new URL(start.headers.get('Location'));
+  assert(next.pathname === '/auth/member' && next.searchParams.get('returnTo') === path);
+  const previous = globalThis.fetch;
+  globalThis.fetch = jwks;
+  try {
+    const response = await worker.fetch(request('/auth/member/verify' + next.search,
+      {headers: {'Cf-Access-Jwt-Assertion': token}}), env, {});
+    const target = new URL(response.headers.get('Location'));
+    assert(response.status === 303 && target.pathname + target.search === path);
+  } finally {globalThis.fetch = previous;}
+  for (const value of [path.slice(0, -1), path + '&publication=other', path + '&start=1', path.replace('ROSTER-', 'DRAFT-')]) {
+    assert(safeMemberReturn(value) === null);
+  }
+});
+
 Deno.test('collection return rejects encoded external privileged query and duplicate destinations', async () => {
   const env=environment();
   for (const path of ['/members/head/availability-collections','/members/availability-collections/new',
