@@ -453,7 +453,20 @@ async def settings_page(policy_year: int | None = None, task: str = "") -> None:
     }
     readiness = overview["readiness"]
     evidence_time = overview["evidenceGeneratedAt"].astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
-    recheck_state = dict(busy=False, reloading=False, result=None)
+    recheck_state = dict(busy=False, reloading=False)
+    restore_owner = [None]
+
+    def restoring():
+        return bool(restore_owner[0] and restore_owner[0].navigation_locked())
+
+    async def show_backup_result(message):
+        recheck_receipt.set_text(message)
+        recheck_receipt.set_visibility(True)
+        reload_reviewed.set_visibility(True)
+        # Other settings tabs stay mounted. Check for edits after the operation.
+        dirty = await ui.run_javascript("document.body.dataset.syFormDirty === 'true' || window.__syDraftDirty === true")
+        if dirty is False and not maintenance_root.is_deleted and not restoring():
+            ui.navigate.reload()
 
     async def reload_reviewed_backups() -> None:
         if maintenance_root.is_deleted or recheck_state['busy'] or recheck_state['reloading']:
@@ -463,18 +476,18 @@ async def settings_page(policy_year: int | None = None, task: str = "") -> None:
             dirty = await ui.run_javascript("document.body.dataset.syFormDirty === 'true' || window.__syDraftDirty === true")
             if maintenance_root.is_deleted:
                 return
-            if type(dirty) is not bool:
+            if type(dirty) is not bool or restoring():
                 return
             if dirty:
                 from nicegui_app.ui.trial_navigation import confirm_page_discard
                 confirmed = await confirm_page_discard(L(
-                    '重新載入最新備份清單會離開目前頁面；未提交的政策或其他輸入不會保存。已完成的核對不會重跑。是否繼續？',
-                    'Reloading the latest backup list leaves this page and discards unsubmitted policy or other input. The completed recheck will not run again. Continue?'))
-                if confirmed is not True or maintenance_root.is_deleted or recheck_state['busy']:
+                    '重新載入備份清單會放棄本頁尚未儲存的修改。是否繼續？',
+                    'Reloading the backup list discards unsaved changes on this page. Continue?'))
+                if confirmed is not True or maintenance_root.is_deleted or recheck_state['busy'] or restoring():
                     return
                 # The user has accepted leaving this document. Release only its
                 # policy owner's guard and reload in the same browser turn.
-                ui.run_javascript("document.querySelectorAll('[data-testid=\"settings-policy-panel\"] .sy-policy-settings').forEach(root => root.__syPolicyCleanup?.()); window.location.reload();")
+                ui.run_javascript("document.body.__syPolicyCleanup?.(); window.location.reload();")
                 return
             ui.navigate.reload()
         finally:
@@ -493,27 +506,19 @@ async def settings_page(policy_year: int | None = None, task: str = "") -> None:
             )
             if result is _OPERATION_FAILED or maintenance_root.is_deleted:
                 return
-            recheck_state['result'] = result
             fresh_time = result['evidenceGeneratedAt'].astimezone().strftime('%Y-%m-%d %H:%M:%S %Z')
             inventory = result['inventory']
-            recheck_receipt.set_text(L(
+            await show_backup_result(L(
                 f"本次核對：{fresh_time}。清單內已核對有效 {sum(item['verification'].get('valid') is True for item in inventory['items'])} 份；未通過 {inventory['invalidCount']} 份。\n原清單及復原選擇尚未重新讀取；本頁原有表單與復原確認保持不變。",
                 f"Rechecked at {fresh_time}. Reviewed valid copies in this list: {sum(item['verification'].get('valid') is True for item in inventory['items'])}; invalid: {inventory['invalidCount']}.\nThe original list and restore choices have not been reloaded. Existing forms and restore consent remain unchanged."))
-            recheck_receipt.set_visibility(True)
-            reload_reviewed.set_visibility(True)
-            # Read after IO: the user may have edited another keep-alive tab.
-            dirty = await ui.run_javascript("document.body.dataset.syFormDirty === 'true' || window.__syDraftDirty === true")
-            if not maintenance_root.is_deleted and dirty is False:
-                ui.navigate.reload()
         finally:
             recheck_state['busy'] = False
             if not maintenance_root.is_deleted:
                 recheck_button.enable()
                 reload_reviewed.enable()
     active_task = task if task in {"policy", "exports", "maintenance", "music"} else ("policy" if policy_year is not None else "maintenance")
-    restore_owner = [None]
     with page_shell("/settings"):
-        _register_maintenance_leave_guard(lambda: bool(restore_owner[0] and restore_owner[0].navigation_locked()))
+        _register_maintenance_leave_guard(restoring)
         with ui.column().classes("sy-task-heading w-full gap-2"):
             ui.label(L("設定與維護", "Settings and maintenance")).classes("text-2xl font-semibold").props("role=heading aria-level=1")
             ui.label(L("切換分區會保留尚未保存的輸入。", "Switching sections keeps unsaved input.")).classes("text-sm text-[var(--sy-muted)]")
@@ -652,9 +657,10 @@ async def settings_page(policy_year: int | None = None, task: str = "") -> None:
                         working_key="progress_manual_backup_working",
                         icon="add_to_drive",
                     )
-                    if result is not _OPERATION_FAILED:
-                        ui.notify(L("演練記憶體檢查點已建立", "Demo memory checkpoint created") if guest else t("verified_backup_created"), type="positive")
-                        ui.navigate.reload()
+                    if result is not _OPERATION_FAILED and not maintenance_root.is_deleted:
+                        saved = L("已建立演示模式檢查點。", "Demo checkpoint created.") if guest else t("verified_backup_created")
+                        ui.notify(saved, type="positive")
+                        await show_backup_result(saved + L(" 重新載入清單即可查看。", " Reload the list to see it."))
 
                 with ui.card().classes(
                     "sy-surface sy-operations-panel sy-settings-continuity w-full p-6"

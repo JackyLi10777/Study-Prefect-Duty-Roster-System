@@ -12,7 +12,7 @@ from nicegui_app.services.roster_export_profile import FONT_FAMILIES, built_in_p
 from nicegui_app.ui.html_safety import attr
 from nicegui_app.ui.member_surface import L
 from nicegui_app.ui.page_access import is_guest_mode
-from nicegui_app.ui.page_shared import _OPERATION_FAILED, _run_with_progress
+from nicegui_app.ui.page_shared import _OPERATION_FAILED, _run_with_progress, set_settings_dirty
 from nicegui_app.ui.trial_navigation import confirm_page_discard
 
 
@@ -182,8 +182,7 @@ def render_roster_export_profiles(workflow):
         state['dirty'] = value
         if root.is_deleted:
             return
-        root.props(f'data-dirty={str(value).lower()}')
-        ui.run_javascript("const root=document.querySelector('[data-export-profile-editor]'); if(root){root.dataset.dirty=" + json.dumps(str(value).lower()) + "; document.body.dataset.syFormDirty=String(!!document.querySelector('.sy-policy-settings[data-dirty=true],[data-export-profile-editor][data-dirty=true]') || window.__syDraftDirty===true);}")
+        set_settings_dirty(root, value, policy=False)
         save_button.set_enabled(bool(value and not guest and not state['busy']))
         discard_button.set_enabled(bool(value and not state['busy']))
 
@@ -196,8 +195,12 @@ def render_roster_export_profiles(workflow):
 
     for control in (*controls.values(), *colors.values(), *labels.values(), *positions.values(), *margins):
         control.on_value_change(mark_changed)
-    editor.on('input', js_handler="event => {if(event.isTrusted){const root=event.currentTarget.closest('[data-export-profile-editor]');root.dataset.dirty='true';document.body.dataset.syFormDirty='true';}}")
-    editor.on('change', js_handler="event => {if(event.isTrusted){const root=event.currentTarget.closest('[data-export-profile-editor]');root.dataset.dirty='true';document.body.dataset.syFormDirty='true';}}")
+    for event in ('input', 'change'):
+        editor.on(event, js_handler="""event => {
+            if (!event.isTrusted) return;
+            const root = event.currentTarget.closest('[data-export-profile-editor]');
+            root.dataset.dirty = document.body.dataset.syProfileDirty = document.body.dataset.syFormDirty = 'true';
+        }""")
 
     def paint(record):
         state['loading'] = True

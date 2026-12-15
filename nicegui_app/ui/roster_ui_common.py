@@ -41,7 +41,7 @@ def install_roster_styles():
     """)
 
 
-async def run_roster_action(call, *, on_settled=None, conflict_receipt=None, progress="roster"):
+async def run_roster_action(call, *, on_settled=None, conflict_receipt=None, progress="roster", on_denied=None):
     # asyncio callbacks preserve ContextVars, but NiceGUI's slot stack is
     # task-owned. Re-enter the originating slot for labels, locale and JS.
     settlement_slot = context.slot if on_settled is not None else None
@@ -58,7 +58,7 @@ async def run_roster_action(call, *, on_settled=None, conflict_receipt=None, pro
     result = await _run_with_progress(call, title_key=f"progress_{progress}_title",
         working_key=f"progress_{progress}_working", icon="event_available", success_feedback=False,
         on_settled=settle_in_page if on_settled is not None else None,
-        on_conflict=reveal, on_failure=reveal)
+        on_conflict=reveal, on_failure=reveal, on_denied=on_denied)
     from nicegui_app.services.publication_types import PublicationCommandResult
     if isinstance(result, PublicationCommandResult):
         from nicegui_app.ui.access_control import flush_publication_revocations

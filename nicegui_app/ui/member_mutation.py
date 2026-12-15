@@ -120,7 +120,8 @@ class MemberMutation:
                         close()
                 except Exception:
                     pass
-        remove_protected_content(self.protected)
+        if not self.protected.is_deleted:
+            remove_protected_content(self.protected)
 
     def committed_text(self):
         result = self.settled_receipt
