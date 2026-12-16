@@ -106,7 +106,7 @@ async def confirm_native_page_leave(warning=None, *, browser_handles_draft=True)
     if not _connected(client) or type(reply) is not dict or reply.get('composing') is not False:
         return False
     if reply.get('dirty') is False or (browser_handles_draft and reply.get('draftBeforeUnload') is True):
-        return _navigation_identity_active(client)
+        return _navigation_identity_active(client) and not _navigation_locked(client)
     return reply.get('dirty') is True and await confirm_page_discard(warning or _word(
         '此頁有尚未儲存的內容。放棄並離開？',
         'This page has unsaved changes. Discard them and leave?'))

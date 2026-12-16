@@ -18,6 +18,7 @@ from nicegui_app.ui.i18n import current_locale, t, toggle_locale
 from nicegui_app.ui.availability_form import AvailabilityForm, command_error
 from nicegui_app.ui.page_routes.member_availability import _pager
 from nicegui_app.ui.member_mutation import MemberMutation
+from nicegui_app.ui.trial_navigation import guarded_navigation_link
 from nicegui_app.ui.availability_tasks import render_head_availability_tasks
 from nicegui_app.ui.page_routes.members import _activation_receipt_matches
 
@@ -48,7 +49,8 @@ def _render_language_control(main):
     if getattr(main, '_trial_navigation_enabled', False):
         return
     from nicegui_app.ui.shell import _reload_after_preference_change
-    ui.button(L('English', '中文'), on_click=lambda: _reload_after_preference_change(toggle_locale)).props('flat')
+    ui.button(L('English', '中文'), on_click=lambda: _reload_after_preference_change(toggle_locale)).props(
+        'flat no-caps data-testid=member-language')
 
 
 @dataclass(frozen=True)
@@ -198,8 +200,11 @@ async def availability_collection_page(identifier: str):
         return form is not None and form.change_header_language(button)
 
     with surface(L('可當值日登記', 'Duty Availability'), home=True, on_language_toggle=change_language) as protected:
-        if not getattr(protected, '_trial_navigation_enabled', False):
-            ui.link(L('返回問卷列表', 'Back to collections'), INDEX)
+        shared_controls = getattr(protected, '_trial_navigation_enabled', False)
+        if not shared_controls:
+            navigation = ui.row().classes('w-full items-center justify-between gap-2')
+            with navigation:
+                back = ui.link(L('返回問卷列表', 'Back to collections'), INDEX).classes('inline-flex items-center min-h-11')
         try:
             collection_id(identifier)
             service = get_member_portal().availability_collections()
@@ -208,12 +213,18 @@ async def availability_collection_page(identifier: str):
             view = {'state': 'denied'}
         if protected.is_deleted:
             return
+        erased = (view.get('response') or {}).get('contentDisposition') == 'LOGICALLY_ERASED'
+        if not shared_controls and (view['state'] in ('denied', 'activation_required') or erased):
+            with navigation:
+                _render_language_control(protected)
         if view['state'] == 'denied':
             ui.label(L('未能核對本學年風紀名單。請用校內帳戶登入，或聯絡 Head 核對電郵。',
                 'Sign in with your school account, or ask the Head to check your email on this year’s list.')).props('role=alert data-testid=collection-denied')
             ui.link(L('成員登入', 'Member sign-in'), '/auth/member?' + urlencode({'returnTo': INDEX + '/' + identifier}))
             return
         if view['state'] == 'activation_required':
+            if not shared_controls:
+                guarded_navigation_link(back)
             ui.label(L('確認風紀資料', 'Check your details')).classes('text-2xl font-semibold').props(
                 'role=heading aria-level=1 data-testid=collection-activation')
             ui.label(f"{view['identity']['displayName']}　{view['identity']['className']}　{view['collection']['yearStart']}/{view['collection']['yearStart']+1}")
@@ -230,8 +241,6 @@ async def availability_collection_page(identifier: str):
             def presented(_result):
                 if mutation.alive() and not destination.is_deleted:
                     destination.set_visibility(True)
-                    prompt.set_visibility(False)
-                    button.set_visibility(False)
 
             async def activate():
                 if mutation.blocked():
@@ -246,17 +255,16 @@ async def availability_collection_page(identifier: str):
                         expected_membership_version=view['identity']['membershipVersion'], command_id=command),
                         expected={'kind': 'activation'}, after=presented, result_path=None)
                 finally:
-                    mutation.controls((button,), submit=(button,))
+                    mutation.activation_controls(button, prompt)
 
             button = ui.button(L('確認啟用', 'Confirm activation'), on_click=activate).props('data-testid=collection-activate')
             return
-        if (view.get('response') or {}).get('contentDisposition')=='LOGICALLY_ERASED':
+        if erased:
             ui.label(L('問卷原文已按資料保留政策移除。已生效的可當值日、隊籍及必要紀錄會另行保留。',
                 'Original questionnaire content was disposed under its approved retention policy. Effective availability, membership and minimum proof are retained separately.')).props('data-testid=collection-content-disposed')
             _contact_link()
             return
         _form_style()
-        shared_controls = getattr(protected, '_trial_navigation_enabled', False)
         form = AvailabilityForm(service, view, current_locale(), shared_controls=shared_controls).classes('w-full')
         _contact_link()
 

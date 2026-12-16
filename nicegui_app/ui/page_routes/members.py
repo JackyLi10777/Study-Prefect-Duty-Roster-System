@@ -15,8 +15,9 @@ from nicegui_app.ui.html_safety import attr
 from nicegui_app.ui.i18n import day_label, t, toggle_locale
 from nicegui_app.ui.member_surface import L, surface as _surface
 from nicegui_app.ui.reference_details import reference_details
-from nicegui_app.ui.shell import _sign_out
+from nicegui_app.ui.shell import _reload_after_preference_change, _sign_out
 from nicegui_app.ui.member_mutation import MemberMutation
+from nicegui_app.ui.trial_navigation import guarded_navigation_link
 from nicegui_app.ui.workflow_navigation import page_shortcuts
 from roster_policy.configurable import BusinessId
 
@@ -411,11 +412,16 @@ def _member_home_support(status):
     if status.get('readerPreparation'):
         return
     with page_shortcuts(L('登記與支援', 'Registration and help')):
-        ui.link(t("member_annual_availability_questionnaire"), "/members/availability-collections").props("data-testid=member-collections")
-        ui.link(L("使用說明", "Help"), "/members/help").classes("min-h-11").props("data-testid=member-help")
-        ui.link(L('聯絡方式', 'Contacts'), '/members/help#contacts').classes('min-h-11').props('data-testid=member-contacts')
+        links = [
+            ui.link(t("member_annual_availability_questionnaire"), "/members/availability-collections").props("data-testid=member-collections"),
+            ui.link(L("使用說明", "Help"), "/members/help").classes("min-h-11").props("data-testid=member-help"),
+            ui.link(L('聯絡方式', 'Contacts'), '/members/help#contacts').classes('min-h-11').props('data-testid=member-contacts'),
+        ]
         if status.get('publishedRosterReader') is True:
-            ui.link(L('查看已發布更表', 'View published rosters'), '/members/rosters').props('data-testid=reader-entry')
+            links.append(ui.link(L('查看已發布更表', 'View published rosters'), '/members/rosters').props('data-testid=reader-entry'))
+        if status.get('status') == 'eligible':
+            for link in links:
+                guarded_navigation_link(link)
 
 
 @ui.page("/members")
@@ -423,9 +429,8 @@ async def member_home():
     with _surface(L("我的當值", "My duties"), home=True) as surface:
         from nicegui_app.ui.member_workbench import member_chrome
         utilities = member_chrome(surface)
-        def language():
-            toggle_locale()
-            ui.navigate.reload()
+        async def language():
+            await _reload_after_preference_change(toggle_locale)
         if not getattr(surface, '_trial_navigation_enabled', False):
             with utilities:
                 _home_action(L("English", "中文"), language, "member-language")
@@ -443,7 +448,9 @@ async def member_home():
             return
         if not getattr(surface, '_trial_navigation_enabled', False):
             with utilities:
-                ui.link(L("登入協助", "Sign-in help"), "/auth/member/help").classes("min-h-11")
+                help_label = L("登入協助（另開分頁）", "Sign-in help (opens in a new tab)")
+                ui.link(L("登入協助", "Sign-in help"), "/auth/member/help", new_tab=True).classes(
+                    "min-h-11").props(f'aria-label="{help_label}" rel=noopener')
                 _home_action(L("登出", "Sign out"), _sign_out, "member-sign-out", outlined=True)
         try:
             portal = get_member_portal()
@@ -511,9 +518,6 @@ async def member_home():
             def presented(_result):
                 if mutation.alive() and not destination.is_deleted:
                     destination.set_visibility(True)
-                    if registration:
-                        prompt.set_visibility(False)
-                        button.set_visibility(False)
             async def activate():
                 if mutation.blocked():
                     return
@@ -525,7 +529,7 @@ async def member_home():
                     await mutation.submit(portal.activate, (), details,
                         expected={"kind": "activation"}, after=presented, result_path=None)
                 finally:
-                    mutation.controls((button,), submit=(button,))
+                    mutation.activation_controls(button, prompt)
             button = ui.button(L('確認啟用', 'Confirm activation') if registration else
                 L('啟用唯讀帳戶', 'Activate read-only account') if status.get('readerPreparation') else L("確認登入轉移", "Confirm login transfer") if status.get("bindingTransfer") else L("啟用我的成員帳戶", "Activate my member account"), on_click=activate).props("data-testid=member-activate")
             return
@@ -560,7 +564,6 @@ async def member_home():
         if not navigation:
             _member_home_support(status)
         elif status.get('publishedRosterReader'):
-            from nicegui_app.ui.trial_navigation import guarded_navigation_link
             guarded_navigation_link(ui.link(L('查看已發布更表', 'View published rosters'),
                 '/members/rosters').props('data-testid=reader-entry'))
 

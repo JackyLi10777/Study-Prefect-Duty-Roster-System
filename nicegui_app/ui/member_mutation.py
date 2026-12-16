@@ -152,9 +152,18 @@ class MemberMutation:
     def note(self, message):
         if self.alive():
             try:
+                if self.unresolved() and self.attempt.get("expected") == {"kind": "activation"}:
+                    self.receipt.set_text(L("正在啟用帳戶，請稍候。", "Activating your account…")
+                        if self.attempt["state"] == "in_flight" else
+                        L("暫未能確認啟用結果，請在此頁重試。",
+                          "The outcome is not yet confirmed. Select Retry original action to check your account."))
+                    return
                 prefix = self.unknown_text() if self.unresolved() else self.committed_text() if self.settled_receipt else ""
-                self.receipt.set_text(prefix + (" · " if prefix and message and prefix != message else "")
-                    + (message if message != prefix else ""))
+                if prefix and message and prefix != message:
+                    separator = "" if prefix.endswith("。") else " " if prefix.endswith(".") else " · "
+                    self.receipt.set_text(prefix + separator + message)
+                else:
+                    self.receipt.set_text(prefix or message)
             except Exception:
                 # A missing display cannot change the retained transaction evidence.
                 pass
@@ -198,6 +207,12 @@ class MemberMutation:
         for element in elements:
             if element is not None and not element.is_deleted:
                 element.set_enabled(editable and (element not in submit or not self.blocked()))
+
+    def activation_controls(self, button, prompt):
+        self.controls((button,), submit=(button,))
+        if self.alive() and self.blocked():
+            button.set_visibility(False)
+            prompt.set_visibility(False)
 
     def projection_ready(self, value):
         if not self.alive() or self.unresolved():
@@ -319,6 +334,7 @@ class MemberMutation:
             if attempt["state"] == "committed":
                 # Receipt settlement precedes every presentation effect.
                 self.note("")
+                result_link_ready = False
                 try:
                     if self.pending_backup():
                         self.result_link.set_visibility(False)
@@ -327,6 +343,7 @@ class MemberMutation:
                         href = path(identity) if callable(path) else path + identity
                         self.result_link.props("href=" + href)
                         self.result_link.set_visibility(True)
+                        result_link_ready = True
                     if attempt["after"] is not None:
                         value = attempt["after"](deepcopy(attempt["receipt"]))
                         if inspect.isawaitable(value):
@@ -341,11 +358,15 @@ class MemberMutation:
                 except PermissionError:
                     self.deny()
                 except Exception:
-                    if attempt["result_path"] is None or self.pending_backup():
-                        self.note(L("畫面未能更新，請稍後重新查看。", "Could not refresh the view. Check again later."))
+                    if self.pending_backup():
+                        self.note(L("畫面未能更新。請按「核對備份狀態」。",
+                            "The view could not refresh. Select Check backup status."))
+                    elif result_link_ready and not self.result_link.is_deleted:
+                        self.note(L("畫面未能更新。請按「查看已提交結果」，毋須再次提交。",
+                            "The view could not refresh. Select View submitted result. Do not submit again."))
                     else:
-                        self.note(L("已提交，但畫面未能更新；請按「查看已提交結果」，毋須重新提交。",
-                            "Submitted, but the view could not refresh. Select View submitted result; do not submit again."))
+                        self.note(L("畫面未能更新，請重新開啟此頁查看。",
+                            "The view could not refresh. Reopen this page to check."))
             elif attempt["state"] == "not_committed":
                 self.note(L("已確認此次未提交；輸入保留，請重新核對。",
                     "This attempt did not commit; input retained. Review again."))
