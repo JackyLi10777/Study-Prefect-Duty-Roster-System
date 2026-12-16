@@ -5,6 +5,8 @@
 .registration-page .registration-counts,
 .registration-page [data-testid=registration-summary] {font-weight:600;font-variant-numeric:tabular-nums;line-height:1.65}
 .registration-page .registration-column {flex:1 1 12rem;min-width:0}
+/* Quasar mounts the list outside the form, including in the phone dialog. */
+.registration-column-options .q-item__label {white-space:pre-line;overflow-wrap:anywhere}
 .registration-page .registration-panel .sy-code-sample {margin:0;min-width:0}
 .registration-page .registration-panel pre {white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}
 .registration-page .registration-members {width:100%;border-spacing:0;white-space:nowrap;

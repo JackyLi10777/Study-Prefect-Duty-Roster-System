@@ -134,6 +134,17 @@ class SchoolList:
     columns: dict[str, int]
     per_row: bool
 
+    def column_example(self, index: int) -> str | None:
+        """Return one student example, an empty column, or None for other data."""
+        heading = self.headings[index]
+        if not _heading(heading) and _other_column(heading):
+            return None
+        value = next((row[index] for _, row in self.rows if row[index]), '')
+        if not value or _kind(value) in ('name', 'class'):
+            return value
+        address = _email(value)
+        return address if _SCHOOL_ADDRESS.fullmatch(address) else None
+
     def align(self, columns=None):
         """A manual column choice is authoritative; never make a second guess."""
         positions = self.columns if columns is None else columns
