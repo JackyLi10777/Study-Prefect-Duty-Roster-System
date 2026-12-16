@@ -450,7 +450,7 @@ async def member_home():
             with utilities:
                 help_label = L("登入協助（另開分頁）", "Sign-in help (opens in a new tab)")
                 ui.link(L("登入協助", "Sign-in help"), "/auth/member/help", new_tab=True).classes(
-                    "min-h-11").props(f'aria-label="{help_label}" rel=noopener')
+                    "min-h-11").props(f'aria-label="{attr(help_label)}" rel=noopener')
                 _home_action(L("登出", "Sign out"), _sign_out, "member-sign-out", outlined=True)
         try:
             portal = get_member_portal()
