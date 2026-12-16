@@ -25,6 +25,17 @@ from nicegui_app.ui.member_availability_outcomes import (
 )
 
 
+def _confirmed_weekdays(snapshot):
+    """An empty week is a confirmed choice. None means no confirmed answer yet."""
+    questionnaire = snapshot['questionnaire']
+    if questionnaire['automaticEligible']:
+        return snapshot['days']
+    if (questionnaire['state'] == 'none_available' or
+            questionnaire.get('recurringSource', {}).get('kind') == 'none_available'):
+        return ()
+    return None
+
+
 def _status(value):
     return {"pending": L("等候 Head 批准，原有安排維持不變", "Awaiting Head; existing eligibility retained"),
         "approved": L("已批准更改可當值日", "Reduction approved"), "rejected": L("申請未獲批准，原有的可當值日維持不變。", "Reduction request declined. Availability already in effect is unchanged."),
@@ -145,12 +156,20 @@ async def availability_page():
             if questionnaire.get('managed'):
                 with ui.column().classes('w-full member-availability-intro'):
                     ui.label(L("每週安排", "Weekly availability")).classes("text-lg font-semibold").props("role=heading aria-level=2")
-                    ui.label(L("目前生效：", "Currently effective: ") + days_label(current["days"])).props("data-testid=member-recurring-effective")
-                    ui.label(L('沒有變更便毋須每學年重填。', 'No changes? You do not need to resubmit each academic year.'))
-                    if not questionnaire.get('automaticEligible'):
-                        ui.label(L('目前未有可用於自動排班的已確認可當值日，請核對問卷或聯絡 Head。',
-                            'No confirmed availability is currently eligible for automatic scheduling. Check the questionnaire or contact Head.'))
-                    ui.link(L('填寫／修改問卷', 'Submit or correct questionnaire'),
+                    pending = questionnaire.get('state') == 'application_pending'
+                    confirmed = _confirmed_weekdays(current)
+                    if confirmed:
+                        effective = L("目前生效：", "Currently effective: ") + days_label(confirmed)
+                    elif confirmed is not None:
+                        effective = L('目前沒有可當值日。', 'You have no available days.')
+                    else:
+                        effective = L('尚未確認每週可當值日。', 'No weekly availability has been confirmed.')
+                    ui.label(effective).props("data-testid=member-recurring-effective")
+                    if pending:
+                        ui.label(L('問卷更改待 Head 跟進，尚未生效。', 'The Head needs to review your changes before they take effect.'))
+                    elif confirmed is not None:
+                        ui.label(L('沒有變更便毋須每學年重填。', 'No changes? You do not need to resubmit each academic year.'))
+                    ui.link(L('查看問卷', 'View questionnaire') if pending else L('填寫／修改問卷', 'Submit or correct questionnaire'),
                         '/members/availability-collections/' + questionnaire['collectionId'])
         with timeline:
             ui.label(L("申請及調整紀錄", "Requests and adjustments")).classes("text-lg font-semibold").props("role=heading aria-level=2")
@@ -808,11 +827,16 @@ async def head_availability_person(person_id: str):
         ), label=L("可當值日相關入口", "Availability shortcuts"))
         questionnaire = person.get('questionnaire', {})
         if questionnaire.get('managed'):
-            ui.label(L('每週可當值日：', 'Weekly availability: ') + days_label(person['days'])).props(
+            confirmed = _confirmed_weekdays(person)
+            weekly = days_label(confirmed) if confirmed is not None else L('尚未確認', 'Not yet confirmed')
+            ui.label(L('每週可當值日：', 'Weekly availability: ') + weekly).props(
                 'data-testid=head-managed-effective')
             review_heading(L('透過問卷更改可當值日', 'Update availability by questionnaire'))
-            ui.label(L('請成員在問卷更改每週可當值日。收到回覆後，請到「問卷進度」核對及套用。',
-                'Ask the member to update their weekly availability in the questionnaire. Review and apply their reply in Questionnaire progress.'))
+            if questionnaire.get('state') == 'application_pending':
+                ui.label(L('已收到更改，請到「問卷進度」核對。', 'Review the requested changes in Questionnaire progress.'))
+            else:
+                ui.label(L('請成員在問卷更改每週可當值日。收到回覆後，請到「問卷進度」核對及套用。',
+                    'Ask the member to update their weekly availability in the questionnaire. Review and apply their reply in Questionnaire progress.'))
             ui.link(L('查看問卷進度', 'Open collection progress'),
                 '/members/head/availability-collections/' + questionnaire['collectionId'])
             return
