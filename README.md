@@ -16,7 +16,7 @@
 ```text
 Set up Service Weave for the incoming Head Study Prefect on this Windows x64 PC. Install the code and start with an empty site. Leave the previous site untouched.
 
-1. Check Git and standard 64-bit CPython 3.15. Use a new local folder outside cloud sync. Clone https://github.com/JackyLi10777/Study-Prefect-Duty-Roster-System.git from main. If the school supplied a release commit, use that exact revision. Verify the origin, record the full commit SHA and read AGENTS.md and docs/HEAD_HANDOVER.md at that revision.
+1. Use a new PowerShell window opened from the Start menu, free of site or practice settings. Leave any practice folder intact. Check Git and standard 64-bit CPython 3.15. Use a new local folder outside cloud sync. Clone https://github.com/JackyLi10777/Study-Prefect-Duty-Roster-System.git from main. If the school supplied a release commit, use that exact revision. Verify the origin, record the full commit SHA and read AGENTS.md and docs/HEAD_HANDOVER.md at that revision.
 2. Review the setup scripts and lock files. Run these PowerShell commands one at a time from the repository root. If py is unavailable, use the verified Python 3.15 executable for the first command.
    py -3.15 -I -m venv .venv
    .\.venv\Scripts\python.exe -I -B scripts\install_windows.py
@@ -28,7 +28,7 @@ Do not import data, backups, accounts, keys or .env files. Keep practice mode, e
 Report the commit, local folder, Python version and observed results without personal data or secrets. List school sign-in, Head activation and launch approval separately as pending.
 ```
 
-[查看完整英文指引](docs/HEAD_HANDOVER.md) · 新站從空白開始。校方會另行安排登入和啟用。
+[查看英文安裝及啟用指引](docs/HEAD_HANDOVER.md) · 校方安排首次登入。Head 啟用後可[一次匯入全隊名單](docs/MEMBER_COLLABORATION_GUIDE.md#registration)。
 
 </details>
 
@@ -83,7 +83,9 @@ $env:SING_YIN_LOG_DIR = 'data/practice/logs'
 .\.venv\Scripts\python.exe -B -X utf8 -m nicegui_app.launcher
 ```
 
-開啟[本機練習頁](http://127.0.0.1:8090/)。按 Ctrl+C 停止。這個入口讓你用模擬資料練習排更，改動保存在 `data/practice/`。如要切換角色，請使用另行配置的演示模式。
+開啟[本機練習頁](http://127.0.0.1:8090/)。按 Ctrl+C 停止練習。這個入口讓你用模擬資料練習排更，改動保存在 `data/practice/`。如要切換角色，請使用另行配置的演示模式。
+
+準備新站時，請從「開始」功能表另開 PowerShell，在新資料夾複製 GitHub 程式庫。原來的視窗仍有練習設定。
 
 校內登入和電郵通知需另行設定。
 

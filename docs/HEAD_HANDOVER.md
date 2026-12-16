@@ -9,7 +9,7 @@ Use an agent with local terminal access on the new PC. Copy only the text in the
 ```text
 Set up Service Weave for the incoming Head Study Prefect on this Windows x64 PC. Install the code and start with an empty site. Leave the previous site untouched.
 
-1. Check Git and standard 64-bit CPython 3.15. Use a new local folder outside cloud sync. Clone https://github.com/JackyLi10777/Study-Prefect-Duty-Roster-System.git from main. If the school supplied a release commit, use that exact revision. Verify the origin, record the full commit SHA and read AGENTS.md and docs/HEAD_HANDOVER.md at that revision.
+1. Use a new PowerShell window opened from the Start menu, free of site or practice settings. Leave any practice folder intact. Check Git and standard 64-bit CPython 3.15. Use a new local folder outside cloud sync. Clone https://github.com/JackyLi10777/Study-Prefect-Duty-Roster-System.git from main. If the school supplied a release commit, use that exact revision. Verify the origin, record the full commit SHA and read AGENTS.md and docs/HEAD_HANDOVER.md at that revision.
 2. Review the setup scripts and lock files. Run these PowerShell commands one at a time from the repository root. If py is unavailable, use the verified Python 3.15 executable for the first command.
    py -3.15 -I -m venv .venv
    .\.venv\Scripts\python.exe -I -B scripts\install_windows.py
@@ -29,7 +29,13 @@ Report the commit, local folder, Python version and observed results without per
 
 ## Before the first school login
 
-Ask the school to confirm the incoming Head's term, the trusted sign-in route, and who will look after the new installation and its backups. Prepare the new Head's identity on the new site through the approved process. Verify the correct access with the Head's own school account. The first person to sign in does not automatically become Head.
+1. Ask the school to confirm the trusted sign-in route, who will look after backups and when your term begins.
+2. Before you activate your account, the authorised operator must link your prefect record to your school email, set your Head term and match the site's initial Head authorisation to your verified school sign-in. Importing a team list cannot grant this access.
+3. Once the school has enabled sign-in, use your own school account. During your term, check that you can open the Head workspace and account management. If only member options appear, ask the operator to check your appointment and access. Signing in again will not promote an existing member account.
+
+## Set up the team
+
+In **Prefect list and questionnaire**, choose the school year. [Import the registration list](MEMBER_COLLABORATION_GUIDE.md#team-list) while collection is closed. Check the names, classes and school emails, then open the questionnaire and share its link. Each prefect confirms their own details and availability.
 
 ## Head access
 

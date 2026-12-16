@@ -25,18 +25,31 @@ preparation is disabled. Preparing/copying never posts a group message.
 
 In Duty changes, return cover and notices, switch between sections as needed. Select **Review changes**, then **Confirm and save settings**. If the reply is lost, **Retry original action** uses only the settings you confirmed. Review later edits separately or use **Undo changes** to restore the latest verified settings.
 
+<a id="registration"></a>
+
 ## 風紀名單與問卷 / Prefect list and questionnaire
 
-Head 在「風紀名單與問卷」開啟本學年的問卷。新學年尚未有問卷時，先建立問卷，待名單核對妥當才開放收集。
+Head 在「風紀名單與問卷」選擇本學年。如未有問卷，按「建立問卷（先暫停收集）」，再選「匯入名單及管理問卷」。用來排更的名冊不能代替首次登記名單。
 
-1. 按「匯入風紀名單」。可下載 Excel 範本，亦可直接選現有的 .xlsx 或 UTF-8 CSV。每人一行，保留中文姓名、班別（如 4A）及學生的 @syss.edu.hk 校內電郵。次序不限。上載中斷時，直接重新選擇檔案。學生資料只交由校方認可的工具處理。
+1. 按「匯入風紀名單」。可下載 Excel 範本，亦可直接選現有的 .xlsx 或 UTF-8 CSV。每人一行，保留中文姓名、班別（如 4A）及學生的 @syss.edu.hk 校內電郵。次序不限。上載中斷時，直接重新選擇檔案。如要另行整理，可在「用 AI 整理名單」複製英文提示詞。學生資料只交由校方認可的工具處理。
 2. 查看預覽。有多張工作表時可切換。同一欄可並列中英文標題，三項資料的次序可逐行不同。系統會略過標明屬於班主任或家長的聯絡欄，以及標明已過期的電郵或上學年班別。如同時有「校內電郵」和「現用校內電郵」，以後者為準。若有兩欄校內電郵而未能分辨，在「請選擇對應欄位」為全表指定欄位，毋須重排原檔。自動配對後即使手動更改，亦可按「恢復自動配對」。遇到重複或欠缺資料，預覽會先列出待核對的行。取消勾選「只顯示待核對的行」可查看全表。按原行號修正檔案後，按「更換檔案」。系統不會將不同學生所在的行互相拼合。
 3. 如有同名提示，請先核對隊員是否續任。升班後沿用原有校內電郵可接續原有帳戶。另一名同名學生則可按原有步驟匯入。確認匯入後，本學年只有名單上的普通風紀可首次登記。再次匯入可添加風紀，原有帳戶及已匯入的名單會保留。如登記電郵有誤，請在原檔更正後重新匯入。若姓名和班別相同，且風紀尚未啟用帳戶，可在預覽核對新舊電郵後確認更正。上學年經名單匯入、今年已續任的風紀亦適用。已啟用的帳戶或另行授權的電郵，請在帳戶管理處理。若儲存後顯示備份尚未完成，可按「核對備份狀態」，毋須再匯入一次。
 4. 按「開放收集」並確認，再按「複製問卷連結」。風紀可在「我的當值」或透過問卷連結用校內帳戶登入。核對姓名及班別後按「確認啟用」。如問卷已開放，在「我的當值」啟用後可直接按「填寫可當值日問卷」。匯入名單不會替風紀填寫可當值日。更改問卷答案如須待批，原已確認的日子仍然有效。新隊員的可當值日留空，待回覆生效才按所選日子排更。
 
+<a id="team-list"></a>
+
+### Import the team list
+
+1. In **Prefect list and questionnaire**, choose the school year. If needed, select **Create closed collection**. Then choose **Import list and manage questionnaire**. Use this list for first registration. The duty directory is for scheduling.
+2. Select **Import prefect list**. Use **Download Excel template** or choose your own .xlsx or UTF-8 CSV file. Keep each student's Chinese name, current class (e.g. 4A) and current @syss.edu.hk email on one row. The order can vary between rows. For help reformatting the file, copy the English prompt under **Prepare a list with AI**. Use only school-approved tools for student data.
+3. Check the preview. If two columns look alike, select the right one or choose **Restore automatic matching**. Correct flagged rows in the original file, then select **Change file**. Check the total before confirming the import. Further imports keep existing accounts and earlier entries.
+4. Select **Open collection**, confirm, then **Copy form link**. Share the link with the team. For first registration, each listed prefect signs in with the matching school account, checks their name and class and selects **Confirm activation**. New prefects enter their own availability.
+
 ## Weekly availability
 
-In **My availability**, select the weekdays you can serve. Check the changes
+If your school year has a questionnaire, use **My availability** to view or change your answers. When collection is closed, ask the Head about changes. Your confirmed days remain in effect while a change is awaiting review.
+
+If there is no questionnaire for your school year, open **My availability** and select the weekdays you can serve. Check the changes
 shown against your current days. Give a reason for any reduction, then confirm.
 Added days take effect when saved. Days you ask to remove stay in effect
 until the Head approves. Withdrawing a pending request keeps any saved additions.
