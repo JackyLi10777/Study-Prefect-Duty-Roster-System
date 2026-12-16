@@ -170,7 +170,8 @@ async def notice_arrangements(portal, publication):
 
 class MemberLive(Element, component="member_live.js"):
     def __init__(self, portal, snapshot, *, home=True, on_change=None, on_stale=None, on_denied=None,
-                 presentation=None, projected=None, wording=None, notice_publication=None, notice=None, shell_navigation=False):
+                 presentation=None, projected=None, wording=None, notice_publication=None, notice=None, shell_navigation=False,
+                 refresh_due=None):
         if home:
             ui.add_css(Path(__file__).with_name("member_calendar.css").read_text(encoding="utf8"))
         super().__init__()
@@ -234,7 +235,7 @@ class MemberLive(Element, component="member_live.js"):
                     if not self.alive():
                         return
                     current = present(snapshot)
-                elif not home and (changed or packet.get("retry")) and on_change:
+                elif not home and on_change and (changed or packet.get("retry") or (refresh_due and refresh_due())):
                     await on_change(current)
                 reply = {"status": "ok", "changed": changed, "snapshot": current}
                 if home and notice_publication is not None and (changed or packet.get("checkNotice") is True):

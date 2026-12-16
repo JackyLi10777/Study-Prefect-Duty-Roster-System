@@ -1,10 +1,10 @@
 // The browser owns navigation and focus. Only server-acknowledged proposals
 // change roster data; neither component props nor events assert a database save.
 export default {
-  props: {model: Object, labels: Object, eligibilityLinks: {type: Array, default: () => []}},
+  props: {model: Object, labels: Object, readerToday: String, eligibilityLinks: {type: Array, default: () => []}},
   emits: ["workspace-action"],
   data() {
-    return {compact: window.innerWidth < 1100, view: "auto", day: this.model.days[0]?.id,
+    return {compact: window.innerWidth < 1100, view: "auto", day: this.model.days.find(day => day.id === this.readerToday)?.id || this.model.days[0]?.id,
       selected: null, sequence: 0, candidateSequence: 0, activeAction: null,
       people: [], excluded: [], ruleDetails: null, showRanking: false, showExcluded: false, candidateLimit: 20, excludedLimit: 20,
       loading: false, candidateStale: false, error: "", query: "", eligibilityReview: false, moving: null, dragging: null, dropTarget: null,
@@ -82,6 +82,7 @@ export default {
     },
   },
   watch: {
+    daily(value) {if (value && this.readerSize) this.$nextTick(() => this.revealReaderDay());},
     query() {this.candidateLimit = 20; this.excludedLimit = 20;},
     "model.days"(days) {
       this.hiddenDates = this.hiddenDates.filter(id => days.some(day => day.id === id));
@@ -104,6 +105,11 @@ export default {
     },
   },
   mounted() {
+    if (this.readerToday) {
+      // A reader panel can mount while another roster is visible.
+      this.readerSize = new ResizeObserver(() => this.revealReaderDay());
+      this.readerSize.observe(this.$el);
+    }
     this.media = matchMedia("(max-width:1099px)");
     this.resize = () => {
       this.compact = this.media.matches;
@@ -115,10 +121,19 @@ export default {
     };
     window.addEventListener("focus", this.resumeEligibility);
   },
-  beforeUnmount() {this.media?.removeEventListener("change", this.resize); window.removeEventListener("focus", this.resumeEligibility);
+  beforeUnmount() {this.readerSize?.disconnect(); this.media?.removeEventListener("change", this.resize); window.removeEventListener("focus", this.resumeEligibility);
     this.$refs.panel?.close(); this.$refs.batchDialog?.close();},
   methods: {
     cell(day, row) {return this.cellMap[day + ":" + row];},
+    revealReaderDay() {
+      const bar = this.$refs.datebar;
+      const selected = bar?.querySelector('[aria-pressed="true"]');
+      if (!selected || bar.scrollWidth <= bar.clientWidth) return;
+      // Move only the strip of dates. A long roster must not pull the whole page down.
+      const date = selected.getBoundingClientRect(), bounds = bar.getBoundingClientRect();
+      if (date.left < bounds.left || date.right > bounds.right)
+        bar.scrollLeft += date.left - bounds.left - (bounds.width - date.width) / 2;
+    },
     keepVisibleDay() {
       if (!this.visibleDays.some(day => day.id === this.day)) this.day = this.visibleDays[0]?.id;
     },
@@ -558,8 +573,9 @@ export default {
           </p>
         </div>
       </div>
-      <div v-if="daily" class="weave-datebar" :aria-label="labels.day">
+      <div v-if="daily" ref="datebar" class="weave-datebar" :aria-label="labels.day">
         <button v-for="value in visibleDays" :key="value.id" type="button" :aria-pressed="day === value.id"
+          :aria-current="value.id === readerToday ? 'date' : null"
           :aria-label="[value.name, value.label, daySummaries[value.id]].filter(Boolean).join(' ')"
           :data-testid="'workspace-day-' + value.id" @click="chooseDay(value.id)">
           <span>{{compact ? value.name.slice(0, 3) : value.name}}</span><strong>{{value.label}}</strong><small v-if="daySummaries[value.id]">{{daySummaries[value.id]}}</small>
@@ -603,8 +619,8 @@ export default {
             </div>
           </div>
           <div v-else class="weave-table-scroll" data-testid="workspace-weekly">
-            <table class="weave-table" :class="{'weave-table-draggable':model.dragSwap}"><thead><tr><th scope="col">{{labels.post}}</th>
-              <th v-for="value in visibleDays" :key="value.id" scope="col"><span>{{value.name}}</span><strong>{{value.label}}</strong></th>
+            <table class="weave-table" :class="{'weave-table-draggable':model.dragSwap}" :style="{'--weave-days':visibleDays.length}"><thead><tr><th scope="col">{{labels.post}}</th>
+              <th v-for="value in visibleDays" :key="value.id" scope="col" :aria-current="value.id === readerToday ? 'date' : null"><span>{{value.name}}</span><strong>{{value.label}}</strong></th>
             </tr></thead><tbody><tr v-for="row in visibleRows" :key="row.id">
               <th scope="row"><div class="weave-post"><strong v-if="row.variableContext">{{row.businessTitle || row.title}}</strong><strong v-else-if="row.displayLabel">{{row.displayLabel}}</strong><strong v-else>{{row.room || row.title}}<span v-if="row.seat > 1"> · {{row.seat}}</span></strong><span v-if="!row.displayLabel">{{row.title}}</span><small v-if="!model.sharedServiceTime && !row.variableContext">{{row.time}}</small></div></th>
               <td v-for="value in visibleDays" :key="value.id" @dragover="dragOver($event,cell(value.id,row.id))"

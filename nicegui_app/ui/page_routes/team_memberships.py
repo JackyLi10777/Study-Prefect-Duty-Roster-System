@@ -478,10 +478,11 @@ async def membership_page(person_id: str = '', membership_id: str = ''):
             end.set_value(f"{scope_year+1}-09-01")
         controls = (query, search_button, *pager.buttons, person, year, start, end, form, class_name, role, days, carry,
             fixed, mentoring, directory, reason, preview_button, confirmation, submit)
+        mutation.move_feedback(desk.feedback)
         desk.arrange(search=(lookup, pager.row, person), history=history,
             classification=classification_root, year=year, dates=(start, end), profile=(form, class_name, role),
             availability=(carry, days), options=(fixed, mentoring, directory),
-            confirmation=(reason, preview_button, evidence, confirmation, submit), status=status)
+            confirmation=(reason, preview_button, evidence, confirmation, submit))
         from nicegui_app.ui.trial_navigation import confirm_native_page_leave, register_page_leave_guard
 
         async def leave_memberships():

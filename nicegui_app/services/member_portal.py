@@ -877,6 +877,7 @@ class MemberPortal(StudyWorkAccess):
             self._account(session)
             revision, policy = self._policy(session)
             return {"revision": revision, "timezone": policy.timezone, "exchange": policy.missing_for("exchange"),
+                "stopAtOrdinaryCutoff": policy.pending_boundary == "STOP_FOR_RECONFIRMATION",
                 "reciprocal": policy.missing_for("reciprocal"),
                 "oneWayCover": policy.missing_for("one_way_cover"),
                 "temporaryAvailability": policy.missing_for("availability_temporary"),

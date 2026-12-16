@@ -16,7 +16,15 @@
 /* The same exact version remains visible in the publication heading. */
 .teacher-workbench .weave-version {display:none}
 .teacher-workbench .weave-view-switch button[aria-pressed=true] {background:var(--sy-role-action-soft);color:var(--sy-role-action);border-color:var(--sy-line-strong);box-shadow:none;font-weight:600}
-.teacher-workbench .weave-table th:first-child {width:185px}
+.teacher-workbench .weave-datebar button[aria-current=date] strong,
+.teacher-workbench .weave-table th[aria-current=date] strong {text-decoration:underline;text-underline-offset:3px}
+.teacher-workbench .weave-table th[aria-current=date] {box-shadow:inset 0 3px var(--sy-role-action)}
+.teacher-workbench .weave-table {
+    --reader-post-width:clamp(7.5rem,40cqi,11.5rem);
+    min-width:calc(var(--reader-post-width) + var(--weave-days) * 6.25rem)
+}
+.teacher-workbench .weave-table th:first-child {width:var(--reader-post-width)}
+.teacher-workbench .weave-table :is(td,th) {overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .teacher-workbench .weave-table thead th {font-size:13px}
 .teacher-workbench .weave-table thead strong {font-size:20px}
 .teacher-workbench .weave-cell {border:0;border-radius:4px;min-height:44px!important;padding:6px 8px;line-height:1.6;background:transparent}

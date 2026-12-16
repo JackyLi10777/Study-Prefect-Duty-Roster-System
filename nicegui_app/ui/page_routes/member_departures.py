@@ -450,7 +450,7 @@ async def departure_page(identity: str = ""):
         inspect_button.disable()
         details.move(ui.context.slot.parent)
         review_button = ui.button(L("核對提交內容", "Review submission"), on_click=review).props("outline data-testid=departure-review")
-        status.move(ui.context.slot.parent)
+        mutation.move_feedback(ui.context.slot.parent)
         followup.move(ui.context.slot.parent)
         confirm.move(ui.context.slot.parent)
         submit = ui.button(L("確認所選處理", "Confirm selected handling"), on_click=apply).props("data-testid=departure-submit")

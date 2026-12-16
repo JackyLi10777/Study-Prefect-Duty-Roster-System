@@ -89,6 +89,9 @@ def _exchange(portal, session, actor, instant, request, *, head=False):
                     reason = "exchange_review_needed_context"
                 applicable = [(value, kind) for value, kind in
                               ((reply_cutoff, "reply"), (final_cutoff, "final")) if value is not None]
+                if ("accept" in meaningful and not document.get("initialEmergency", True)
+                        and policy.pending_boundary == "STOP_FOR_RECONFIRMATION" and timing.get("ordinaryCutoff")):
+                    applicable.append((timing["ordinaryCutoff"], "reply"))
                 if applicable:
                     from nicegui_app.services.member_display_time import school_deadlines
                     cutoff, kind = min(applicable, key=lambda entry: entry[0])

@@ -108,7 +108,7 @@ function displayedRoster(vm) {
     ? vm.notice.roster : null;
 }
 
-function replyPrompt(reply, labels, reference) {
+function replyPrompt(reply, labels, reference, posts) {
   const {h} = Vue, en = labels.locale === 'en';
   const {sender, action, due, count} = reply;
   const today = reference.slice(0, 10);
@@ -123,18 +123,44 @@ function replyPrompt(reply, labels, reference) {
     const invitation = action === 'swap'
       ? (en ? sender + ' would like to swap duties' : sender + '想和你互調')
       : (en ? sender + ' needs cover' : sender + '想請你代崗');
-    request = [invitation, ' ', h('time', {class: 'member-reply-day', datetime: reply.date}, shortDate(reply.date))];
+    request = reply.comparison ? invitation : [invitation, ' ', h('time', {class: 'member-reply-day', datetime: reply.date}, shortDate(reply.date))];
   }
   const dueDay = due && (due.slice(0, 10) === today ? (en ? 'today' : '今天') : shortDate(due.slice(0, 10)));
-  return h('a', {class: 'member-reply-prompt', href: reply.href, 'data-testid': 'member-next-reply'}, [
-    h('span', {class: 'member-reply-subject'}, [
-      h('strong', count > 1 ? labels.replyNeeded + ' (' + count + ')' : labels.replyNeeded),
-      h('span', request),
+  const title = h('span', {class: 'member-reply-subject'}, [
+    h('strong', count > 1 ? labels.replyNeeded + ' (' + count + ')' : labels.replyNeeded),
+    h('span', request),
+  ]);
+  const deadline = due ? h('time', {datetime: due}, en ? 'Reply by ' + due.slice(11, 16) + ' ' + dueDay : dueDay + ' ' + due.slice(11, 16) + ' 前回覆') : null;
+  const link = {href: reply.href, 'data-testid': 'member-next-reply'};
+  const caption = [labels.viewReply, h('span', {'aria-hidden': 'true'}, ' ›')];
+  if (!reply.comparison) return h('a', {...link, class: 'member-reply-prompt'}, [
+    title, h('span', {class: 'member-reply-decision'}, [deadline, h('span', {class: 'member-reply-open'}, caption)]),
+  ]);
+
+  const {current, proposed} = reply.comparison;
+  const hours = d => d.serviceStart + '–' + d.serviceEnd;
+  const sameTime = hours(current) === hours(proposed);
+  const samePost = current.post === proposed.post && current.room === proposed.room;
+  const showSeat = samePost && current.date === proposed.date && current.seatIndex !== proposed.seatIndex;
+  const duty = (label, d) => {
+    const weekday = dutyWeekday(d.date, null, labels.locale);
+    const date = en ? weekday.slice(0, 3) + ' ' + shortDate(d.date) : shortDate(d.date) + '（' + weekday.slice(-1) + '）';
+    const place = [serviceLabel(d, posts, labels.locale), d.room, showSeat && labels.calendarSeat + ' ' + d.seatIndex];
+    return [h('dt', label), h('dd', [
+      h('time', {datetime: d.date}, date), sameTime ? null : h('span', hours(d)),
+      h('span', {class: 'member-reply-place'}, place.filter(Boolean).join(' · ')),
+    ])];
+  };
+  return h('div', {class: 'member-reply-prompt member-swap-prompt', key: reply.href}, [
+    h('details', {class: 'member-reply-compare'}, [
+      h('summary', [title]),
+      h('dl', [
+        ...duty(en ? 'Current duty' : '目前安排', current),
+        ...duty(en ? 'If swapped' : '互調生效後', proposed),
+        ...(sameTime ? [h('dt', en ? 'Both shifts' : '當值時間'), h('dd', hours(current))] : []),
+      ]),
     ]),
-    h('span', {class: 'member-reply-decision'}, [
-      due ? h('time', {datetime: due}, en ? 'Reply by ' + due.slice(11, 16) + ' ' + dueDay : dueDay + ' ' + due.slice(11, 16) + ' 前回覆') : null,
-      h('span', {class: 'member-reply-open'}, [labels.viewReply, h('span', {'aria-hidden': 'true'}, ' ›')]),
-    ]),
+    h('span', {class: 'member-reply-decision'}, [deadline, h('a', {...link, class: 'member-reply-open'}, caption)]),
   ]);
 }
 
@@ -722,7 +748,7 @@ export default {
         a('/members/notifications', s.unreadCount ? `${l.notifications} · ${s.unreadCount} ${l.unread}` : l.notifications, {'data-testid': 'member-notifications'}),
       ]),
       !s.membershipActive ? p(l.departed, {role: 'status'}) : null,
-      currentHome && s.nextReply ? replyPrompt(s.nextReply, l, s.referenceTime) : null,
+      currentHome && s.nextReply ? replyPrompt(s.nextReply, l, s.referenceTime, s.posts) : null,
       h('div', {class: 'member-task-grid'}, [
       h('div', {class: 'member-task-main'}, [
       ...(state === 'ok' ? this.retainedNotes.map(note => this.originalNote(note, true)) : []),

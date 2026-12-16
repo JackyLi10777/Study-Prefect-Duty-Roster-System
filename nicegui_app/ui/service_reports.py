@@ -1,6 +1,7 @@
 """On-demand, actual-date service reports from one reviewed publication snapshot."""
 from nicegui_app.ui.date_display import date_range_text, history_time_text
 from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from nicegui_app.ui.person_labels import person_options
 from nicegui_app.ui.reference_search_select import ReferenceSearchSelect
@@ -65,6 +66,17 @@ def render_service_reports(workflow, *, pdf_preview=False):
     .sy-service-report input {font-size:16px;min-width:0}
     .sy-service-report input[type=radio] {accent-color:var(--sy-role-action)}
     .sy-service-report .q-field {min-width:0;max-width:100%}
+    .sy-service-report .sy-hours-order {width:11.5rem}
+    .sy-service-report .sy-hours-list {max-height:min(36rem,66vh)}
+    .sy-service-report .sy-hours-list table {table-layout:fixed;min-width:min(100%,17rem)}
+    .sy-service-report .sy-hours-list thead th:first-child {width:38%}
+    .sy-service-report .sy-hours-list :is(td,th) {padding-inline:clamp(.375rem,2vw,.65rem)}
+    .sy-report-dates {display:grid;width:100%;gap:.75rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr))}
+    .sy-period-totals {display:grid;width:100%;margin:0;column-gap:2rem;row-gap:.35rem;
+        grid-template-columns:repeat(auto-fit,minmax(min(100%,17.5rem),1fr));font-variant-numeric:tabular-nums}
+    .sy-period-totals>div {display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:0 .75rem}
+    .sy-period-totals dd {margin:0 0 0 auto;font-weight:600}
+    .sy-period-totals>div:first-child {font-size:1.125rem;font-weight:600}
     .sy-service-report .q-expansion-item {width:100%;min-width:0}
     .sy-service-report .q-item {min-width:0}
     .sy-service-report .q-item__label {overflow-wrap:anywhere}
@@ -86,6 +98,7 @@ def render_service_reports(workflow, *, pdf_preview=False):
       .sy-report-pdf-dialog .sy-report-pdf-sheet {min-height:10rem}
     }
     .sy-report-pdf-dialog .sy-report-pdf-sheet {overflow:auto;overscroll-behavior-x:contain}
+    .sy-report-pdf-dialog .sy-report-pdf-sheet:focus-visible {outline-offset:-3px !important}
     .sy-report-pdf-dialog .sy-report-pdf-sheet.is-enlarged .sy-report-pdf-page {width:62rem;max-width:none}
     .sy-report-pdf-dialog a.sy-report-pdf-download {text-decoration:none}
     .sy-report-pdf-actions {display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap;margin-bottom:12px}
@@ -98,7 +111,7 @@ def render_service_reports(workflow, *, pdf_preview=False):
                 "data-testid=service-task-hours")
             ui.tab("fairness", label=L("公平負擔", "Fairness load"), icon="balance").props(
                 "data-testid=service-fairness")
-            ui.tab("period", label=L("期間總結與趨勢", "Period summary and trend"), icon="insights").props(
+            ui.tab("period", label=L("期間總結與趨勢", "Summary & trends"), icon="insights").props(
                 "data-testid=service-period")
         with ui.tab_panels(tabs, value="hours", animated=False, keep_alive=True).classes("w-full bg-transparent"):
             with ui.tab_panel("hours").classes("px-0").props("data-testid=service-hours-panel"):
@@ -186,7 +199,31 @@ def render_service_reports(workflow, *, pdf_preview=False):
         retry.on_click(lambda: load_fairness(refresh=True))
 
 
-def _render_coverage_issues(report, *, language):
+def _render_period_totals(report, *, language):
+    from nicegui_app.services.period_report_export import supervisor_count_label
+
+    na = L("不適用", "N/A")
+
+    def assigned(count, required):
+        return f"{count:,} / {required:,}" if required else na
+
+    with ui.element("dl").classes("sy-period-totals"):
+        for label, value in (
+            (L("人手安排率", "Staffing rate"), na if report.coverage_rate is None else f"{report.coverage_rate:.2f}%"),
+            (L("已安排／所需人次", "Assigned / required"), assigned(report.active_assignment_count, report.recorded_slot_count)),
+            (supervisor_count_label(report, language=language), assigned(report.assist_filled_count, report.assist_required_count)),
+            (L("已安排當值", "Scheduled time"), L(f"{report.scheduled_minutes:,} 分鐘", f"{report.scheduled_minutes:,} min")),
+            (L("已安排負擔", "Scheduled workload"), L(f"{report.workload_points:g} 分", f"{report.workload_points:g} pts")),
+            (L("已發布週數", "Published weeks"), f"{report.published_week_count:,}"),
+        ):
+            with ui.element("div"):
+                with ui.element("dt"):
+                    ui.label(label)
+                with ui.element("dd"):
+                    ui.label(value)
+
+
+def _render_coverage_issues(report, *, language, exclusions):
     from nicegui_app.ui.roster_tasks import detail_destination
 
     issues = report.coverage_issues
@@ -206,9 +243,12 @@ def _render_coverage_issues(report, *, language):
             location=f"{duty} · {issue.start}–{issue.end}",
             state=issue.state, status=labels[issue.state], count=issue.count))
     vacancies = report.vacant_slot_count
-    with ui.expansion(L(f"空缺及停開安排（{vacancies} 個空缺）", f"Vacancies and closures ({vacancies} vacant)"),
-            icon="event_busy").classes("w-full").props("data-testid=period-coverage-details"):
-        options = {"all": L("全部", "All"), "vacant": labels["vacant"], "closed": L("停開安排", "Closures")}
+    excluded = report.day_closed_count + report.business_closed_count + report.unavailable_count
+    title = (L(f"空缺及停開安排（{vacancies} 個空缺）", f"Vacancies and closures ({vacancies} vacant)")
+             if vacancies else L(f"停開或不安排（{excluded} 席）", f"Excluded duties ({excluded})"))
+    with ui.expansion(title, icon="event_busy").classes("w-full").props("data-testid=period-coverage-details"):
+        ui.label(exclusions).classes("text-sm")
+        options = {"all": L("全部", "All"), "vacant": labels["vacant"], "closed": L("停開或不安排", "Excluded")}
         duties = sorted({row["duty"] for row in rows})
         with ui.row().classes("w-full flex-wrap gap-3"):
             selected = ui.select(options, label=L("狀態", "Status"), value="vacant" if vacancies else "closed").classes(
@@ -260,14 +300,14 @@ def _render_period_summary(workflow, *, pdf_preview=False):
     from nicegui_app.services.period_report import report_weeks
     from nicegui_app.services.period_report_export import (
         build_period_report_json, build_period_report_pdf, period_allocation_label, period_domain_label,
-        period_exclusions, period_fairness_source_label, period_scope_notes, period_summary_metrics, period_version_label,
+        period_exclusions, period_fairness_source_label, period_scope_notes, period_version_label,
         supervisor_count_label,
     )
     from nicegui_app.ui.reference_details import reference_details
     demo = is_demo_export()
     member = getattr(workflow, "access_mode", None) is AccessMode.MEMBER
     pdf_preview = pdf_preview and member
-    today = date.today()
+    today = datetime.now(ZoneInfo("Asia/Hong_Kong")).date()
     monday = today - timedelta(days=today.weekday())
     state = {"report": None, "selection": None, "busy": False, "epoch": 0}
     statement = {"person": None, "buttons": []}
@@ -282,11 +322,11 @@ def _render_period_summary(workflow, *, pdf_preview=False):
             with ui.element("label").classes("flex items-center gap-2 min-h-11"):
                 ui.element("input").props(f'type=radio name=period-domain value={value}' + (" checked" if value == "dated" else ""))
                 ui.label(label)
-    with ui.row().classes("w-full gap-4 flex-wrap"):
-        start = ui.input(L("起始週（星期一）", "First week (Monday)"), value=monday.isoformat()).props(
-            "type=date data-testid=period-start").classes("flex-1 min-w-40")
-        end = ui.input(L("最後一週（星期一）", "Last week (Monday)"), value=monday.isoformat()).props(
-            "type=date data-testid=period-end").classes("flex-1 min-w-40")
+    with ui.element("div").classes("sy-report-dates"):
+        start = ui.input(L("首週星期一", "First week (Mon)"), value=monday.isoformat()).props(
+            "type=date data-testid=period-start")
+        end = ui.input(L("末週星期一", "Last week (Mon)"), value=monday.isoformat()).props(
+            "type=date data-testid=period-end")
     with ui.row().classes("w-full items-center flex-wrap gap-2"):
         generate = ui.button(L("生成期間總結", "Generate period summary"), icon="analytics").props(
             "unelevated no-caps data-testid=period-generate")
@@ -376,22 +416,23 @@ def _render_period_summary(workflow, *, pdf_preview=False):
         with result_area:
             language = "en" if current_locale() == "en" else "zh"
             scope_label = period_domain_label(report.source_domain, language=language)
-            bounds = date_range_text(report.period_start, report.period_end)
-            week_label = (L(f"{bounds} 起的一週", f"Week of {bounds}") if report.period_start == report.period_end else
-                          L(f"起止週（星期一） · {bounds}", f"Weeks starting {bounds}"))
-            ui.label(f"{scope_label} · {week_label}").props("data-testid=period-reviewed-scope")
-            coverage, *metrics = period_summary_metrics(report, language=language)
-            ui.label(coverage).classes("text-lg font-semibold")
-            with ui.row().classes("w-full gap-x-5 gap-y-1"):
-                for metric in metrics:
-                    ui.label(metric)
-            if report.source_domain == "dated":
-                ui.label(L("人手及時數按發布更表計算。未當值更正會扣減公平負擔。",
-                    "Coverage and hours follow the issued roster. Recorded non-service reduces fairness load.")).classes(
-                    "text-sm").props("data-testid=period-fairness-scope")
-            ui.label(period_exclusions(report, language=language)).classes("text-sm")
-            if report.source_domain == "dated":
-                _render_coverage_issues(report, language=language)
+            bounds = date_range_text(report.period_start, report.period_end + timedelta(days=4))
+            with ui.row().classes("w-full gap-x-3 gap-y-0 items-baseline").props("data-testid=period-reviewed-scope"):
+                ui.label(scope_label)
+                ui.label(bounds).classes("font-semibold")
+            if report.published_week_count:
+                _render_period_totals(report, language=language)
+                exclusions = period_exclusions(report, language=language)
+                if report.source_domain == "dated":
+                    ui.label(L("人手及時數按已發布更表計算。記錄未當值會扣減公平排序的次數及負擔。",
+                        "Staffing and hours use the published roster. Recording a missed duty reduces the count and workload used for fairness.")).classes(
+                        "text-sm").props("data-testid=period-fairness-scope")
+                    _render_coverage_issues(report, language=language, exclusions=exclusions)
+                else:
+                    ui.label(exclusions).classes("text-sm")
+            else:
+                ui.label(L("這段期間沒有已發布的常規週表。請另選日期或核對資料來源。",
+                           "No regular rosters were published for these weeks. Try different dates or check the source."))
             with ui.expansion(L("統計方式", "How figures are calculated")).classes("w-full").props(
                     "data-testid=period-calculation-details"):
                 for note in period_scope_notes(report, language=language):
@@ -456,8 +497,6 @@ def _render_period_summary(workflow, *, pdf_preview=False):
                      (("min", L("最低", "Min")), ("median", L("中位數", "Median")), ("max", L("最高", "Max")),
                       ("spread", L("差距", "Spread")), ("sigma", L("標準差", "Population σ")), ("n", L("人數", "People")))],
                     label=L("累積公平趨勢", "Cumulative fairness trend"), classes="sy-responsive-table--wide")
-            else:
-                ui.label(L("這個範圍沒有已發布常規週，無法計算人手安排率。", "No published regular weeks in this range; staffing rate is not applicable."))
             with ui.expansion(L("逐人安排與來源版本", "Individual allocations and source versions")):
                 for person in report.contributions:
                     for entry in person.allocations:
@@ -567,7 +606,7 @@ def _render_service_hours(workflow, *, pdf_preview=False):
     statement = {"person": None, "button": None}
     appearance = AppearanceInput()
     palette = None
-    today = date.today()
+    today = datetime.now(ZoneInfo("Asia/Hong_Kong")).date()
     start_year = today.year if today.month >= 9 else today.year - 1
     with ui.column().classes("sy-service-report"):
         ui.label(L("已編排服務時數", "Scheduled service hours")).classes("text-xl font-semibold")
@@ -579,9 +618,9 @@ def _render_service_hours(workflow, *, pdf_preview=False):
                     ui.element("input").props(f'type=radio name=service-mode value={value} data-testid=service-mode-{value}'
                                               + (" checked" if value == "all" else "")).classes("w-5 h-5")
                     ui.label(label)
-        with ui.row().classes("w-full gap-3 flex-wrap"):
-            start = ui.input(L("開始日期（包括）", "Start date (inclusive)"), value=f"{start_year}-09-01").props("type=date data-testid=service-start").classes("grow basis-48")
-            end = ui.input(L("結束日期（包括）", "End date (inclusive)"), value=today.isoformat()).props("type=date data-testid=service-end").classes("grow basis-48")
+        with ui.element("div").classes("sy-report-dates"):
+            start = ui.input(L("開始日期（包括）", "Start date (inclusive)"), value=f"{start_year}-09-01").props("type=date data-testid=service-start")
+            end = ui.input(L("結束日期（包括）", "End date (inclusive)"), value=today.isoformat()).props("type=date data-testid=service-end")
         with ui.row().classes("w-full items-center flex-wrap gap-2"):
             generate = ui.button(L("生成時數報表", "Generate hours report"), icon="analytics").props(
                 "unelevated no-caps data-testid=service-generate")
@@ -720,7 +759,7 @@ def _render_service_hours(workflow, *, pdf_preview=False):
             if pdf_preview:
                 appearance_section.set_visibility(True)
             with result_area:
-                ui.label(f"{duration_text(report.total_minutes)} · {len(report.people)} " + L("人", "people")).classes("text-xl font-semibold").props("data-testid=service-total")
+                total = ui.label().classes("text-xl font-semibold").props("data-testid=service-total")
                 with ui.row().classes("w-full flex-wrap gap-x-4 gap-y-1 text-sm"):
                     ui.label(date_range_text(report.start, report.end)).props("data-testid=service-reviewed-range")
                     ui.label(report_scope_label(report.mode, language="en" if current_locale() == "en" else "zh")).props("data-testid=service-reviewed-mode")
@@ -732,33 +771,42 @@ def _render_service_hours(workflow, *, pdf_preview=False):
                 if not report.people:
                     ui.label(L("此範圍沒有有效發布安排；撤回、停開及空缺不計時數。", "No effective assignments in this range; withdrawn, closed and vacant seats do not count.")).props("data-testid=service-empty")
                 ordered = sorted(report.people, key=lambda person: (published_names(person), person.person_id))
-                sort_order = ui.select({
-                    "name": L("姓名", "Name"),
-                    "minutes_asc": L("服務分鐘由少至多", "Fewest service minutes first"),
-                    "minutes_desc": L("服務分鐘由多至少", "Most service minutes first"),
-                }, label=L("個人服務時數排序", "Sort individual service hours"), value="name").props(
-                    "data-testid=service-hours-sort"
-                ) if ordered else None
+                if ordered:
+                    with ui.row().classes("w-full items-center gap-x-4 gap-y-1"):
+                        sort_order = ui.select({
+                            "name": L("姓名", "Name"),
+                            "count_asc": L("次數由少至多", "Fewest duties first"),
+                            "count_desc": L("次數由多至少", "Most duties first"),
+                            "minutes_asc": L("時數由少至多", "Shortest time first"),
+                            "minutes_desc": L("時數由多至少", "Longest time first"),
+                        }, label=L("排列次序", "Sort by"), value="name").classes("sy-hours-order").props("data-testid=service-hours-sort")
+                        minutes = ui.checkbox(L("以分鐘顯示", "Show minutes")).props("data-testid=service-hours-minutes")
                 people_area = ui.column().classes("w-full gap-0")
                 offset = {"value": 0}
 
                 def render_people():
-                    order = sort_order.value if sort_order is not None else "name"
+                    show_minutes = bool(ordered and minutes.value)
+                    duration = f"{report.total_minutes} " + L("分鐘", "min") if show_minutes else duration_text(report.total_minutes)
+                    total.set_text(f"{duration} · {len(ordered)} " + L("人", "people"))
+                    order = sort_order.value if ordered else "name"
                     people = ordered if order == "name" else sorted(
-                        ordered, key=lambda person: person.total_minutes, reverse=order == "minutes_desc",
+                        ordered,
+                        key=lambda person: len(person.entries) if order.startswith("count_") else person.total_minutes,
+                        reverse=order.endswith("_desc"),
                     )
                     people_area.clear()
                     with people_area:
                         if ordered:
                             _render_responsive_table(
-                                rows=[{"name": published_names(person), "duration": duration_text(person.total_minutes),
-                                       "minutes": person.total_minutes}
+                                rows=[{"name": published_names(person), "count": len(person.entries),
+                                       "duration": person.total_minutes if show_minutes else duration_text(person.total_minutes)}
                                       for person in people[offset["value"]:offset["value"] + 20]],
                                 columns=[{"field": "name", "label": L("姓名", "Name")},
-                                         {"field": "duration", "label": L("時數", "Duration"), "align": "right"},
-                                         {"field": "minutes", "label": L("分鐘", "Minutes"), "align": "right"}],
+                                         {"field": "count", "label": L("編排次數", "Duties"), "align": "right"},
+                                         {"field": "duration", "label": L("分鐘", "Minutes") if show_minutes else L("時數", "Duration"),
+                                          "align": "right"}],
                                 label=L("個人服務時數", "Individual service hours"),
-                                test_id="service-hours-people-table",
+                                classes="sy-hours-list", test_id="service-hours-people-table",
                             )
                         if len(ordered) > 20:
                             def turn(delta):
@@ -772,8 +820,9 @@ def _render_service_hours(workflow, *, pdf_preview=False):
                     offset["value"] = 0
                     render_people()
 
-                if sort_order is not None:
+                if ordered:
                     sort_order.on_value_change(change_sort)
+                    minutes.on_value_change(lambda _: render_people())
                 render_people()
                 details = ui.expansion(L("單人明細與來源版本", "Individual details and source versions")).props("data-testid=service-details")
                 mounted = {"value": False}

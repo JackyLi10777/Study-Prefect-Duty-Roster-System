@@ -7,7 +7,7 @@ read selects metadata only, without decoding documents or calculating schedules.
 from hashlib import sha256
 from calendar import monthrange
 from collections import Counter
-from datetime import date, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import json
 import re
 
@@ -21,6 +21,7 @@ from nicegui_app.persistence.models import (
 )
 from nicegui_app.persistence.member_exchanges import ACTIVE
 from nicegui_app.services.member_authorization import member_business_time, resolve_actor
+from nicegui_app.services.member_exchange_timing import recipient_stop_time
 from nicegui_app.services.member_notifications import MemberNotifications
 from nicegui_app.services.nonservice_corrections import OPERATION as CORRECTION, current_exclusions
 from nicegui_app.services.phase_b import coordination_revision, own_duty_status
@@ -105,7 +106,8 @@ def _next_reply(exchanges, account_id, now, reference):
     for row in exchanges:
         if row.status != "WAITING_RECIPIENT" or row.applicant_id == account_id or row.needs_recheck:
             continue
-        due = min((d for d in (row.reply_deadline, row.final_deadline) if d is not None), default=None)
+        stop = datetime.fromisoformat(row.reply_stop.removesuffix("Z")) if row.reply_stop else None
+        due = min((d for d in (row.reply_deadline, row.final_deadline, stop) if d is not None), default=None)
         if due is None or now < due:
             waiting.append((due, row))
     if not waiting:
@@ -113,6 +115,30 @@ def _next_reply(exchanges, account_id, now, reference):
     due, first = min(waiting, key=lambda item: (item[0] is None, item[0], item[1].created_at))
     return {"id": first.id, "count": len(waiting),
             "due": due.replace(tzinfo=timezone.utc).astimezone(reference.tzinfo).isoformat() if due else None}
+
+
+def _swap_comparison(publication, recipient, sides):
+    """Show only the recipient's two duties while both original seats still match."""
+    from nicegui_app.persistence.member_exchanges import assignment, receiving_scopes, same_assignment
+    from nicegui_app.services.dated_document import service_display_fields
+    from nicegui_app.services.member_exchange_validation import seat, seat_value
+
+    if publication is None:
+        return None
+    before, after = json.loads(sides)
+    try:
+        parties, _ = receiving_scopes({"before": before, "after": after})
+        if parties[1] != recipient:
+            return None
+        keys = [seat(seat_value(item)) for item in before]
+        if not all(same_assignment(assignment(publication, key), item) for key, item in zip(keys, before)):
+            return None
+    except (ValueError, KeyError, TypeError):
+        # The full request remains available for review. Do not present stale arrangements.
+        return None
+    fields = ("date", "post", "seatIndex", "room", "serviceStart", "serviceEnd")
+    return {side: {**{name: duty[name] for name in fields}, **service_display_fields(publication.plan, key)}
+            for side, duty, key in (("current", before[1], keys[1]), ("proposed", after[0], keys[0]))}
 
 
 def read_home(portal, *, revision_only=False):
@@ -131,7 +157,8 @@ def read_home(portal, *, revision_only=False):
             PublicationOccupancyRecord.person_id == actor.person.id)).all()
         exchanges = session.execute(select(MemberExchangeRecord.id, MemberExchangeRecord.version,
             MemberExchangeRecord.status, MemberExchangeRecord.needs_recheck, MemberExchangeRecord.created_at,
-            MemberExchangeRecord.applicant_id, MemberExchangeRecord.reply_deadline, MemberExchangeRecord.final_deadline)
+            MemberExchangeRecord.applicant_id, MemberExchangeRecord.reply_deadline, MemberExchangeRecord.final_deadline,
+            recipient_stop_time(actor.account.id).label("reply_stop"))
             .where(or_(MemberExchangeRecord.applicant_id == actor.account.id,
                 MemberExchangeRecord.recipient_id == actor.account.id))
             .order_by(MemberExchangeRecord.created_at.desc(), MemberExchangeRecord.id)).all()
@@ -186,18 +213,6 @@ def read_home(portal, *, revision_only=False):
             "referenceTime": reference.isoformat() if reference else None, "blockers": blockers}
         if revision_only:
             return base
-        if reply:
-            # Only this recipient's next request needs a label. The revision read never opens a proposal.
-            request_id = reply.pop("id")
-            reply["href"] = "/members/exchanges/" + request_id
-            doc = MemberExchangeRecord.document
-            kind, sender, day = session.execute(select(func.json_extract(doc, "$.kind"),
-                func.json_extract(doc, "$.before[0].name"), func.json_extract(doc, "$.before[0].date"))
-                .where(MemberExchangeRecord.id == request_id, MemberExchangeRecord.recipient_id == actor.account.id)).one()
-            if kind in (None, "DIRECT", "ONE_WAY_COVER", "RECIPROCAL_COVER"):
-                reply.update(action="swap" if kind in (None, "DIRECT") else "cover", sender=sender, date=day)
-            elif kind in ("DRAFT_RECIPROCAL_RETURN", "RECIPROCAL_RETURN", "RECIPROCAL_RECONFIRM", "RECIPROCAL_WAIVER"):
-                reply.update(action="return")
         # Reuse the canonical reader: source, command, transition and exception
         # proofs are checked in this same transaction, not exposed to the browser.
         publications = workflow._current_publications(session)
@@ -206,6 +221,24 @@ def read_home(portal, *, revision_only=False):
         if expected != {_occupancy_key(r) for r in occupied}:
             raise WorkflowConflictError("The effective duty index needs recovery review.")
         by_id = {p.identity.value: p for p in publications}
+        if reply:
+            # Only open the recipient's next proposal. Never load request reasons or contacts.
+            request_id = reply.pop("id")
+            reply["href"] = "/members/exchanges/" + request_id
+            doc = MemberExchangeRecord.document
+            schedule, kind, sender, day, sides = session.execute(select(MemberExchangeRecord.schedule_id,
+                func.json_extract(doc, "$.kind"), func.json_extract(doc, "$.before[0].name"),
+                func.json_extract(doc, "$.before[0].date"), func.json_extract(doc, "$.before", "$.after"))
+                .where(MemberExchangeRecord.id == request_id, MemberExchangeRecord.recipient_id == actor.account.id)).one()
+            if kind in (None, "DIRECT"):
+                reply.update(action="swap", sender=sender, date=day)
+                comparison = _swap_comparison(by_id.get(schedule), actor.person.id, sides)
+                if comparison:
+                    reply["comparison"] = comparison
+            elif kind in ("ONE_WAY_COVER", "RECIPROCAL_COVER"):
+                reply.update(action="cover", sender=sender, date=day)
+            elif kind in ("DRAFT_RECIPROCAL_RETURN", "RECIPROCAL_RETURN", "RECIPROCAL_RECONFIRM", "RECIPROCAL_WAIVER"):
+                reply.update(action="return")
         duties = _duties_with_actions(session, actor, temporal_context, publications, occupied)
         duties.sort(key=lambda d: (d["date"], d["serviceStart"], d["seat"], d["scheduleId"]))
         upcoming = []

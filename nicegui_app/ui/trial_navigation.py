@@ -140,6 +140,8 @@ def _navigation_destination(value, *, operator=False, trial=False):
 
     query = parse_qs(parsed.query, keep_blank_values=True)
     allowed = {'page', 'view', 'filter', 'year', 'week', 'publication', 'identity', 'request_id', 'stage', 'draft', 'task'}
+    if path == '/members/help' and query == {'reader': ['true']}:
+        allowed.add('reader')
     if path == '/members/notifications':
         order, focus, position = query.get('order', ['latest']), query.get('focus', []), query.get('position', [])
         if (len(order) != 1 or order[0] not in {'latest', 'deadline'}
@@ -476,6 +478,10 @@ def page_location(path, query, context, roots, labels):
         '/members/security/manage?task=teacher-access': '/members/security/manage',
         '/members/security/manage?task=study': '/members/security/manage',
     }
+    if path == '/members/help' and query.get('reader') == 'true':
+        key = '/members/help?reader=true'
+        parents[key] = '/members/rosters'
+        labels = {**labels, key: _word('老師閱表說明', 'Teacher reader guide')}
     if path=='/members/head/rosters' and query.get('mode') in {'cp','custom'}:
         mode=query['mode'];identity=query.get('cp_edit' if mode=='cp' else 'custom_edit','')
         if re.fullmatch(r'DRAFT-[0-9a-f]{32}',identity):

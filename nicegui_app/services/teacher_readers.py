@@ -109,7 +109,7 @@ class TeacherReaders:
             raise ValueError('Select an exact reader identity.')
         if type(expected_version) is not int or expected_version < 0 or action not in {'grant', 'revoke'}:
             raise ValueError('Select an explicit version-bound capability action.')
-        name, reason = checked_text(name, 120), checked_text(reason, 1000)
+        name, reason = checked_text(name, 120), checked_text(reason, 1000, required=False)
         email = (new_login_email(email, issuer=actor.identity.issuer) if action == 'grant'
                  else normalize_member_email(email))
         current = session.get(TeacherReaderRecord, reader_id)

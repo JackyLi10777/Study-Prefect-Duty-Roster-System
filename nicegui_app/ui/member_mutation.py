@@ -65,6 +65,12 @@ class MemberMutation:
         self.result_link = ui.link(L("查看已提交結果", "View submitted result"), "/members").classes("min-h-11 workbench-result-link").props(f"data-testid={test_id}-result")
         self.result_link.set_visibility(False)
 
+    def move_feedback(self, parent):
+        """Keep the original recovery actions beside their live result when a form is rearranged."""
+        for control in (self.receipt, self.retry, self.result_link, self.details):
+            if control is not None:
+                control.move(parent)
+
     def dispose(self):
         if self.disposed:
             return

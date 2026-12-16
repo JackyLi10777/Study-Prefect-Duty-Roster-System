@@ -13,6 +13,10 @@ from nicegui_app.ui.shell import _sign_out
 from nicegui_app.ui.date_display import date_selection_text
 
 
+def _school_day():
+    return datetime.now(timezone(timedelta(hours=8))).date().isoformat()
+
+
 def reader_order(publications, today):
     # Only count real service dates. CP and custom rosters can have gaps.
     def priority(index):
@@ -80,6 +84,7 @@ async def teacher_rosters(identity: str | None = None):
         def render(snapshot, can_record):
             if not alive():
                 return
+            today = state['school_day'] = _school_day()
             content.clear()
             with content:
                 with ui.row().classes('teacher-reader-actions w-full') as reader_actions:
@@ -91,9 +96,10 @@ async def teacher_rosters(identity: str | None = None):
                     elif can_record is None:
                         ui.label(L('暫時未能核對出席紀錄權限，請重新載入。',
                             'Could not check attendance access. Reload to try again.')).props('role=status')
-                    if not getattr(protected, '_trial_navigation_enabled', False):
+                    # Reader-only navigation already includes this guide. Mixed roles have a team menu.
+                    if getattr(client, '_sy_navigation_role_key', (None,))[0] != 'teacher':
                         guarded_navigation_link(ui.link(L('閱表說明', 'Reader guide'),
-                            '/members/help#published-rosters')).props('data-testid=reader-help-link')
+                            '/members/help?reader=true#published-rosters')).props('data-testid=reader-help-link')
                 rosters = snapshot['publications']
                 if not rosters:
                     ui.label(L('暫時沒有已發布的更表。',
@@ -104,7 +110,7 @@ async def teacher_rosters(identity: str | None = None):
                     return item['title'] or {'weekly': L('常規週表', 'Weekly roster'),
                         'cp': L('CP 更表', 'CP roster'), 'custom': L('自訂更表', 'Custom roster')}[item['mode']]
 
-                order = reader_order(rosters, datetime.now(timezone(timedelta(hours=8))).date().isoformat())
+                order = reader_order(rosters, today)
                 selected = next((i for i in order if rosters[i]['id'] == state['selection']), order[0])
                 panels = []
                 if len(rosters) > 1:
@@ -140,7 +146,8 @@ async def teacher_rosters(identity: str | None = None):
                         def refuse_action(_event):
                             # A forged client action never obtains a workflow writer.
                             raise PermissionError('Published-roster reader controls are read-only.')
-                        RosterWorkspace(with_period_heading(reader_workspace_model(roster)), on_action=refuse_action).props('data-testid=reader-roster')
+                        model = with_period_heading(reader_workspace_model(roster))
+                        RosterWorkspace(model, on_action=refuse_action, reader_today=today).props('data-testid=reader-roster')
         async def initialize():
             if not alive() or state['loading']:
                 return
@@ -189,6 +196,7 @@ async def teacher_rosters(identity: str | None = None):
             # when the selected publication does not change.
             with live_host:
                 MemberLive(service, {'readVersion': snapshot['readVersion']}, home=False,
+                    refresh_due=lambda: state['school_day'] != _school_day(),
                     on_change=refresh, on_denied=denied, on_stale=stale).classes('w-full').props('data-testid=reader-live')
 
         await initialize()

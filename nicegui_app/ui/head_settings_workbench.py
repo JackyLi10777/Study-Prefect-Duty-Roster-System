@@ -38,8 +38,7 @@ class MembershipDesk:
                 review_heading(L('核對資料', 'Review and confirm'), level=3)
                 self.confirmation = ui.column().classes('w-full gap-3')
 
-    def arrange(self, *, search, history, classification, year, dates, profile, availability, options, confirmation, status):
-        status.move(self.feedback)
+    def arrange(self, *, search, history, classification, year, dates, profile, availability, options, confirmation):
         for container, controls in ((self.search, search), (self.history, (history,)),
                 (self.classification, (classification,)), (self.year, (year,)), (self.dates, dates),
                 (self.profile, profile), (self.availability, availability), (self.options, options),

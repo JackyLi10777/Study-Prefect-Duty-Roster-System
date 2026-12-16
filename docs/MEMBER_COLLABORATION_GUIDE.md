@@ -63,6 +63,27 @@ Use **Undo changes** to discard unsaved edits. If your current days changed
 elsewhere, check the combined selection before keeping your edits or resetting.
 Keeping edits still requires confirmation.
 
+## Replying to a swap
+
+Open **Awaiting my reply** on **My duties** to compare your current duty with the proposed swap.
+Select **View request** to reply. Check the time shown on the request. If the reply window
+has ended, keep following the published roster until your duties change.
+
+## Reading published rosters
+
+Teachers with reader access can check the dates and version of each published roster. Use **Switch roster** to choose another roster. **Daily view** opens on today’s date if listed, or the first date on the roster. Today’s date is underlined and updates on the next refresh after midnight. Switching to **Period overview** and back keeps the selected date. Refresh checks current access and publications and clears the roster if access has ended.
+
+The Head can grant or revoke access under **Teacher reader access**. Check the school email, especially if two accounts have the same name. A reason is optional. Select **Review access change**, check the details, tick the confirmation box and select **Confirm and save**. If the result is unclear, select **Retry original action**. If the change was saved but its backup is pending, select **Check backup status**. If the page could not refresh after saving, select **Reload access record**. Once saved, choose **Add another teacher** or **Edit access**.
+
+Use the same or a newer version of Service Weave to reopen records saved without an access reason.
+Earlier versions required a reason and cannot read those records.
+
+## Checking the team's hours
+
+In the service report, sort the list by name, number of assignments or scheduled time.
+Switch between hours and minutes to compare totals without changing the order.
+Each assigned slot counts once. Check actual attendance separately.
+
 ## Shared devices
 
 Choose **Log out** and wait for confirmation. If you used Cloudflare Access,

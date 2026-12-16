@@ -213,7 +213,7 @@ TOPICS = (
 
 **Expired or invalidated:** a WhatsApp reply cannot substitute for website consent. Review current duties and submit a new proposal if appropriate.""")),
     ("status", "member", ("從通知處理調更與查看結果", "Work from notifications and check the result"), (
-        """1. **待你回覆：** 查看申請後選擇同意或不同意。若顯示「等待對方回覆」，就等候受邀人回覆。回覆前現行當值照舊。
+        """1. **待你回覆**　收到互調申請時，可在「我的當值」展開「待我回覆」比較安排。按「查看申請」，在期限前選擇同意或不同意。若顯示「等待對方回覆」，請等候受邀人回覆。
 2. **等待 Head 審核：** Head 下一步處理；雙方同意不等於批准或生效。
 3. **已同意，等待套用**　申請人或對方核對後，按「確認更新更表」。如補當值安排仍在草稿內，要等 Head 發布更表後才生效。
 4. **調更已生效**　 返回「我的當值」核對現行安排。舊收據和下載檔案可能是歷史版本。
@@ -224,7 +224,7 @@ TOPICS = (
 **從通知接續：** 在同一分頁從「我的通知」進入互調、代崗或補當值並取得已確認的收據後，可用「返回原通知檢視」回到原篩選、排序及頁次。若有「處理下一項」，點按後會按當前權限重新尋找後續待辦，可能已無下一項。兩個入口都不會把通知標記已讀或封存。
 
 **失敗與備份：** 結果未明時留在原頁，用原操作的查回或重試入口確認。「已提交，備份待處理」已有收據；交由獲授權維護者處理備份，切勿重送。""",
-        """1. **Your reply is needed:** read the request and choose whether to agree. If it says **Waiting for counterpart**, the invited member replies next. Keep your current duty while the reply is pending.
+        """1. **Your reply is needed** — On **My duties**, open **Awaiting my reply** to compare a proposed swap. Select **View request** to review and reply before the deadline. If you see **Waiting for counterpart**, the invited member replies next.
 2. **Awaiting Head review:** Head acts next. Bilateral consent is neither approval nor effectiveness.
 3. When a change is **Agreed** and awaiting application, the applicant or counterpart can select **Apply to current roster** after checking the details. A return duty on a draft takes effect when the Head publishes the roster.
 4. When you see **Duty change effective**, return to **My duties**. Old receipts/downloads may describe historical versions.

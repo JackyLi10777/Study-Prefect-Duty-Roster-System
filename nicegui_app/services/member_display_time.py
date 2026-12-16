@@ -3,6 +3,18 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 
+def exchange_deadlines(zone, request, stop=None):
+    """Keep receipt timestamps intact. Only pending replies can have an earlier cutoff."""
+    reply, final = request["replyDeadline"], request["effectiveFinalDeadline"]
+    if request["status"] == "WAITING_RECIPIENT":
+        # All three are stored UTC instants in the same seconds-only ISO format.
+        reply = min((value for value in (reply, final, stop) if value), default=None)
+    display = school_deadlines(zone, reply=reply, final=final)
+    if reply != request["replyDeadline"]:
+        display["replyCutoffUtc"] = reply
+    return display
+
+
 def school_deadlines(zone, *, reply, final):
     def local(value):
         if not zone or not value:

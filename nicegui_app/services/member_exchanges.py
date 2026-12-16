@@ -22,7 +22,8 @@ from nicegui_app.persistence.models import (ExchangeEventRecord, ExchangeReserva
     MemberAccountRecord, MemberExchangeRecord)
 from nicegui_app.services import member_availability_coordination as publications
 from nicegui_app.services.member_authorization import member_business_time
-from nicegui_app.services.member_display_time import school_deadlines
+from nicegui_app.services.member_display_time import exchange_deadlines
+from nicegui_app.services.member_exchange_timing import recipient_stop_time
 from nicegui_app.services.workflow_types import WorkflowConflictError
 from nicegui_app.services.member_exchange_validation import (
     seat, seat_value, requested_weekdays, reviewed_exceptions, active_party, regular_publication, live_exchange, proposed_correction)
@@ -287,12 +288,18 @@ class MemberExchanges:
             "effectiveFinalDeadline": utc(request.final_deadline),
             "createdAt": utc(request.created_at), "updatedAt": utc(request.updated_at)}
 
-    def _read_output(self, request, account, timezone, session):
+    def _read_output(self, request, account, timezone, session, stop, now):
         result = self._output(request, account)
         result["proposal"] = display_proposal(self.workflow, session, result["proposal"])
-        result["displayTime"] = school_deadlines(
-            timezone, reply=result["replyDeadline"], final=result["effectiveFinalDeadline"],
-        )
+        display = result["displayTime"] = exchange_deadlines(timezone, result, stop)
+        if request.status == "WAITING_RECIPIENT":
+            # A timeout ends all decisions. After a policy cutoff the recipient can
+            # still decline and the applicant can still withdraw until settlement.
+            if request.reply_deadline is not None and now >= request.reply_deadline:
+                display["replyClosed"] = "timeout"
+            elif ((request.final_deadline is not None and now >= request.final_deadline)
+                  or (stop and now >= datetime.fromisoformat(stop.removesuffix("Z")))):
+                display["replyClosed"] = "cutoff"
         return result
 
     def _request(self, session, identity, *, head=False, expected_version=None):
@@ -345,10 +352,12 @@ class MemberExchanges:
             total = session.scalar(select(func.count()).select_from(query.subquery()))
             pages = max(1, (total+19)//20)
             page = min(page, pages)
-            records = session.scalars(query.order_by(MemberExchangeRecord.created_at.desc(), MemberExchangeRecord.id).offset((page-1)*20).limit(20))
+            records = session.execute(query.add_columns(recipient_stop_time()).order_by(
+                MemberExchangeRecord.created_at.desc(), MemberExchangeRecord.id).offset((page-1)*20).limit(20))
             _, policy = self.portal._policy(session)
+            now = self.workflow._now()
             return {"page": page, "pages": pages, "total": total,
-                    "items": [self._read_output(item, account, policy.timezone, session) for item in records]}
+                    "items": [self._read_output(item, account, policy.timezone, session, stop, now) for item, stop in records]}
 
     def detail(self, identity, *, head=False):
         self.portal._guard()
@@ -371,7 +380,10 @@ class MemberExchanges:
                     if json.loads(request.document).get("kind") in RETURN_DISPOSITIONS:
                         retire = request.status in ACTIVE
                         fresh_target = {"draftId": request.draft_id, "scheduleId": request.schedule_id}
-            return {**self._read_output(request, account, policy.timezone, session), "administrativeExceptionAvailable": exception,
+            stop = session.scalar(select(recipient_stop_time()).where(
+                MemberExchangeRecord.id == identity)) if request.status == "WAITING_RECIPIENT" else None
+            return {**self._read_output(request, account, policy.timezone, session, stop, self.workflow._now()),
+                "administrativeExceptionAvailable": exception,
                 "administrativeRetirementAvailable": retire, "administrativeFreshTarget": fresh_target,
                 "restoration": restoration, "events": [{"version": item.version, "action": item.action,
                 "basis": item.actor_basis, "createdAt": utc(item.created_at), "evidence": json.loads(item.evidence)} for item in events]}

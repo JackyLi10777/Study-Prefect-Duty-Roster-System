@@ -37,6 +37,9 @@ const safe = (value, approved = false) => {
       || /^\/rosters\/[A-Za-z0-9_-]+(?:\/adjustments)?\/?$/.test(url.pathname));
     if (!(memberPath || operatorPath)) return null;
     const allowed = ['page','view','filter','year','week','publication','identity','request_id','stage','draft','task'];
+    if (url.pathname === '/members/help' && [...url.searchParams].length === 1 && url.searchParams.get('reader') === 'true') {
+      allowed.push('reader');
+    }
     if (url.pathname === inboxPath) {
       const order = url.searchParams.getAll('order'), focus = url.searchParams.getAll('focus');
       const views = url.searchParams.getAll('view'), position = url.searchParams.getAll('position');
