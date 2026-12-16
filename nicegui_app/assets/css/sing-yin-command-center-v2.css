@@ -487,7 +487,7 @@ body {
 
 .sy-surface,
 .sy-settings-section,
-.sy-main .sy-operations-panel,
+.sy-main .sy-operations-panel:where(:not(.sy-operations-panel--flat)),
 .sy-main .q-card {
   border: 1px solid var(--sy-v2-hairline);
   border-radius: var(--sy-v2-radius-panel);
@@ -1173,7 +1173,7 @@ body {
 
   .sy-surface,
   .sy-settings-section,
-  .sy-main .sy-operations-panel,
+  .sy-main .sy-operations-panel:where(:not(.sy-operations-panel--flat)),
   .sy-main .q-card {
     border-radius: 14px;
   }

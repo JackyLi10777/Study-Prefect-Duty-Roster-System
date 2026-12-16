@@ -1257,7 +1257,7 @@ def _render_prefect_import_body(workflow, flush_directory, tabs, protected, *, a
         _require_import_callback(page_context, Capability.DATA_IMPORT, Capability.FILE_UPLOAD)
     if not import_allowed:
         _render_restricted_capability(icon="lock")
-    with ui.column().classes("w-full gap-3"):
+    with ui.column().classes("sy-operations-panel sy-operations-panel--flat w-full gap-3"):
         ui.label(t("file_import_title")).classes("text-lg font-semibold").props("role=heading aria-level=2")
         ui.label(t("ai_import_help")).classes("text-sm text-[var(--sy-muted)] max-w-3xl")
         upload_target = ui.column().classes("w-full gap-2")
@@ -1368,7 +1368,7 @@ def _render_prefect_import_body(workflow, flush_directory, tabs, protected, *, a
             selected_sheet = problem.selected if problem else parsed.sheet_name
             with mapping_area:
                 if parsed is not None:
-                    ui.label(str(parsed.filename)).classes("font-semibold")
+                    ui.label(str(parsed.filename)).classes("w-full font-semibold break-words")
                     ui.label(t("file_import_detected", rows=len(parsed.rows), columns=len(parsed.headers))).classes(
                         "text-sm text-[var(--sy-muted)]")
 
