@@ -111,7 +111,14 @@ async def lifecycle_page(page:int=1):
                         body.clear()
                         reviewing.add(key)
                         try:
-                            data = await run.io_bound(lambda:service.preview(selected['collectionId'],selected['personId'],policy_revision=policy['policyRevision']))
+                            data = await run.io_bound(lambda: service.preview(*key, policy_revision=policy['policyRevision']))
+                            latest = data['responseRevision']
+                            if 'cohort_review_bound_exceeded' in data['blockers']:
+                                # A bounded preview reads only the first 101 revisions.
+                                # The list reports the actual maximum for this person and questionnaire.
+                                current = await run.io_bound(lambda: service.cohorts(page=cohorts['page']))
+                                latest = next((row['responseRevision'] for row in current['items']
+                                               if (row['collectionId'], row['personId']) == key), None)
                         except PermissionError:
                             denied()
                             return
@@ -124,7 +131,7 @@ async def lifecycle_page(page:int=1):
                         if body.is_deleted:
                             return
                         with body:
-                            if data['responseRevision'] != selected['responseRevision']:
+                            if latest != selected['responseRevision']:
                                 ui.label(L('回覆已更新。請重新載入紀錄再核對。',
                                     'The response has changed. Reload the records before reviewing it.')).props('role=alert')
                                 ui.button(L('重新載入紀錄','Reload records'),on_click=ui.navigate.reload).props('outline')
