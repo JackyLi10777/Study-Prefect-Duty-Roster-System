@@ -208,6 +208,7 @@ function installNavigationControls(root) {
   mobile.addEventListener('change', adapt, {signal});
   window.addEventListener('pagehide', () => controller.abort(), {once:true});
   adapt();
+  return update;
 }
 function installSiteSettings(root) {
   const settings = root.querySelector('[data-testid=trial-site-settings]');
@@ -250,7 +251,7 @@ function install() {
   const root = document.querySelector('.trial-navigation-enabled');
   const back = root?.querySelector('[data-testid=trial-context-back]');
   if (!root || !back) return false;
-  installNavigationControls(root);
+  const updateNavigationControls = installNavigationControls(root);
   installSiteSettings(root);
   if (focusArrival) {
     focusArrival = false;
@@ -269,15 +270,31 @@ function install() {
     return expected.pathname===actual.pathname && [...expected.searchParams].every(([key,value])=>actual.searchParams.get(key)===value);
   }) ? candidateOrigin : null;
   const target = origin || config.parent;
+  const sameParent = target === config.parent || (config.parent === '/members' && pathname(target) === '/members');
+  function updateBackCaption() {
+    if (!target || target === path) return;
+    const originTitle = origin && (inboxCandidate ? config.inbox || config.inboxOrigin.label
+      : config.labels[origin] || (sameParent && config.fallbackLabel) || config.labels[pathname(origin)] || remembered?.label);
+    back.textContent = config.back + ' ' + (originTitle || config.fallbackLabel || name(target));
+  }
+  root.addEventListener('sy-navigation-labels', ({detail}) => {
+    for (const key of ['title','labels','back','fallbackLabel','inbox','expand','collapse',
+      'openNavigation','closeNavigation','navigationUnavailable']) config[key] = detail[key];
+    updateNavigationControls?.();
+    updateBackCaption();
+    const theme = root.querySelector('[data-sy-theme-toggle]');
+    if (theme) {
+      const label = theme.getAttribute('aria-pressed') === 'true' ? theme.dataset.actionLight : theme.dataset.actionDark;
+      theme.setAttribute('aria-label', label);
+      theme.title = label;
+    }
+  });
   if (target && target !== path) {
     back.href = target;
     // A selected roster still belongs to My duties. Keep its query on Back.
-    const sameParent = target === config.parent || (config.parent === '/members' && pathname(target) === '/members');
     back.classList.toggle('is-parent-return', sameParent);
     // The saved return path survives a language change. Resolve its caption in the current language.
-    const originTitle = origin && (inboxCandidate ? config.inboxOrigin.label
-      : config.labels[origin] || (sameParent && config.fallbackLabel) || config.labels[pathname(origin)] || remembered?.label);
-    back.textContent = config.back + ' ' + (originTitle || config.fallbackLabel || name(target));
+    updateBackCaption();
     back.style.removeProperty('display');
     back.classList.remove('hidden');
     back.hidden = false;

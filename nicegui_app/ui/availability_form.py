@@ -6,8 +6,6 @@ from nicegui.element import Element
 from nicegui_app.services.availability_collection_types import SubmitIntent
 from nicegui_app.services.command_outcome import failure_outcome
 from nicegui_app.services.workflow_types import WorkflowConflictError
-from nicegui_app.ui.html_safety import attr
-from nicegui_app.ui.i18n import language_switch_copy
 from nicegui_app.ui.preferences import preference_set
 from nicegui_app.ui.sound import cue_for_receipt, sound_event
 
@@ -17,6 +15,12 @@ def labels(locale):
         raise ValueError('Unsupported form locale')
     return {key: zh if locale == 'zh-HK' else en for key, zh, en in (
         ('title', '可當值日登記', 'Register available days'),
+        ('pastTitle', '過往可當值日問卷', 'Previous availability questionnaire'),
+        ('pastAnswer', '這段任期已結束，回覆只供查閱。', 'This term has ended. You can still read your response.'),
+        ('pastEmpty', '這段任期已結束，沒有已儲存的回覆。', 'This term has ended. No response was saved.'),
+        ('pastDraft', '這段任期已結束，無法再提交。需要保留內容的話，請先複製。', 'This term has ended. You can no longer submit changes. Copy anything you wish to keep.'),
+        ('discard', '捨棄未儲存的修改', 'Discard unsaved changes'),
+        ('currentForm', '前往本學年問卷', 'Go to this year’s questionnaire'),
         ('intro', '選擇能準時到達當值的日子。少選日子不代表減少當值。',
             'Select days you can reliably arrive on time, taking regular commitments into account. Fewer days does not mean fewer duties.'),
         ('name', '中文姓名', 'Chinese name'), ('className', '班別', 'Class'),
@@ -100,7 +104,8 @@ class AvailabilityForm(Element, component='availability_form.js', dependencies=[
         self.resolved = True
         self.busy = False
         self.disposed = False
-        self.language_control = None
+        self.refresh_navigation = None
+        self.refresh_page_labels = None
         self._props.update(initial=snapshot, initialGeneration=self.generation, initialLocale=locale,
                            labels=labels(locale), sharedControls=shared_controls)
         self.on('submit', self.submit)
@@ -224,10 +229,10 @@ class AvailabilityForm(Element, component='availability_form.js', dependencies=[
         if view['state'] in ('denied', 'activation_required'):
             self.dispose()
 
-    def change_header_language(self, button):
+    def change_header_language(self, refresh_navigation):
         if self.disposed or self.is_deleted:
             return False
-        self.language_control = button
+        self.refresh_navigation = refresh_navigation
         self.run_method('changeLocale')
         return True
 
@@ -238,11 +243,10 @@ class AvailabilityForm(Element, component='availability_form.js', dependencies=[
         try:
             self.service.portal._guard()
             preference_set('locale', packet['locale'])
-            self.run_method('localeResult', self.generation, packet['locale'], labels(packet['locale']))
-            if self.language_control is not None and not self.language_control.is_deleted:
-                caption, action = language_switch_copy(compact=False)
-                self.language_control.set_text(caption)
-                self.language_control.props(f'aria-label="{attr(action)}"')
+            words = labels(packet['locale'])
+            if self.refresh_page_labels:
+                self.refresh_page_labels(words, self.refresh_navigation)
+            self.run_method('localeResult', self.generation, packet['locale'], words)
         except PermissionError:
             self._reply(self.captured.command_id if self.captured else None, {'outcome': 'denied'})
             self.dispose()
@@ -258,4 +262,5 @@ class AvailabilityForm(Element, component='availability_form.js', dependencies=[
         self.disposed = True
         self.captured = None
         self.service = None
+        self.refresh_page_labels = self.refresh_navigation = None
         self._props['initial'] = {}

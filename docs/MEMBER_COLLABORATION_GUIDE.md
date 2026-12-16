@@ -34,7 +34,9 @@ Head 在「風紀名單與問卷」選擇本學年。如未有問卷，按「建
 1. 按「匯入風紀名單」。可下載 Excel 範本，亦可直接選現有的 .xlsx 或 UTF-8 CSV。每人一行，保留中文姓名、班別（如 4A）及學生的 @syss.edu.hk 校內電郵。次序不限。上載中斷時，直接重新選擇檔案。如要另行整理，可在「用 AI 整理名單」複製英文提示詞。學生資料只交由校方認可的工具處理。
 2. 查看預覽。有多張工作表時可切換。同一欄可並列中英文標題，三項資料的次序可逐行不同。系統會略過標明屬於班主任或家長的聯絡欄，以及標明已過期的電郵或上學年班別。如同時有「校內電郵」和「現用校內電郵」，以後者為準。若有兩欄校內電郵而未能分辨，在「請選擇對應欄位」為全表指定欄位，毋須重排原檔。自動配對後即使手動更改，亦可按「恢復自動配對」。遇到重複或欠缺資料，預覽會先列出待核對的行。取消勾選「只顯示待核對的行」可查看全表。按原行號修正檔案後，按「更換檔案」。系統不會將不同學生所在的行互相拼合。
 3. 如有同名提示，請先核對隊員是否續任。升班後沿用原有校內電郵可接續原有帳戶。另一名同名學生則可按原有步驟匯入。確認匯入後，本學年只有名單上的普通風紀可首次登記。再次匯入可添加風紀，原有帳戶及已匯入的名單會保留。如登記電郵有誤，請在原檔更正後重新匯入。若姓名和班別相同，且風紀尚未啟用帳戶，可在預覽核對新舊電郵後確認更正。上學年經名單匯入、今年已續任的風紀亦適用。已啟用的帳戶或另行授權的電郵，請在帳戶管理處理。若儲存後顯示備份尚未完成，可按「核對備份狀態」，毋須再匯入一次。
-4. 按「開放收集」並確認，再按「複製問卷連結」。風紀可在「我的當值」或透過問卷連結用校內帳戶登入。核對姓名及班別後按「確認啟用」。如問卷已開放，在「我的當值」啟用後可直接按「填寫可當值日問卷」。匯入名單不會替風紀填寫可當值日。更改問卷答案如須待批，原已確認的日子仍然有效。新隊員的可當值日留空，待回覆生效才按所選日子排更。
+4. 按「開放收集」並確認，再按「複製問卷連結」。風紀可在「我的當值」或透過問卷連結用校內帳戶登入。核對姓名及班別後按「確認啟用」。如問卷已開放，在「我的當值」啟用後可直接按「填寫可當值日問卷」。匯入名單不會替風紀填寫可當值日。更改問卷答案如須待批，原已確認的日子仍然有效。經名單加入或續任的風紀，請在「我的可當值日」核對本學年的安排。尚未確認的日子，待回覆生效才會用來排更。
+
+任期結束前，Head 請處理待跟進的回覆並暫停收集。任期結束後，已啟用帳戶的風紀仍可查閱本人獲保留的回覆。即使沿用舊連結，亦無法修改上次的答案。如本學年已有隊籍和問卷，按「前往本學年問卷」便可直接開啟。
 
 <a id="team-list"></a>
 
@@ -43,7 +45,9 @@ Head 在「風紀名單與問卷」選擇本學年。如未有問卷，按「建
 1. In **Prefect list and questionnaire**, choose the school year. If needed, select **Create closed collection**. Then choose **Import list and manage questionnaire**. Use this list for first registration. The duty directory is for scheduling.
 2. Select **Import prefect list**. Use **Download Excel template** or choose your own .xlsx or UTF-8 CSV file. Keep each student's Chinese name, current class (e.g. 4A) and current @syss.edu.hk email on one row. The order can vary between rows. For help reformatting the file, copy the English prompt under **Prepare a list with AI**. Use only school-approved tools for student data.
 3. Check the preview. If two columns look alike, select the right one or choose **Restore automatic matching**. Correct flagged rows in the original file, then select **Change file**. Check the total before confirming the import. Further imports keep existing accounts and earlier entries.
-4. Select **Open collection**, confirm, then **Copy form link**. Share the link with the team. For first registration, each listed prefect signs in with the matching school account, checks their name and class and selects **Confirm activation**. New prefects enter their own availability.
+4. Select **Open collection**, confirm, then **Copy form link**. Share the link with the team. For first registration, each listed prefect signs in with the matching school account, checks their name and class and selects **Confirm activation**. New and returning prefects can check their days for this school year in **My availability**.
+
+Before handover, the Head should review outstanding replies and pause collection. Once your term ends, you can still read your own retained response. To answer for the new school year, use **Go to this year’s questionnaire** if it appears. If the term changed while you were typing, copy any notes you want to keep before discarding those edits.
 
 ## Weekly availability
 
