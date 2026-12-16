@@ -322,7 +322,7 @@ async def operator_guide_page() -> None:
                 navigation.register(anchor, lambda target=anchor: reveal_answer(target))
             navigation.register("guide-troubleshooting", lambda: reveal_answer("guide-issue-vacancy"))
             navigation.install()
-        _render_feedback_channel(compact=True)
+        _render_feedback_channel(source="/guide")
         ui.button(t("open_system_architecture"), icon="account_tree", on_click=lambda: navigate_to("/system-architecture")).props("flat").classes("self-start")
         render_reference_pager(previous=("/getting-started", "getting_started"), next_=("/handover", "handover"))
 

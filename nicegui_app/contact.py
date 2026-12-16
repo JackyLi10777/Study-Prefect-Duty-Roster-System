@@ -32,6 +32,6 @@ def mailto_href(email, **headers):
 
 
 FEEDBACK_EMAIL = public_operator_contact()['email']
-FEEDBACK_SUBJECT = "Sing Yin Roster feedback / 導學風紀值班系統反饋"
+FEEDBACK_SUBJECT = "Service Weave feedback / 服事經緯使用意見"
 FEEDBACK_MAILTO_URL = mailto_href(FEEDBACK_EMAIL, subject=FEEDBACK_SUBJECT)
 GITHUB_REPOSITORY_URL = "https://github.com/JackyLi10777/Study-Prefect-Duty-Roster-System"

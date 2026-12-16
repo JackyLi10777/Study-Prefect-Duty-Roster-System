@@ -361,7 +361,7 @@ def platform_page() -> None:
         _trust_section(navigation, "platform-resources-section", "platform_resources_title",
                        "platform-resources-details", render_platform_resources_section)
 
-        _render_feedback_channel(compact=True)
+        _render_feedback_channel(source="/platform")
         attribution = _trust_section(navigation, "platform-attribution-section", "co_creation_title",
                                      "platform-attribution-details", _render_co_creation)
         navigation.register("co-creation-title", lambda: attribution.set_value(True))
@@ -877,7 +877,7 @@ def system_architecture_page() -> None:
         _trust_section(navigation, "architecture-faq-section", "architecture_faq_title",
                        "architecture-faq-details", render_architecture_faq_section)
 
-        _render_feedback_channel(compact=True)
+        _render_feedback_channel(source="/system-architecture")
         navigation.install()
         reference_pager(previous=("/platform", "platform"), next_=("/engineering", "engineering"))
 
