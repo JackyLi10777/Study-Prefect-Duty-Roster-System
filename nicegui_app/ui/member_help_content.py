@@ -136,7 +136,7 @@ TOPICS = (
 - **未儲存**　修正標示的項目。如有其他更新，先核對已儲存的回覆。如連線中斷，恢復後可按「重新讀取回覆」。
 - **暫時未能確認：** 留在本頁用「查閱提交結果」核對原提交，不要另送一筆。重新查看最新回覆不能單獨證明原提交的結果。
 
-**可當值日**　「已生效」適用於常規及 Duty Supervisor 當值，CP 須另選日子。如須等候 Head 跟進，原有設定及已發布的當值安排維持不變。「暫無可當值日」生效後，不能安排常規、Duty Supervisor 或 CP 當值。
+**可當值日**　「已生效」適用於常規及 Duty Supervisor 當值，CP 須另選日子。更改待 Head 跟進時，仍按已確認的可當值日排更，已發布的當值不變。「暫無可當值日」生效後，不能安排常規、Duty Supervisor 或 CP 當值。
 
 **注意：** 未儲存輸入只保留在目前頁面，不保證離開後可找回。權限失效不表示原提交已取消。""",
         """1. Open the link from your Head and sign in with the school account on the list. On first use, check your name and class, select **Confirm activation**, then **Open questionnaire**. If your details are wrong or you cannot activate your account, contact the Head.
@@ -150,7 +150,7 @@ TOPICS = (
 - **Not saved**　Correct the marked fields. Check any newer response before saving. After a disconnection, select **Refresh response** when back online.
 - **Cannot yet confirm:** stay on this page and **Check submission result** for the original command; do not send another submission. Reading the latest response alone does not establish that command's outcome.
 
-**Availability:** **Applied** sets Regular and Duty Supervisor availability. **Head follow-up needed** keeps previous availability; published duties are not changed directly. CP days are selected separately. Applied **No available weekday** prevents Regular, Duty Supervisor and CP scheduling.
+**Availability:** **Applied** sets Regular and Duty Supervisor availability. **Head follow-up needed** means the change is pending. Any previously confirmed availability still applies. Published duties are unchanged. CP days are selected separately. Applied **No available weekday** prevents Regular, Duty Supervisor and CP scheduling.
 
 **Remember:** unsaved input belongs to the current page; recovery after leaving is not guaranteed. Losing access does not mean a submission was cancelled.""")),
     ("roster", "member", ("我的當值與全隊更表", "My duties and the team roster"), (

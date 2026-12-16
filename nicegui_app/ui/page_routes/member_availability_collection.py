@@ -1,5 +1,5 @@
 """Protected annual questionnaires and explicit availability follow-up."""
-from nicegui_app.ui.date_display import date_range_text
+from nicegui_app.ui.date_display import date_range_text, history_time_text
 from nicegui_app.ui.search_suggestions import attach_suggestions
 from nicegui_app.ui.backup_presentation import backup_label
 from nicegui_app.ui.business_labels import business_label
@@ -15,7 +15,7 @@ from nicegui_app.services.availability_collection_types import collection_id
 from nicegui_app.ui.html_safety import attr
 from nicegui_app.ui.member_surface import surface, L
 from nicegui_app.ui.i18n import current_locale, t, toggle_locale
-from nicegui_app.ui.availability_form import AvailabilityForm, command_error
+from nicegui_app.ui.availability_form import AvailabilityForm, command_error, labels as form_labels
 from nicegui_app.ui.page_routes.member_availability import _pager
 from nicegui_app.ui.member_mutation import MemberMutation
 from nicegui_app.ui.trial_navigation import guarded_navigation_link
@@ -92,8 +92,7 @@ def _collection_backup_text(receipt):
 
 def _application_text(application):
     if application and application.get('status') == 'pending':
-        return L('可當值日有待 Head 跟進。原有設定及已發布的當值安排維持不變，系統暫時不會自動安排新的當值。',
-            'Availability pending; previous availability settings and published duties are retained; new automatic scheduling is blocked.')
+        return form_labels(current_locale())['applicationPending']
     if application and application.get('status') == 'applied' and isinstance(application.get('afterDays'), list):
         return (L('常規及 Duty Supervisor 的可當值日已生效；CP 另選日子。', 'Regular and Duty Supervisor availability applied; CP days are selected separately.')
             if application['afterDays'] else L('「暫無可當值日」已生效，不能安排常規、Duty Supervisor 或 CP 當值。',
@@ -690,7 +689,7 @@ async def head_collection_page(identifier: str):
                         ui.label(L('暫無可當值日', 'No available weekday') if response['answerKind'] == 'none_available' else
                             ' · '.join(day_label(day) for day in response['weekdays']))
                         ui.label(response['explanation']).style('white-space:pre-wrap;overflow-wrap:anywhere').props('data-testid=head-response-explanation')
-                        ui.label(response['receivedAt']).classes('text-sm')
+                        ui.label(L('提交時間：', 'Submitted: ') + history_time_text(response['receivedAt'])).classes('text-sm')
                         ui.label(_application_text(response.get('application'))).props('data-testid=head-response-application')
                         if (response.get('application') or {}).get('status') == 'pending':
                             ui.button(L('重新核對可當值日', 'Review pending availability'),
