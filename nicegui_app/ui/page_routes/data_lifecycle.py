@@ -132,8 +132,8 @@ async def lifecycle_page(page:int=1):
                             return
                         with body:
                             if latest != selected['responseRevision']:
-                                ui.label(L('回覆已更新。請重新載入紀錄再核對。',
-                                    'The response has changed. Reload the records before reviewing it.')).props('role=alert')
+                                ui.label(L('清單或回覆已更新。請重新載入紀錄再核對。',
+                                    'The list or response has changed. Reload the records before reviewing it.')).props('role=alert')
                                 ui.button(L('重新載入紀錄','Reload records'),on_click=ui.navigate.reload).props('outline')
                                 return
                             year = data['collectionYear']
