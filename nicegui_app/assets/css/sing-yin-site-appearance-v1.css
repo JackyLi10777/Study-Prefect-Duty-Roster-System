@@ -61,17 +61,24 @@
 :root[data-sy-page-background="plain"] .sy-support-hero {
   grid-template-columns: minmax(0, 1fr);
   min-height: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+:root[data-sy-page-background="plain"] .sy-support-hero::before,
+:root[data-sy-page-background="plain"] .sy-support-hero::after {
+  content: none;
+  background: none;
+}
+:root[data-sy-page-background="plain"] .sy-support-hero-copy {
+  padding: 4px 0 0;
 }
 
 :root[data-sy-page-background="plain"] .sy-architecture-lifeline-visual {
   display: none;
 }
 
-@media (max-width: 900px) {
-  :root[data-sy-page-background="plain"] .sy-support-hero-copy {
-    padding-bottom: 28px;
-  }
-}
 
 :root[data-sy-page-background] :is(.q-page, .q-page-container) {
   background-color: transparent;

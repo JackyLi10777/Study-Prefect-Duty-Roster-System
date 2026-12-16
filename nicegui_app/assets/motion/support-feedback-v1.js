@@ -22,7 +22,6 @@
       !(error instanceof HTMLElement) ||
       !(download instanceof HTMLButtonElement) ||
       !(copy instanceof HTMLButtonElement) ||
-      !(email instanceof HTMLButtonElement) ||
       !(details instanceof HTMLDetailsElement) ||
       !(detailsContent instanceof HTMLElement) ||
       !(detailsTemplate instanceof HTMLTemplateElement)
@@ -116,11 +115,11 @@
         error.textContent = root.dataset.copyFailedMessage || 'Copy failed. Select the temporary reference manually.';
       }
     });
-    email.addEventListener('click', () => {
+    email?.addEventListener('click', () => {
       if (!report && !build()) return;
       const subject = `Temporary incident ${report.temporary_reference}`;
       const body = `${report.temporary_reference}\nBrowser-only report; attach the downloaded JSON only after reviewing it.`;
-      location.href = `mailto:${encodeURIComponent(root.dataset.email || '')}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+      location.href = `mailto:${encodeURIComponent(root.dataset.email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
     });
     setActions(false);
     return true;

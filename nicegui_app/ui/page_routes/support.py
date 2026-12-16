@@ -151,14 +151,16 @@ def _guest_report_markup(source_path: str = "") -> str:
         f'<option value="{attr(value)}" {"selected" if value == action_default else ""}>{text(_option_label(value))}</option>'
         for value in sorted(ALLOWED_WORKFLOW_ACTIONS)
     )
+    email_action = (
+        f'<button type="button" id="sy-support-browser-email">{text(t("support_email_action"))}</button>'
+        if FEEDBACK_EMAIL else ""
+    )
     return f"""
     <section class="sy-support-browser" data-testid="guest-browser-only-support"
       data-required-message="{attr(t('support_required_error'))}"
       data-copy-failed-message="{attr(t('support_guest_copy_failed'))}"
       data-default-route="{attr(route_default)}" data-default-workflow="{attr(action_default)}"
       data-email="{attr(FEEDBACK_EMAIL)}" data-locale="{attr(current_locale())}">
-      <p class="sy-support-browser-status">{text(t('support_guest_nonpersistent'))}</p>
-      <p class="sy-support-browser-copy">{text(t('support_guest_body'))}</p>
       <form id="sy-support-browser-form" novalidate>
         <div class="sy-support-browser-grid">
           {render_fields(required_fields)}
@@ -185,7 +187,7 @@ def _guest_report_markup(source_path: str = "") -> str:
         <div id="sy-support-browser-result-actions" class="sy-support-browser-actions" hidden>
           <button type="button" id="sy-support-browser-download">{text(t('support_guest_download'))}</button>
           <button type="button" id="sy-support-browser-copy">{text(t('support_guest_copy'))}</button>
-          <button type="button" id="sy-support-browser-email">{text(t('support_email_action'))}</button>
+          {email_action}
         </div>
       </form>
     </section>
@@ -215,8 +217,6 @@ def _render_admin_support(source_path: str) -> None:
     detail_controls = {}
 
     with ui.element("section").classes("sy-operations-panel sy-support-admin w-full") as form_owner:
-        status(t("support_local_first"), "stable")
-        ui.label(t("support_admin_body")).classes("sy-reading-measure text-sm leading-6 text-[var(--sy-muted)]")
         with ui.element("div").classes("sy-support-form-grid w-full"):
             expected = ui.textarea(label=t("support_expected")).props("maxlength=4000 autogrow").classes("w-full")
             actual = ui.textarea(label=t("support_actual")).props("maxlength=4000 autogrow").classes("w-full")
@@ -919,10 +919,8 @@ def support_page() -> None:
         with ui.element("section").classes("sy-support-hero w-full").props(
             f'aria-label="{attr(t("support_hero_title"))}" data-testid=support-hero'
         ):
-            with ui.column().classes("sy-support-hero-copy gap-3"):
-                ui.label(t("support_hero_kicker")).classes("sy-support-hero-kicker")
-                ui.label(t("support_hero_title")).classes("sy-support-hero-title")
-                ui.label(t("support_hero_intro")).classes("sy-support-hero-intro")
+            with ui.column().classes("sy-support-hero-copy gap-2"):
+                ui.label(t("support_hero_title")).classes("sy-support-hero-title").props("role=heading aria-level=2")
                 with ui.element("ol").classes("sy-support-hero-steps"):
                     for index, key in enumerate(
                         ("support_hero_step_one", "support_hero_step_two", "support_hero_step_three"),

@@ -438,28 +438,24 @@ def _navigate_with_feedback(path: str) -> None:
     navigate_to(path)
 
 
-def _render_feedback_channel(*, compact: bool = False) -> None:
-    classes = "sy-feedback-channel sy-feedback-channel--compact" if compact else "sy-feedback-channel"
-    with ui.element("section").classes(classes).props(
+def _render_feedback_channel(*, source: str) -> None:
+    with ui.element("section").classes("sy-feedback-channel").props(
         f'aria-label="{attr(t("feedback_channel_title"))}" data-testid=feedback-channel'
     ):
-        ui.icon("alternate_email").classes("sy-feedback-channel-icon").props("aria-hidden=true")
-        with ui.column().classes("gap-1 min-w-0"):
-            ui.label(t("feedback_channel_title")).classes("sy-feedback-channel-title")
+        ui.label(t("feedback_channel_title")).classes("sy-feedback-channel-title")
+        if FEEDBACK_EMAIL:
             ui.label(t("feedback_channel_body")).classes("sy-feedback-channel-copy")
-            with ui.row().classes("sy-feedback-channel-actions gap-4 flex-wrap"):
-                if FEEDBACK_EMAIL:
-                    ui.link(t("feedback_email_action"), FEEDBACK_MAILTO_URL).classes("sy-feedback-channel-action").props(
-                        f'aria-label="{attr(t("feedback_email_action"))}: {attr(FEEDBACK_EMAIL)}"'
-                    )
-                ui.link(t("github_repository_action"), GITHUB_REPOSITORY_URL).classes(
-                    "sy-feedback-channel-action"
-                ).props(
-                    f'target=_blank rel="noopener noreferrer" '
-                    f'aria-label="{attr(t("github_repository_action"))}"'
+        with ui.row().classes("sy-feedback-channel-actions"):
+            if FEEDBACK_EMAIL:
+                ui.link(FEEDBACK_EMAIL, FEEDBACK_MAILTO_URL).classes("sy-feedback-channel-action").props(
+                    f'aria-label="{attr(t("feedback_email_action"))} {attr(FEEDBACK_EMAIL)}"'
                 )
-            ui.label(FEEDBACK_EMAIL).classes("sy-feedback-channel-address")
-            ui.label(GITHUB_REPOSITORY_URL).classes("sy-feedback-channel-address")
+            else:
+                ui.link(t("report_problem"), f"/support?source={source}").classes("sy-feedback-channel-action")
+            ui.link(t("github_repository_action"), GITHUB_REPOSITORY_URL, new_tab=True).classes(
+                "sy-feedback-channel-action"
+            ).props('rel="noopener noreferrer" referrerpolicy=no-referrer')
+        if FEEDBACK_EMAIL:
             ui.label(t("feedback_channel_safe_note")).classes("sy-feedback-channel-note")
 
 
