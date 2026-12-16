@@ -111,6 +111,7 @@
 .table{display:table;}
 .cursor-pointer{cursor:pointer;}
 .resize{resize:both;}
+.list-disc{list-style-type:disc;}
 .items-start{align-items:flex-start;}
 .items-end{align-items:flex-end;}
 .items-center{align-items:center;}
