@@ -91,6 +91,8 @@ body:has(.workbench-controls) {background-color:var(--sy-v2-canvas,var(--sy-grou
 .workbench-controls.member-surface a {display:inline-flex;align-items:center;gap:8px;min-height:var(--sy-control-height);min-width:44px;max-width:100%;overflow-wrap:anywhere;color:var(--sy-role-action);text-underline-offset:4px;text-decoration-thickness:1px}
 .workbench-controls.member-surface a[aria-current=page] {font-weight:650}
 .workbench-controls.member-surface :focus-visible {outline:2px solid var(--sy-focus);outline-offset:3px}
+/* Draw inside the scroll region and sticky headers, including in forced colours. */
+.workbench-controls.member-surface :is(.sy-responsive-table,.sy-table-sort):focus-visible {outline-offset:-2px !important}
 .workbench-controls.member-surface :is(.q-btn,.q-checkbox,.q-radio,.q-toggle) {min-height:var(--sy-control-height);min-width:44px}
 .workbench-controls.member-surface .q-btn {border-radius:var(--sy-radius-control);padding:8px 16px;font:inherit;font-weight:500;line-height:1.4;white-space:normal;text-transform:none;box-shadow:none!important;filter:none!important;transform:none;transition:background-color var(--sy-motion-state) var(--sy-ease),border-color var(--sy-motion-state) var(--sy-ease)}
 .workbench-controls.member-surface .q-btn::before,.workbench-controls.member-surface .q-btn::after {box-shadow:none!important}

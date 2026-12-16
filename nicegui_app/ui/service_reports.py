@@ -85,6 +85,22 @@ def render_service_reports(workflow, *, pdf_preview=False):
     .sy-period-sources :is(th,td) {white-space:nowrap;font-variant-numeric:tabular-nums}
     .sy-service-report .sy-responsive-table--wide tr>:first-child {min-width:5rem}
     .sy-service-report .sy-responsive-table--wide th:has(.sy-table-sort):first-child {min-width:7rem}
+    .sy-service-report .sy-responsive-table--wide .sy-table-number .sy-table-sort-icon {order:-1}
+    @media (max-width:38rem) {
+      .sy-service-report .sy-responsive-table--wide table {min-width:100%}
+      .sy-service-report .sy-period-statistics table {font-size:.875rem}
+      .sy-service-report .sy-responsive-table--wide tr>:first-child {min-width:auto}
+      .sy-service-report .sy-responsive-table--wide th:has(.sy-table-sort):first-child {min-width:calc(4.5rem + 1px)}
+      .sy-service-report .sy-responsive-table--wide :is(td,th:not(:has(.sy-table-sort))) {padding-inline:.25rem}
+      .sy-service-report .sy-responsive-table--wide thead th {font-size:.875rem;line-height:1.25;overflow-wrap:normal}
+      .sy-service-report .sy-responsive-table--wide .sy-table-sort {
+        padding-inline:.25rem;gap:.125rem;min-width:44px;text-align:inherit;white-space:normal}
+    }
+    @media (max-width:31rem) {
+      .sy-service-report .sy-responsive-table--wide th .sy-table-sort {
+        flex-direction:column;align-items:stretch;justify-content:center;gap:0;padding-block:.25rem}
+      .sy-service-report .sy-responsive-table--wide .sy-table-sort .sy-table-sort-icon {order:1;line-height:1}
+    }
     .sy-period-sources tr>:first-child {min-width:8.25rem;max-width:9rem;white-space:normal;overflow-wrap:normal}
     .sy-service-report .sy-period-trend {height:14rem}
     .sy-period-trend svg text {fill:var(--sy-ink);font-family:inherit;font-variant-numeric:tabular-nums}
@@ -174,7 +190,8 @@ def render_service_reports(workflow, *, pdf_preview=False):
                      "sort_by": "historyWeight", "sort_type": "number"},
                     {"field": "historyDuties", "label": L("次數", "Duties"), "align": "right",
                      "sort_by": "historyDuties", "sort_type": "number"},
-                ], label=L("公平負擔", "Fairness load"), test_id="service-fairness-table")
+                ], label=L("公平負擔", "Fairness load"), classes="sy-responsive-table--wide",
+                    test_id="service-fairness-table")
             match_status.set_text(
                 L(f"顯示 {len(matches)} 人", f"{len(matches)} shown") if matches else
                 L("沒有符合篩選條件的風紀。", "No prefects match these filters."))
@@ -407,8 +424,8 @@ def _render_period_trend(report):
         columns=[{"field": "date", "label": L("週次", "Week of")}] +
             [{"field": key, "label": title, "align": "right"} for key, title in
              (("min", low), ("median", middle), ("max", high), ("spread", L("差距", "Spread")),
-              ("sigma", L("標準差", "Population σ")), ("n", L("人數", "People")))],
-        label=label, classes="sy-responsive-table--wide", test_id="period-trend-values")
+              ("sigma", L("標準差", "Std. dev.")), ("n", L("人數", "People")))],
+        label=label, classes="sy-responsive-table--wide sy-period-statistics", test_id="period-trend-values")
 
 
 def _render_period_summary(workflow, *, pdf_preview=False):
