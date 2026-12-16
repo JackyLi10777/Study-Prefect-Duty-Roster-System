@@ -223,6 +223,17 @@ def test_an_explicit_current_column_wins_over_a_full_unqualified_column(current)
 def test_two_equal_email_headings_require_a_choice_even_when_one_is_blank(titles):
     file = read_school_list('current.xlsx', workbook([['姓名', '班別', *titles], [*FIRST, None]]))
     assert file.columns == {'name': 0, 'class': 1}
+    assert file.column_example(2) == FIRST[2] and file.column_example(3) == ''
+
+
+def test_column_examples_distinguish_similar_headers_without_displaying_other_contacts():
+    sheet = read_school_list('choice.xlsx', workbook([
+        ['姓名', '班別', 'Email', 'Email', '班主任電郵', 'Previous class', '備註', '其他'],
+        [*FIRST, None, 'staff@syss.edu.hk', '3D', '其他資料', 'private@example.test'],
+        [*SECOND, 'list2@syss.edu.hk'],
+    ]))
+    assert 'email' not in sheet.columns
+    assert [sheet.column_example(i) for i in range(8)] == [*FIRST, 'list2@syss.edu.hk', None, None, None, None]
 
 
 def test_previous_class_cannot_override_current_class_inside_shuffled_columns():

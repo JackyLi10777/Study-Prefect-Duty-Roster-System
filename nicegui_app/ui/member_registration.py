@@ -116,7 +116,7 @@ def registration_panel(root, service, identifier, *, progress, switches, refresh
         for field, text in {
             'name': ('請選擇學生的中文姓名欄。', 'Choose the Chinese name column.'),
             'class': ('請選擇班別欄。', 'Choose the class column.'),
-            'email': ('請選擇學生的校內電郵欄。', 'Choose the column with students’ school email addresses.'),
+            'email': ('請選擇學生現用的校內電郵欄。', 'Choose the column with students’ current school email addresses.'),
         }.items():
             if choices.get(field) is None:
                 status.set_text(L(*text))
@@ -145,7 +145,10 @@ def registration_panel(root, service, identifier, *, progress, switches, refresh
             message = L(f'未匯入 · {total} 人', f'Not imported · {total} students')
         elif uniform:
             effect = preview.effects[0]
-            message = L(f'{_outcome(effect)} · {total} 人', f'{_outcome(effect)} · 1 student' if total == 1 else f'{_outcome(effect)} · {total} students')
+            if effect == 'new':
+                message = L(f'預覽 · 新增 {total} 人', 'Preview · 1 new student' if total == 1 else f'Preview · {total} new students')
+            else:
+                message += f' · {_outcome(effect)}'
         elif 0 < preview.count < total:
             message += L(f'　將匯入 {preview.count} 人', f'   {preview.count} to import')
         if unchanged and not uniform and not issues:
@@ -153,7 +156,7 @@ def registration_panel(root, service, identifier, *, progress, switches, refresh
         if issues:
             message += L(f'　{issues} 行待核對', '   1 row to check' if issues == 1 else f'   {issues} rows to check')
         if sheet.per_row and columns is None and not issues:
-            message += L('　已逐行配對', '   Matched by row')
+            message += L('　已逐行配對', ' · Matched by row')
         status.set_text(message)
         with table:
             if issues:
@@ -166,10 +169,21 @@ def registration_panel(root, service, identifier, *, progress, switches, refresh
             if uniform:
                 columns_ui.pop()
             previous = dict(preview.corrections)
+            source_lines = {}
+            if issues:
+                for row in rows:
+                    source_lines.setdefault(row.email, []).append(row.number)
+                    source_lines.setdefault((row.name, row.class_name), []).append(row.number)
             items = []
             for r, effect in zip(rows, preview.effects, strict=True):
                 note = '' if uniform else _outcome(effect)
-                if r.number in same_names:
+                if effect in ('duplicate_email', 'duplicate_person'):
+                    email = effect == 'duplicate_email'
+                    key = r.email if email else (r.name, r.class_name)
+                    other = next(n for n in source_lines[key] if n != r.number)
+                    note = (L(f'電郵與第 {other} 行重複', f'Same email as row {other}') if email else
+                            L(f'與第 {other} 行同名同班', f'Same name and class as row {other}'))
+                elif r.number in same_names:
                     note = L('新增 · 上學年有同名隊員', 'New · Same name last year')
                 if not r.name:
                     note = L('欠中文姓名', 'Missing Chinese name')
@@ -290,15 +304,34 @@ def registration_panel(root, service, identifier, *, progress, switches, refresh
         if len(options) > 1:
             sheet_picker.set_options(list(options), value=sheet.selected)
             sheet_picker.set_visibility(True)
+        if len(sheet.headings) < len(FIELDS):
+            status.set_text(L('這張工作表不足三欄。請在上方選擇載有風紀名單的工作表。',
+                              'This sheet has fewer than three columns. Choose the prefect list under Worksheet.')
+                            if len(options) > 1 else
+                            L('請將中文姓名、班別及校內電郵分成三欄，再按「更換檔案」。',
+                              'Put Chinese name, class and school email in separate columns, then select “Change file”.'))
+            return
         with mapping:
             auto = sheet.per_row or len(sheet.columns) == 3 and len(set(sheet.columns.values())) == 3
-            labels = {i: f'{get_column_letter(i+1)} · {(v or sheet.rows[0][1][i])[:30]}' for i, v in enumerate(sheet.headings)}
-            with ui.expansion(L('核對欄位配對', 'Check columns') if auto else L('請選擇對應欄位', 'Choose columns'),
+            labels = {}
+            for i, heading in enumerate(sheet.headings):
+                letter = get_column_letter(i + 1)
+                title = ' '.join(heading.split())[:30]
+                labels[i] = f'{letter} · {title}' if title else letter
+                if not title or (not auto and i not in sheet.columns.values()):
+                    sample = sheet.column_example(i)
+                    if sample is not None:
+                        labels[i] += ('\n' if title else ' · ') + (sample or L('空白', 'Empty'))
+            with ui.expansion(L('核對欄位配對', 'Check columns') if auto else L('欄位配對', 'Column matching'),
                               value=not auto).classes('w-full').props('data-testid=registration-mapping'):
                 with ui.row().classes('w-full items-end'):
                     for key, name in zip(FIELDS, (L('中文姓名', 'Chinese name'), L('班別', 'Class'), L('校內電郵', 'School email'))):
                         fields[key] = ui.select(labels, label=name, value=sheet.columns.get(key)).classes(
-                            'registration-column').props(f'data-testid=registration-{key}')
+                            'registration-column').props(f'data-testid=registration-{key} popup-content-class=registration-column-options')
+                        if not auto:
+                            # Show the example in the menu only. The table already shows the selected data.
+                            fields[key].add_slot('selected-item', r"""<span class="ellipsis"
+                                v-text="props.opt.label.split('\n')[0]"></span>""")
                         fields[key].on('update:model-value', lambda: recheck({k: f.value for k, f in fields.items()}))
                 if auto:
                     ui.button(L('恢復自動配對', 'Restore automatic matching'), on_click=lambda: recheck(None)).props(
