@@ -13,10 +13,10 @@ from nicegui_app.ui.picture_guide import illustration, render_guided_steps
 _TEACHER_TOPICS = (
     ("published-rosters", "teacher", ("查看已發布更表", "Read published rosters"), (
         """1. 選「已發布更表」，核對週次、日期及已發布版本；草稿不會在這裏顯示。
-2. 使用「按日閱表」或「整週概覽」，核對相關日期的崗位、房間及時段。
+2. 「按日閱表」會先顯示今天的安排。若更表不包括今天，則顯示首日。選擇日期或「整週概覽」核對崗位、房間及時段。
 3. 如要更正安排，請聯絡 Head Study Prefect。閱表權只供查看更表，不能更改當值或查閱風紀的私人通知。""",
         """1. Open **Published rosters** and check the week, dates and published version. Drafts are not shown.
-2. Use **Daily view** or **Week overview** to check the relevant post, room and time.
+2. **Daily view** opens on today’s date if listed, or the first date on the roster. Pick a date or use **Period overview** to check the post, room and time.
 3. Contact the Head Study Prefect for corrections. Reader access lets you view the roster only. You cannot change duties or read a prefect’s private notifications.""")),
     ("reader-access", "teacher", ("授權失效或無法核對時", "When reader access cannot be verified"), (
         """如未能核對最新安排，請在原頁按「重新核對」。核對完成前，請勿依照舊畫面當值。
@@ -40,7 +40,7 @@ def permitted_topics(context):
 
 
 @ui.page("/members/help")
-async def member_help():
+async def member_help(reader: bool = False):
     with surface(L("使用說明", "Help"), home=True) as protected:
         def language():
             toggle_locale()
@@ -50,9 +50,19 @@ async def member_help():
         from nicegui_app.ui.member_workbench import member_chrome
         ui.add_css(Path(__file__).parents[1].joinpath('member_help_workbench.css').read_text(encoding='utf8'))
         protected.classes('member-help-workbench')
+        def guide_context():
+            if not reader:
+                return portal.help_context()
+            # A reader can also have an active team role. Verify the reader grant
+            # again before opening the guide or one of its sections.
+            access = portal.status()
+            if access.get("status") != "reader" and not access.get("publishedRosterReader"):
+                raise PermissionError("Reader access changed")
+            return {"readerOnly": True}
+
         try:
             portal = get_member_portal()
-            context = await run.io_bound(portal.help_context)
+            context = await run.io_bound(guide_context)
         except PermissionError:
             ui.label(L("請重新登入以查看適用的操作說明。", "Sign in again to view the applicable guidance.")).props("role=alert data-testid=help-denied")
             ui.link(L("登入協助", "Sign-in help"), "/auth/member/help")
@@ -104,7 +114,7 @@ async def member_help():
                 # Recheck retained callbacks. No identities, grants or private
                 # request payloads are sent just to show source-owned help.
                 try:
-                    live = portal.help_context()
+                    live = guide_context()
                     if key not in {item[0] for item in permitted_topics(live)}:
                         raise PermissionError("Reader role changed")
                 except PermissionError:

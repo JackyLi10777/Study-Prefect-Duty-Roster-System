@@ -74,7 +74,7 @@ def validate_reader_history(execute):
                     or proof['verifiedIdentity'] is not None):
                 raise ValueError('Reader authority transition is not explicit.')
             checked_text(review['name'], 120)
-            checked_text(review['reason'], 1000)
+            checked_text(review['reason'], 1000, required=False)
             if previous and previous['account_id'] != after['account_id']:
                 raise ValueError('Reader authority was rebound to another account.')
             actor = review['actorEvidence']

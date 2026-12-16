@@ -121,7 +121,15 @@ def request_actions(request, *, head=False):
     return current_request_actions(request, head=head)
 
 
+def request_state_label(request, actions):
+    if request.get("displayTime", {}).get("replyClosed"):
+        return L("回覆期限已過，當值維持原安排", "Reply deadline passed. Duties are unchanged.")
+    return status_label(request["status"], request["proposal"].get("kind"), awaiting_your_reply="accept" in actions)
+
+
 def next_actor_text(request, actions):
+    if request.get("displayTime", {}).get("replyClosed"):
+        return ""
     kind = request["proposal"].get("kind")
     if request["status"] == "AWAITING_PUBLICATION":
         if kind == "DRAFT_RECIPROCAL_RETURN":
@@ -173,12 +181,15 @@ def _deadline_line(label, value):
     return line
 
 
-def proposal_view(proposal, *, consented_scopes=(), status=None, effective_at=None, compact=False, timezone=None):
+def proposal_view(proposal, *, consented_scopes=(), status=None, effective_at=None, compact=False, timezone=None,
+                  reply_closed=False):
     applied = status == "APPLIED"
-    waiting_for_consent = status in {None, "WAITING_RECIPIENT"}
-    ended = status in {"DECLINED", "CANCELLED", "EXPIRED", "INVALIDATED", "NEEDS_RECONFIRMATION"}
+    waiting_for_consent = not reply_closed and status in {None, "WAITING_RECIPIENT"}
+    ended = reply_closed or status in {"DECLINED", "CANCELLED", "EXPIRED", "INVALIDATED", "NEEDS_RECONFIRMATION"}
 
     def effect():
+        if reply_closed:
+            return
         with ui.element("section").classes("duty-change-effect").props("data-testid=request-effect"):
             if applied and effective_at and proposal.get("kind") in {None, "DIRECT", "ONE_WAY_COVER"}:
                 ui.label(L("生效時間", "Effective time")).classes("font-semibold")
@@ -351,12 +362,15 @@ async def new_exchange(publication: str = "", date: str = "", post: str = "", in
             editor.set_visibility(False)
             reminder.clear()
             if value["backupStatus"] != "pending":
-                from nicegui_app.services.member_display_time import school_deadlines
+                from nicegui_app.services.member_display_time import exchange_deadlines
                 from nicegui_app.ui.member_message import show_request_reminder
                 with reminder:
                     show_request_reminder(portal, value, mutation)
-                    if value["status"] == "WAITING_RECIPIENT" and value.get("replyDeadline"):
-                        clock = school_deadlines(readiness.get("timezone"), reply=value["replyDeadline"], final=None)
+                    proposal = value["proposal"]
+                    if value["status"] == "WAITING_RECIPIENT" and proposal["policyRevision"] == readiness["revision"]:
+                        stop = proposal.get("ordinaryCutoff") if (
+                            readiness["stopAtOrdinaryCutoff"] and not proposal.get("initialEmergency", True)) else None
+                        clock = exchange_deadlines(readiness.get("timezone"), value, stop)
                         render_request_deadline({**value, "displayTime": clock}, "reply", test_id="exchange-reply-deadline")
 
         try:
@@ -595,8 +609,7 @@ async def request_list(*, head=False, phase="", group=""):
                 for request in data["items"]:
                     with ui.column().classes("w-full gap-1 border-b py-3").props("data-testid=exchange-request"):
                         actions = request_actions(request, head=head)
-                        ui.label(status_label(request["status"], request["proposal"].get("kind"),
-                            awaiting_your_reply="accept" in actions)).classes("font-semibold")
+                        ui.label(request_state_label(request, actions)).classes("font-semibold")
                         if request["proposal"].get("kind") == "RECIPROCAL_WAIVER":
                             ui.label(L("豁免補當值，已發布的當值維持不變。", "Waiver of a return obligation. Published duties stay the same."))
                         elif request["proposal"].get("kind") == "RECIPROCAL_RECONFIRM":
@@ -647,19 +660,24 @@ def render_request_deadline(request, key, *, test_id, historical=False):
         "reply": ("replyDeadline", "回覆期限", "Reply deadline"),
         "final": ("effectiveFinalDeadline", "最後套用期限", "Final application cutoff"),
     }[key]
-    if not (original := request[field]):
-        return
     clock = request.get("displayTime", {})
+    original = clock.get("replyCutoffUtc", request[field]) if key == "reply" and not historical else request[field]
+    if not original:
+        return
     local = clock.get(key)
     readable = readable_deadline(local or original, english=L(False, True), zone=clock.get("timezone") if local else "UTC")
     caption = L(zh, en)
+    if key == "final" and request["status"] == "WAITING_RECIPIENT" and clock.get("replyCutoffUtc", request["replyDeadline"]) == original:
+        caption = L("回覆及套用期限", "Reply and application deadline")
     if historical:
         caption = L("原回覆期限", "Original reply deadline") if key == "reply" else L("原套用期限", "Original application cutoff")
     _deadline_line(caption, readable).props(f"data-testid={test_id}")
 
 
 def render_request_deadlines(request, *, historical=False):
-    if request["status"] not in {"WAITING_HEAD", "AWAITING_PUBLICATION"}:
+    reply = request.get("displayTime", {}).get("replyCutoffUtc", request["replyDeadline"])
+    shared = not historical and request["status"] == "WAITING_RECIPIENT" and reply == request["effectiveFinalDeadline"]
+    if not shared and request["status"] not in {"WAITING_HEAD", "AWAITING_PUBLICATION"}:
         render_request_deadline(request, "reply", test_id="exchange-reply-deadline", historical=historical)
     original = request["proposal"].get("finalCutoff")
     if original and original != request["effectiveFinalDeadline"]:
@@ -823,8 +841,8 @@ async def request_detail(identity, *, head=False, phase="", group=""):
             with body:
                 with ui.column().classes("exchange-state-block"):
                     actions = request_actions(request, head=head)
-                    state = ui.label(status_label(request["status"], request["proposal"].get("kind"),
-                        awaiting_your_reply="accept" in actions)).classes("text-xl font-semibold").props("data-testid=exchange-state")
+                    state = ui.label(request_state_label(request, actions)).classes(
+                        "text-xl font-semibold").props("data-testid=exchange-state")
                     # The live receipt already names the state. Bring the heading back
                     # on a new decision, a warning, or a later change by either party.
                     settled = mutation.settled_receipt
@@ -839,7 +857,7 @@ async def request_detail(identity, *, head=False, phase="", group=""):
                         label, destination = current_duty_link(request["proposal"], head=head)
                         with ui.element("div").classes("sy-page-shortcuts"):
                             guarded_navigation_link(ui.link(label, destination).props("data-testid=exchange-current-duties"))
-                    if not head and request["role"] == "applicant":
+                    if not head and request["role"] == "applicant" and not request["displayTime"].get("replyClosed"):
                         from nicegui_app.ui.member_message import show_request_reminder
                         show_request_reminder(portal, request, mutation)
                 consented_scopes = tuple(scope for item in request["events"] if item["action"] in {"SUBMITTED", "ACCEPTED"}
@@ -854,11 +872,11 @@ async def request_detail(identity, *, head=False, phase="", group=""):
                         local = school_deadlines(zone, reply=None, final=instant)["final"]
                         effective_at = readable_deadline(local or instant, english=L(False, True), zone=zone or "UTC")
                 proposal_view(request["proposal"], consented_scopes=consented_scopes, status=request["status"],
-                              effective_at=effective_at, compact=True)
+                              effective_at=effective_at, compact=True, reply_closed=bool(request["displayTime"].get("replyClosed")))
                 active = request["status"] in {"WAITING_RECIPIENT", "WAITING_HEAD", "AWAITING_PUBLICATION"}
                 if active:
                     render_request_deadlines(request)
-                if head and active and request["role"] in {"applicant", "recipient"}:
+                if head and active and not request["displayTime"].get("replyClosed") and request["role"] in {"applicant", "recipient"}:
                     ui.label(L("你可使用本隊 Head 權限直接處理；對方仍須親自同意。", "You may act directly as this team's Head; counterpart consent is still required.")).props("role=status")
                 if request["administrativeExceptionAvailable"]:
                     ui.link(L("核對管理員例外安排", "Review an administrative arrangement"),

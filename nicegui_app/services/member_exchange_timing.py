@@ -1,5 +1,5 @@
 """One deadline-routing decision, separate from consent and publication."""
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import aliased
 from nicegui_app.persistence.models import CollaborationPolicyRecord, ExchangeEventRecord, MemberExchangeRecord
 
@@ -20,6 +20,21 @@ def pending_transition(session, request, document, policy, timing):
             and not emergency_reviewed(session, request)):
         return "WAITING_HEAD"
     return None
+
+
+def recipient_stop_time(account_id=None):
+    """The ordinary cutoff ends replies only when the original policy requires fresh consent."""
+    request = MemberExchangeRecord
+    origin = CollaborationPolicyRecord
+    stop = select(func.json_extract(request.document, "$.ordinaryCutoff")).where(
+        origin.revision == func.json_extract(request.document, "$.policyRevision"),
+        func.json_extract(origin.document, "$.pending_boundary") == "STOP_FOR_RECONFIRMATION",
+        func.json_extract(request.document, "$.initialEmergency") == 0,
+    ).correlate(request).scalar_subquery()
+    waiting = request.status == "WAITING_RECIPIENT"
+    if account_id is not None:
+        waiting = and_(waiting, request.recipient_id == account_id)
+    return case((waiting, stop))
 
 
 def boundary_due(now):

@@ -10,11 +10,11 @@ from nicegui_app.ui.person_labels import person_options
 
 
 async def reader_controls(service, security, protected, *, section=None):
-    ui.label(L('只限查閱已發布更表，不可下載、查閱私人資料或管理隊伍。授權不會新增隊籍。新帳戶須先用指定電郵登入。',
-        'View published rosters only. No downloads, private records, team management or prefect membership. New users must sign in with the email below.'))
+    ui.label(L('老師以指定電郵登入，只可查閱已發布的更表。授權不包括下載、查閱私人資料、管理隊伍或取得隊籍。',
+        'Teachers sign in with the chosen email to view published rosters only. No downloads, private records, team management or membership.'))
     status = ui.label().props('role=status aria-live=polite tabindex=-1 data-testid=reader-command-status')
     state = {'rows': {}, 'generation': 0, 'loading': True, 'busy': False, 'review': None,
-             'command': None, 'newId': str(uuid4()), 'account': None}
+             'command': None, 'newId': str(uuid4()), 'account': None, 'needs_refresh': False}
     controls = []
     def access_state(record):
         return L('有效', 'Active') if record['active'] else L('已撤銷', 'Revoked')
@@ -33,9 +33,18 @@ async def reader_controls(service, security, protected, *, section=None):
             else:
                 selected.props.pop('display-value', None)
                 mailbox.set_text('')
-            mailbox.set_visibility(record is not None)
+            saved = mutation.settled_receipt is not None
+            stale = saved and state['needs_refresh']
+            selected.set_visibility(not stale)
+            mailbox.set_visibility(record is not None and not stale)
             for control in (lookup, existing, name, email):
-                control.set_visibility(record is None)
+                control.set_visibility(record is None and not saved)
+            reload_record.set_visibility(stale and not locked)
+            if stale and not locked:
+                mutation.note(reload_message)
+            for control in (action_label, action, reason, preview_button, consent, submit):
+                control.set_visibility(not saved)
+            next_steps.set_visibility(saved and not locked and not mutation.blocked())
             # Only the opposite of the current grant is a valid change.
             action.props[':option-disable'] = ('opt => opt.value !== 1' if record and record['active']
                                                else 'opt => opt.value !== 0')
@@ -81,8 +90,9 @@ async def reader_controls(service, security, protected, *, section=None):
         finally:
             state['loading'] = False
     def selected_changed():
-        if state['loading'] or not mutation.alive() or mutation.unresolved() or state['busy']:
+        if state['loading'] or mutation.blocked() or state['busy']:
             return
+        mutation.settled_receipt = None
         changed()
         row = state['rows'].get(selected.value)
         state['loading'] = True
@@ -145,9 +155,11 @@ async def reader_controls(service, security, protected, *, section=None):
             mutation.note(L('帳戶未能核對；請重新選擇。', 'Account could not be verified; select it again.'))
     def intent():
         row = state['rows'].get(selected.value)
+        address = email.value or ''
         return (row['id'] if row else state['newId'], dict(expected_version=row['version'] if row else 0,
-            action=action.value, name=name.value or '', email=email.value or '',
-            target_account_id=row['account_id'] if row else existing.value or None, reason=reason.value or ''))
+            action=action.value, name=(name.value or '').strip(),
+            email=address.strip().lower() if address.isascii() else address,
+            target_account_id=row['account_id'] if row else existing.value or None, reason=(reason.value or '').strip()))
     async def preview():
         if not mutation.alive() or state['busy'] or mutation.blocked():
             return
@@ -177,6 +189,53 @@ async def reader_controls(service, security, protected, *, section=None):
         finally:
             state['busy'] = False
             sync()
+    reload_message = L('暫未能讀取最新授權記錄。', 'The latest access record could not be loaded.')
+    async def present_saved(receipt, generation):
+        # A backup check can require another read after the original form was cleared.
+        state['needs_refresh'] = True
+        await load_rows()
+        if not mutation.alive():
+            return
+        observed = state['rows'].get(receipt['readerId'])
+        if observed is None or observed['version'] < receipt['version']:
+            raise ValueError('Reader command lacks current readback.')
+        # Original replay never overwrites later intent or a newer current row.
+        if generation == state['generation']:
+            state.update(review=None, command=None)
+            state['loading'] = True
+            try:
+                selected.set_value(observed['id'])
+                name.set_value(observed['name'])
+                email.set_value(observed['email'])
+                action.set_value('revoke' if observed['active'] else 'grant')
+                reason.set_value('')
+                consent.set_value(False)
+                existing.set_options({}, value=None)
+                state['account'] = None
+            finally:
+                state['loading'] = False
+        mutation.projection_loaded()
+        state['needs_refresh'] = False
+        mutation.note('')
+        if not status.is_deleted:
+            await ui.run_javascript(f"document.getElementById('{status.html_id}')?.focus()")
+    async def reload_saved():
+        receipt = mutation.settled_receipt
+        if not mutation.alive() or mutation.navigation_locked() or state['busy'] or not receipt or not state['needs_refresh']:
+            return
+        state['busy'] = True
+        sync()
+        try:
+            await present_saved(receipt, state['generation'])
+        except PermissionError:
+            mutation.deny()
+        except Exception:
+            if state['needs_refresh']:
+                mutation.note(reload_message)
+        finally:
+            state['busy'] = False
+            sync()
+
     async def apply():
         if not mutation.alive() or state['busy'] or mutation.blocked() or state['review'] is None or consent.value is not True:
             return
@@ -192,31 +251,7 @@ async def reader_controls(service, security, protected, *, section=None):
         state['busy'] = True
         sync()
         async def presented(receipt):
-            await load_rows()
-            if not mutation.alive():
-                return
-            observed = state['rows'].get(receipt['readerId'])
-            if observed is None or observed['version'] < receipt['version']:
-                raise ValueError('Reader command lacks current readback.')
-            # Original replay never overwrites later intent or a newer current row.
-            if generation == state['generation']:
-                state.update(review=None, command=None)
-                state['loading'] = True
-                try:
-                    selected.set_value(observed['id'])
-                    name.set_value(observed['name'])
-                    email.set_value(observed['email'])
-                    action.set_value('revoke' if observed['active'] else 'grant')
-                    reason.set_value('')
-                    consent.set_value(False)
-                    existing.set_options({}, value=None)
-                    state['account'] = None
-                finally:
-                    state['loading'] = False
-            mutation.projection_loaded()
-            mutation.note('')
-            if not status.is_deleted:
-                await ui.run_javascript(f"document.getElementById('{status.html_id}')?.focus()")
+            await present_saved(receipt, generation)
         try:
             await mutation.submit(service.apply, (), dict(review=captured['review'], fingerprint=captured['fingerprint'],
                 confirmed=True, command_id=state['command']), expected={'kind': 'reader-change'}, after=presented, result_path=None)
@@ -236,14 +271,26 @@ async def reader_controls(service, security, protected, *, section=None):
     existing.props['hint'] = L('新帳戶請留空。', 'Leave blank for a new account.')
     name = ui.input(L('姓名', 'Name'), on_change=changed).classes('w-full').props('data-testid=reader-name-input')
     email = ui.input(L('登入電郵', 'Sign-in email'), on_change=changed).classes('w-full').props('type=email data-testid=reader-email')
-    ui.label(L('閱表權限', 'Roster access')).classes('font-medium').props('id=reader-action-label')
+    action_label = ui.label(L('這次更改', 'Proposed change')).classes('font-medium').props('id=reader-action-label')
     action = ui.radio({'grant': L('授權唯讀', 'Grant read-only access'), 'revoke': L('撤銷唯讀授權', 'Revoke reader access')},
         value='grant', on_change=changed).props('inline aria-labelledby=reader-action-label data-testid=reader-action')
-    reason = ui.textarea(L('原因（必填）', 'Reason (required)'), on_change=changed).classes('w-full').props('data-testid=reader-reason')
+    reason = ui.textarea(L('原因（選填）', 'Reason (optional)'), on_change=changed).classes('w-full').props(
+        'autogrow rows=2 maxlength=1000 data-testid=reader-reason')
     preview_button = ui.button(L('預覽授權變更', 'Review access change'), on_click=preview).props('outline data-testid=reader-preview')
-    status.move(ui.context.slot.parent)
+    mutation.move_feedback(ui.context.slot.parent)
+    reload_record = ui.button(L('重新讀取授權記錄', 'Reload access record'), on_click=reload_saved).props(
+        'outline data-testid=reader-reload-record')
+    reload_record.set_visibility(False)
     consent = ui.checkbox(L('我確認以上身份及授權變更', 'I confirm this identity and access change'), on_change=sync).props('data-testid=reader-confirm')
     submit = ui.button(L('確認保存', 'Confirm and save'), on_click=apply).props('data-testid=reader-submit')
+    def another_teacher():
+        if mutation.alive() and not mutation.navigation_locked() and not state['busy']:
+            search.set_value('')
+            selected.set_value('new')
+    with ui.row().classes('w-full items-center gap-2') as next_steps:
+        ui.button(L('授權其他老師', 'Add another teacher'), on_click=another_teacher).props('outline data-testid=reader-add-next')
+        ui.button(L('更改閱表權', 'Edit access'), on_click=selected_changed).props('flat data-testid=reader-edit-again')
+    next_steps.set_visibility(False)
     controls.extend((selected, search, search_button, existing, name, email, action, reason, consent, preview_button, submit))
     try:
         await load_rows()

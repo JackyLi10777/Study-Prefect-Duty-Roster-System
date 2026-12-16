@@ -302,10 +302,12 @@ def published_open_seat_actions(plan):
 
 
 class RosterWorkspace(Element, component="roster_workspace.js"):
-    def __init__(self, model, *, on_action, eligibility_links=()):
+    def __init__(self, model, *, on_action, eligibility_links=(), reader_today=None):
         ui.add_css(Path(__file__).with_suffix(".css").read_text(encoding="utf-8"))
         super().__init__()
         self._props["eligibilityLinks"] = list(eligibility_links)
+        if reader_today is not None:
+            self._props["readerToday"] = reader_today
         self._props.update(model=model, labels={
             "serviceTime": "Service time",
             "week": L("整週概覽", "Period overview"), "day": L("按日閱表" if model.get("readOnly") else "按日操作", "Daily view"),

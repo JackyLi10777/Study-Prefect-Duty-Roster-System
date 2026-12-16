@@ -93,9 +93,12 @@ def prepare_reminder(portal, identity):
         if request.reply_deadline and now >= request.reply_deadline:
             return {"available": False, "status": "EXPIRED"}
         try:
-            document, current, _, timing = exchanges._live(session, request)
+            from nicegui_app.services.member_exchange_timing import pending_transition
+            document, current, policy, timing = exchanges._live(session, request)
             if timing["closed"]:
                 return {"available": False, "status": "EXPIRED"}
+            if transition := pending_transition(session, request, document, policy, timing):
+                return {"available": False, "status": transition}
             from nicegui_app.persistence.member_exchanges import reservation_key, reservation_model, reservation_party
             for index, item in enumerate(document["before"]):
                 if reservation_party(document, index) == "applicant":
