@@ -21,7 +21,7 @@ from nicegui_app.ui.i18n import current_locale
 from nicegui_app.ui.html_safety import attr
 from nicegui_app.ui.page_access import is_demo_export
 from nicegui_app.ui.page_shared import _OPERATION_FAILED, _render_responsive_table, _run_with_progress
-from nicegui_app.ui.lazy_sections import ResponsiveTabs, render_lazy_tab
+from nicegui_app.ui.lazy_sections import ResponsiveTabs, lazy_expansion, render_lazy_tab
 
 
 def L(zh, en):
@@ -917,35 +917,32 @@ def _render_service_hours(workflow, *, pdf_preview=False):
                     sort_order.on_value_change(change_sort)
                     minutes.on_value_change(lambda _: render_people())
                 render_people()
-                details = ui.expansion(L("單人明細與來源版本", "Individual details and source versions")).props("data-testid=service-details")
-                mounted = {"value": False}
-                def mount_details(event):
-                    if not event.value or mounted["value"]:
-                        return
-                    mounted["value"] = True
-                    with details:
-                        if ordered:
+                if ordered:
+                    def show_person():
+                        options = person_options((item.person_id, published_names(item), duration_text(item.total_minutes))
+                                                 for item in ordered)
+                        person = ReferenceSearchSelect(options, label=L("搜尋人員", "Search people")).classes("w-full").props("clearable data-testid=service-detail-person")
+                        async def download_person():
+                            if person.value in {item.person_id for item in ordered}:
+                                await export("en" if current_locale() == "en" else "zh", person.value)
+                        label = L("預覽單人明細 PDF", "Preview individual details PDF") if pdf_preview else L("下載單人安排明細", "Download individual assignments")
+                        button = ui.button(label,
+                                           on_click=download_person).props("outline data-testid=service-detail-download")
+                        statement.update(person=person, button=button)
+                        button.disable()
+                        person.on_value_change(lambda _: busy(state["busy"]))
 
-                            options = person_options((item.person_id, published_names(item), duration_text(item.total_minutes))
-                                                     for item in ordered)
-                            person = ReferenceSearchSelect(options, label=L("搜尋人員", "Search people")).classes("w-full").props("clearable data-testid=service-detail-person")
-                            async def download_person():
-                                if person.value in {item.person_id for item in ordered}:
-                                    await export("en" if current_locale() == "en" else "zh", person.value)
-                            label = L("預覽單人明細 PDF", "Preview individual details PDF") if pdf_preview else L("下載單人安排明細", "Download individual assignments")
-                            button = ui.button(label,
-                                               on_click=download_person).props("outline data-testid=service-detail-download")
-                            statement.update(person=person, button=button)
-                            button.disable()
-                            person.on_value_change(lambda _: busy(state["busy"]))
-                        if report.publication_versions:
-                            with ui.expansion(L("更表來源追溯", "Roster source references")).classes("w-full").props(
-                                "data-testid=service-source-versions"
-                            ):
-                                language = "en" if current_locale() == "en" else "zh"
-                                for label in service_source_version_labels(report, language=language):
-                                    ui.label(label)
-                details.on_value_change(mount_details)
+                    lazy_expansion(L("單人明細", "Individual details"),
+                                   test_id="service-details", render=show_person)
+
+                if report.publication_versions:
+                    def show_sources():
+                        language = "en" if current_locale() == "en" else "zh"
+                        for label in service_source_version_labels(report, language=language):
+                            ui.label(label).classes("tabular-nums")
+
+                    lazy_expansion(L("報表來源", "Source rosters"),
+                                   test_id="service-source-versions", render=show_sources)
 
         def show_report(report):
             nonlocal service_picker

@@ -56,7 +56,7 @@ def render_lazy_tab(tabs: ui.tabs, name: str, render: Callable[[], None]) -> ui.
     return panel
 
 
-def lazy_expansion(label: str, *, icon: str, test_id: str, render: Callable[[], None]) -> ui.expansion:
+def lazy_expansion(label: str, *, icon: str | None = None, test_id: str, render: Callable[[], None]) -> ui.expansion:
     with ui.expansion(label, icon=icon, value=False).classes("w-full").props(
         f"data-testid={test_id}"
     ) as expansion:

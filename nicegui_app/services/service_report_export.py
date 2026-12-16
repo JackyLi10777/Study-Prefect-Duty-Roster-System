@@ -13,7 +13,7 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-from roster_core.service_minutes import ServiceMinutesReport
+from roster_core.service_minutes import PersonServiceMinutes, ServiceMinutesReport
 from roster_policy.configurable import BusinessId, ScheduleMode
 from nicegui_app.services.roster_export import _register_cjk_fonts
 from nicegui_app.services.roster_presentation import display_business_name, roster_location_label, standard_weekly_label
@@ -100,18 +100,25 @@ def report_scope_label(mode: str, *, language: str = "zh") -> str:
     return labels[mode][language == "en"]
 
 
-def service_source_version_labels(report: ServiceMinutesReport, *, language: str):
+def service_source_version_labels(report: ServiceMinutesReport, *, language: str,
+                                  individual: PersonServiceMinutes | None = None):
     assignments_by_version = {}
-    for person in report.people:
+    for person in (report.people if individual is None else (individual,)):
         for entry in person.entries:
             source = entry.source
             assignments_by_version.setdefault((source.schedule_id, source.version), []).append(source)
-    for identity, version in report.publication_versions:
+    # The snapshot is keyed by internal ID. Display dated rows first in reading order.
+    def first_duty(key):
+        return min((source.duty_date for source in assignments_by_version.get(key, ())), default=date.max)
+
+    for identity, version in sorted(report.publication_versions, key=first_duty):
         assignments = assignments_by_version.get((identity, version))
         if assignments:
             dates = [source.duty_date for source in assignments]
             scope = report_scope_label(assignments[0].mode.value, language=language)
             label = f"{scope} · {report_dates_label(min(dates), max(dates))}"
+        elif individual is not None:
+            continue
         else:
             label = "No counted duties in this range" if language == "en" else "本期沒有計入當值"
         yield f"{label} · v{version}"
@@ -227,7 +234,9 @@ def build_service_report_pdf(report: ServiceMinutesReport, *, demo: bool, langua
             duration = f"{entry.minutes} min" if en else f"{entry.minutes} 分鐘"
             story.append(p(f"{entry.published_name} · {_assignment_label(entry, english=en)} · {duration}"))
     story.append(p("Source publication versions" if en else "來源發布版本", section))
-    story.extend(p(label) for label in service_source_version_labels(report, language=language))
+    sources = service_source_version_labels(report, language=language,
+                                            individual=people[0] if person_id is not None else None)
+    story.extend(p(label) for label in sources)
     def footer(canvas, doc):
         canvas.saveState()
         canvas.setFillColor(colors.HexColor(appearance.background))

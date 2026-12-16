@@ -331,8 +331,10 @@ class ReportingWorkflowMixin:
         if end is not None:
             query = query.where(RosterWeekRecord.week_start <= end)
         if scope_year is not None:
+            # Legacy records cover Monday to Friday as a unit. Keep the whole week in the Head's year.
+            latest_start = date(scope_year + 1, 8, 31) - timedelta(days=4)
             query = query.where(RosterWeekRecord.week_start >= date(scope_year, 9, 1),
-                                RosterWeekRecord.week_start <= date(scope_year + 1, 8, 31))
+                                RosterWeekRecord.week_start <= latest_start)
         all_weeks = tuple(session.scalars(query.order_by(RosterWeekRecord.week_start, RosterWeekRecord.id)))
         weeks = tuple(week for week in all_weeks if start is None or week.week_start >= start)
         week_by_id = {week.id: week for week in weeks}
