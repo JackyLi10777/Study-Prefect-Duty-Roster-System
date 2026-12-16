@@ -10,7 +10,7 @@ Service Weave helps the Study Prefect Team plan duties around each member’s av
 
 ## New Head setup
 
-[Copy the English setup prompt](docs/HEAD_HANDOVER.md) to install the code on a new Windows x64 PC. The new site starts with no accounts, rosters or duty history. The school arranges sign-in and activation separately.
+[Copy the English setup prompt](docs/HEAD_HANDOVER.md) to install the code on a new Windows x64 PC. The new site starts with no accounts, rosters or duty history. The school arranges sign-in and activation separately. Once your Head access is active, [import the team list and open the questionnaire](docs/MEMBER_COLLABORATION_GUIDE.md#team-list).
 
 ## From a draft to a duty
 
@@ -64,6 +64,8 @@ $env:SING_YIN_LOG_DIR = 'data/practice/logs'
 ```
 
 Open the [practice site](http://127.0.0.1:8090/). Press Ctrl+C to stop. This entry lets you practise scheduling with sample data. It saves changes in `data/practice/`. Switching roles requires a separately configured demo.
+
+For a new school site, open PowerShell from the Start menu and use a fresh clone. The practice settings stay in the original window after Ctrl+C.
 
 School sign-in and email notifications require separate setup.
 
