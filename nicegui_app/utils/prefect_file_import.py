@@ -14,7 +14,7 @@ from zipfile import BadZipFile, LargeZipFile, ZipFile
 
 from openpyxl import load_workbook
 
-from nicegui_app.utils.prefect_import import FIELD_ALIASES
+from nicegui_app.utils.prefect_import import FIELD_ALIASES, _normalize_header as _normalize_header
 from nicegui_app.utils.prefect_import_limits import (
     MAX_IMPORT_BYTES,
     MAX_IMPORT_CELL_CHARACTERS,
@@ -62,6 +62,13 @@ class PrefectFileImportError(ValueError):
     def __init__(self, code: str, message: str) -> None:
         self.code = code
         super().__init__(message)
+
+
+class WorksheetProblem(PrefectFileImportError):
+    def __init__(self, error, sheets, selected):
+        super().__init__(error.code, str(error))
+        self.sheets = sheets
+        self.selected = selected
 
 
 @dataclass(frozen=True)
@@ -219,13 +226,21 @@ def open_prefect_sheet(content: bytes, sheet_name: str | None):
     except Exception as error:
         raise PrefectFileImportError("workbook_unreadable", "The .xlsx workbook could not be opened.") from error
     try:
-        sheet_names = tuple(workbook.sheetnames)
+        sheet_names = tuple(sheet.title for sheet in workbook.worksheets)
         if not sheet_names:
             raise PrefectFileImportError("no_worksheets", "The workbook has no worksheets.")
         selected_name = sheet_name or sheet_names[0]
         if selected_name not in sheet_names:
             raise PrefectFileImportError("worksheet_missing", "The selected worksheet no longer exists.")
-        yield workbook[selected_name], sheet_names
+        worksheet = workbook[selected_name]
+        # School exports may declare a smaller used range than the saved rows.
+        worksheet.reset_dimensions()
+        try:
+            yield worksheet, sheet_names
+        except (PrefectFileImportError, PrefectImportLimitError) as error:
+            if len(sheet_names) > 1:
+                raise WorksheetProblem(error, sheet_names, selected_name) from error
+            raise
     finally:
         workbook.close()
 
@@ -240,14 +255,19 @@ def _parse_xlsx(filename: str, content: bytes, *, sheet_name: str | None) -> Par
             raise PrefectFileImportError("worksheet_empty", "The selected worksheet is empty.") from error
         if any(cell.data_type == "f" for cell in header_cells):
             raise PrefectFileImportError("formula_cells", "Formula cells are not accepted in prefect imports.")
-        _reject_probable_data_row([cell.value for cell in header_cells])
-        headers = _validate_headers(tuple(str(cell.value or "").strip() for cell in header_cells))
+        raw_headers = [str(cell.value or "").strip() for cell in header_cells]
+        while raw_headers and not raw_headers[-1]:
+            raw_headers.pop()
+        _reject_probable_data_row(raw_headers)
+        headers = _validate_headers(tuple(raw_headers))
         rows: list[dict[str, Any]] = []
         for index, cells in enumerate(iterator, start=1):
             if index > MAX_IMPORT_ROWS:
                 raise PrefectFileImportError("too_many_rows", "The worksheet contains more than 2,000 data rows.")
             if any(cell.data_type == "f" for cell in cells):
                 raise PrefectFileImportError("formula_cells", "Formula cells are not accepted in prefect imports.")
+            if any(cell.value is not None and str(cell.value).strip() for cell in cells[len(headers):]):
+                raise PrefectFileImportError("blank_heading", "Every imported column must have a heading.")
             values = [_clean_cell(cell.value) for cell in cells[: len(headers)]]
             values.extend([None] * (len(headers) - len(values)))
             row = dict(zip(headers, values, strict=True))
@@ -376,10 +396,6 @@ def _clean_cell(value: Any) -> Any:
     except PrefectImportLimitError as error:
         raise PrefectFileImportError(error.code, str(error)) from error
     return cleaned
-
-
-def _normalize_header(value: str) -> str:
-    return re.sub(r"[^0-9a-z\u3400-\u9fff]", "", value.casefold())
 
 
 def _value_kind(value: Any) -> str:

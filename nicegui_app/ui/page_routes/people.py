@@ -34,7 +34,7 @@ from nicegui_app.ui.edit_sessions import (
     class_order_key,
     filter_prefect_directory,
 )
-from nicegui_app.ui.components import dialog as semantic_dialog
+from nicegui_app.ui.components import dialog as semantic_dialog, list_upload_button
 from nicegui_app.ui.person_editor import PersonEditor
 from nicegui_app.ui.search_suggestions import attach_loaded_suggestions
 from nicegui_app.ui.person_editor_state import EditorSnapshotRejected, PersonEditorState
@@ -52,10 +52,8 @@ from nicegui_app.ui.page_access import (
 from nicegui_app.ui.page_shared import (
     _OPERATION_FAILED,
     _delete_dialog_after_close,
-    _render_operation_hint,
     _render_responsive_table,
     _run_with_progress,
-    _tone_badge,
 )
 from nicegui_app.ui.shell import page_shell
 from nicegui_app.ui.theme import current_theme
@@ -65,6 +63,7 @@ from nicegui_app.utils.prefect_file_import import (
     read_prefect_upload as _read_prefect_upload_with_limit,
     ParsedImportFile,
     PrefectFileImportError,
+    WorksheetProblem,
     TARGET_FIELDS,
     parse_prefect_file,
     suggest_local_column_mapping,
@@ -451,17 +450,53 @@ def _prefect_file_error_text(error: PrefectFileImportError) -> str:
     return t(f"prefect_file_error_{error.code}")
 
 
+def _import_issue_text(issue: str, format_error: str | None) -> str:
+    # Preview rows are numbered after parsing, so these are entries, not worksheet line numbers.
+    prefix, _, detail = issue.partition(": ")
+    if prefix.startswith("Row "):
+        value = {
+            "Supply a stable source namespace and row key together.": "來源系統與來源識別碼須一併填妥，或一併留空。",
+            "The import repeats a source row key; correct the source first.": "同一來源系統的識別碼重複，請核對原名單。",
+            "Use the Head questionnaire to review a school registration list.": "請在「風紀名單與問卷」匯入首次登記名單。",
+            "Chinese name is required.": "請填寫中文姓名。",
+            "The authoritative prefect display name must be Chinese.": "請使用中文姓名。",
+            "Form must be F.3, F.4, F.5, or F.6.": "年級應為中三至中六（F.3 至 F.6）。",
+            "Class is required.": "請填寫班別。",
+        }.get(detail)
+        if detail.startswith("Role must "):
+            value = "請填寫導學風紀、助理首席導學風紀或首席導學風紀。"
+        if detail.startswith("Unknown available day:"):
+            value = "請核對可當值日，只填星期一至五。"
+        return L(f"第 {prefix[4:]} 筆 · {value}", issue) if value else issue
+    if detail.startswith("Two columns refer to the same field"):
+        return L("兩欄代表同一項資料。請保留其中一欄，或上載檔案自行配對。", detail)
+    if format_error == "json_too_deep":
+        return L("JSON 層數過多。請改為每位風紀一筆資料。", detail)
+    if format_error == "format":
+        return L("未能讀取名單。請核對 CSV 欄名或 JSON 格式。", issue)
+    if format_error:
+        return t(f"prefect_file_error_{format_error}")
+    if issue == "Import text is empty.":
+        return L("請先貼上名單。", "Paste the list first.")
+    return issue
+
+
 def _render_import_preview_content(preview_area, preview: ImportPreview) -> None:  # type: ignore[no-untyped-def]
     preview_area.clear()
     with preview_area:
         if preview.issues:
             ui.label(t("import_issues")).classes("font-semibold sy-fg-danger")
-            for issue in preview.issues:
-                ui.label(issue).classes("text-sm sy-fg-danger")
+            for i, issue in enumerate(preview.issues):
+                line = ui.label(_import_issue_text(issue, preview.format_error)).classes("text-sm sy-fg-danger")
+                if i == 0:
+                    line.props("role=alert")
+                    line.run_method("scrollIntoView", {"block": "nearest"})
         if not preview.rows:
+            if not preview.issues:
+                ui.label(t("prefect_file_error_no_data_rows")).classes("sy-fg-danger").props("role=alert")
             return
         if not preview.issues:
-            ui.label(t("import_ready")).classes("font-semibold sy-fg-stable")
+            ui.label(t("import_ready")).classes("font-semibold sy-fg-stable").props("role=status")
         count = len(preview.rows)
         title = L(f"名冊預覽（{count} 筆）", f"Directory preview ({count} rows)")
         preview_area.classes("sy-directory-preview-body")
@@ -1090,13 +1125,13 @@ def prefects_page(task: str = "directory") -> None:
             navigate_to('/prefects?task=directory')
         with ui.column().classes("sy-surface w-full p-4 gap-2").props(
                 "role=status data-testid=people-import-refresh") as import_refresh:
-            ui.label(L('名冊已有已儲存變更；本頁既有名冊及報表仍是較早快照。重新讀取不會重做儲存或匯入；未提交內容會先確認。',
-                'Saved changes updated the directory. Existing directory and report views remain an earlier snapshot. Reloading never repeats a save or import; unsubmitted input requires confirmation.'))
+            ui.label(L('名冊已更新。請重新讀取，查看最新名單及報表。',
+                'The directory has changed. Reload to see the latest list and reports.'))
             ui.button(L("重新讀取最新名冊", "Reload latest directory"), on_click=reload_imported_directory).props(
                 "outline data-testid=people-import-refresh-directory")
         import_refresh.set_visibility(False)
         def directory_changed():
-            import_refresh.set_visibility(True)
+            import_refresh.set_visibility(imported_navigation[0] is None or tabs.value != "ai_import")
         def import_completed(navigate):
             imported_navigation[0] = navigate
             directory_changed()
@@ -1115,6 +1150,8 @@ def prefects_page(task: str = "directory") -> None:
             if selected not in task_copy:
                 return
             task_hint.set_text(task_copy[selected])
+            if imported_navigation[0] is not None:
+                import_refresh.set_visibility(selected != "ai_import")
             if add_action is not None:
                 add_action.set_visibility(selected == "directory")
             # Only the current task is remembered; mounted editor/import state
@@ -1174,7 +1211,7 @@ def _render_prefect_import_body(workflow, flush_directory, tabs, protected, *, a
         "if(root)root.dataset.syImportFileRevision=String((Number(root.dataset.syImportFileRevision)||0)+1);}")
     file_added_handler = "files => {const root=document.getElementById(" + json.dumps(protected.html_id) + ");" + (
         "if(root){root.dataset.syImportFileRevision=String((Number(root.dataset.syImportFileRevision)||0)+1);root.dataset.syImportFilePending='true';}}")
-    completion = ui.column().classes("sy-surface w-full gap-3 p-4").props(
+    completion = ui.row().classes("w-full items-center justify-between gap-2").props(
         "data-testid=directory-import-completion role=region aria-label=\"" + L("已完成的匯入", "Completed import") + "\"")
     completion.set_visibility(False)
 
@@ -1200,19 +1237,17 @@ def _render_prefect_import_body(workflow, flush_directory, tabs, protected, *, a
         reused = len(reviewed) - created
         completion.clear()
         with completion:
-            ui.label(L("匯入已完成", "Import completed")).classes("text-lg font-semibold")
             ui.label(L(f"已核對 {len(reviewed)} 筆：新增 {created} 人，沿用既有人員 {reused} 人。",
                 f"Reviewed {len(reviewed)} rows: {created} created, {reused} existing people reused.")).props(
                     "data-testid=directory-import-completion-counts")
-            ui.label(L("查看最新名冊只會重新讀取，不會再次匯入。下方尚未提交的新輸入不屬於這份收據。",
-                "Viewing the latest directory only reads it; it does not import again. New unsubmitted input below is not part of this receipt.")).classes("text-sm")
             ui.button(L("查看最新名冊", "View latest directory"), on_click=view_imported_directory).props(
                 "outline data-testid=directory-import-view-directory")
         completion.set_visibility(True)
         if on_imported is not None:
             on_imported(view_imported_directory)
+        if tabs.value == "ai_import":
+            completion.run_method("scrollIntoView", {"block": "center"})
 
-    _render_operation_hint("hint_prefect_import", icon="upload_file")
     page_context = current_page_context()
     import_allowed = _allows(Capability.DATA_IMPORT) and _allows(Capability.FILE_UPLOAD)
 
@@ -1222,17 +1257,17 @@ def _render_prefect_import_body(workflow, flush_directory, tabs, protected, *, a
         _require_import_callback(page_context, Capability.DATA_IMPORT, Capability.FILE_UPLOAD)
     if not import_allowed:
         _render_restricted_capability(icon="lock")
-    ui.label(t("ai_import_help")).classes("text-[var(--sy-muted)] max-w-3xl")
-    ui.label(t("import_template_notice")).classes("text-sm text-[var(--sy-muted)] max-w-3xl mt-2")
-    ui.button(
-        t("download_import_template"),
-        icon="download",
-        on_click=lambda: ui.download(prefect_import_template_csv(), "sing-yin-prefect-import-template.csv"),
-    ).props("outline color=primary").classes("mt-3")
-
-    with ui.card().classes("sy-surface sy-operations-panel w-full p-5 mt-5"):
-        ui.label(t("file_import_title")).classes("text-lg font-semibold")
-        ui.label(t("file_import_intro")).classes("text-sm leading-6 text-[var(--sy-muted)] mt-1")
+    with ui.column().classes("w-full gap-3"):
+        ui.label(t("file_import_title")).classes("text-lg font-semibold").props("role=heading aria-level=2")
+        ui.label(t("ai_import_help")).classes("text-sm text-[var(--sy-muted)] max-w-3xl")
+        upload_target = ui.column().classes("w-full gap-2")
+        ui.label(t("file_import_intro")).classes("text-sm text-[var(--sy-muted)]")
+        ui.button(
+            t("download_import_template"),
+            icon="download",
+            on_click=lambda: ui.download(prefect_import_template_csv(), "sing-yin-prefect-import-template.csv"),
+        ).props("outline color=primary")
+        ui.label(t("import_template_notice")).classes("text-sm text-[var(--sy-muted)] max-w-3xl")
         file_state: dict[str, object | None] = {
             "filename": None,
             "content": None,
@@ -1319,7 +1354,8 @@ def _render_prefect_import_body(workflow, flush_directory, tabs, protected, *, a
             except PrefectFileImportError as error:
                 return None, error
 
-        async def render_mapping(parsed: ParsedImportFile, *, revision: int) -> None:
+        async def render_mapping(parsed: ParsedImportFile | None, *, revision: int,
+                                 problem: WorksheetProblem | None = None) -> None:
             require_file_import()
             if revision != file_state["revision"]:
                 return
@@ -1328,26 +1364,20 @@ def _render_prefect_import_body(workflow, flush_directory, tabs, protected, *, a
             mapping_area.clear()
             import_button_state["value"] = None
             file_state["parsed"] = parsed
-            local_mapping = suggest_local_column_mapping(parsed.headers)
+            sheet_names = problem.sheets if problem else parsed.sheet_names
+            selected_sheet = problem.selected if problem else parsed.sheet_name
             with mapping_area:
-                with ui.row().classes("w-full items-center justify-between gap-3 flex-wrap"):
-                    with ui.column().classes("gap-0"):
-                        ui.label(str(parsed.filename)).classes("font-semibold")
-                        ui.label(
-                            t(
-                                "file_import_detected",
-                                rows=len(parsed.rows),
-                                columns=len(parsed.headers),
-                            )
-                        ).classes("text-xs text-[var(--sy-muted)]")
-                    _tone_badge(t("local_validation"), "stable")
+                if parsed is not None:
+                    ui.label(str(parsed.filename)).classes("font-semibold")
+                    ui.label(t("file_import_detected", rows=len(parsed.rows), columns=len(parsed.headers))).classes(
+                        "text-sm text-[var(--sy-muted)]")
 
-                if len(parsed.sheet_names) > 1:
+                if len(sheet_names) > 1:
                     sheet_select = ui.select(
                         label=t("select_worksheet"),
-                        options=list(parsed.sheet_names),
-                        value=parsed.sheet_name,
-                    ).classes("w-full max-w-md")
+                        options=list(sheet_names),
+                        value=selected_sheet,
+                    ).classes("w-full max-w-md").props("data-testid=prefect-worksheet")
 
                     async def change_sheet() -> None:
                         require_file_import()
@@ -1368,14 +1398,19 @@ def _render_prefect_import_body(workflow, flush_directory, tabs, protected, *, a
                         if result is _OPERATION_FAILED:
                             return
                         reparsed, parse_error = result
-                        if parse_error:
+                        if parse_error and not isinstance(parse_error, WorksheetProblem):
                             ui.notify(_prefect_file_error_text(parse_error), type="negative", timeout=8_000)
                             return
-                        await render_mapping(reparsed, revision=sheet_revision)
+                        await render_mapping(reparsed, revision=sheet_revision, problem=parse_error)
 
                     sheet_select.on_value_change(lambda _event: change_sheet())
                     sheet_select.on('update:model-value', js_handler=file_revision_handler)
 
+                if problem:
+                    ui.label(_prefect_file_error_text(problem) + L("請選擇另一張工作表。", " Choose another worksheet.")).props(
+                        "role=alert data-testid=prefect-worksheet-problem")
+                    return
+                local_mapping = suggest_local_column_mapping(parsed.headers)
                 ui.label(t("column_mapping_title")).classes("font-semibold mt-2")
                 ui.label(t("column_mapping_intro")).classes("text-sm text-[var(--sy-muted)]")
                 target_labels = {
@@ -1416,7 +1451,8 @@ def _render_prefect_import_body(workflow, flush_directory, tabs, protected, *, a
                     try:
                         validate_target_mapping(mapping, parsed.headers)
                     except PrefectFileImportError as error:
-                        ui.notify(_prefect_file_error_text(error), type="warning", timeout=8_000)
+                        _render_import_preview_content(
+                            file_preview_area, ImportPreview((), (str(error),), error.code))
                         return
                     preview = parse_prefect_import_rows(list(parsed.rows), target_to_source=mapping)
                     file_preview_state["value"] = preview
@@ -1448,7 +1484,8 @@ def _render_prefect_import_body(workflow, flush_directory, tabs, protected, *, a
                         validate_target_mapping(mapping, parsed.headers)
                     except PrefectFileImportError as error:
                         invalidate_file_preview()
-                        ui.notify(_prefect_file_error_text(error), type="warning", timeout=8_000)
+                        _render_import_preview_content(
+                            file_preview_area, ImportPreview((), (str(error),), error.code))
                         return
                     fingerprint = current_file_fingerprint(parsed, mapping)
                     if fingerprint is None or fingerprint != file_preview_state["fingerprint"]:
@@ -1553,10 +1590,10 @@ def _render_prefect_import_body(workflow, flush_directory, tabs, protected, *, a
                 if result is _OPERATION_FAILED:
                     return
                 parsed, parse_error = result
-                if parse_error:
+                if parse_error and not isinstance(parse_error, WorksheetProblem):
                     ui.notify(_prefect_file_error_text(parse_error), type="negative", timeout=8_000)
                     return
-                await render_mapping(parsed, revision=revision)
+                await render_mapping(parsed, revision=revision, problem=parse_error)
                 if revision == file_state['revision'] and file_state['parsed'] is parsed:
                     await ui.run_javascript("(() => {const root=document.getElementById(" + json.dumps(protected.html_id) +
                         ");if(root&&Number(root.dataset.syImportFileRevision)===" + str(native_upload_revision) +
@@ -1572,20 +1609,31 @@ def _render_prefect_import_body(workflow, flush_directory, tabs, protected, *, a
             upload_control.reset()
             ui.notify(t("prefect_file_rejected"), type="negative")
 
-        upload_control = ui.upload(
-            label=t("choose_prefect_file"),
-            max_file_size=MAX_IMPORT_BYTES,
-            max_files=1,
-            on_upload=upload_prefect_file,
-            on_rejected=reject_prefect_file,
-            auto_upload=True,
-        ).props("accept=.csv,.xlsx data-testid=prefect-file-upload").classes("w-full mt-3")
+        with upload_target:
+            upload_control = ui.upload(
+                label=t("choose_prefect_file"),
+                max_file_size=MAX_IMPORT_BYTES,
+                max_files=1,
+                on_upload=upload_prefect_file,
+                on_rejected=reject_prefect_file,
+                auto_upload=True,
+            ).props("accept=.csv,.xlsx data-testid=prefect-file-upload").classes("w-full")
+
+        def upload_interrupted():
+            if attempt.alive():
+                reset_file_import_state()
+                upload_control.reset()
+                ui.notify(L("上載中斷，請重新選擇檔案。", "Upload interrupted. Choose the file again."), type="warning")
+
         upload_control.on('added', js_handler=file_added_handler)
+        upload_control.on('failed', upload_interrupted, args=[])
+        list_upload_button(upload_control, choose=t("choose_prefect_file"), cancel=L("取消上載", "Cancel upload"),
+                           test_id="prefect-file-picker")
         if not import_allowed:
             upload_control.disable()
 
-    ui.separator().classes("my-6")
-    ui.label(t("paste_import_fallback")).classes("font-semibold")
+    ui.separator()
+    ui.label(t("paste_import_fallback")).classes("text-lg font-semibold").props("role=heading aria-level=2")
     ui.label(t("paste_import_fallback_detail")).classes("text-sm text-[var(--sy-muted)]")
     import_text = ui.textarea(label=t("ai_import_input")).props(
         f"name=prefect-import autocomplete=off maxlength={MAX_IMPORT_BYTES} "

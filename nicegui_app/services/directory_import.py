@@ -71,7 +71,7 @@ def digest(value):
         separators=(",", ":")).encode()).hexdigest()
 
 
-def source_key(item):
+def source_key(item, *, seen=None):
     pair = item.source_namespace, item.source_key
     if pair == (None, None):
         return None
@@ -81,6 +81,10 @@ def source_key(item):
         raise WorkflowError("Supply a stable source namespace and row key together.")
     if pair[0].startswith("study-registration:"):
         raise WorkflowError("Use the Head questionnaire to review a school registration list.")
+    if seen is not None:
+        if pair in seen:
+            raise WorkflowError("The import repeats a source row key; correct the source first.")
+        seen.add(pair)
     return pair
 
 
@@ -94,10 +98,7 @@ def review(session, workflow, inputs, choices):
     rows = []
     for index, item in enumerate(inputs):
         workflow._validate_prefect_input(item)
-        key = source_key(item)
-        if key is not None and key in seen:
-            raise WorkflowError("The import repeats a source row key; correct the source first.")
-        seen.add(key) if key is not None else None
+        key = source_key(item, seen=seen)
         mapping = session.get(PersonSourceMappingRecord, key) if key else None
         choice = choices[index] if choices is not None else None
         if mapping:

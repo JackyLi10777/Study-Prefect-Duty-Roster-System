@@ -1,5 +1,32 @@
 /* Service Weave public component layer.  Every state has text and semantics. */
 
+.sy-list-picker.q-uploader {width:100%;max-width:100%;box-shadow:none;
+  border-radius:var(--sy-radius-control);border:1px solid var(--sy-line)}
+.sy-list-picker.q-uploader .q-uploader__header {border-radius:inherit;background:var(--sy-role-action-soft);color:var(--sy-role-action)}
+.sy-list-picker.q-uploader .q-uploader__list {display:none}
+.sy-list-picker.q-uploader .q-uploader__header .q-btn {min-height:3.25rem}
+
+.sy-import-match-list {
+  width: 100%;
+  max-height: min(36dvh, 22rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  font-variant-numeric: tabular-nums;
+}
+
+.sy-import-match-row {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  align-items: center;
+  gap: .75rem;
+  padding-block: .45rem;
+  overflow-wrap: anywhere;
+}
+
+.sy-import-match-row + .sy-import-match-row {
+  border-top: 1px solid var(--sy-line);
+}
+
 .sy-product-mark {
   position: relative;
   display: inline-block;

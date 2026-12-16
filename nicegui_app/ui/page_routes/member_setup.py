@@ -6,6 +6,7 @@ from nicegui import run, ui
 from nicegui_app.runtime import get_member_portal
 from nicegui_app.services.member_setup import MemberMappingError
 from nicegui_app.services.workflow_types import WorkflowConflictError
+from nicegui_app.ui.backup_presentation import backup_label
 from nicegui_app.ui.search_suggestions import attach_suggestions
 from nicegui_app.ui.i18n import toggle_locale
 from nicegui_app.ui.member_surface import L, surface
@@ -25,10 +26,10 @@ async def member_setup():
                 "Only the trusted local maintenance identity can use this setup. Administrator, Head, member and guest sign-in do not grant access.")).props("role=alert data-testid=setup-denied")
             return
         ui.link(L("返回存取控制台", "Back to access control"), "/access-control").classes("min-h-11")
-        ui.label(L("選定正式名冊中的一人，核對獲授權信箱，再確認保存。此處不寄信、不驗證信箱、不啟用帳戶，也不授予 Head。",
-            "Select one official directory record, review its authorized mailbox, then save. This sends no email, verifies no mailbox, activates no account and grants no Head authority."))
-        ui.label(L("僅可建立首次映射；已設定信箱的更換、帳戶復原及權限變更需另行受控處理。",
-            "First binding only. Rebinding, account recovery and authority changes require a separate controlled process.")).classes("text-sm")
+        ui.label(L("選擇風紀，核對電郵地址後儲存。風紀須自行驗證電郵及啟用帳戶。",
+            "Choose a prefect and check their email address before saving. Each prefect verifies their email and activates their account."))
+        ui.label(L("只供首次設定。此操作不會發出電郵或更改權限。",
+            "First-time setup only. No email is sent and access stays the same.")).classes("text-sm")
         editor_slot = ui.column().classes("w-full gap-3")
         status = ui.label().props("role=status aria-live=polite tabindex=-1 data-testid=setup-status").style("overflow-wrap:anywhere")
         selected, review, command = None, None, None
@@ -51,7 +52,7 @@ async def member_setup():
             review, command = None, None
             editor["preview"].clear()
             editor["consent"].set_value(False)
-            status.set_text(L("本頁輸入尚未保存；請重新核對。", "Input is not saved; review it again."))
+            status.set_text(L("電郵尚未儲存，請重新核對。", "Email not saved. Check the address again."))
             enabled()
 
         def enabled():
@@ -67,6 +68,8 @@ async def member_setup():
                 return
             unbound = selected is not None and selected["status"] == "unmapped"
             editor["email"].set_enabled(not busy and unbound)
+            for action in ("email", "review_button", "refresh", "consent", "save"):
+                editor[action].set_visibility(unbound)
             editor["review_button"].set_enabled(not busy and unbound and bool((editor["email"].value or "").strip()))
             editor["consent"].set_enabled(not busy and review is not None)
             editor["save"].set_enabled(not busy and unbound and review is not None and editor["consent"].value is True)
@@ -77,12 +80,12 @@ async def member_setup():
 
         def explain(error):
             if isinstance(error, MemberMappingError):
-                return L("此信箱已有映射；請核對來源，不會合併人員或重綁帳戶。", "This mailbox is already mapped. Check the source; no people are merged or rebound.")
+                return L("此電郵已用於其他帳戶，請核對風紀及電郵地址。", "This email address is already in use. Check the prefect and address.")
             if isinstance(error, WorkflowConflictError):
-                return L("名冊版本或信箱狀態已改變。輸入保留；請刷新名冊版本再核對。", "Directory version or mapping changed. Input retained; refresh the directory record and review again.")
+                return L("名冊或電郵設定有變，請重新載入名冊再核對。", "The directory or email setting has changed. Reload the directory and check again.")
             if isinstance(error, ValueError):
-                return L("請輸入有效的授權信箱，並核對及明確確認。", "Enter a valid authorized mailbox, review it and explicitly confirm.")
-            return L("未能確認完成。輸入及重試指令保留；請核對身份、連線或維護狀態後重試。", "Completion could not be confirmed. Input and retry identity retained; check access, connection or maintenance and retry.")
+                return L("請先輸入有效的電郵地址，再核對及確認。", "Enter a valid email address, then review and confirm.")
+            return L("未能確認是否已儲存。請先核對名冊，原有輸入已保留。", "Save unconfirmed. Check the directory first. Your entry is still here.")
 
         async def prepare():
             nonlocal review, command, busy
@@ -102,11 +105,10 @@ async def member_setup():
                 editor["consent"].set_value(False)
                 editor["preview"].clear()
                 with editor["preview"]:
-                    ui.label(L("核對映射 · 尚未保存", "Review mapping · not saved")).classes("font-semibold")
+                    ui.label(L("核對電郵 · 尚未儲存", "Check email · not saved")).classes("font-semibold")
                     ui.label(f"{result['name']} · {result['form']} · {result['className']}").style("overflow-wrap:anywhere")
                     ui.label(result["email"]).style("overflow-wrap:anywhere").props("data-testid=setup-reviewed-email")
-                    ui.label(L("保存授權信箱，等待本人真正驗證後自行啟用。", "Save the authorized mailbox; its owner must genuinely verify before self-activation."))
-                status.set_text(L("請核對人員與信箱，再確認保存。", "Review the person and mailbox, then confirm saving."))
+                status.set_text(L("請核對姓名及電郵地址，再確認儲存。", "Check the name and email address, then confirm."))
             except Exception as error:
                 status.set_text(explain(error))
             finally:
@@ -115,7 +117,7 @@ async def member_setup():
             await focus_status()
 
         async def save():
-            nonlocal busy, selected
+            nonlocal busy, selected, review, command
             if busy or review is None or editor["consent"].value is not True:
                 return
             busy = True
@@ -131,11 +133,13 @@ async def member_setup():
                         expected_version=selected["version"], preview_fingerprint=review["fingerprint"],
                         confirmed=editor["consent"].value is True, command_id=command))
                 selected = {**selected, "email": review["email"], "status": "mailbox_saved"}
-                editor["state"].set_text(L("授權信箱已保存；不代表本人已驗證或帳戶已啟用。", "Authorized mailbox saved; ownership is not yet verified and no account was activated."))
-                editor["email"].set_enabled(False)
-                status.set_text(L("映射已保存。", "Mapping saved.") + f" {result['commandId']} · "
-                    + (L("備份待處理，先處理恢復提示。", "Backup pending; resolve recovery admission first.") if result["backupStatus"] == "pending"
-                        else L("備份已核對。", "Backup verified.")))
+                review = command = None
+                editor["preview"].clear()
+                editor["consent"].set_value(False)
+                editor["state"].set_text(selected["email"] + " · " + L("本人尚未啟用", "Owner has not activated"))
+                backup = backup_label(result, L("備份已核實", "Backup verified"),
+                                      L("備份待修復，請先處理備份", "Backup pending. Repair the backup first"))
+                status.set_text(L("電郵已儲存。", "Email saved. ") + backup + L("。", "."))
                 # A list refresh is separate from the committed receipt. Failed
                 # refresh never re-labels the write as uncommitted or retries it.
                 await load_results(keep_receipt=True)
@@ -163,29 +167,29 @@ async def member_setup():
                         ui.separator()
                         editor["name"] = ui.label().classes("text-lg font-semibold").props("role=heading aria-level=2 data-testid=setup-selected")
                         editor["state"] = ui.label().props("role=status data-testid=setup-mapping-state").style("overflow-wrap:anywhere")
-                        editor["email"] = ui.input(L("授權信箱（必填）", "Authorized mailbox (required)"), on_change=lambda _: changed()).classes("w-full").props(
+                        editor["email"] = ui.input(L("電郵地址（必填）", "Email address (required)"), on_change=lambda _: changed()).classes("w-full").props(
                             "type=email autocomplete=off autocapitalize=off spellcheck=false maxlength=254 data-testid=setup-email").style("font-size:16px")
-                        editor["refresh"] = ui.button(L("刷新名冊版本（保留輸入）", "Refresh directory version (keep input)"),
+                        editor["refresh"] = ui.button(L("重新載入名冊", "Reload directory"),
                             on_click=lambda: bind_person(selected["id"], preserve=True)).props("flat data-testid=setup-refresh")
-                        editor["review_button"] = ui.button(L("核對映射", "Review mapping"), on_click=prepare).props("outline data-testid=setup-review")
+                        editor["review_button"] = ui.button(L("核對電郵", "Check email"), on_click=prepare).props("outline data-testid=setup-review")
                         editor["preview"] = ui.column().classes("w-full gap-2").props("data-testid=setup-preview")
-                        editor["consent"] = ui.checkbox(L("我已核對此人與信箱，明確授權建立首次映射", "I reviewed this person and mailbox and authorize their first binding"),
+                        editor["consent"] = ui.checkbox(L("我已核對姓名及電郵，同意為這位風紀設定此地址", "I have checked the name and email and authorise this address for the prefect"),
                             value=False, on_change=lambda _: enabled()).classes("min-h-11").props("data-testid=setup-consent")
-                        editor["save"] = ui.button(L("確認保存映射", "Confirm mailbox mapping"), on_click=save).props("data-testid=setup-save")
+                        editor["save"] = ui.button(L("確認儲存", "Confirm and save"), on_click=save).props("data-testid=setup-save")
                 binding = True
                 selected, review, command = current, None, None
                 editor["name"].set_text(f"{current['name']} · {current['form']} · {current['className']}")
-                if not preserve:
+                if not preserve or current["status"] != "unmapped":
                     editor["email"].set_value(current["email"] or "")
                 editor["preview"].clear()
                 editor["consent"].set_value(False)
-                editor["state"].set_text(L("尚未設定信箱。", "No mailbox configured.") if current["status"] == "unmapped" else
-                    L("已設定信箱：", "Configured mailbox: ") + (current["email"] or '—') + " · " + {
+                editor["state"].set_text(L("尚未設定電郵。", "No email address yet.") if current["status"] == "unmapped" else
+                    (current["email"] or '—') + " · " + {
                         "mailbox_saved": L("本人尚未啟用", "Owner has not activated"),
                         "active": L("成員帳戶已啟用", "Member account active"),
                         "unavailable": L("帳戶不可用，需受控處理", "Account unavailable; controlled resolution required")}[current["status"]])
-                status.set_text(L("輸入只保留於本頁；尚未保存。", "Input stays on this page; not yet saved.") if current["status"] == "unmapped" else
-                    L("已設定的信箱只供核對；此頁不提供重綁或權限更改。", "Configured mailboxes are read-only here; no rebinding or authority changes."))
+                status.set_text(L("尚未儲存。", "Not saved.") if current["status"] == "unmapped" else
+                    L("已設定的電郵只供核對。", "Existing email addresses are read-only."))
             except Exception as error:
                 status.set_text(explain(error))
             finally:

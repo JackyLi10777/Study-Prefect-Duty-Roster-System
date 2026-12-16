@@ -78,7 +78,7 @@ class DirectoryImportAttempt:
         self.disposed = self.denied = False
         ui.context.client.on_delete(self.dispose)
         self.status = ui.label().props("role=status aria-live=polite data-testid=directory-import-status")
-        self.retry = ui.button(L("明確重試原匯入", "Explicitly retry original import"),
+        self.retry = ui.button(L("重試原有匯入", "Retry original import"),
             on_click=self.retry_original).props("outline data-testid=directory-import-retry")
         self.retry.set_visibility(False)
         client = ui.context.client
@@ -154,11 +154,11 @@ class DirectoryImportAttempt:
             detail = detail or ""
         state = self.attempt["state"] if self.attempt else "idle"
         if self.receipt:
-            text = L("匯入已提交", "Import committed") + " · " + self.receipt["commandId"]
-            text += backup_label(self.receipt, L("；備份已核對", "; backup verified"), L("；備份待修復", "; backup repair pending"))
+            backup = backup_label(self.receipt, L("備份已核對", "Backup verified"), L("備份待修復", "Backup repair pending"))
+            text = L("名冊已匯入", "Import committed") + " · " + backup
         elif state == "unknown":
-            text = L("原匯入結果未明。明確重試只沿用原內容，可能提交或取得收據；新輸入尚未提交。離開本頁不保證保留復原指令。",
-                "Original import outcome unknown. Explicit retry uses only the original content and may commit or return its receipt; edited input is unsent. Recovery is not retained across navigation.")
+            text = L("未能確認匯入結果。請在本頁重試，系統只會核對或完成原有匯入。新輸入的資料不會一併提交。",
+                "The import result is unclear. Retry on this page to check or finish the original import. New edits will stay unsent.")
         elif state == "in_flight":
             text = L("原匯入正在處理；新輸入尚未提交。", "Original import is processing; edited input is unsent.")
         else:
