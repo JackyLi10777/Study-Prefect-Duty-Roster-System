@@ -10,8 +10,7 @@ from openpyxl.utils import get_column_letter
 from roster_core.command_backup_policy import receipt_backup_valid
 
 from nicegui_app.services.member_registration import UNCHANGED, StudyRegistration, CHANGES
-from nicegui_app.ui.components import code_sample
-from nicegui_app.ui.html_safety import attr
+from nicegui_app.ui.components import code_sample, list_upload_button
 from nicegui_app.ui.i18n import current_locale
 from nicegui_app.ui.member_mutation import MemberMutation
 from nicegui_app.ui.member_surface import L
@@ -374,14 +373,7 @@ def registration_panel(root, service, identifier, *, progress, switches, refresh
                 on_rejected=lambda: status.set_text(_problem(None))).props(
                 'accept=.xlsx,.csv data-testid=registration-upload').classes('w-full')
             uploader.on('failed', upload_interrupted, args=[])
-            uploader.add_slot('header', f'''
-                <q-btn v-if="props.canAddFiles" flat no-caps class="w-full" icon="upload_file"
-                       label="{attr(choose)}" data-testid="registration-picker" @click="props.pickFiles">
-                    <q-uploader-add-trigger />
-                </q-btn>
-                <q-btn v-else flat no-caps class="w-full" icon="close" :loading="!props.isUploading"
-                       label="{attr(cancel)}" @click="props.abort" />
-            ''')
+            list_upload_button(uploader, choose=choose, cancel=cancel, test_id="registration-picker")
         mapping = ui.column().classes('w-full')
         status = ui.label().props('role=status aria-live=polite data-testid=registration-summary')
         with ui.column().classes('w-full').bind_visibility_from(picker, 'visible'):

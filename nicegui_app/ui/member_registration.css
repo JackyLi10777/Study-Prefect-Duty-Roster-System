@@ -7,11 +7,6 @@
 .registration-page .registration-column {flex:1 1 12rem;min-width:0}
 .registration-page .registration-panel .sy-code-sample {margin:0;min-width:0}
 .registration-page .registration-panel pre {white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}
-.registration-page .registration-panel .q-uploader {width:100%;max-width:100%;box-shadow:none;
-  border-radius:var(--sy-radius-control);border:1px solid var(--sy-line)}
-.registration-page .registration-panel .q-uploader__header {border-radius:inherit;background:var(--sy-role-action-soft);color:var(--sy-role-action)}
-.registration-page .registration-panel .q-uploader__list {display:none}
-.registration-page .registration-panel .q-uploader__header .q-btn {min-height:3.25rem}
 .registration-page .registration-members {width:100%;border-spacing:0;white-space:nowrap;
   font-variant-numeric:tabular-nums;background:var(--sy-surface);text-align:left}
 .registration-page .registration-members :is(th,td) {padding:7px 14px;vertical-align:middle;border-bottom:1px solid var(--sy-line)}

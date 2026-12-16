@@ -16,10 +16,10 @@ from roster_policy import is_chinese_display_name
 
 from nicegui_app.member_identity import normalize_member_email
 from nicegui_app.utils.prefect_file_import import (
-    PrefectFileImportError, _clean_cell, _decode_csv, _normalize_header, open_prefect_sheet,
+    PrefectFileImportError, WorksheetProblem as WorksheetProblem, _clean_cell, _decode_csv, _normalize_header, open_prefect_sheet,
 )
 from nicegui_app.utils.prefect_import_limits import (
-    MAX_IMPORT_ROWS, PrefectImportLimitError, check_import_bytes, check_import_column_count,
+    MAX_IMPORT_ROWS, check_import_bytes, check_import_column_count,
 )
 
 FIELDS = ('name', 'class', 'email')
@@ -230,13 +230,6 @@ def _detect(rows, sheets, selected):
     return SchoolList(sheets, selected, headings, padded, columns, per_row)
 
 
-class WorksheetProblem(PrefectFileImportError):
-    def __init__(self, error, sheets, selected):
-        super().__init__(error.code, str(error))
-        self.sheets = sheets
-        self.selected = selected
-
-
 def read_school_list(filename: str, content: bytes, *, sheet=None):
     check_import_bytes(content)
     rows = []
@@ -254,23 +247,16 @@ def read_school_list(filename: str, content: bytes, *, sheet=None):
     if suffix == '.xlsx':
         with open_prefect_sheet(content, sheet) as (worksheet, sheets):
             selected = worksheet.title
-            # Some school-system exports understate the occupied range.
-            worksheet.reset_dimensions()
-            try:
-                for n, cells in enumerate(worksheet.iter_rows(), 1):
-                    if any(c.data_type == 'f' for c in cells):
-                        raise PrefectFileImportError('formula_cells', 'Use values in place of formulas.')
-                    values = [c.value for c in cells]
-                    while values and values[-1] is None:
-                        values.pop()
-                    append(n, values)
-                if not rows:
-                    raise PrefectFileImportError('no_data_rows', 'The worksheet is empty.')
-                return _detect(rows, sheets, selected)
-            except (PrefectFileImportError, PrefectImportLimitError) as error:
-                if len(sheets) > 1:
-                    raise WorksheetProblem(error, sheets, selected) from error
-                raise
+            for n, cells in enumerate(worksheet.iter_rows(), 1):
+                if any(c.data_type == 'f' for c in cells):
+                    raise PrefectFileImportError('formula_cells', 'Use values in place of formulas.')
+                values = [c.value for c in cells]
+                while values and values[-1] is None:
+                    values.pop()
+                append(n, values)
+            if not rows:
+                raise PrefectFileImportError('no_data_rows', 'The worksheet is empty.')
+            return _detect(rows, sheets, selected)
     elif suffix == '.csv':
         text = _decode_csv(content)
         try:

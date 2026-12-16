@@ -506,6 +506,18 @@ def reference_pager(
     render_reference_pager(previous=previous, next_=next_)
 
 
+def list_upload_button(uploader, *, choose: str, cancel: str, test_id: str) -> None:
+    """Keep one upload target on both the registration and duty directory pages."""
+    uploader.classes("sy-list-picker")
+    uploader.add_slot('header', f'''
+        <q-btn v-if="props.canAddFiles" flat no-caps class="w-full" icon="upload_file"
+               label="{attr(choose)}" data-testid="{attr(test_id)}" @click="props.pickFiles" />
+        <q-btn v-else flat no-caps class="w-full" icon="close" :loading="!props.isUploading"
+               label="{attr(cancel)}" @click="props.abort" />
+        <q-uploader-add-trigger v-if="props.canAddFiles" hidden />
+    ''')
+
+
 def code_sample(
     *,
     code: str,

@@ -9,6 +9,7 @@ import json
 import re
 from typing import Any
 
+from nicegui_app.services.directory_import import source_key
 from nicegui_app.services.roster_workflow import PrefectInput
 from nicegui_app.utils.prefect_import_limits import (
     PrefectImportLimitError,
@@ -26,6 +27,12 @@ from roster_policy import is_chinese_display_name
 class ImportPreview:
     rows: tuple[PrefectInput, ...]
     issues: tuple[str, ...]
+    format_error: str | None = None
+
+
+def _unreadable(error: Exception) -> ImportPreview:
+    code = error.code if isinstance(error, PrefectImportLimitError) else "format"
+    return ImportPreview((), (f"Import format could not be read: {error}",), code)
 
 
 FIELD_ALIASES = {
@@ -73,7 +80,7 @@ def parse_prefect_import_text(raw_text: str) -> ImportPreview:
     try:
         check_import_bytes(raw_text.encode("utf-8"))
     except (PrefectImportLimitError, UnicodeError) as error:
-        return ImportPreview((), (f"Import format could not be read: {error}",))
+        return _unreadable(error)
     source = raw_text.strip().lstrip("\ufeff")
     if not source:
         return ImportPreview((), ("Import text is empty.",))
@@ -84,7 +91,7 @@ def parse_prefect_import_text(raw_text: str) -> ImportPreview:
         else:
             raw_rows = _load_csv_rows(source)
     except (json.JSONDecodeError, csv.Error, PrefectImportLimitError, RecursionError, ValueError) as error:
-        return ImportPreview((), (f"Import format could not be read: {error}",))
+        return _unreadable(error)
     return parse_prefect_import_rows(raw_rows)
 
 
@@ -97,9 +104,10 @@ def parse_prefect_import_rows(
     try:
         _check_raw_rows(raw_rows)
     except (PrefectImportLimitError, ValueError) as error:
-        return ImportPreview((), (f"Import format could not be read: {error}",))
+        return _unreadable(error)
     rows: list[PrefectInput] = []
     issues: list[str] = []
+    seen: set[tuple[str, str]] = set()
     for index, raw_row in enumerate(raw_rows, start=1):
         try:
             normalized_input = (
@@ -107,7 +115,9 @@ def parse_prefect_import_rows(
                 if target_to_source is not None
                 else raw_row
             )
-            rows.append(_normalize_row(normalized_input))
+            row = _normalize_row(normalized_input)
+            source_key(row, seen=seen)
+            rows.append(row)
         except ValueError as error:
             issues.append(f"Row {index}: {error}")
     return ImportPreview(tuple(rows), tuple(issues))
@@ -122,21 +132,29 @@ def _load_json_rows(source: str) -> list[dict[str, Any]]:
     return payload
 
 
+def _normalize_header(value: str) -> str:
+    return re.sub(r"[^0-9a-z\u3400-\u9fff]", "", value.casefold())
+
+
 def _load_csv_rows(source: str) -> list[dict[str, Any]]:
     reader = csv.DictReader(io.StringIO(source))
     raw_headers = reader.fieldnames
     if not raw_headers:
         return []
     headers = validate_import_headers(raw_headers)
-    reader.fieldnames = list(headers)
+    # Use the same headings as file import. Pasted data has no manual mapping step.
+    aliases = {_normalize_header(label): field for field, labels in FIELD_ALIASES.items() for label in labels}
+    reader.fieldnames = [aliases.get(_normalize_header(header), header) for header in headers]
+    if len(set(reader.fieldnames)) != len(headers):
+        raise ValueError("Two columns refer to the same field. Keep one or upload the file to choose columns.")
     raw_rows: list[dict[str, Any]] = []
     for index, row in enumerate(reader, start=1):
         check_import_row_count(index)
         overflow = row.pop(None, None)
         if overflow and any(str(value or "").strip() for value in overflow):
             raise PrefectImportLimitError(
-                "too_many_columns",
-                "A CSV row contains values beyond the 50-column import boundary.",
+                "extra_csv_values",
+                "A CSV row has more values than headings.",
             )
         check_import_column_count(len(row))
         for value in row.values():
