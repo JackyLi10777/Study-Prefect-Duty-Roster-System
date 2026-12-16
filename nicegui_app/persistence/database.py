@@ -125,6 +125,23 @@ def database_availability(database_path: Path) -> str:
         return "unavailable"
 
 
+def roster_history_readiness(connection: sqlite3.Connection) -> str:
+    """Validate the same ledger and revision chains on live and snapshot connections."""
+    from nicegui_app.persistence.export_profiles import export_profiles_are_valid
+    from nicegui_app.persistence.policy_calendars import policy_calendars_are_valid
+    from nicegui_app.persistence.custom_templates import custom_templates_are_valid
+
+    if not _fairness_is_reconciled(connection):
+        return "fairness_unreconciled"
+    if not export_profiles_are_valid(connection):
+        return "export_profile_invalid"
+    if not policy_calendars_are_valid(connection):
+        return "policy_calendar_invalid"
+    if not custom_templates_are_valid(connection):
+        return "custom_template_invalid"
+    return "ok"
+
+
 def database_readiness(database_path: Path) -> str:
     """Verify SQLite bytes, full table contract, and the current Alembic head read-only."""
     if not database_path.is_file():
@@ -146,16 +163,11 @@ def database_readiness(database_path: Path) -> str:
             from nicegui_app.persistence.backup_policy import backup_policy_is_valid
             if not backup_policy_is_valid(connection):
                 return "backup_policy_invalid"
-            if not _fairness_is_reconciled(connection):
-                return "fairness_unreconciled"
             if not policy_storage_is_valid(connection):
                 return "policy_invalid"
-            from nicegui_app.persistence.export_profiles import export_profiles_are_valid
-            if not export_profiles_are_valid(connection):
-                return "export_profile_invalid"
-            from nicegui_app.persistence.policy_calendars import policy_calendars_are_valid
-            if not policy_calendars_are_valid(connection):
-                return "policy_calendar_invalid"
+            history = roster_history_readiness(connection)
+            if history != "ok":
+                return history
             from nicegui_app.persistence.dated_drafts import dated_drafts_are_valid
             if not dated_drafts_are_valid(connection):
                 return "dated_draft_invalid"
@@ -168,9 +180,6 @@ def database_readiness(database_path: Path) -> str:
             from nicegui_app.persistence.departure_proofs import departures_are_valid
             if not departures_are_valid(connection):
                 return "departure_invalid"
-            from nicegui_app.persistence.custom_templates import custom_templates_are_valid
-            if not custom_templates_are_valid(connection):
-                return "custom_template_invalid"
             from nicegui_app.persistence.data_lifecycle import lifecycle_storage_is_valid
             if not lifecycle_storage_is_valid(connection):
                 return 'data_lifecycle_invalid'

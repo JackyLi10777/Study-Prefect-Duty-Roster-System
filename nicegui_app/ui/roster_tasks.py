@@ -137,14 +137,14 @@ def render_empty_history(mode):
 
 
 def render_editor_context(mode, *, status='draft'):
-    """Explain the current editor stage; never imply a commit from navigation."""
+    """Use the main heading for regular and CP rosters. Keep withdrawal guidance visible."""
+    if mode != 'custom' and status != 'withdrawn':
+        return
     with ui.element('section').classes('sy-roster-stage-context').props(
             'aria-label="' + L('目前操作階段', 'Current workflow stage') +
             '" data-testid=roster-editor-stage data-roster-mode='+mode):
-        ui.label(mode_labels()[mode]).classes('text-sm font-semibold')
-        if status != 'draft':
-            hint = {
-                'published': L('已發布版本 · 匯出或明確登記變更', 'Published version · export or explicitly record changes'),
-                'withdrawn': L('已撤回版本 · 查看紀錄或明確重建草稿', 'Withdrawn version · review history or explicitly rebuild a draft'),
-            }[status]
-            ui.label(hint).classes('text-sm')
+        if mode == 'custom':
+            ui.label(mode_labels()[mode]).classes('text-sm font-semibold')
+        if status == 'withdrawn':
+            ui.label(L('這份更表已撤回。重新發布前須先重建草稿。',
+                       'Withdrawn version. To publish again, rebuild a draft first.')).classes('text-sm')

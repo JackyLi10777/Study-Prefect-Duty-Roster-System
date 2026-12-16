@@ -74,6 +74,10 @@ def export_profiles_are_valid(connection):
                 return False
             seen_commands.add(command)
         current = defaults[len(defaults) - 1]
-        return not profiles[current, latest[current]][1]
+        committed = connection.execute(
+            "SELECT command_id FROM operation_commands WHERE status='committed' "
+            "AND operation_type IN (SELECT value FROM json_each(?))", (json.dumps(sorted(OPERATIONS)),),
+        )
+        return not profiles[current, latest[current]][1] and seen_commands == {row[0] for row in committed}
     except (ValueError, TypeError, KeyError, IndexError, OverflowError, sqlite3.Error):
         return False

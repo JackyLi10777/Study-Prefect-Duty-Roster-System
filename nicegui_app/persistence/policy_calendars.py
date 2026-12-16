@@ -58,8 +58,10 @@ def policy_calendars_are_valid(connection):
             'FROM policy_calendar_revisions p LEFT JOIN operation_commands c ON c.command_id=p.command_id '
             'ORDER BY p.year_start,p.revision'):
             calendar_scope(year, revision)
+            receipt = json.loads(result)
             if (revision != latest.get(year, 0)+1 or status != 'committed' or operation != CALENDAR_OPERATION
-                    or json.loads(result) != calendar_receipt(year, revision, raw)):
+                    or receipt != calendar_receipt(year, revision, raw)
+                    or type(receipt['calendarRevision']) is not int or type(receipt['yearStart']) is not int):
                 return False
             read_calendar_document(raw, year, read_policy)
             latest[year] = revision

@@ -10,6 +10,16 @@ export default {
   },
   methods: {
     L(zh, en) {return this.english ? en : zh;},
+    async turnPage(number, button) {
+      // Native buttons can lose focus while both directions are disabled for rendering.
+      const restore = document.activeElement === button;
+      await this.renderPage(number);
+      await this.$nextTick();
+      // WebKit can leave focus on the now-disabled button until the next frame.
+      if (!restore || !button.isConnected || (document.activeElement !== document.body && document.activeElement !== button)) return;
+      const target = button.disabled ? button.parentElement.querySelector('button:enabled') : button;
+      target?.focus();
+    },
     async renderPage(number) {
       const {document, controller} = this.jobs;
       this.rendering = true;
@@ -105,18 +115,20 @@ export default {
         <div v-if="pageCount > 1 && !previewFailed" class="sy-report-pdf-paging">
           <button class="sy-native-action" type="button" :disabled="rendering || page === 1"
             :aria-label="L('上一頁', 'Previous page')" :title="L('上一頁', 'Previous page')"
-            @click="renderPage(page - 1)" data-testid="report-pdf-previous">
+            @click="turnPage(page - 1, $event.currentTarget)" data-testid="report-pdf-previous">
             <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20"><path d="M12 4l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2"/></svg>
           </button>
           <span aria-live="polite">{{ L('第 ' + page + ' 頁，共 ' + pageCount + ' 頁', 'Page ' + page + ' of ' + pageCount) }}</span>
           <button class="sy-native-action" type="button" :disabled="rendering || page === pageCount"
             :aria-label="L('下一頁', 'Next page')" :title="L('下一頁', 'Next page')"
-            @click="renderPage(page + 1)" data-testid="report-pdf-next">
+            @click="turnPage(page + 1, $event.currentTarget)" data-testid="report-pdf-next">
             <svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20"><path d="M8 4l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2"/></svg>
           </button>
         </div>
       </template>
-      <div class="sy-report-pdf-sheet" :class="{'is-enlarged': enlarged}" :tabindex="enlarged ? 0 : null">
+      <div class="sy-report-pdf-sheet" :class="{'is-enlarged': enlarged}" :tabindex="enlarged ? 0 : null"
+        :role="enlarged ? 'region' : null" :aria-label="enlarged ? L('放大的 PDF 預覽', 'Enlarged PDF preview') : null"
+        :aria-busy="rendering">
         <canvas v-show="!rendering && !previewFailed && pageCount > 0" ref="page" class="sy-report-pdf-page"
           role="img" :aria-label="pageLabel || L('業務報表 PDF 頁面', 'Business report PDF page')" data-testid="report-pdf-page"></canvas>
       </div>
