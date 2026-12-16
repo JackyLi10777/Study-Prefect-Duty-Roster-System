@@ -637,8 +637,7 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
             return
         publication = None if isinstance(snapshot, DatedDraftSnapshot) else snapshot
         editor = DatedEditor(snapshot) if publication is None else None
-        if publication or kind != 'weekly':
-            render_editor_context(kind, status=publication.status if publication else 'draft')
+        render_editor_context(kind, status=publication.status if publication else 'draft')
         if editor:
             ui.run_javascript("""(() => {
               window.__syDraftBeforeUnloadCleanup?.();
@@ -656,13 +655,12 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
               window.addEventListener('beforeunload', guard);
               window.addEventListener('pagehide', cleanup, {once:true});
             })()""")
-        status = "draft" if editor else publication.status
         with ui.column().classes("sy-workspace-heading"):
             with ui.column().classes("gap-1"):
                 title_label = ui.label(draft.custom.title if draft.custom else "CP Test Revision" if is_cp else L("常規週表", "Regular weekly roster")).classes("text-2xl font-semibold").props("role=heading aria-level=1")
                 dates_label = ui.label(dates_text(draft)).classes("text-sm text-[var(--sy-muted)]").style('white-space: pre-line; overflow-wrap: normal')
             with ui.column().classes("items-end gap-1 text-right text-sm"):
-                status_label = ui.label(L("待核對", "Review needed") if editor else status_text(status)).classes("text-sm")
+                status_label = ui.label(L("待核對", "Review needed") if editor else "").classes("text-sm empty:hidden")
                 version = ui.label(snapshot_version_text(snapshot)).classes("text-sm").props('data-testid=roster-source-version')
         events_label = ui.label().classes('w-full text-sm break-words whitespace-pre-line').props(
             'data-testid=dated-operational-events')
@@ -725,8 +723,8 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
                 navigate_to(return_destination(kind, from_task=from_task, page=page))
         back.on_click(return_to_list)
         if publication_recovery_pending:
-            receipt.set_text(L("有已儲存操作的備份待修復；目前只可查看。請先修復備份，再重新開啟這份表。",
-                               "A saved operation needs backup repair. Read-only for now; repair the backup, then reopen this roster."))
+            receipt.set_text(L("備份待修復，目前只可查看。修復後請重新開啟這份更表。",
+                               "A backup needs repair. You can view this roster now. Reopen it after the repair to make changes."))
             show_backup_recovery(receipt)
 
         def accept_publication(result):
@@ -736,7 +734,6 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
             snapshot = publication = result.snapshot
             draft = publication.plan
             publication_recovery_pending = result.backup_status == "pending"
-            status_label.set_text(status_text(publication.status))
             refresh()
             publication_actions.refresh()
 
@@ -892,6 +889,8 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
                             read_profile=workflow.export_profile)
                 preview_binding[0] = binding
             version.set_text(snapshot_version_text(editor.snapshot if editor else snapshot))
+            if publication:
+                status_label.set_text("" if publication.status == "published" else status_text(publication.status))
             if editor:
                 if getattr(editor, '_published_source_readonly', False):
                     status_label.set_text(L("此草稿已發布", "This draft has been published"))
@@ -1333,8 +1332,7 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
                             on_click=lambda: navigate_to('/members/head?' + urlencode({'publication': identity}))).props(
                                 'outline data-testid=head-published-registration')
                     else:
-                        ui.label(L('此頁可核對及下載已發布安排；不能以草稿編輯器直接更改已發布當值。',
-                            'Review and download the published roster here. The draft editor cannot directly alter published duties.'))
+                        ui.label(L('這份更表可供查閱及下載。', 'This roster is available to view and download.'))
                     return
                 if draft_kind(publication.plan) == "weekly":
                     from nicegui_app.ui.lazy_sections import lazy_expansion
@@ -1346,16 +1344,17 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
                         on_commit=accept_publication, receipt_actions=receipt_actions)).props("flat")
                 withdraw_button.set_enabled(not publication_recovery_pending)
             else:
-                ui.label(L("此版本已停止生效。必須明確重建草稿才能重新發布。", "This version is inactive. Explicitly rebuild before republishing."))
                 if export_owner is not None:
-                    ui.label(L('重建及重新發布須由原獲授權維護流程處理；此處沒有直接重播或繞過入口。',
-                        'Rebuilding and republishing require the existing authorized maintenance workflow.'))
+                    ui.label(L('此處只供查閱。如需重新發布，須透過維護程序重建草稿。',
+                               'This roster is read-only here. Use the maintenance workflow to rebuild it before publishing again.'))
                     return
+                ui.label(L("如需重新發布，請先重建草稿。", "Rebuild a draft before publishing again."))
                 rebuild_button = ui.button(L("重建草稿", "Rebuild draft"), on_click=lambda: render_rebuild(workflow, publication, entry, receipt, from_task=from_task, page=page))
                 rebuild_button.set_enabled(not publication_recovery_pending)
         publication_actions()
         outcomes = draft_actions if editor else work_area
-        receipt.move(outcomes)
+        if not publication_recovery_pending:
+            receipt.move(outcomes)
         if editor:
             review_button.move(outcomes)
         vacancy_actions.move(outcomes)

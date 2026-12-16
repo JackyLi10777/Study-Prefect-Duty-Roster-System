@@ -7,7 +7,7 @@ import os
 import re
 
 
-from nicegui_app.persistence.database import current_migration_heads, policy_storage_is_valid
+from nicegui_app.persistence.database import current_migration_heads, policy_storage_is_valid, roster_history_readiness
 from nicegui_app.persistence.dated_drafts import DATED_DRAFT_TABLES, dated_drafts_are_valid
 from nicegui_app.persistence.publications import PUBLICATION_TABLES, publications_are_valid
 from nicegui_app.persistence.models import (
@@ -212,6 +212,7 @@ class RecoveryWorkflowMixin:
                     if "backup_obligations" in table_names
                     else 0
                 )
+                history = roster_history_readiness(connection) if _REQUIRED_DATABASE_TABLES <= table_names else None
                 policy_valid = policy_storage_is_valid(connection) if _POLICY_TABLES <= table_names else None
                 dated_drafts_valid = dated_drafts_are_valid(connection) if DATED_DRAFT_TABLES <= table_names else None
                 publications_valid = publications_are_valid(connection) if PUBLICATION_TABLES <= table_names else None
@@ -372,6 +373,10 @@ class RecoveryWorkflowMixin:
                 "sha256": checksum,
                 "error": "Backup policy history or its current pointers are invalid.",
             }
+        if history and history != "ok":
+            return {"valid": False, "reasonCode": history, "sha256": checksum,
+                    "error": ("Fairness totals do not reconcile with the ledger." if history == "fairness_unreconciled"
+                              else "Stored roster settings do not reconcile with their committed revisions.")}
         if DATED_DRAFT_TABLES & table_names and dated_drafts_valid is not True:
             return {"valid": False, "reasonCode": "dated_draft_invalid", "sha256": checksum,
                     "error": "Backup dated drafts or their immutable policy references are invalid."}
