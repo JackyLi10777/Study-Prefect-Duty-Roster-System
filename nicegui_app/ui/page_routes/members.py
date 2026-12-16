@@ -739,8 +739,20 @@ async def head_settings(publication: str = ''):
                 for key, zh, en, choices in options:
                     fields[key] = ui.select({"": L("尚未設定", "Not configured"), **choices}, label=L(zh, en),
                         value=getattr(original, key) or "").classes("w-full").props(f"data-testid=member-policy-{key}")
-                fields["timezone"] = ui.input(L("學校時區", "School time zone"),
-                    value=original.timezone or "").classes("w-full").props('placeholder="Asia/Hong_Kong" data-testid=member-policy-timezone')
+                zone = fields["timezone"] = ui.input(
+                    L("學校時區", "School time zone"), value=original.timezone or "",
+                    placeholder=L("尚未設定", "Not set"),
+                ).classes("w-full head-policy-zone").props("data-testid=member-policy-timezone")
+
+                def fill_hong_kong():
+                    if zone.enabled and not zone.value:
+                        zone.set_value("Asia/Hong_Kong")
+                        zone.run_method("focus")
+
+                with zone.add_slot("append"):
+                    ui.button(L("填入香港時區", "Use Hong Kong"), on_click=fill_hong_kong).props(
+                        "flat no-caps data-testid=member-policy-hong-kong"
+                    ).bind_visibility_from(zone, "value", backward=lambda value: not value).bind_enabled_from(zone)
                 fields["reply_timeout_enabled"] = ui.select({"": L("尚未設定", "Not configured"), "off": L("停用", "Disabled"), "on": L("啟用", "Enabled")},
                     value="" if original.reply_timeout_enabled is None else "on" if original.reply_timeout_enabled else "off",
                     label=L("回覆期限", "Reply timeout")).classes("w-full")

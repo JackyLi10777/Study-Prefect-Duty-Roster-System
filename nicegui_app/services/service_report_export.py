@@ -7,6 +7,7 @@ import json
 from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
+from reportlab.lib.enums import TA_RIGHT
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
@@ -170,8 +171,12 @@ def build_service_report_pdf(report: ServiceMinutesReport, *, demo: bool, langua
     title_style = ParagraphStyle("scheduled-title", parent=style, fontName=fonts["semibold"], fontSize=17, leading=23)
     header_style = ParagraphStyle("scheduled-header", parent=style, fontName=fonts["semibold"],
                                  textColor=colors.HexColor(appearance.heading_text))
-    def p(value):
-        return Paragraph(escape(str(value)), style)
+    numeric_header = ParagraphStyle("minutes-heading", parent=header_style, alignment=TA_RIGHT)
+    numeric = ParagraphStyle("minutes", parent=style, alignment=TA_RIGHT)
+    section = ParagraphStyle("section", parent=style, fontName=fonts["semibold"], fontSize=11,
+                             spaceBefore=12, spaceAfter=5, keepWithNext=True)
+    def p(value, selected=style):
+        return Paragraph(escape(str(value)), selected)
     title = "Scheduled service hours" if en else "已編排服務時數"
     stream = BytesIO()
     document = SimpleDocTemplate(stream, pagesize=A4, leftMargin=15 * mm, rightMargin=15 * mm,
@@ -195,10 +200,11 @@ def build_service_report_pdf(report: ServiceMinutesReport, *, demo: bool, langua
         for entry in exceptional:
             story.append(p(f"{entry.published_name} · {_assignment_label(entry, english=en)}"))
     headings = ("Published name", "Regular min", "CP min", "Total min") if en else ("發布姓名", "常規分鐘", "CP 分鐘", "合計分鐘")
-    rows = [[Paragraph(escape(value), header_style) for value in headings]] + [[p(published_names(person)), p(person.weekly_minutes),
-             p(person.cp_minutes), p(person.total_minutes)] for person in people]
+    rows = [[p(headings[0], header_style)] + [p(h, numeric_header) for h in headings[1:]]]
+    rows.extend([p(published_names(person)), p(person.weekly_minutes, numeric), p(person.cp_minutes, numeric),
+                 p(person.total_minutes, numeric)] for person in people)
     if people:
-        table = Table(rows, colWidths=[90 * mm, 30 * mm, 30 * mm, 30 * mm], repeatRows=1, hAlign="LEFT")
+        table = Table(rows, colWidths=[85 * mm, 30 * mm, 30 * mm, 30 * mm], repeatRows=1, hAlign="LEFT")
         stripe = "#" + "".join(f"{round(int(appearance.background[i:i+2], 16) * .92 + int(appearance.primary[i:i+2], 16) * .08):02X}"
                                 for i in (1, 3, 5))
         # A tint must not reduce a valid text/page pair below the shared contrast floor.
@@ -216,11 +222,11 @@ def build_service_report_pdf(report: ServiceMinutesReport, *, demo: bool, langua
     else:
         story.append(p("No effective assignments in this range." if en else "此範圍沒有有效發布安排。"))
     if person_id is not None:
-        story.extend([Spacer(1, 4 * mm), p("Assignment details" if en else "安排明細")])
+        story.append(p("Assignment details" if en else "安排明細", section))
         for entry in people[0].entries:
             duration = f"{entry.minutes} min" if en else f"{entry.minutes} 分鐘"
             story.append(p(f"{entry.published_name} · {_assignment_label(entry, english=en)} · {duration}"))
-    story.extend([Spacer(1, 5 * mm), p("Source publication versions" if en else "來源發布版本")])
+    story.append(p("Source publication versions" if en else "來源發布版本", section))
     story.extend(p(label) for label in service_source_version_labels(report, language=language))
     def footer(canvas, doc):
         canvas.saveState()
@@ -231,7 +237,9 @@ def build_service_report_pdf(report: ServiceMinutesReport, *, demo: bool, langua
         canvas.line(15 * mm, A4[1] - 10 * mm, 195 * mm, A4[1] - 10 * mm)
         canvas.setFillColor(colors.HexColor(appearance.text))
         canvas.setFont(fonts["regular"], 8)
-        canvas.drawRightString(195 * mm, 10 * mm, str(doc.page))
+        x = doc.leftMargin + 6
+        canvas.drawString(x, 10 * mm, ("DEMO · " if demo else "") + title + "   /   " + report_dates_label(report.start, report.end))
+        canvas.drawRightString(A4[0] - x, 10 * mm, str(doc.page))
         canvas.restoreState()
     document.build(story, onFirstPage=footer, onLaterPages=footer)
     filename = _filename(report, demo, "pdf")

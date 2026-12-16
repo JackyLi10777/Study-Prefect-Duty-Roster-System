@@ -60,6 +60,7 @@ def labels():
         ("requestProgress", "最近的申請", "Recent requests"),
         ("changeDuty", "調更", "Change duty"),
         ("replyNeeded", "待我回覆", "Awaiting my reply"),
+        ("checkingReply", "系統正核對調更申請", "Checking the duty change request"),
         ("viewReply", "查看申請", "View request"),
         ("teamDuties", "全隊當值次數", "Team duties"),
         ("teamPeriod", "近四週", "Last 4 weeks"),

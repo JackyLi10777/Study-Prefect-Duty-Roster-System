@@ -28,6 +28,7 @@ from nicegui_app.persistence.models import (
     PublicationCurrentRecord, PublicationOccupancyRecord, TeamMembershipRecord,
 )
 from nicegui_app.services.effective_availability import append_changes, change_statement, membership_change
+from nicegui_app.services.member_authorization import member_business_time
 from nicegui_app.services.operation_context import current_operation_actor
 from nicegui_app.services.workflow_types import WorkflowConflictError
 
@@ -495,6 +496,8 @@ def apply_response(session, workflow, response, *, command_id, now, actor_subjec
 def resolution_preview(session, workflow, collection_id, person_id):
     """The collection service must perform its ordinary Head authority check."""
     collection, response, member, person = _latest_response(session, collection_id, person_id)
+    if member_business_time(session).membership_date >= member.ends_before:
+        raise WorkflowConflictError('This appointment has ended. Its response is read-only.')
     application = _application(session, response)
     if application is None or application.status != 'pending':
         raise WorkflowConflictError('There is no current pending questionnaire application to resolve.')

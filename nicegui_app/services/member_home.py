@@ -102,19 +102,24 @@ def _duty_distribution(session, actor, memberships, assignments, today, *, has_c
 
 def _next_reply(exchanges, account_id, now, reference):
     # Use the full inbox, even when a request has fallen out of the recent activity list.
-    waiting = []
+    waiting, rechecking = [], []
     for row in exchanges:
-        if row.status != "WAITING_RECIPIENT" or row.applicant_id == account_id or row.needs_recheck:
+        if row.status != "WAITING_RECIPIENT" or row.applicant_id == account_id:
             continue
         stop = datetime.fromisoformat(row.reply_stop.removesuffix("Z")) if row.reply_stop else None
         due = min((d for d in (row.reply_deadline, row.final_deadline, stop) if d is not None), default=None)
         if due is None or now < due:
-            waiting.append((due, row))
-    if not waiting:
-        return None
-    due, first = min(waiting, key=lambda item: (item[0] is None, item[0], item[1].created_at))
-    return {"id": first.id, "count": len(waiting),
-            "due": due.replace(tzinfo=timezone.utc).astimezone(reference.tzinfo).isoformat() if due else None}
+            queue = rechecking if row.needs_recheck else waiting
+            queue.append((due, row))
+    # Keep the original link and deadline while checking. Do not show a stale proposal.
+    queue = waiting or rechecking
+    if not queue:
+        return None, None
+    due, first = min(queue, key=lambda item: (item[0] is None, item[0], item[1].created_at))
+    deadline = due.replace(tzinfo=timezone.utc).astimezone(reference.tzinfo).isoformat() if due else None
+    if first.needs_recheck:
+        return None, {"href": "/members/exchanges/" + first.id, "due": deadline}
+    return {"id": first.id, "count": len(waiting), "due": deadline}, None
 
 
 def _swap_comparison(publication, recipient, sides):
@@ -185,7 +190,7 @@ def read_home(portal, *, revision_only=False):
         availability_sequence = session.scalar(select(func.max(AvailabilityChangeRecord.sequence)).where(
             AvailabilityChangeRecord.team_id == "study_prefects"))
         show_team = active and reference is not None
-        reply = _next_reply(exchanges, actor.account.id, now, reference) if show_team else None
+        reply, checking = _next_reply(exchanges, actor.account.id, now, reference) if show_team else (None, None)
         corrections = session.scalar(select(func.count()).select_from(OperationCommandRecord).where(
             OperationCommandRecord.operation_type == CORRECTION, OperationCommandRecord.status == "committed")) if show_team else None
         temporal = []
@@ -200,7 +205,7 @@ def read_home(portal, *, revision_only=False):
             "own": sorted((_occupancy_key(r) for r in occupied)), "exchanges": [tuple(r) for r in exchanges],
             "availability": [tuple(r) for r in availability], "unread": unread, 'notificationRevision': notification_revision,
             "coordination": coordination, "temporal": temporal,
-            "schoolDate": temporal_context.membership_date, "corrections": corrections, "reply": reply,
+            "schoolDate": temporal_context.membership_date, "corrections": corrections, "reply": reply, "checking": checking,
             "membershipVersions": [tuple(r) for r in membership_versions], "availabilitySequence": availability_sequence})
         blockers = []
         if not reference:
@@ -265,7 +270,7 @@ def read_home(portal, *, revision_only=False):
             "head": actor.global_grant is not None,
             "nextDuty": upcoming[0] if upcoming else None, "ownDuties": duties, "ownDutiesLimit": 50,
             "latestPublishedRoster": projection, "requests": requests, "unreadCount": unread,
-            "nextReply": reply,
+            "nextReply": reply, "checkingReply": checking,
             "dutyDistribution": _duty_distribution(session, actor, membership_versions, assignments,
                 reference.date(), has_corrections=bool(corrections)) if show_team else None,
             "availableActions": ["security", "notifications"] + (["availability", "requests"] if active else [])}

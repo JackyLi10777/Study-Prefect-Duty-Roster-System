@@ -108,7 +108,7 @@ function displayedRoster(vm) {
     ? vm.notice.roster : null;
 }
 
-function replyPrompt(reply, labels, reference, posts) {
+function replyPrompt(reply, labels, reference, posts, checking = false) {
   const {h} = Vue, en = labels.locale === 'en';
   const {sender, action, due, count} = reply;
   const today = reference.slice(0, 10);
@@ -126,12 +126,12 @@ function replyPrompt(reply, labels, reference, posts) {
     request = reply.comparison ? invitation : [invitation, ' ', h('time', {class: 'member-reply-day', datetime: reply.date}, shortDate(reply.date))];
   }
   const dueDay = due && (due.slice(0, 10) === today ? (en ? 'today' : '今天') : shortDate(due.slice(0, 10)));
-  const title = h('span', {class: 'member-reply-subject'}, [
+  const title = checking ? h('span', {role: 'status'}, labels.checkingReply) : h('span', {class: 'member-reply-subject'}, [
     h('strong', count > 1 ? labels.replyNeeded + ' (' + count + ')' : labels.replyNeeded),
     h('span', request),
   ]);
   const deadline = due ? h('time', {datetime: due}, en ? 'Reply by ' + due.slice(11, 16) + ' ' + dueDay : dueDay + ' ' + due.slice(11, 16) + ' 前回覆') : null;
-  const link = {href: reply.href, 'data-testid': 'member-next-reply'};
+  const link = {href: reply.href, 'data-testid': checking ? 'member-checking-reply' : 'member-next-reply'};
   const caption = [labels.viewReply, h('span', {'aria-hidden': 'true'}, ' ›')];
   if (!reply.comparison) return h('a', {...link, class: 'member-reply-prompt'}, [
     title, h('span', {class: 'member-reply-decision'}, [deadline, h('span', {class: 'member-reply-open'}, caption)]),
@@ -713,6 +713,7 @@ export default {
     const dutiesIdentifyRoster = roster && this.visibleDuties.length && this.visibleDuties.every(d => sameRoster(d, roster));
     const currentHome = state === 'ok' && this.home && !this.noticeRequested && s?.membershipActive;
     const team = currentHome ? s.dutyDistribution : null;
+    const prompt = currentHome && (s.nextReply || s.checkingReply);
     const hasOtherDuties = this.dutyView === 'list' && !this.noticeRequested
       && s?.ownDuties?.length > (this.next ? 1 : 0);
     const noticeChecking = this.noticeReading && (state !== 'ok' || this.notice?.status === 'failed');
@@ -748,7 +749,7 @@ export default {
         a('/members/notifications', s.unreadCount ? `${l.notifications} · ${s.unreadCount} ${l.unread}` : l.notifications, {'data-testid': 'member-notifications'}),
       ]),
       !s.membershipActive ? p(l.departed, {role: 'status'}) : null,
-      currentHome && s.nextReply ? replyPrompt(s.nextReply, l, s.referenceTime, s.posts) : null,
+      prompt ? replyPrompt(prompt, l, s.referenceTime, s.posts, !s.nextReply) : null,
       h('div', {class: 'member-task-grid'}, [
       h('div', {class: 'member-task-main'}, [
       ...(state === 'ok' ? this.retainedNotes.map(note => this.originalNote(note, true)) : []),

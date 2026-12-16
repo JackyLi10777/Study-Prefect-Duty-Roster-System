@@ -41,6 +41,7 @@ def _outcome(effect):
         'invalid_email': ('須用 @syss.edu.hk', 'Use @syss.edu.hk'),
         'duplicate_email': ('電郵重複', 'Duplicate email'), 'duplicate_person': ('同名同班，請核對', 'Check matching name and class'),
         'protected': ('請核對帳戶及隊籍', 'Check account and membership'),
+        'departed': ('已離隊', 'Left the team'),
         'conflict': ('與現有資料不符', 'Does not match current details'),
     }[effect])
 
@@ -105,7 +106,7 @@ def registration_panel(root, service, identifier, *, progress, switches, refresh
             if not element.is_deleted:
                 element.set_enabled(not value and not owner.navigation_locked())
 
-    async def reviewed(columns=None):
+    async def reviewed(columns=None, *, omitted=()):
         nonlocal rows, preview
         table.clear()
         actions.clear()
@@ -122,7 +123,7 @@ def registration_panel(root, service, identifier, *, progress, switches, refresh
                 status.set_text(L(*text))
                 return
         try:
-            rows = sheet.align(columns)
+            rows = tuple(row for row in sheet.align(columns) if row.number not in omitted)
             status.set_text(L('正在核對名單…', 'Checking list…'))
             preview = await run.io_bound(registry.preview, rows)
         except PermissionError:
@@ -138,11 +139,12 @@ def registration_panel(root, service, identifier, *, progress, switches, refresh
         flagged = {r.number for r, effect in zip(rows, preview.effects, strict=True)
                    if effect not in CHANGES + UNCHANGED}
         issues = len(flagged)
+        departed = {r.number for r, effect in zip(rows, preview.effects, strict=True) if effect == 'departed'}
         message = L(f'名單預覽 · {total} 人', 'Preview · 1 student' if total == 1 else f'Preview · {total} students')
         same_names = set(preview.same_name_rows)
         uniform = len(set(preview.effects)) == 1 and not issues and not same_names
         if issues:
-            message = L(f'未匯入 · {total} 人', f'Not imported · {total} students')
+            message = L(f'未匯入 · {total} 人', 'Not imported · 1 student' if total == 1 else f'Not imported · {total} students')
         elif uniform:
             effect = preview.effects[0]
             if effect == 'new':
@@ -154,12 +156,22 @@ def registration_panel(root, service, identifier, *, progress, switches, refresh
         if unchanged and not uniform and not issues:
             message += L(f'　{unchanged} 人毋須更改', f'   {unchanged} unchanged')
         if issues:
-            message += L(f'　{issues} 行待核對', '   1 row to check' if issues == 1 else f'   {issues} rows to check')
-        if sheet.per_row and columns is None and not issues:
+            message += L(f'　{issues} 行待核對', ' · 1 row to check' if issues == 1 else f' · {issues} rows to check')
+        if sheet.per_row and columns is None and not issues and not omitted:
             message += L('　已逐行配對', ' · Matched by row')
+        if omitted:
+            message += L(f'\n本次略過 {len(omitted)} 名已離隊風紀',
+                         '\nSkipped 1 former prefect' if len(omitted) == 1 else f'\nSkipped {len(omitted)} former prefects')
         status.set_text(message)
         with table:
-            if issues:
+            if omitted:
+                ui.button(L('恢復原檔預覽', 'Restore original preview'), icon='undo',
+                          on_click=lambda: recheck(columns)).props('flat data-testid=registration-undo-skip')
+            if issues and departed == flagged and preview.count:
+                ui.button(L('略過已離隊風紀', 'Skip former prefects'),
+                          on_click=lambda: recheck(columns, omitted=departed.union(omitted))).props(
+                    'outline data-testid=registration-skip-departed')
+            elif issues:
                 ui.label(L('請按行號修正原檔，再按「更換檔案」。',
                            'Correct the rows in your file, then select “Change file”.'))
             columns_ui = [
@@ -255,13 +267,13 @@ def registration_panel(root, service, identifier, *, progress, switches, refresh
                             if not owner.navigation_locked():
                                 with actions:
                                     ui.button(L('重新核對名單', 'Review list again'),
-                                              on_click=lambda: recheck(columns)).props('outline')
+                                              on_click=lambda: recheck(columns, omitted=omitted)).props('outline')
 
             submit = ui.button(L(f'確認匯入 {preview.count} 人', 'Import 1 student' if preview.count == 1 else f'Import {preview.count} students'),
                                on_click=save).props('data-testid=registration-confirm')
             submit.set_enabled(confirm is None)
 
-    async def recheck(columns):
+    async def recheck(columns, *, omitted=()):
         if busy or locked() or owner.navigation_locked():
             return
         controls(True)
@@ -269,7 +281,7 @@ def registration_panel(root, service, identifier, *, progress, switches, refresh
             if columns is None:
                 for key, field in fields.items():
                     field.set_value(sheet.columns[key])
-            await reviewed(columns)
+            await reviewed(columns, omitted=omitted)
         finally:
             if owner.alive():
                 controls(False)

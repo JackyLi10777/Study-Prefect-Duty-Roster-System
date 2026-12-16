@@ -74,6 +74,14 @@ def _respondent_context(session, context, person_id):
     return member, context, ended
 
 
+def _on_collection_list(context, today):
+    # Next year's appointments may answer early. Departures take effect at the start of ends_before.
+    m = TeamMembershipRecord
+    return and_(m.active.is_(True), m.starts_on >= date(context.year_start, 9, 1),
+        m.ends_before <= date(context.year_start + 1, 9, 1), m.starts_on < m.ends_before, m.ends_before > today,
+        or_(PersonMergeRecord.source_id.is_(None), PersonMergeRecord.active.is_(False)))
+
+
 class MemberAvailabilityCollections:
     def __init__(self, portal):
         self.portal = portal
@@ -566,9 +574,7 @@ class MemberAvailabilityCollections:
             self.workflow._begin_consistent_read(session)
             _, context = self._head_context(session, identifier)
             m = TeamMembershipRecord
-            eligible = and_(m.active.is_(True), m.starts_on >= date(context.year_start, 9, 1),
-                m.ends_before <= date(context.year_start + 1, 9, 1), m.starts_on < m.ends_before,
-                or_(PersonMergeRecord.source_id.is_(None), PersonMergeRecord.active.is_(False)))
+            eligible = _on_collection_list(context, member_business_time(session).membership_date)
             projection = select(PersonRecord.id.label('person_id'), PersonRecord.name_zh.label('name'),
                 m.membership_id, m.class_name, m.role_code, eligible.label('expected'),
                 MemberEmailRecord.subject.label('mapped'),
@@ -591,6 +597,7 @@ class MemberAvailabilityCollections:
                 AvailabilityApplicationRecord.status == 'applied').correlate(PersonRecord, ResponseCurrent, m).exists()
             application_state = case((ResponseCurrent.revision.is_(None), 'awaiting_response'),
                 (ResponseRevision.content_state=='erased','content_disposed'),
+                (~eligible, 'historical'),
                 (~applied, 'application_pending'), (ResponseRevision.answer_kind == 'none_available', 'none_available'),
                 else_='applied')
             projection = projection.add_columns(application_state.label('availability_status'))
@@ -613,30 +620,40 @@ class MemberAvailabilityCollections:
             items = []
             from nicegui_app.services.member_registration import listed_mailboxes
             registered = listed_mailboxes(session, context.year_start)
-            for row in session.execute(projection.order_by(PersonRecord.name_zh, PersonRecord.id).offset((page - 1) * 20).limit(20)):
-                verified = session.scalar(select(LoginIdentityRecord.id).where(LoginIdentityRecord.account_id == row.account_id,
-                    LoginIdentityRecord.bound.is_(True), LoginIdentityRecord.enabled.is_(True), LoginIdentityRecord.verified_at.is_not(None))) if row.account_id else None
-                prepared = session.scalar(select(LoginIdentityRecord.id).where(LoginIdentityRecord.account_id == row.account_id,
-                    LoginIdentityRecord.bound.is_(True), LoginIdentityRecord.enabled.is_(True), LoginIdentityRecord.verified_at.is_(None),
-                    LoginIdentityRecord.subject.is_(None))) if row.account_id and not verified else None
-                pending = session.execute(select(AvailabilityReductionRecord.id, AvailabilityReductionRecord.version).where(
-                    AvailabilityReductionRecord.prefect_id == row.person_id, AvailabilityReductionRecord.status == 'pending',
-                    func.json_extract(AvailabilityReductionRecord.intent, '$.membershipId') == row.membership_id)
-                    .order_by(AvailabilityReductionRecord.created_at.desc(), AvailabilityReductionRecord.id).limit(1)).first()
+            from nicegui_app.services.member_profile_settings import classifications_in_session
+            login = LoginIdentityRecord
+            bound = select(login.id).where(login.account_id == MemberAccountRecord.id,
+                login.bound.is_(True), login.enabled.is_(True))
+            page_rows = session.execute(projection.add_columns(
+                bound.where(login.verified_at.is_not(None)).exists().label('verified'),
+                bound.where(login.verified_at.is_(None), login.subject.is_(None)).exists().label('prepared'))
+                .order_by(PersonRecord.name_zh, PersonRecord.id).offset((page - 1) * 20).limit(20)).all()
+            people = {row.membership_id: row.person_id for row in page_rows}
+            classifications = classifications_in_session(session, 'study_prefects', context.year_start, people)
+            pending = {}
+            if people:
+                reduction = AvailabilityReductionRecord
+                for request in session.execute(select(reduction.id, reduction.version, reduction.prefect_id,
+                        func.json_extract(reduction.intent, '$.membershipId').label('membership_id'))
+                        .where(reduction.prefect_id.in_(tuple(people.values())), reduction.status == 'pending')
+                        .order_by(reduction.created_at.desc(), reduction.id)):
+                    if people.get(request.membership_id) == request.prefect_id:
+                        pending.setdefault(request.membership_id, {'id': request.id, 'version': request.version})
+            for row in page_rows:
                 items.append({'personId': row.person_id, 'membershipId': row.membership_id, 'displayName': row.name,
                     'className': row.class_name, 'expected': bool(row.expected),
                     'binding': 'mapped' if row.mapped or row.account_id else 'unmapped',
-                    'access': 'not_activated' if row.account_id is None or row.account_status == 'active' and prepared else 'active' if row.account_status == 'active' and verified else 'unavailable',
+                    'access': 'active' if row.account_status == 'active' and row.verified else
+                        'not_activated' if row.account_id is None or row.account_status == 'active' and row.prepared else 'unavailable',
                     'revision': row.revision, 'receivedAt': row.created_at.isoformat() if row.created_at else None,
-                    'needsClarification': row.content_state!='erased' and row.answer_kind == 'none_available',
+                    'needsClarification': bool(row.expected) and row.content_state!='erased' and row.answer_kind == 'none_available',
                     **({'contentDisposition':'LOGICALLY_ERASED'} if row.content_state=='erased' else {}),
                     'availabilityStatus': row.availability_status,
-                    'pendingReduction': {'id': pending.id, 'version': pending.version} if pending else None})
+                    'pendingReduction': pending.get(row.membership_id) if row.expected else None,
+                    'classification': classifications[row.membership_id]})
                 if (registered and row.account_id is None and row.role_code == 'study_prefect'
                         and registered.get(row.mapped) != row.person_id):
                     items[-1]['access'] = 'not_listed'
-                from nicegui_app.services.member_profile_settings import classification_in_session
-                items[-1]['classification'] = classification_in_session(session, session.get(TeamMembershipRecord, row.membership_id))
             return {'collection': context.to_transport(), 'page': page, 'pages': pages, 'total': total, 'items': items,
                 'expectedCount': summary[0], 'receivedCount': summary[1], 'clarificationCount': summary[2], 'historicalCount': summary[3],
                 'followupCount': summary[4], 'applicationPendingCount': summary[5]}
@@ -648,6 +665,13 @@ class MemberAvailabilityCollections:
             response = self._response(session, identifier, person_id)
             if response is None:
                 selected_membership(session, context, person_id)
+                return None
+            m = TeamMembershipRecord
+            if not session.scalar(select(_on_collection_list(context, member_business_time(session).membership_date))
+                    .select_from(m).outerjoin(PersonMergeRecord, PersonMergeRecord.source_id == m.person_id)
+                    .where(m.membership_id == response['membershipId'])):
+                response['historical'] = True
+                response['needsClarification'] = False
             return response
 
     def head_application_preview(self, identifier, person_id):

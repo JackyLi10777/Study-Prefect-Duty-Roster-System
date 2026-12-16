@@ -101,7 +101,10 @@
 .head-desk-policy {width:100%;border-top:1px solid var(--sy-line);padding-top:8px}
 .head-desk-policy > .q-expansion-item__container > .q-item {font-size:18px;font-weight:600}
 .head-desk-policy-fields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;width:100%;align-items:start}
-.head-desk-policy-fields > :is(.head-desk-settings-note,a) {grid-column:1/-1}
+.head-desk-policy-fields > :is(.head-desk-settings-note,a,.head-policy-zone) {grid-column:1/-1}
+.head-desk-policy-fields .head-policy-zone .q-field__append .q-btn {
+  font-size:var(--sy-text-small);min-height:44px;padding-inline:.25rem;letter-spacing:normal
+}
 .head-desk-policy .head-policy-views {display:flex;width:100%;max-width:30rem;border-bottom:1px solid var(--sy-line)}
 .workbench-controls.member-surface .head-desk-policy .head-policy-views button {
   flex:1 0 auto;min-height:44px;padding:7px 5px 4px;border-radius:0;border-bottom:3px solid transparent;color:var(--sy-muted);background:transparent
