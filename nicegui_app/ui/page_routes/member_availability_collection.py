@@ -211,7 +211,7 @@ async def availability_collection_page(identifier: str):
     def change_language(refresh_navigation):
         return form is not None and form.change_header_language(refresh_navigation)
 
-    with surface(L('可當值日登記', 'Duty Availability'), home=True, on_language_toggle=change_language) as protected:
+    with surface(L('我的問卷', 'My questionnaire'), home=True, on_language_toggle=change_language) as protected:
         shared_controls = getattr(protected, '_trial_navigation_enabled', False)
         if not shared_controls:
             navigation = ui.row().classes('w-full items-center justify-between gap-2')
@@ -280,17 +280,21 @@ async def availability_collection_page(identifier: str):
         form = AvailabilityForm(service, view, current_locale(), shared_controls=shared_controls).classes('w-full')
         contact = _contact_link()
 
-        title_key = 'pastTitle' if view.get('appointmentEnded') else 'title'
+        year = view['collection']['yearStart']
 
-        def refresh_labels(words, refresh_navigation):
-            title = words[title_key]
-            ui.page_title(title)
+        def set_tab_title():
+            label = L('可當值日問卷', 'Availability questionnaire')
+            ui.page_title(f'{year}/{year + 1} · {label}')
+
+        def refresh_labels(refresh_navigation):
+            set_tab_title()
             contact.set_text(_contact_caption())
             if refresh_navigation:
-                refresh_navigation(title)
+                refresh_navigation(L('我的問卷', 'My questionnaire'))
             elif not shared_controls:
                 back.set_text(L('返回問卷列表', 'Back to collections'))
 
+        set_tab_title()
         form.refresh_page_labels = refresh_labels
 
 

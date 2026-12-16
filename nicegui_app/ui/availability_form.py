@@ -245,7 +245,7 @@ class AvailabilityForm(Element, component='availability_form.js', dependencies=[
             preference_set('locale', packet['locale'])
             words = labels(packet['locale'])
             if self.refresh_page_labels:
-                self.refresh_page_labels(words, self.refresh_navigation)
+                self.refresh_page_labels(self.refresh_navigation)
             self.run_method('localeResult', self.generation, packet['locale'], words)
         except PermissionError:
             self._reply(self.captured.command_id if self.captured else None, {'outcome': 'denied'})

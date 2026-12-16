@@ -1,10 +1,12 @@
 """Current-SA preview/holds/disposal through the existing captured-command UI."""
+from collections import Counter
 from copy import deepcopy
 from types import SimpleNamespace
 from uuid import uuid4
 from nicegui import ui,run
 from nicegui_app.data_lifecycle_contract import canonical,decode,digest
 from nicegui_app.runtime import get_member_portal
+from nicegui_app.ui.date_display import history_time_text
 from nicegui_app.ui.member_surface import surface,L
 from nicegui_app.ui.member_mutation import MemberMutation
 from nicegui_app.ui.member_live import MemberLive
@@ -28,7 +30,7 @@ def receipt_matches(result,attempt):
 def mutation(protected,prefix):
     status = ui.label().props(f'role=status aria-live=polite tabindex=-1 data-testid={prefix}-status')
     return MemberMutation(protected,status,test_id=prefix,validator=receipt_matches,concise=True,
-        describe=lambda _:L('操作已提交；請重新載入核對持久結果。','Operation committed; reload to review persisted state.'))
+        describe=lambda _:L('已儲存。請重新載入查看最新紀錄。','Operation committed. Reload to see the latest records.'))
 
 
 @ui.page('/members/security/data-lifecycle')
@@ -55,12 +57,12 @@ async def lifecycle_page(page:int=1):
         ui.label(L('資料保留及問卷原文處置','Data retention and questionnaire-content disposal')).classes('text-2xl font-semibold').props('role=heading aria-level=1')
         if not getattr(protected, '_trial_navigation_enabled', False):
             ui.link(L('系統管理','System administration'),'/members/security/manage').classes('min-h-11')
-        ui.label(L('問卷保留三個學年。每個學年的結束日期須經確認。隊籍、已生效的可當值日及必要的操作紀錄會另行保留。',
-            'Questionnaires retain three academic years; each exact year endpoint needs approved configuration. Membership, effective availability and minimum command proof are retained separately.'))
-        ui.label(L('本功能不刪除外部備份、日誌或支援檔。副本、來源不明或目錄核對不完整時維持 HOLD；原文邏輯處置不代表所有副本或儲存殘留已清除。',
-            'This feature does not delete external backup, log or support files. Copies, unknown owners and incomplete inventory stay on HOLD. Logical content disposal does not mean all copies or storage remnants were purged.'))
-        ui.button(L('重新載入持久紀錄','Reload persisted records'),on_click=ui.navigate.reload).props('outline')
-        with ui.expansion(L('版本化分類政策','Versioned category policy')).classes('w-full'):
+        ui.label(L('問卷原文保留三個學年。學年結束日期尚未核准，或副本未核對清楚時，須繼續保留。',
+            'Questionnaire responses are kept for three school years. Disposal stays on hold until the year-end date is approved and all copies are accounted for.'))
+        ui.label(L('移除原文後，隊籍、已生效的可當值日及必要紀錄仍會保留。備份、日誌、支援檔案及儲存裝置上的殘留資料不會一併清除。',
+            'Removing the original leaves memberships, current availability and required records in place. It does not erase backups, logs, support files or remaining copies on storage devices.'))
+        ui.button(L('重新載入紀錄','Reload records'),on_click=ui.navigate.reload).props('outline')
+        with ui.expansion(L('資料保留政策','Versioned category policy')).classes('w-full'):
             editor = ui.textarea(L('核准政策 JSON','Approved policy JSON'),value=canonical(policy['policy']) if policy['policy'] else '').classes('w-full')
             confirm = ui.checkbox(L('我已核對分類、用途及每學年實際截止設定','I reviewed categories, context and each exact academic-year endpoint'))
             owner = mutation(protected,'lifecycle-policy')
@@ -93,12 +95,21 @@ async def lifecycle_page(page:int=1):
                             reason=reason.value,confirmed=True,command_id='lifecycle-release:'+uuid4().hex),
                             expected={'kind':'hold','holdId':item['holdId'],'version':item['version'],'active':False},result_path=None)
                     ui.button(L('解除此保留令','Release this hold'),on_click=release).classes('min-h-11')
+            if not cohorts['items']:
+                ui.label(L('暫時沒有問卷回覆。','No questionnaire responses yet.'))
+            reviewing = set()
             for item in cohorts['items']:
-                with ui.column().classes('w-full border-b py-3'):
-                    ui.label(f"{item['currentPersonName']} · {item['collectionId']} · v{item['responseRevision']}")
+                with ui.column().classes('w-full border-b py-3 gap-2'):
+                    with ui.row().classes('w-full items-center justify-between gap-2') as summary:
+                        revision = item['responseRevision']
+                        ui.label(item['currentPersonName'] + L(f' · 第 {revision} 次回覆', f' · Response {revision}'))
                     detail = ui.column().classes('w-full')
                     async def review(selected=deepcopy(item),body=detail):
+                        key = selected['collectionId'], selected['personId']
+                        if body.is_deleted or key in reviewing:
+                            return
                         body.clear()
+                        reviewing.add(key)
                         try:
                             data = await run.io_bound(lambda:service.preview(selected['collectionId'],selected['personId'],policy_revision=policy['policyRevision']))
                         except PermissionError:
@@ -108,26 +119,43 @@ async def lifecycle_page(page:int=1):
                             with body:
                                 ui.label(L('目前權限、政策或資料未能核對；維持保留。','Current authority, policy or data could not be verified; held.'))
                             return
+                        finally:
+                            reviewing.discard(key)
                         if body.is_deleted:
                             return
                         with body:
-                            ui.label(L('到期界線：','Due boundary: ')+str(data['dueAt']))
-                            for blocker in data['blockers']:
+                            if data['responseRevision'] != selected['responseRevision']:
+                                ui.label(L('回覆已更新。請重新載入紀錄再核對。',
+                                    'The response has changed. Reload the records before reviewing it.')).props('role=alert')
+                                ui.button(L('重新載入紀錄','Reload records'),on_click=ui.navigate.reload).props('outline')
+                                return
+                            year = data['collectionYear']
+                            ui.label(L(f'{year}/{year+1} 學年', f'{year}/{year+1} school year')).classes('font-semibold')
+                            if data['dueAt']:
+                                ui.label(L('保留期屆滿時間 · ','Retention ends · ') + history_time_text(data['dueAt'], seconds=True))
+                            if data['blockers']:
                                 labels = {
-                                    'approved_academic_year_end_missing':L('尚欠該學年的核准結束時間','Approved endpoint for this academic year is missing'),
-                                    'three_academic_years_not_due':L('尚未到三個學年的保留期限','Three-academic-year retention has not ended'),
-                                    'collection_still_open':L('問卷仍然開放','Questionnaire remains open'),
-                                    'current_retention_hold':L('目前有有效保留令','A current retention hold applies'),
-                                    'owner_inventory_not_configured':L('尚未配置受控資料目錄及副本核對','Owned data and copy inventory is not configured'),
-                                    'production_copy_owner_catalog_required':L('正式環境仍須核准完整的副本擁有者核對','Production still needs a qualified copy-owner catalog'),
-                                    'external_category_retention_hold':L('備份、日誌、支援或 captured intent 副本仍須保留','Backup, log, support or captured-intent copies remain retained'),
-                                    'owner_inventory_unavailable_or_incomplete':L('目錄身份或副本清單未能完整核對','Directory identity or copy inventory could not be fully verified'),
-                                    'active_file_log_owner':L('檔案日誌仍在運作，副本來源尚未關閉','A file-log writer remains active and has not been quiesced'),
-                                    'browser_capture_owner_active':L('仍有其他瀏覽器頁面可能持有問卷原文','Another browser page may retain questionnaire content'),
-                                    'unresolved_application':L('尚有待處理的可當值日申請','An availability application remains unresolved'),
-                                    'already_logically_erased':L('這組問卷原文已完成邏輯處置','This content cohort was already logically disposed'),
+                                    'approved_academic_year_end_missing':L('學年結束日期尚未核准','The school year end date has not been approved'),
+                                    'three_academic_years_not_due':L('三個學年的保留期尚未屆滿','The three-year retention period is still in effect'),
+                                    'collection_still_open':L('問卷尚未標示為已停止收集','The questionnaire has not been closed'),
+                                    'current_retention_hold':L('保留令仍然有效','A retention hold is in effect'),
+                                    'owner_inventory_not_configured':L('尚未設定資料及副本清單','The records and copies have not been listed'),
+                                    'production_copy_owner_catalog_required':L('副本清單及負責人尚待核准','The list of copies and their owners needs approval'),
+                                    'external_category_retention_hold':L('備份、日誌、支援檔案或操作副本仍須保留','Backups, logs, support files or action records must be kept'),
+                                    'owner_inventory_unavailable_or_incomplete':L('未能核對所有副本及來源','Some copies or sources could not be verified'),
+                                    'active_file_log_owner':L('系統仍在寫入日誌檔案','Log files are still being written'),
+                                    'browser_capture_owner_active':L('其他瀏覽器分頁可能仍有問卷原文','Another browser tab may still contain the response'),
+                                    'unresolved_application':L('有回覆版本尚未記錄處理結果','A response version has no recorded decision'),
+                                    'cohort_review_bound_exceeded':L('回覆版本過多，未能一次核對','There are too many response versions to review together'),
+                                    'unknown_captured_response_copy':L('有申請未能對應問卷回覆','An application could not be matched to a response'),
+                                    'already_logically_erased':L('原文已從系統移除','The original response has already been removed'),
                                 }
-                                ui.label(L('維持保留：','Held: ')+labels.get(blocker,L('需要核對資料或副本來源','Data or copy ownership needs review')))
+                                with ui.column().classes('w-full gap-1'):
+                                    ui.label(L('暫時不能移除原文','Why the original cannot be removed')).classes('font-medium')
+                                    with ui.element('ul').classes('list-disc pl-5'):
+                                        for blocker in data['blockers']:
+                                            with ui.element('li'):
+                                                ui.label(labels.get(blocker,L('須核對資料或副本來源','Check the records or sources of copies')))
                             reason = ui.input(L('保留令依據','Hold basis')).classes('w-full')
                             hold_owner = mutation(protected,'lifecycle-hold-'+selected['personId'][:8])
                             async def add_hold():
@@ -138,9 +166,11 @@ async def lifecycle_page(page:int=1):
                                     policy_revision=policy['policyRevision'],collection_id=selected['collectionId'],person_id=selected['personId'],
                                     reason=reason.value,confirmed=True,command_id='lifecycle-hold:'+uuid4().hex),
                                     expected={'kind':'hold','holdId':identity,'version':0,'active':True},result_path=None)
-                            ui.button(L('新增此回覆的保留令','Hold this response cohort'),on_click=add_hold)
-                            confirm = ui.checkbox(L('我確認只處置此處原文，並知悉另行保留的證據及副本限制',
-                                'I confirm primary-content disposal and understand retained-proof and copy limits'))
+                            ui.button(L('新增此回覆的保留令','Place a hold on this response'),on_click=add_hold).props('outline')
+                            if not data['canDispose']:
+                                return
+                            confirm = ui.checkbox(L('我確認只移除此問卷原文，其他紀錄及副本會另行保留。',
+                                'I understand that only this response will be removed. Separate records and copies will remain.'))
                             dispose_owner = mutation(protected,'lifecycle-dispose-'+selected['personId'][:8])
                             async def dispose():
                                 if not confirm.value or dispose_owner.blocked():
@@ -150,11 +180,14 @@ async def lifecycle_page(page:int=1):
                                         preview_fingerprint=data['previewFingerprint'],confirmed=True,command_id='lifecycle-dispose:'+uuid4().hex),
                                     expected={'kind':'dispose','collectionId':selected['collectionId'],'personId':selected['personId'],
                                         'revision':data['responseRevision']},result_path=None)
-                            button = ui.button(L('確認原文邏輯處置','Confirm primary logical-content disposal'),on_click=dispose)
-                            button.set_enabled(data['canDispose'])
-                    ui.button(L('核對到期、保留令及副本','Review due date, holds and copies'),on_click=review)
-        for row in governance['disposals']:
-            ui.label(L('原文邏輯處置紀錄：','Primary logical-content disposal record: ')+row['commandId'])
+                            ui.button(L('確認移除原文','Confirm primary logical-content disposal'),on_click=dispose).bind_enabled_from(confirm, 'value')
+                    with summary:
+                        ui.button(L('核對到期日、保留令及副本','Review due date, holds and copies'),on_click=review).props('outline')
+        if governance['disposals']:
+            ui.label(L('最近移除的問卷原文','Recently removed responses')).classes('font-semibold')
+            times = Counter(history_time_text(row['createdAt'], seconds=True) for row in governance['disposals'])
+            for when, count in times.items():
+                ui.label(when + L(f' · {count} 項', ' · 1 response' if count == 1 else f' · {count} responses'))
         if cohorts['page']>1:
             ui.link(L('上一頁','Previous'),f"/members/security/data-lifecycle?page={cohorts['page']-1}")
         if cohorts['page']<cohorts['pages']:
