@@ -214,6 +214,9 @@ class StudyRegistration:
                         or not old.active or old.role_code != 'study_prefect' or account and account.authority != 'member'):
                     return _Decision('protected')
                 return _Decision('renew', person_id, person.version, old.membership_id, old.membership_version)
+            if (address and owner and appointment.active and appointment.role_code == 'study_prefect'
+                    and appointment.class_name == row.class_name and appointment.ends_before <= today):
+                return _Decision('departed')
             if not appointment.active or not appointment.starts_on <= today < appointment.ends_before:
                 return _Decision('protected')
             if appointment.class_name != row.class_name:

@@ -457,10 +457,10 @@ def _progress_row(item, show):
         with ui.element('td'):
             if item['revision']:
                 label = L('查看回覆', 'View response') if item['expected'] else L('查看過往回覆', 'View past response')
-                ui.button(label, on_click=lambda: show(item['personId'])).props('flat data-testid=head-view-response')
+                ui.button(label, on_click=lambda e: show(item['personId'], e.sender)).props('flat data-testid=head-view-response')
             else:
                 ui.label(L('尚未提交', 'No submission'))
-            if item['revision']:
+            if item['revision'] and item['expected']:
                 availability = {'awaiting_response': '—',
                     'content_disposed': L('原回覆已移除', 'Response removed'),
                     'none_available': L('暫無可當值日', 'No available days'),
@@ -471,6 +471,10 @@ def _progress_row(item, show):
             if item['pendingReduction']:
                 ui.link(L('查看更改申請', 'View request'), '/members/head/availability')
                 reference_details((L('申請參考編號', 'Request reference'), item['pendingReduction']['id']))
+        if not item['expected']:
+            with ui.element('td').props('colspan=2'):
+                ui.label(L('已不在收集名單內', 'Outside the current list'))
+            return
         with ui.element('td'):
             access = {'not_activated': L('尚未啟用', 'Not activated'), 'active': L('已啟用', 'Active'),
                       'unavailable': L('登入不可用', 'Access unavailable'), 'not_listed': L('待匯入名單', 'Not on list')}
@@ -506,7 +510,8 @@ async def head_collection_page(identifier: str):
         progress = ui.column().classes('w-full gap-3')
         with progress:
             status = ui.label().props('role=status aria-live=polite data-testid=head-collection-result')
-            summary = ui.label().classes('registration-counts').props('data-testid=head-collection-counts')
+            summary = ui.element('div').classes('registration-counts').props(
+                'role=status aria-live=polite data-testid=head-collection-counts')
             switches = ui.row().classes('registration-switches items-center gap-2')
             filters = ui.row().classes('registration-filters w-full items-center gap-2')
             application_controls = ui.column().classes('w-full').props('data-testid=head-application-recovery')
@@ -542,7 +547,7 @@ async def head_collection_page(identifier: str):
                 dialog.clear()
                 dialog.close()
                 state['applicationDialog'] = None
-            rows.clear(); pager.clear(); details.clear(); application_controls.clear(); change_recovery.clear(); summary.set_text('')
+            rows.clear(); pager.clear(); details.clear(); application_controls.clear(); change_recovery.clear(); summary.clear()
             status.set_text(message)
 
         ui.context.client.on_delete(lambda: state.update(denied=True, generation=state['generation']+1,
@@ -695,7 +700,7 @@ async def head_collection_page(identifier: str):
             state['applicationOutcome'] = 'ready'
             await dispatch_application(intent)
 
-        async def show(person_id):
+        async def show(person_id, trigger=None):
             if state['denied'] or state['busy']:return
             state['generation'] += 1
             generation = state['generation']
@@ -710,22 +715,45 @@ async def head_collection_page(identifier: str):
                     elif response.get('contentDisposition')=='LOGICALLY_ERASED':
                         ui.label(L('問卷原文已處置，修訂身份及最少命令證據保留。這不表示所有副本均已清除。',
                             'Questionnaire content was disposed; revision identity and minimum command proof remain. This does not mean all copies were purged.')).props('data-testid=head-response-content-disposed')
-                        ui.label(_application_text(response.get('application')))
+                        if not response.get('historical'):
+                            ui.label(_application_text(response.get('application')))
                     else:
-                        ui.label(f"{response['displayName']} · {response['className']} · v{response['revision']}").classes('font-semibold')
-                        ui.label(L('首次擔任：', 'First year: ') + ('—' if response['firstEver'] is None else
-                            L('是', 'Yes') if response['firstEver'] else L('否', 'No')))
                         from nicegui_app.ui.i18n import day_label
-                        ui.label(L('暫無可當值日', 'No available weekday') if response['answerKind'] == 'none_available' else
+                        ui.label(f"{response['displayName']} · {response['className']}").classes('font-semibold')
+                        days = L('暫無可當值日', 'No available weekdays') if response['answerKind'] == 'none_available' else (
                             ' · '.join(day_label(day) for day in response['weekdays']))
-                        ui.label(response['explanation']).style('white-space:pre-wrap;overflow-wrap:anywhere').props('data-testid=head-response-explanation')
-                        ui.label(L('提交時間：', 'Submitted: ') + history_time_text(response['receivedAt'])).classes('text-sm')
-                        ui.label(_application_text(response.get('application'))).props('data-testid=head-response-application')
-                        if (response.get('application') or {}).get('status') == 'pending':
+                        first = '—' if response['firstEver'] is None else (
+                            L('是', 'Yes') if response['firstEver'] else L('否', 'No'))
+                        with ui.element('dl').classes('registration-answer'):
+                            for label, value in ((L('可當值日', 'Available days'), days),
+                                                 (L('首次擔任', 'First year'), first)):
+                                with ui.element('dt'):
+                                    ui.label(label)
+                                with ui.element('dd'):
+                                    ui.label(value)
+                            if response['explanation']:
+                                with ui.element('dt'):
+                                    ui.label(L('原因', 'Reason'))
+                                with ui.element('dd'):
+                                    ui.label(response['explanation']).props('data-testid=head-response-explanation')
+                            with ui.element('dt'):
+                                ui.label(L('提交時間', 'Submitted'))
+                            with ui.element('dd'):
+                                ui.label(history_time_text(response['receivedAt']))
+                        historical = response.get('historical')
+                        ui.label(L('過往回覆，僅供查閱。', 'Past response · Read only') if historical
+                                 else _application_text(response.get('application'))).props('data-testid=head-response-application')
+                        if not historical and (response.get('application') or {}).get('status') == 'pending':
                             ui.button(L('重新核對可當值日', 'Review pending availability'),
                                 on_click=lambda: review_application(person_id,
                                     f"{response['displayName']} · {response['className']}")).props('outline data-testid=head-application-review')
-                    ui.button(L('收起回覆', 'Close response'), on_click=details.clear).props('flat')
+                    def close_response():
+                        details.clear()
+                        if trigger is not None and not trigger.is_deleted:
+                            ui.run_javascript(f'document.getElementById("c{trigger.id}")?.focus()')
+
+                    ui.button(L('收起回覆', 'Close response'), on_click=close_response).props(
+                        'flat data-testid=head-close-response')
                 details.run_method('focus')
             except PermissionError:
                 invalidate()
@@ -740,14 +768,20 @@ async def head_collection_page(identifier: str):
             state['page'] = data['page']
             counts = [L(f"已交 {data['receivedCount']} / {data['expectedCount']} 人",
                         f"{data['receivedCount']} of {data['expectedCount']} received"),
-                      L(f"待跟進 {data['followupCount']} 人", f"Follow up {data['followupCount']}")]
+                      L(f"待跟進 {data['followupCount']} 人", f"{data['followupCount']} to follow up")]
             if data['applicationPendingCount']:
                 counts.append(L(f"待套用 {data['applicationPendingCount']} 人", f"{data['applicationPendingCount']} pending"))
             if data['historicalCount']:
-                counts.append(L(f"往年或已離隊 {data['historicalCount']} 人", f"{data['historicalCount']} outside the current list"))
+                counts.append(L(f"過往回覆 {data['historicalCount']} 人", '1 past response' if data['historicalCount'] == 1 else f"{data['historicalCount']} past responses"))
             if search.value or followup.value:
-                counts.append(L(f"符合條件 {data['total']} 人", f"{data['total']} matches"))
-            summary.set_text('　·　'.join(counts))
+                counts.append(L(f"符合條件 {data['total']} 人", '1 match' if data['total'] == 1 else f"{data['total']} matches"))
+            summary.clear()
+            with summary:
+                for item in counts:
+                    ui.label(item)
+                if data['expectedCount']:
+                    ui.element('progress').props(
+                        f'aria-hidden=true max="{data["expectedCount"]}" value="{data["receivedCount"]}"')
             toggle.set_text(L('暫停收集', 'Close collection') if data['collection']['isOpen'] else L('開放收集', 'Open collection'))
             rows.clear()
             with rows:
@@ -900,7 +934,7 @@ async def head_collection_page(identifier: str):
                 state['changeOutcome'] == 'unknown' or state['applicationOutcome'] == 'unknown')
         with switches:
             toggle = ui.button('', on_click=change_open).props('outline data-testid=head-collection-toggle')
-            ui.link(L('成員填寫連結', 'Member form link'), INDEX + '/' + identifier).props('data-testid=head-member-form-link')
+            ui.link(L('成員填寫連結', 'Form link'), INDEX + '/' + identifier).props('data-testid=head-member-form-link')
             copy_label = L('複製問卷連結', 'Copy form link')
             copy_link = ui.button(icon='content_copy').props(
                 f'flat round aria-label="{attr(copy_label)}" data-testid=head-copy-form-link')
@@ -911,7 +945,7 @@ async def head_collection_page(identifier: str):
                     ui.notify(L('已複製問卷連結', 'Form link copied'), position='top', timeout=2000)
                 else:
                     ui.notify(L('請長按或右擊「成員填寫連結」，選擇複製連結。',
-                                'Press and hold or right-click the member form link to copy it.'), timeout=5000)
+                                'Press and hold or right-click “Form link” to copy it.'), timeout=5000)
 
             copy_link.on('click', copied, js_handler='''async () => {
                 const link = document.querySelector('[data-testid="head-member-form-link"]')
@@ -927,7 +961,9 @@ async def head_collection_page(identifier: str):
             state['page'] = 1
             await refresh()
         with filters:
-            search = ui.input(L('搜尋姓名或班別', 'Search name or class')).props('maxlength=100 data-testid=head-collection-search').classes('grow min-w-0')
+            prompt = L('搜尋姓名或班別', 'Search name or class')
+            search = ui.input(placeholder=L('搜尋姓名或班別', 'Name or class')).props(
+                f'dense outlined aria-label="{attr(prompt)}" maxlength=100 data-testid=head-collection-search').classes('grow min-w-0')
             clear_suggestions = attach_suggestions(search,
                 lambda term, followup_only: [item['displayName'] for item in service.expected(
                     identifier, query=term, followup_only=followup_only)['items']],

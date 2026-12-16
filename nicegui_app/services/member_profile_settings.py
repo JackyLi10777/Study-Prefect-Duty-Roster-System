@@ -1,6 +1,6 @@
 """Annual contacts and experience classification through the sole command owner."""
 import json
-from sqlalchemy import select
+from sqlalchemy import func, select
 from nicegui_app.persistence.models import (PersonRecord, TeamMembershipRecord, MemberAccountRecord,
     HeadContactRevisionRecord, HeadContactCurrentRecord, MembershipClassificationRevisionRecord,
     AvailabilityResponseRevisionRecord, OperationCommandRecord)
@@ -22,26 +22,45 @@ def require_settings_integrity(session):
 
 
 def classification_in_session(session, membership):
+    return classifications_in_session(session, membership.team_id, membership.year_start,
+        {membership.membership_id: membership.person_id})[membership.membership_id]
+
+
+def classifications_in_session(session, team_id, year_start, people):
+    """Read classification evidence once for one authorised page of membership IDs."""
+    if not people:
+        return {}
     require_settings_integrity(session)
-    history = session.scalars(select(TeamMembershipRecord).where(
-        TeamMembershipRecord.person_id == membership.person_id, TeamMembershipRecord.team_id == membership.team_id,
-        TeamMembershipRecord.year_start < membership.year_start)).all()
-    first = session.scalar(select(AvailabilityResponseRevisionRecord).join(OperationCommandRecord,
-        OperationCommandRecord.command_id == AvailabilityResponseRevisionRecord.command_id).where(
-        AvailabilityResponseRevisionRecord.membership_id == membership.membership_id,
-        AvailabilityResponseRevisionRecord.person_id == membership.person_id,
-        AvailabilityResponseRevisionRecord.revision == 1, OperationCommandRecord.status == 'committed',
-        OperationCommandRecord.operation_type == 'availability_response_submitted')
-        .order_by(AvailabilityResponseRevisionRecord.created_at, AvailabilityResponseRevisionRecord.collection_id).limit(1))
-    basis = automatic_classification(membership.person_id, membership.team_id, membership.year_start,
-        [{'membershipId': r.membership_id, 'personId': r.person_id, 'teamId': r.team_id, 'yearStart': r.year_start} for r in history],
-        {'collectionId': first.collection_id, 'revision': first.revision, 'commandId': first.command_id} if first else None)
-    latest = session.scalar(select(MembershipClassificationRevisionRecord).where(
-        MembershipClassificationRevisionRecord.membership_id == membership.membership_id)
-        .order_by(MembershipClassificationRevisionRecord.revision.desc()).limit(1))
-    choice = json.loads(latest.review)['values']['choice'] if latest else None
-    return {'automatic': basis, 'effective': effective_classification(basis, choice),
-        'revision': latest.revision if latest else 0, 'manual': choice in ('new', 'returning')}
+    m = TeamMembershipRecord
+    history = {}
+    for row in session.execute(select(m.membership_id, m.person_id, m.year_start).where(
+            m.team_id == team_id, m.person_id.in_(tuple(people.values())), m.year_start < year_start)):
+        history.setdefault(row.person_id, []).append({'membershipId': row.membership_id,
+            'personId': row.person_id, 'teamId': team_id, 'yearStart': row.year_start})
+    ids = tuple(people)
+    r = AvailabilityResponseRevisionRecord
+    first = {}
+    for row in session.execute(select(r.membership_id, r.person_id, r.collection_id, r.command_id)
+            .join(OperationCommandRecord, OperationCommandRecord.command_id == r.command_id)
+            .where(r.membership_id.in_(ids), r.revision == 1, OperationCommandRecord.status == 'committed',
+                   OperationCommandRecord.operation_type == 'availability_response_submitted')
+            .order_by(r.created_at, r.collection_id)):
+        if row.person_id == people[row.membership_id]:
+            first.setdefault(row.membership_id, {'collectionId': row.collection_id, 'revision': 1,
+                'commandId': row.command_id})
+    c = MembershipClassificationRevisionRecord
+    latest = select(c.membership_id, func.max(c.revision).label('revision')).where(
+        c.membership_id.in_(ids)).group_by(c.membership_id).subquery()
+    choices = {row.membership_id: (row.revision, json.loads(row.review)['values']['choice'])
+        for row in session.execute(select(c.membership_id, c.revision, c.review).join(latest,
+            (c.membership_id == latest.c.membership_id) & (c.revision == latest.c.revision)))}
+    result = {}
+    for identity, person in people.items():
+        basis = automatic_classification(person, team_id, year_start, history.get(person, ()), first.get(identity))
+        revision, choice = choices.get(identity, (0, None))
+        result[identity] = {'automatic': basis, 'effective': effective_classification(basis, choice),
+            'revision': revision, 'manual': choice in ('new', 'returning')}
+    return result
 
 
 def head_contact_in_session(session):

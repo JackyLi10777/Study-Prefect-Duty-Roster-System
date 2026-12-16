@@ -247,6 +247,53 @@ def test_review_rechecked_inside_write_and_existing_data_preserved(setup, head_c
     assert registry.preview((replace(ALPHA, email=BETA.email),)).blocked
 
 
+def test_midyear_departure_keeps_own_response_and_requires_review_on_reimport(
+        setup, head_collection, monkeypatch):
+    from roster_core.collaboration_policy import CollaborationPolicy
+
+    workflow, head, service = head_collection
+    head.save_head_policy(CollaborationPolicy(timezone='Asia/Hong_Kong'), expected_revision=0,
+                          command_id='school-timezone')
+    year = service.head_collections()['yearStart']
+    clock = datetime(year, 11, 2, 15, 59, 59)
+    monkeypatch.setattr(workflow, '_now', lambda: clock)
+    registry = prepare(head_collection)
+    save(registry, ALPHA)
+    identifier = registry.identifier
+    service.set_collection_open(identifier, expected_version=1, is_open=True, command_id='open-before-departure')
+    form = activate(setup[3](ALPHA.email), identifier)
+    assert form.submit(capture(form, identifier, days=('MONDAY',)))['application']['status'] == 'applied'
+    with workflow._session() as session:
+        person, term, version = session.execute(
+            select(TeamMembershipRecord.person_id, TeamMembershipRecord.membership_id,
+                   TeamMembershipRecord.membership_version)
+            .join(MemberEmailRecord, MemberEmailRecord.prefect_id == TeamMembershipRecord.person_id)
+            .where(MemberEmailRecord.email == ALPHA.email)
+        ).one()
+
+    departure = head.departures()
+    details = dict(expected_version=version, ends_before=date(year, 11, 3).isoformat(), authority='team_head')
+    preview = departure.preview(term, **details)
+    departure.end_membership(term, **details, fingerprint=preview['fingerprint'], reason='',
+                             confirmed=True, command_id='leave-before-review')
+    assert not form.entry(identifier).get('appointmentEnded')
+    assert registry.preview((ALPHA, BETA)).effects == ('listed', 'new')
+    edit = capture(form, identifier, days=('FRIDAY',), revision=1)
+    clock += timedelta(seconds=1)
+
+    with pytest.raises(WorkflowConflictError):
+        form.submit(edit)
+    assert form.entry(identifier)['appointmentEnded']
+    assert form.entry(identifier)['response']['revision'] == 1
+    progress = service.expected(identifier)
+    assert progress['historicalCount'] == 1
+    assert progress['applicationPendingCount'] == 0
+    batch = registry.preview((ALPHA, BETA))
+    assert batch.blocked and batch.effects == ('departed', 'new')
+    save(registry, BETA)
+    assert service.head_response(identifier, person)['historical']
+
+
 def test_prior_questionnaire_link_keeps_the_receipt_but_cannot_change_the_old_year(setup, head_collection, monkeypatch):
     workflow, _, service = head_collection
     registry = prepare(head_collection)

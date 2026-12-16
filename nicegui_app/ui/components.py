@@ -354,6 +354,20 @@ def progress_state(
             ).classes("w-full")
 
 
+_FOCUS_TABLE_SORT = """event => {
+    const button = event.target;
+    const surface = event.currentTarget;
+    if (!button.matches('button[data-sy-table-sort]:focus-visible') || surface.scrollWidth <= surface.clientWidth) return;
+    const fixed = button.closest('tr').cells[0];
+    if (fixed.contains(button)) return;
+    const rect = button.getBoundingClientRect();
+    const left = fixed.getBoundingClientRect().right;
+    const right = surface.getBoundingClientRect().left + surface.clientLeft + surface.clientWidth;
+    if (rect.left < left) surface.scrollLeft += Math.floor(rect.left - left);
+    else if (rect.right > right) surface.scrollLeft += Math.ceil(rect.right - right);
+}"""
+
+
 _SORT_TABLE = """event => {
     const reset = event.type === 'sy-reset-table-sort';
     const button = event.target.closest('button[data-sy-table-sort]');
@@ -434,6 +448,7 @@ def responsive_table(
         f"sy-table sy-responsive-table w-full {classes}".strip()
     ).props(props)
     if sortable:
+        surface.on("focusin", js_handler=_FOCUS_TABLE_SORT)
         surface.on("click", js_handler=_SORT_TABLE)
         surface.on("sy-reset-table-sort", js_handler=_SORT_TABLE)
 

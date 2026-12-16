@@ -21,7 +21,7 @@ from nicegui_app.ui.i18n import current_locale
 from nicegui_app.ui.html_safety import attr
 from nicegui_app.ui.page_access import is_demo_export
 from nicegui_app.ui.page_shared import _OPERATION_FAILED, _render_responsive_table, _run_with_progress
-from nicegui_app.ui.lazy_sections import ResponsiveTabs, render_lazy_tab
+from nicegui_app.ui.lazy_sections import ResponsiveTabs, lazy_expansion, render_lazy_tab
 
 
 def L(zh, en):
@@ -66,6 +66,44 @@ def render_service_reports(workflow, *, pdf_preview=False):
     .sy-service-report input {font-size:16px;min-width:0}
     .sy-service-report input[type=radio] {accent-color:var(--sy-role-action)}
     .sy-service-report .q-field {min-width:0;max-width:100%}
+    .sy-service-report .sy-period-search {border:1px solid var(--sy-control-boundary);background:var(--sy-surface);
+      color:var(--sy-ink);font:inherit;min-height:44px;padding:.5rem .75rem;max-width:100%;width:min(100%,22rem);
+      border-radius:var(--sy-radius-control)}
+    .sy-period-search:focus-visible {outline:2px solid var(--sy-role-action);outline-offset:2px}
+    .sy-period-search::placeholder {color:var(--sy-muted);opacity:1}
+    .sy-service-report .sy-period-allocations table {min-width:46rem;table-layout:fixed}
+    .sy-period-allocations thead th:first-child {width:7rem}
+    .sy-period-allocations thead th:nth-child(2) {width:6.75rem}
+    .sy-period-allocations thead th:nth-child(4) {width:8rem}
+    .sy-period-allocations thead th:nth-child(n+5) {width:6.5rem}
+    .sy-period-allocations td:is(:nth-child(2),:nth-child(4)) {white-space:nowrap;font-variant-numeric:tabular-nums}
+    .sy-service-report .sy-period-allocations[hidden],.sy-period-allocations tr[hidden] {display:none}
+    .sy-service-report details.sy-period-section>summary:not(.trial-navigation-group-title) {
+      border:0;border-radius:0;padding-inline-start:0;font-weight:600}
+    .sy-period-section>*+* {margin-top:.625rem}
+    .sy-service-report .sy-responsive-table--wide :is(thead th,.sy-table-number),
+    .sy-period-sources :is(th,td) {white-space:nowrap;font-variant-numeric:tabular-nums}
+    .sy-service-report .sy-responsive-table--wide tr>:first-child {min-width:5rem}
+    .sy-service-report .sy-responsive-table--wide th:has(.sy-table-sort):first-child {min-width:7rem}
+    .sy-service-report .sy-responsive-table--wide .sy-table-number .sy-table-sort-icon {order:-1}
+    @media (max-width:38rem) {
+      .sy-service-report .sy-responsive-table--wide table {min-width:100%}
+      .sy-service-report .sy-period-statistics table {font-size:.875rem}
+      .sy-service-report .sy-responsive-table--wide tr>:first-child {min-width:auto}
+      .sy-service-report .sy-responsive-table--wide th:has(.sy-table-sort):first-child {min-width:calc(4.5rem + 1px)}
+      .sy-service-report .sy-responsive-table--wide :is(td,th:not(:has(.sy-table-sort))) {padding-inline:.25rem}
+      .sy-service-report .sy-responsive-table--wide thead th {font-size:.875rem;line-height:1.25;overflow-wrap:normal}
+      .sy-service-report .sy-responsive-table--wide .sy-table-sort {
+        padding-inline:.25rem;gap:.125rem;min-width:44px;text-align:inherit;white-space:normal}
+    }
+    @media (max-width:31rem) {
+      .sy-service-report .sy-responsive-table--wide th .sy-table-sort {
+        flex-direction:column;align-items:stretch;justify-content:center;gap:0;padding-block:.25rem}
+      .sy-service-report .sy-responsive-table--wide .sy-table-sort .sy-table-sort-icon {order:1;line-height:1}
+    }
+    .sy-period-sources tr>:first-child {min-width:8.25rem;max-width:9rem;white-space:normal;overflow-wrap:normal}
+    .sy-service-report .sy-period-trend {height:14rem}
+    .sy-period-trend svg text {fill:var(--sy-ink);font-family:inherit;font-variant-numeric:tabular-nums}
     .sy-service-report .sy-hours-order {width:11.5rem}
     .sy-service-report .sy-hours-list {max-height:min(36rem,66vh)}
     .sy-service-report .sy-hours-list table {table-layout:fixed;min-width:min(100%,17rem)}
@@ -152,7 +190,8 @@ def render_service_reports(workflow, *, pdf_preview=False):
                      "sort_by": "historyWeight", "sort_type": "number"},
                     {"field": "historyDuties", "label": L("次數", "Duties"), "align": "right",
                      "sort_by": "historyDuties", "sort_type": "number"},
-                ], label=L("公平負擔", "Fairness load"), test_id="service-fairness-table")
+                ], label=L("公平負擔", "Fairness load"), classes="sy-responsive-table--wide",
+                    test_id="service-fairness-table")
             match_status.set_text(
                 L(f"顯示 {len(matches)} 人", f"{len(matches)} shown") if matches else
                 L("沒有符合篩選條件的風紀。", "No prefects match these filters."))
@@ -296,14 +335,106 @@ def _render_coverage_issues(report, *, language, exclusions):
         show()
 
 
+def _render_period_allocations(report, *, language):
+    from nicegui_app.services.period_report_export import period_allocation_headings, period_allocation_row
+
+    fields = ("name", "date", "location", "time", "minutes", "version")
+    rows = []
+    cross_year = report.period_start.year != (report.period_end + timedelta(days=4)).year
+    for person in report.contributions:
+        for entry in person.allocations:
+            row = dict(zip(fields, period_allocation_row(entry, language=language)))
+            day = entry.duty_date
+            row["date"] = f"{day.day}/{day.month}" + (f"/{day.year}" if cross_year else "")
+            row["day"] = day.isoformat()
+            rows.append(row)
+    if not rows:
+        return
+
+    title = L("當值明細", "Scheduled duties")
+    with ui.element("details").classes("w-full sy-period-section").props("data-testid=period-details"):
+        with ui.element("summary"):
+            ui.label(f"{title} ({len(rows)})")
+        query = L("搜尋姓名、崗位或地點", "Search by name, duty or location")
+        empty = L("找不到相符的安排，請更改或清除搜尋字詞。", "No matching duties. Change or clear your search.")
+        with ui.row().classes("w-full flex-wrap items-center gap-2"):
+            search = ui.element("input").classes("sy-period-search").props(
+                f'type=search autocomplete=off placeholder="{attr(query)}" aria-label="{attr(query)}" '
+                'data-testid=period-search')
+            ui.label().classes("text-sm").props(f'role=status data-testid=period-match-count data-empty="{attr(empty)}"')
+        # Search just this reviewed table, even while disconnected. The download still covers the full report.
+        search.on("input", js_handler="""event => {
+            const input = event.target;
+            const panel = input.closest('[data-testid="period-details"]');
+            const area = panel.querySelector('[data-testid="period-allocations"]');
+            const status = panel.querySelector('[data-testid="period-match-count"]');
+            const rows = area.querySelector('tbody').rows;
+            const normalize = s => s.normalize('NFKC').toLowerCase().replace(/\\s+/g, '');
+            const text = normalize(input.value);
+            let matches = 0;
+            for (const row of rows) {
+                row.hidden = !!text && ![0, 2].some(i => normalize(row.cells[i].textContent).includes(text));
+                if (!row.hidden) matches++;
+            }
+            area.hidden = !matches;
+            area.scrollTop = area.scrollLeft = 0;
+            status.textContent = !text ? '' : matches ? matches + ' / ' + rows.length : status.dataset.empty;
+        }""")
+        columns = [{"field": key, "label": label, "sort_by": key} for key, label in
+                   zip(fields, period_allocation_headings(language=language))]
+        columns[0]["sort_locale"] = "zh-u-co-pinyin"
+        columns[1]["sort_by"] = "day"
+        columns[4].update(align="right", sort_type="number")
+        columns[5]["align"] = "right"
+        _render_responsive_table(rows=rows, columns=columns, label=title, classes="sy-period-allocations",
+                                 test_id="period-allocations")
+
+
+def _render_period_trend(report):
+    label = L("累積當值負擔（分）", "Cumulative workload (points)")
+    ui.label(label).classes("font-semibold")
+    low, middle, high = L("最低", "Min"), L("中位數", "Median"), L("最高", "Max")
+    cross_year = report.period_start.year != report.period_end.year
+    weeks = [f"{d.day}/{d.month}" + (f"/{d.year}" if cross_year else "")
+             for d in (point.week_start for point in report.trend)]
+    if len(weeks) > 1:
+        series = [
+            (low, "minimum", "dashed", "circle", "var(--sy-muted)"),
+            (middle, "median", "solid", "diamond", "var(--sy-role-stable)"),
+            (high, "maximum", "dotted", "triangle", "var(--sy-ink)"),
+        ]
+        ui.echart({
+            "animation": False,
+            "tooltip": {"trigger": "axis", "confine": True, "backgroundColor": "var(--sy-surface)",
+                        "textStyle": {"color": "var(--sy-ink)"}, "borderColor": "var(--sy-control-boundary)"},
+            "legend": {"top": 0, "selectedMode": False},
+            "grid": {"left": 4, "right": 18, "top": 48, "bottom": 8, "containLabel": True},
+            "xAxis": {"type": "category", "data": weeks, "axisLabel": {"hideOverlap": True}},
+            "yAxis": {"type": "value", "splitNumber": 4,
+                      "splitLine": {"lineStyle": {"color": "var(--sy-line)", "type": "dashed"}}},
+            "series": [{"name": name, "type": "line", "symbol": symbol, "symbolSize": 8,
+                        "color": color, "lineStyle": {"type": line, "width": 2.5},
+                        "emphasis": {"disabled": True},
+                        "data": [getattr(point, field) for point in report.trend]}
+                       for name, field, line, symbol, color in series],
+        }, renderer="svg").classes("w-full sy-period-trend").props("aria-hidden=true data-testid=period-trend")
+    _render_responsive_table(rows=[{"date": day, "min": point.minimum, "median": point.median,
+        "max": point.maximum, "spread": point.spread, "sigma": point.population_stddev, "n": len(point.cohort_ids)}
+        for day, point in zip(weeks, report.trend)],
+        columns=[{"field": "date", "label": L("週次", "Week of")}] +
+            [{"field": key, "label": title, "align": "right"} for key, title in
+             (("min", low), ("median", middle), ("max", high), ("spread", L("差距", "Spread")),
+              ("sigma", L("標準差", "Std. dev.")), ("n", L("人數", "People")))],
+        label=label, classes="sy-responsive-table--wide sy-period-statistics", test_id="period-trend-values")
+
+
 def _render_period_summary(workflow, *, pdf_preview=False):
     from nicegui_app.services.period_report import report_weeks
     from nicegui_app.services.period_report_export import (
-        build_period_report_json, build_period_report_pdf, period_allocation_label, period_domain_label,
-        period_exclusions, period_fairness_source_label, period_scope_notes, period_version_label,
+        build_period_report_json, build_period_report_pdf, period_domain_label,
+        period_exclusions, period_scope_notes, period_source_table,
         supervisor_count_label,
     )
-    from nicegui_app.ui.reference_details import reference_details
     demo = is_demo_export()
     member = getattr(workflow, "access_mode", None) is AccessMode.MEMBER
     pdf_preview = pdf_preview and member
@@ -480,40 +611,19 @@ def _render_period_summary(workflow, *, pdf_preview=False):
                     {"field": "assist", "label": supervisor_count_label(report, language=language), "align": "right", "sort_by": "assist", "sort_type": "number"},
                 ], label=L("個人服務總結", "Individual service summary"), classes="sy-responsive-table--wide")
             if report.trend:
-                ui.label(L("依目前有效來源重算的累積公平趨勢", "Current-restated cumulative fairness trend")).classes("font-semibold")
-                ui.echart({"tooltip": {"trigger": "axis"}, "legend": {"data": ["Min", "Median", "Max"]},
-                    "xAxis": {"type": "category", "data": [
-                        f'{point.week_start.day}/{point.week_start.month}' +
-                        (f'/{point.week_start.year}' if report.period_start.year != report.period_end.year else '')
-                        for point in report.trend], "axisLabel": {"hideOverlap": True}},
-                    "yAxis": {"type": "value"}, "series": [{"name": label, "type": "line", "animation": False,
-                    "data": [getattr(point, field) for point in report.trend]} for label, field in
-                    (("Min", "minimum"), ("Median", "median"), ("Max", "maximum"))]}).classes("w-full h-64").props("aria-hidden=true")
-                _render_responsive_table(rows=[{"date": date_range_text(point.week_start, point.week_start), "min": point.minimum,
-                    "median": point.median, "max": point.maximum, "spread": point.spread,
-                    "sigma": point.population_stddev, "n": len(point.cohort_ids)} for point in report.trend],
-                    columns=[{"field": "date", "label": L("週次", "Week")}] +
-                    [{"field": key, "label": label, "align": "right"} for key, label in
-                     (("min", L("最低", "Min")), ("median", L("中位數", "Median")), ("max", L("最高", "Max")),
-                      ("spread", L("差距", "Spread")), ("sigma", L("標準差", "Population σ")), ("n", L("人數", "People")))],
-                    label=L("累積公平趨勢", "Cumulative fairness trend"), classes="sy-responsive-table--wide")
-            with ui.expansion(L("逐人安排與來源版本", "Individual allocations and source versions")):
-                for person in report.contributions:
-                    for entry in person.allocations:
-                        ui.label(period_allocation_label(entry, language=language))
-                with ui.expansion(L("更表來源追溯", "Roster source references")).classes("w-full"):
-                    references = []
-                    for source in report.sources:
-                        label = period_version_label(source.dates, source.version, source.status, language=language)
-                        ui.label(label)
-                        references.append((label, source.identity + " · " + L("政策版本 ", "Policy revision ") + source.policy_version))
-                    ui.label(L("累積公平來源（含期初之前的有效普通來源）", "Cumulative fairness sources (including earlier effective ordinary sources)"))
-                    for source in report.fairness_sources:
-                        label = period_fairness_source_label(source, language=language)
-                        ui.label(label)
-                        references.append((label, source.identity))
-                    if references:
-                        reference_details(*references)
+                _render_period_trend(report)
+            _render_period_allocations(report, language=language)
+            headings, sources = period_source_table(report, language=language)
+            if sources:
+                with ui.element("details").classes("w-full sy-period-section").props("data-testid=period-versions"):
+                    with ui.element("summary"):
+                        ui.label(L("更表版本", "Roster versions"))
+                    fields = ("dates", "roster", "version", "status", "scope")
+                    _render_responsive_table(rows=[dict(zip(fields, values)) for values in sources],
+                        columns=[{"field": field, "label": label, "align": "right" if field == "version" else "left"}
+                                 for field, label in zip(fields, headings)],
+                        label=L("更表版本", "Roster versions"), classes="sy-period-sources",
+                        test_id="period-versions-table")
 
     async def preview():
         if state["busy"]:
@@ -824,35 +934,32 @@ def _render_service_hours(workflow, *, pdf_preview=False):
                     sort_order.on_value_change(change_sort)
                     minutes.on_value_change(lambda _: render_people())
                 render_people()
-                details = ui.expansion(L("單人明細與來源版本", "Individual details and source versions")).props("data-testid=service-details")
-                mounted = {"value": False}
-                def mount_details(event):
-                    if not event.value or mounted["value"]:
-                        return
-                    mounted["value"] = True
-                    with details:
-                        if ordered:
+                if ordered:
+                    def show_person():
+                        options = person_options((item.person_id, published_names(item), duration_text(item.total_minutes))
+                                                 for item in ordered)
+                        person = ReferenceSearchSelect(options, label=L("搜尋人員", "Search people")).classes("w-full").props("clearable data-testid=service-detail-person")
+                        async def download_person():
+                            if person.value in {item.person_id for item in ordered}:
+                                await export("en" if current_locale() == "en" else "zh", person.value)
+                        label = L("預覽單人明細 PDF", "Preview individual details PDF") if pdf_preview else L("下載單人安排明細", "Download individual assignments")
+                        button = ui.button(label,
+                                           on_click=download_person).props("outline data-testid=service-detail-download")
+                        statement.update(person=person, button=button)
+                        button.disable()
+                        person.on_value_change(lambda _: busy(state["busy"]))
 
-                            options = person_options((item.person_id, published_names(item), duration_text(item.total_minutes))
-                                                     for item in ordered)
-                            person = ReferenceSearchSelect(options, label=L("搜尋人員", "Search people")).classes("w-full").props("clearable data-testid=service-detail-person")
-                            async def download_person():
-                                if person.value in {item.person_id for item in ordered}:
-                                    await export("en" if current_locale() == "en" else "zh", person.value)
-                            label = L("預覽單人明細 PDF", "Preview individual details PDF") if pdf_preview else L("下載單人安排明細", "Download individual assignments")
-                            button = ui.button(label,
-                                               on_click=download_person).props("outline data-testid=service-detail-download")
-                            statement.update(person=person, button=button)
-                            button.disable()
-                            person.on_value_change(lambda _: busy(state["busy"]))
-                        if report.publication_versions:
-                            with ui.expansion(L("更表來源追溯", "Roster source references")).classes("w-full").props(
-                                "data-testid=service-source-versions"
-                            ):
-                                language = "en" if current_locale() == "en" else "zh"
-                                for label in service_source_version_labels(report, language=language):
-                                    ui.label(label)
-                details.on_value_change(mount_details)
+                    lazy_expansion(L("單人明細", "Individual details"),
+                                   test_id="service-details", render=show_person)
+
+                if report.publication_versions:
+                    def show_sources():
+                        language = "en" if current_locale() == "en" else "zh"
+                        for label in service_source_version_labels(report, language=language):
+                            ui.label(label).classes("tabular-nums")
+
+                    lazy_expansion(L("報表來源", "Source rosters"),
+                                   test_id="service-source-versions", render=show_sources)
 
         def show_report(report):
             nonlocal service_picker
