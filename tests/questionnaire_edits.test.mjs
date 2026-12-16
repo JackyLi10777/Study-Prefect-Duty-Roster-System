@@ -13,7 +13,7 @@ const hooks = registerHooks({resolve(name, context, next) {
 const {default: form} = await import('../nicegui_app/ui/availability_form.js');
 hooks.deregister();
 
-function questionnaire(t) {
+function questionnaire(t, saved = true) {
   const events = [];
   const timers = new Map();
   let id = 0;
@@ -27,6 +27,7 @@ function questionnaire(t) {
     collection: {collectionId: 'sample', version: 1, definitionVersion: 1},
     response: {revision: 1, weekdays: ['MONDAY'], firstEver: false, answerKind: 'weekdays', explanation: 'Original'},
   };
+  if (!saved) initial.response = null;
   const labels = {FRIDAY: 'Fri', added: '+', applicationSavedPrefix: 'Current ', applicationApplied: 'applied'};
   const vm = {...form.data.call({initial, labels, initialLocale: 'en', initialGeneration: 'test'}),
     ...form.methods, connected: true, $emit: (name, payload) => events.push({name, payload})};
@@ -108,4 +109,28 @@ test('a conflict keeps unsaved days and requires a fresh confirmation against th
   vm.submit();
   assert.equal(events[2].payload.intent.expectedResponseRevision, 2);
   assert.notEqual(events[2].payload.intent.commandId, commandId);
+});
+
+test('a first reply crossing the end of term stays copyable until the student discards it', t => {
+  const {vm, events} = questionnaire(t, false);
+  Object.assign(vm.draft, {firstEver: true, answerKind: 'weekdays', weekdays: ['FRIDAY'], explanation: 'My notes'});
+  vm.edited();
+  vm.submit();
+  const {commandId} = events[0].payload.intent;
+  vm.acknowledge(vm.generation, commandId, {outcome: 'not_committed', code: 'conflict'});
+  const {readId, connectionEpoch} = events[1].payload;
+  vm.contextResult(vm.generation, {...vm.view, state: 'closed', appointmentEnded: true,
+    currentCollectionId: 'next'}, readId, connectionEpoch);
+  assert.equal(vm.canSubmit, false);
+  assert.equal(vm.newerSaved, false);
+  assert.equal(vm.dirty, true);
+  assert.equal(vm.draft.explanation, 'My notes');
+  let focused;
+  vm.$nextTick = callback => callback();
+  vm.$el = {querySelector: selector => ({focus() { focused = selector; }})};
+  vm.restore();
+  assert.equal(vm.dirty, false);
+  assert.equal(vm.draft.explanation, '');
+  assert.equal(focused, '[data-testid=form-current-year]');
+  assert.equal(events.length, 2);
 });

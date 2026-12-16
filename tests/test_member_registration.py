@@ -247,6 +247,29 @@ def test_review_rechecked_inside_write_and_existing_data_preserved(setup, head_c
     assert registry.preview((replace(ALPHA, email=BETA.email),)).blocked
 
 
+def test_prior_questionnaire_link_keeps_the_receipt_but_cannot_change_the_old_year(setup, head_collection, monkeypatch):
+    workflow, _, service = head_collection
+    registry = prepare(head_collection)
+    save(registry, ALPHA)
+    identifier = registry.identifier
+    service.set_collection_open(identifier, expected_version=1, is_open=True, command_id='open-ending-year')
+    form = activate(setup[3](ALPHA.email), identifier)
+    first = capture(form, identifier, days=('MONDAY',))
+    assert form.submit(first)['responseRevision'] == 1
+    edit = capture(form, identifier, days=('FRIDAY',), revision=1)
+    following = service.head_collections()['yearStart'] + 1
+    monkeypatch.setattr(workflow, '_now', lambda: datetime(following, 9, 1, 9))
+
+    with pytest.raises(WorkflowConflictError):
+        form.submit(edit)
+    previous = form.entry(identifier)
+    assert previous['state'] == 'closed' and previous['appointmentEnded']
+    assert previous['response']['weekdays'] == ['MONDAY']
+    assert not next(q for q in form.own_collections() if q.collection_id == identifier).is_open
+    assert form.submit(first)['replayed']
+    assert form.lookup(identifier, first.command_id, captured_intent=first)['receipt']['responseRevision'] == 1
+
+
 def test_renewal_uses_same_person_and_verified_login_with_fresh_availability(setup, head_collection):
     workflow, local, add, member = setup
     existing = add(ALPHA.name, ALPHA.email)

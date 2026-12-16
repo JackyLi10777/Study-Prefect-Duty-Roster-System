@@ -41,8 +41,12 @@ _DIALOG_TAB_CYCLE = r'''event => {
 }'''
 
 
+def _contact_caption():
+    return L('資料有誤？聯絡 Head', 'Incorrect details? Contact the Head Study Prefect')
+
+
 def _contact_link():
-    ui.link(L('資料問題？聯絡 Head Study Prefect', 'Data issue? Contact the Head Study Prefect'), '/members/help#contacts').classes('min-h-11').props('data-testid=questionnaire-contacts')
+    return ui.link(_contact_caption(), '/members/help#contacts').classes('min-h-11').props('data-testid=questionnaire-contacts')
 
 
 def _render_language_control(main):
@@ -117,6 +121,8 @@ def _form_style():
       }
       .availability-form dd {font-weight:600;margin:0}
       .availability-content {display:grid;grid-template-columns:minmax(0,1fr);gap:16px;margin-top:24px;align-items:start}
+      .availability-content:empty {display:none}
+      .availability-form [data-testid=form-current-year] {display:inline-flex;align-items:center;min-height:44px}
       .availability-form form {min-width:0;max-width:42rem}
       .availability-form fieldset {border:0;padding:0;margin:0 0 16px;min-width:0}
       .availability-form legend,.availability-field-label {padding:0;font-weight:650;white-space:normal}
@@ -150,7 +156,8 @@ def _form_style():
       .availability-form [data-testid=form-receipt] {font-size:var(--sy-text-small)}
       @container questionnaire (min-width:54rem) {
           .availability-content {grid-template-columns:minmax(0,5fr) minmax(0,3fr);gap:var(--sy-space-6)}
-          .availability-outcome {border-inline-start:1px solid var(--sy-line);padding-inline-start:var(--sy-space-6)}
+          .availability-outcome:only-child {grid-column:1/-1;max-width:42rem}
+          .availability-outcome:not(:only-child) {border-inline-start:1px solid var(--sy-line);padding-inline-start:var(--sy-space-6)}
       }
       @container week (max-width:42rem) {
           .availability-form .availability-days > label:not(.availability-field-label) {flex-direction:column;padding-block:10px;gap:4px}
@@ -173,7 +180,8 @@ def _form_style():
 async def availability_collection_index():
     title = t('member_annual_availability_questionnaire')
     with surface(title, home=True) as main:
-        ui.link(L('我的當值', 'My duties'), '/members')
+        if not getattr(main, '_trial_navigation_enabled', False):
+            ui.link(L('我的當值', 'My duties'), '/members')
         ui.label(title).classes('text-2xl font-semibold').props('role=heading aria-level=1')
         try:
             service = get_member_portal().availability_collections()
@@ -186,17 +194,22 @@ async def availability_collection_index():
         if not rows:
             ui.label(L('暫時沒有問卷。如需登記，請聯絡 Head 核對本學年的名單。',
                 'No questionnaire is available. To register, ask the Head to check this year’s list.'))
-        for row in rows:
-            ui.link(f'{row.year_start}/{row.year_start + 1} · ' + (L('收集中', 'Open') if row.is_open else L('已暫停', 'Closed')),
-                INDEX + '/' + row.collection_id).props('data-testid=collection-link')
+            return
+        from nicegui_app.ui.workflow_navigation import page_shortcuts
+        with ui.element('div').classes('member-task-rail w-full').style('max-width:36rem'), page_shortcuts(title):
+            for row in rows:
+                with guarded_navigation_link(ui.link(target=INDEX + '/' + row.collection_id).props(
+                        'data-testid=collection-link')):
+                    ui.label(f'{row.year_start}/{row.year_start + 1}').classes('font-semibold')
+                    ui.label(L('收集中', 'Open') if row.is_open else L('只供查閱', 'View only')).style('margin-inline-start:auto')
 
 
 @ui.page(INDEX + '/{identifier}')
 async def availability_collection_page(identifier: str):
     form = None
 
-    def change_language(button):
-        return form is not None and form.change_header_language(button)
+    def change_language(refresh_navigation):
+        return form is not None and form.change_header_language(refresh_navigation)
 
     with surface(L('可當值日登記', 'Duty Availability'), home=True, on_language_toggle=change_language) as protected:
         shared_controls = getattr(protected, '_trial_navigation_enabled', False)
@@ -265,7 +278,20 @@ async def availability_collection_page(identifier: str):
             return
         _form_style()
         form = AvailabilityForm(service, view, current_locale(), shared_controls=shared_controls).classes('w-full')
-        _contact_link()
+        contact = _contact_link()
+
+        title_key = 'pastTitle' if view.get('appointmentEnded') else 'title'
+
+        def refresh_labels(words, refresh_navigation):
+            title = words[title_key]
+            ui.page_title(title)
+            contact.set_text(_contact_caption())
+            if refresh_navigation:
+                refresh_navigation(title)
+            elif not shared_controls:
+                back.set_text(L('返回問卷列表', 'Back to collections'))
+
+        form.refresh_page_labels = refresh_labels
 
 
 HEAD_INDEX = '/members/head/availability-collections'

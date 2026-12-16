@@ -1,6 +1,6 @@
 """Annual questionnaires on the existing Member command/read owners."""
 from uuid import uuid4
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from pathlib import Path
 import hashlib
@@ -19,7 +19,8 @@ from nicegui_app.persistence.models import (
     OperationCommandRecord, BackupObligationRecord, AvailabilityReductionRecord,
 )
 from nicegui_app.services.availability_collection_types import CollectionContext, IdentitySnapshot, SubmitIntent, DEFINITION_VERSION, collection_id, positive_version
-from nicegui_app.services.member_authorization import resolve_actor
+from nicegui_app.services.directory_identity import membership_on, school_year_fields
+from nicegui_app.services.member_authorization import member_business_time, resolve_actor
 from nicegui_app.services.workflow_types import WorkflowConflictError
 from nicegui_app.persistence.availability_collections import canonical
 
@@ -62,6 +63,15 @@ def selected_membership(session, context, person_id):
             or not date(context.year_start, 9, 1) <= member.starts_on < member.ends_before <= date(context.year_start + 1, 9, 1)):
         raise PermissionError('No authorized appointment exists for this collection.')
     return person, member
+
+
+def _respondent_context(session, context, person_id):
+    """An appointment can be prepared early. Its end only closes new responses."""
+    _, member = selected_membership(session, context, person_id)
+    ended = member_business_time(session).membership_date >= member.ends_before
+    if ended and context.is_open:
+        context = replace(context, is_open=False)
+    return member, context, ended
 
 
 class MemberAvailabilityCollections:
@@ -166,7 +176,7 @@ class MemberAvailabilityCollections:
         principal = self.portal._guard()
         actor = resolve_actor(session, principal, require_team=False)
         context = self._context(session, identifier)
-        _, member = selected_membership(session, context, actor.person.id)
+        member, context, _ = _respondent_context(session, context, actor.person.id)
         if not allow_closed and not context.is_open:
             raise WorkflowConflictError('This collection is closed.')
         return CollectionActor(actor, member, context)
@@ -218,12 +228,14 @@ class MemberAvailabilityCollections:
             except PermissionError:
                 return ()
             result = []
-            for pointer in session.scalars(select(CollectionCurrent).order_by(CollectionCurrent.year_start, CollectionCurrent.collection_id)):
+            year = school_year_fields(member_business_time(session).membership_date)['year_start']
+            for pointer in session.scalars(select(CollectionCurrent).order_by(
+                    (CollectionCurrent.year_start == year).desc(), CollectionCurrent.year_start.desc())):
                 context = self._context(session, pointer.collection_id)
                 try:
                     if state == 'mailbox':
                         self._candidate(session, year=context.year_start)
-                    selected_membership(session, context, person.id)
+                    _, context, _ = _respondent_context(session, context, person.id)
                 except PermissionError:
                     continue
                 result.append(context)
@@ -236,13 +248,21 @@ class MemberAvailabilityCollections:
                 self.workflow._begin_consistent_read(session)
                 context = self._context(session, identifier)
                 person, state, _ = self._candidate(session, year=context.year_start)
-                person, member = selected_membership(session, context, person.id)
+                member, context, ended = _respondent_context(session, context, person.id)
                 identity = IdentitySnapshot(person.id, person.version, member.membership_id, member.membership_version,
                     person.name_zh, member.class_name)
                 view = {'state': 'activation_required' if state != 'active' else 'ready' if context.is_open else 'closed',
                     'collection': context.to_transport(), 'identity': identity.to_transport()}
                 if state == 'active':
                     view['response'] = self._response(session, identifier, person.id)
+                    if ended:
+                        from nicegui_app.services.questionnaire_availability import managed_collection
+                        view['appointmentEnded'] = True
+                        current = membership_on(session, person.id, on=member_business_time(session).membership_date)
+                        if current is not None and current.active:
+                            form = managed_collection(session, current)
+                            if form and form.collection_id != identifier:
+                                view['currentCollectionId'] = form.collection_id
                 return view
         except (PermissionError, WorkflowConflictError, ValueError):
             return {'state': 'denied', 'code': 'unavailable'}

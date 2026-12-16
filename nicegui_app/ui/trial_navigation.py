@@ -623,10 +623,8 @@ def _feature_search_entries(context):
             for destination in dict.fromkeys(destinations)]
 
 
-def _render_feature_search():
-    from nicegui_app.ui.feature_search import FeatureSearch
-    from nicegui_app.ui.preferences import personal_preference_key, personal_preference_store
-    search = FeatureSearch({
+def _search_labels():
+    return {
         'open': _word('找功能', 'Find a feature'),
         'close': _word('關閉搜尋', 'Close search'),
         'placeholder': _word('輸入功能名稱，例如：代崗、時數', 'Search features, e.g. cover or hours'),
@@ -649,7 +647,13 @@ def _render_feature_search():
         'pin': _word('加入常用功能', 'Add to favourites'),
         'unpin': _word('移除常用功能', 'Remove from favourites'),
         'storeUnavailable': _word('暫時無法讀寫常用功能。仍可搜尋及開啟功能。', 'Favourites are unavailable. You can still search and open features.'),
-    })
+    }
+
+
+def _render_feature_search():
+    from nicegui_app.ui.feature_search import FeatureSearch
+    from nicegui_app.ui.preferences import personal_preference_key, personal_preference_store
+    search = FeatureSearch(_search_labels())
 
     sequence = None
     binding = None
@@ -794,6 +798,17 @@ def _navigation_menu(context):
     return routes, operator_icons, primary, secondary_groups, navigation_roots, home
 
 
+def _role_caption(context):
+    role, trial = context['role'], context['trial']
+    role_label = {'head': 'Head', 'member': _word('成員 A', 'Member A') if trial else _word('成員', 'Member'),
+        'member_counterpart': _word('成員 B', 'Member B'), 'teacher': _word('老師', 'Teacher'),
+        'system_administrator': _word('管理員', 'Administrator'),
+        'operator': _word('Head · 本機維護', 'Head · Local maintenance')}[role]
+    if (year := context.get('studyWorkYear')) is not None:
+        role_label += _word(f' · 導學風紀隊 {year}–{year+1}', f' · Study Prefects {year}–{year+1}')
+    return role_label
+
+
 def render(root, title, *, dark_mode, context=None, on_language_toggle=None):
     """Add one consistent shell without mounting or changing domain controls."""
     context = navigation_context() if context is None else context
@@ -837,41 +852,55 @@ def render(root, title, *, dark_mode, context=None, on_language_toggle=None):
     from nicegui_app.ui.theme import theme_preference
     theme_controls = {'buttons': [], 'busy': False}
 
-    async def change_language(event):
-        if on_language_toggle is None or not on_language_toggle(event.sender):
+    # A questionnaire owns a live draft. Update the labels on its existing
+    # controls so a language switch never remounts the page or loses focus.
+    captions, menu_items, headings, crumbs = [], {}, {}, {}
+
+    def local(node, zh, en, *attributes):
+        def apply():
+            value = _word(zh, en)
+            if not attributes:
+                node.set_text(value)
+            for attribute in attributes:
+                node.props[attribute] = value
+        apply()
+        if on_language_toggle:
+            captions.append(apply)
+        return node
+
+    async def change_language():
+        if on_language_toggle is None or not on_language_toggle(refresh_navigation):
             await _reload_after_preference_change(toggle_locale)
 
     with root:
-        ui.link(_word('跳至主要內容', 'Skip to main content'), '#main-content').classes('trial-skip-link').props('data-testid=trial-skip-link tabindex=0')
+        local(ui.link(target='#main-content'), '跳至主要內容', 'Skip to main content').classes('trial-skip-link').props('data-testid=trial-skip-link tabindex=0')
         with ui.element('header').classes('trial-global-bar').props('data-testid=trial-global-bar'):
             with ui.row().classes('trial-global-start'):
-                with guarded_navigation_link(ui.link(target=home).classes('trial-global-brand').props(
-                        'aria-label="'+_word('服事經緯首頁', 'Service Weave home')+'"')):
+                with guarded_navigation_link(local(ui.link(target=home).classes('trial-global-brand'),
+                        '服事經緯首頁', 'Service Weave home', 'aria-label')):
                     render_service_weave_mark()
-                    ui.label(_word('服事經緯', 'Service Weave')).classes('trial-mobile-name').props(f'lang={current_locale()}')
-            with ui.element('nav').classes('trial-global-actions').props(
-                    'aria-label="'+_word('網站操作', 'Site controls')+'"'):
-                _render_feature_search()
+                    mobile_brand = local(ui.label(), '服事經緯', 'Service Weave').classes('trial-mobile-name').props(f'lang={current_locale()}')
+            with local(ui.element('nav').classes('trial-global-actions'), '網站操作', 'Site controls', 'aria-label'):
+                search = _render_feature_search()
                 from nicegui_app.ui.product_tour import render_product_tour
                 render_product_tour(context, path, request.query_params, home)
                 language, language_action = language_switch_copy(compact=False)
                 with ui.button(on_click=change_language).props(
                         f'flat no-caps data-testid=member-language aria-label="{attr(language_action)}" '
-                        f'title="{attr(language_action)}"'):
-                    ui.label(language).classes('trial-language-full')
-                    ui.label('EN' if language == 'English' else language).classes('trial-language-short').props('aria-hidden=true')
+                        f'title="{attr(language_action)}"') as language_button:
+                    full = ui.label(language).classes('trial-language-full')
+                    short = ui.label('EN' if language == 'English' else language).classes('trial-language-short').props('aria-hidden=true')
                 if role != 'operator':
-                    with guarded_navigation_link(ui.link(target='/members/security').props(
-                            'data-trial-primary data-testid=trial-personal-settings '
-                            'aria-label="'+_word('個人設定', 'Personal settings')+'"')):
+                    with guarded_navigation_link(local(ui.link(target='/members/security').props(
+                            'data-trial-primary data-testid=trial-personal-settings'), '個人設定', 'Personal settings', 'aria-label')):
                         ui.icon('person_outline').classes('trial-personal-icon').props('aria-hidden=true')
-                        ui.label(_word('個人設定', 'Personal settings')).classes('trial-personal-label')
+                        local(ui.label(), '個人設定', 'Personal settings').classes('trial-personal-label')
                 with ui.element('details').classes('trial-site-settings').props(
                         'open data-testid=trial-site-settings'):
-                    with ui.element('summary').classes('trial-settings-toggle').props(
-                            'data-testid=trial-settings-toggle aria-label="'+_word('網站設定', 'Site settings')+'"'):
+                    with local(ui.element('summary').classes('trial-settings-toggle').props(
+                            'data-testid=trial-settings-toggle'), '網站設定', 'Site settings', 'aria-label'):
                         ui.icon('tune').props('aria-hidden=true')
-                        ui.label(_word('網站設定', 'Site settings')).classes('trial-settings-label')
+                        local(ui.label(), '網站設定', 'Site settings').classes('trial-settings-label')
                         ui.icon('expand_more').classes('trial-settings-chevron').props('aria-hidden=true')
                     with ui.element('div').classes('trial-settings-controls'):
                         icon, label, is_dark = _current_theme_control()
@@ -886,13 +915,17 @@ def render(root, title, *, dark_mode, context=None, on_language_toggle=None):
                                 f'data-action-dark="{attr(_word("切換至深色模式", "Switch to dark mode"))}"')
                         theme_controls['buttons'].append((theme_button, False, None))
                         from nicegui_app.ui.site_appearance import render_site_appearance
-                        render_site_appearance()
+                        if on_language_toggle:
+                            with ui.element('div').style('display:contents') as appearance:
+                                render_site_appearance()
+                        else:
+                            render_site_appearance()
                         from nicegui_app.ui.music import render_page_music_control
                         render_page_music_control(context.get('musicContext') or (
                             'weekly' if '/rosters' in path else 'devotional' if 'devotional' in path else 'dashboard'))
-                        guarded_navigation_link(ui.link(_word('登入協助', 'Sign-in help'), '/auth/member/help').props('data-testid=trial-sign-in-help'))
+                        guarded_navigation_link(local(ui.link(target='/auth/member/help'), '登入協助', 'Sign-in help').props('data-testid=trial-sign-in-help'))
                         # Clear sensitive browser-owned editors even if the socket has already dropped.
-                        ui.button(_word('登出', 'Sign out')).props('flat data-testid=member-sign-out').on(
+                        local(ui.button(), '登出', 'Sign out').props('flat data-testid=member-sign-out').on(
                             'click', _sign_out, js_handler="""() => {
                                 if (window.__syInvalidateAuthSession) window.__syInvalidateAuthSession();
                                 else emit();
@@ -903,7 +936,8 @@ def render(root, title, *, dark_mode, context=None, on_language_toggle=None):
                         'type=button hidden aria-expanded=true aria-controls=trial-sidebar-panel '
                         'data-testid=trial-navigation-toggle'):
                     ui.icon('chevron_left').props('aria-hidden=true')
-                with guarded_navigation_link(ui.link(target=home).classes('trial-brand-link').props('aria-label="'+_word('服事經緯首頁', 'Service Weave home')+'"')):
+                with guarded_navigation_link(local(ui.link(target=home).classes('trial-brand-link'),
+                        '服事經緯首頁', 'Service Weave home', 'aria-label')):
                     render_service_weave_mark(test_id='trial-site-mark')
                     with ui.column().classes('trial-brand-copy gap-0'):
                         ui.label('服事經緯').classes('trial-brand-name')
@@ -911,12 +945,12 @@ def render(root, title, *, dark_mode, context=None, on_language_toggle=None):
             with ui.element('div').classes('trial-sidebar-panel').props(
                     'id=trial-sidebar-panel data-testid=trial-sidebar-panel'):
                 with ui.row().classes('trial-drawer-heading'):
-                    with ui.element('button').classes('trial-drawer-close').props(
-                            'type=button data-testid=trial-drawer-close '
-                            'aria-label="'+_word('關閉導覽', 'Close navigation')+'"'):
+                    with local(ui.element('button').classes('trial-drawer-close').props(
+                            'type=button data-testid=trial-drawer-close'), '關閉導覽', 'Close navigation', 'aria-label'):
                         ui.icon('close').props('aria-hidden=true')
-                    ui.label(_word('功能導覽', 'Navigation'))
-                with ui.element('nav').classes('trial-primary-navigation').props('aria-label="'+_word('主要導覽', 'Main navigation')+'" data-testid=trial-primary-navigation'):
+                    local(ui.label(), '功能導覽', 'Navigation')
+                with local(ui.element('nav').classes('trial-primary-navigation').props(
+                        'data-testid=trial-primary-navigation'), '主要導覽', 'Main navigation', 'aria-label'):
                     icons = {'/members/head': 'space_dashboard', '/members': 'event_available',
                         '/members/head/rosters': 'table_chart', '/members/head/rosters/history': 'history',
                         '/members/head/reports': 'analytics',
@@ -952,8 +986,9 @@ def render(root, title, *, dark_mode, context=None, on_language_toggle=None):
                                 ui.icon(operator_icons[destination]).props('aria-hidden=true').classes('trial-nav-art')
                             else:
                                 ui.html(navigation_icon(icons[destination]), sanitize=False).classes('trial-nav-art')
-                            ui.label(label).classes('trial-nav-label')
+                            link_caption = ui.label(label).classes('trial-nav-label')
                             tip = ui.tooltip(label).props('anchor="center right" self="center left"').classes('trial-nav-tooltip')
+                        menu_items[destination] = link, link_caption, tip
                         link.on('focusin', lambda event, tooltip=tip: tooltip.run_method('show'))
                         link.on('focusout', lambda event, tooltip=tip: tooltip.run_method('hide'))
                         if destination == active:
@@ -971,42 +1006,37 @@ def render(root, title, *, dark_mode, context=None, on_language_toggle=None):
                             render_link(destinations[0])
                             continue
                         with ui.element('details').classes('trial-navigation-group').props(
-                                f'data-testid=trial-navigation-group title="{attr(group_name)}"' + (' open' if active in destinations else '')):
+                                f'data-testid=trial-navigation-group title="{attr(group_name)}"' + (' open' if active in destinations else '')) as group:
                             with ui.element('summary').classes('trial-navigation-group-title'):
-                                ui.label(group_name).classes('trial-nav-label')
+                                headings[destinations] = group, ui.label(group_name).classes('trial-nav-label')
                             for destination in destinations:
                                 render_link(destination)
-                role_label = {'head': 'Head', 'member': _word('成員 A', 'Member A') if trial else _word('成員', 'Member'),
-                    'member_counterpart': _word('成員 B', 'Member B'), 'teacher': _word('老師', 'Teacher'),
-                    'system_administrator': _word('管理員', 'Administrator'),
-                    'operator': _word('Head · 本機維護', 'Head · Local maintenance')}[role]
-                if (year := context.get('studyWorkYear')) is not None:
-                    role_label += _word(f' · 導學風紀隊 {year}–{year+1}', f' · Study Prefects {year}–{year+1}')
                 with ui.row().classes('trial-session-actions'):
-                    ui.label(role_label).classes('trial-role-label')
+                    role_caption = ui.label(_role_caption(context)).classes('trial-role-label')
                     if context.get('maintenance'):
                         returning = role == 'operator'
                         label = _word('返回 Head 工作台', 'Back to Head workspace') if returning else _word('本機維護', 'Local maintenance')
-                        ui.button(label, icon='arrow_back' if returning else 'build',
+                        maintenance = ui.button(label, icon='arrow_back' if returning else 'build',
                             on_click=lambda: navigate_with_page_guard('/local/maintenance')).props(
                                 f'flat no-caps align=left data-testid=trial-maintenance aria-label="{attr(label)}" title="{attr(label)}"')
                     if trial:
                         label = _word('切換試用角色', 'Switch trial role')
                         with guarded_navigation_link(ui.link(target='/local').props(
-                                f'data-testid=trial-switch-role aria-label="{attr(label)}" title="{attr(label)}"')):
+                                f'data-testid=trial-switch-role aria-label="{attr(label)}" title="{attr(label)}"')) as switch:
                             ui.html(navigation_icon('switch_account'), sanitize=False).classes('trial-nav-art')
-                            ui.label(label).classes('trial-nav-label')
+                            switch_label = ui.label(label).classes('trial-nav-label')
         with ui.element('div').classes('trial-page-trail'):
-            with ui.element('nav').classes('trial-breadcrumbs').props('aria-label="'+_word('目前位置', 'Breadcrumbs')+'" data-testid=trial-breadcrumbs'):
+            with local(ui.element('nav').classes('trial-breadcrumbs').props(
+                    'data-testid=trial-breadcrumbs'), '目前位置', 'Breadcrumbs', 'aria-label'):
                 with ui.element('ol'):
                     for index, (destination, label) in enumerate(trail):
                         with ui.element('li'):
                             if index == len(trail) - 1:
                                 # The current location is context, not a link that
                                 # can discard query-bound editor or filter state.
-                                ui.label(label).props('aria-current=page')
+                                current_crumb = ui.label(label).props('aria-current=page')
                             else:
-                                guarded_navigation_link(ui.link(label, destination))
+                                crumbs[destination] = guarded_navigation_link(ui.link(label, destination))
             back = guarded_navigation_link(ui.link((_word('返回', 'Back to')+' '+parent[1]) if parent else _word('返回', 'Back'), parent[0] if parent else home).classes('trial-context-back').props('data-testid=trial-context-back'))
             back.set_visibility(parent is not None)
         _render_system_theme_resolver()
@@ -1016,22 +1046,72 @@ def render(root, title, *, dark_mode, context=None, on_language_toggle=None):
     origin_parents = location['originParents'] if location else ()
     if inbox_origin:
         origin_parents = (*origin_parents, '/members/notifications')
-    config = {'key': key, 'role': role, 'home': home, 'title': title, 'labels': routes,
+    def navigation_labels(heading, words):
+        return {'title': heading, 'labels': words, 'navigationUnavailable': _navigation_unavailable(),
+            'back': _word('返回', 'Back to'), 'fallbackLabel': words.get(parent[0], parent[1]) if parent else '',
+            'head': _word('Head 工作台', 'Head workbench'), 'inbox': _word('原通知檢視', 'this inbox view'),
+            'expand': _word('展開側邊欄', 'Expand sidebar'), 'collapse': _word('收起側邊欄', 'Collapse sidebar'),
+            'openNavigation': _word('開啟導覽', 'Open navigation'), 'closeNavigation': _word('關閉導覽', 'Close navigation')}
+
+    def refresh_navigation(heading):
+        from nicegui_app.ui.i18n import render_locale
+        from nicegui_app.ui.music import _music_state_callback_script
+        with render_locale(current_locale()):
+            # Relabel existing destinations only. This never changes the scope
+            # of a menu, navigates, or reuses a grant for an operation.
+            words, _, _, groups, _, _ = _navigation_menu(context)
+            for apply in captions:
+                apply()
+            mobile_brand.props['lang'] = current_locale()
+            caption, action = language_switch_copy(compact=False)
+            full.set_text(caption)
+            short.set_text('EN' if caption == 'English' else caption)
+            language_button.props.update({'aria-label': action, 'title': action})
+            search.props['labels'] = _search_labels()
+            for destination, (item, text, tip) in menu_items.items():
+                value = words[destination]
+                text.set_text(value)
+                tip.set_text(value)
+                item.props.update({'aria-label': value, 'title': value})
+            for name, links in groups:
+                if links in headings:
+                    group, label = headings[links]
+                    group.props['title'] = name
+                    label.set_text(name)
+            for destination, crumb in crumbs.items():
+                crumb.set_text(words.get(destination, _word('詳情', 'Details')))
+            current_crumb.set_text(heading)
+            role_caption.set_text(_role_caption(context))
+            if context.get('maintenance'):
+                name = _word('返回 Head 工作台', 'Back to Head workspace') if role == 'operator' else _word('本機維護', 'Local maintenance')
+                maintenance.set_text(name)
+                maintenance.props.update({'aria-label': name, 'title': name})
+            if trial:
+                name = _word('切換試用角色', 'Switch trial role')
+                switch_label.set_text(name)
+                switch.props.update({'aria-label': name, 'title': name})
+            theme_button.props.update({'data-action-light': t('theme_switch_to_light'),
+                                       'data-action-dark': t('theme_switch_to_dark')})
+            appearance.clear()
+            with appearance:
+                render_site_appearance()
+            message = json.dumps(navigation_labels(heading, words), ensure_ascii=True)
+            ui.run_javascript(f'''(() => {{
+                const root = document.querySelector('.trial-navigation-enabled');
+                root?.dispatchEvent(new CustomEvent('sy-navigation-labels', {{detail:{message}}}));
+                const trigger = root?.querySelector('[data-testid=page-music-button]');
+                if (trigger) ({_music_state_callback_script()})(trigger.dataset.musicState);
+            }})()''')
+
+    config = {'key': key, 'role': role, 'home': home, **navigation_labels(title, routes),
         'primary': navigation_roots,
         'operatorRoutes': tuple(routes) if role == 'operator' else (),
         'utilityRoutes': ('/auth/member/help', '/local') if trial else ('/auth/member/help',),
-        'navigationUnavailable': _navigation_unavailable(),
         'parent': parent[0] if parent else None,
         'entryKind': location['kind'] if location else ('root' if path in navigation_roots else 'detail'),
         'originParents': origin_parents,
         'inboxOrigin': {'view': inbox_origin.href(), 'back': inbox_origin.href(focus=True),
-            'focus': inbox_origin.focus, 'label': _word('原通知檢視', 'this inbox view')} if inbox_origin else None,
-        'back': _word('返回', 'Back to'), 'fallbackLabel': parent[1] if parent else '',
-        'head': _word('Head 工作台', 'Head workbench'),
-        'expand': _word('展開側邊欄', 'Expand sidebar'),
-        'collapse': _word('收起側邊欄', 'Collapse sidebar'),
-        'openNavigation': _word('開啟導覽', 'Open navigation'),
-        'closeNavigation': _word('關閉導覽', 'Close navigation')}
+            'focus': inbox_origin.focus, 'label': _word('原通知檢視', 'this inbox view')} if inbox_origin else None}
     payload = json.dumps(config, ensure_ascii=True).replace('<', '\\u003c')
     ui.add_body_html('<script data-trial-navigation>\n(() => {\nconst config = '+payload+';\n'
         + Path(__file__).with_suffix('.js').read_text(encoding='utf8') + '\n})();</script>', shared=False)

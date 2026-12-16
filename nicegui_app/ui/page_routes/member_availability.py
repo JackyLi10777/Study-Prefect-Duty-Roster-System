@@ -163,13 +163,11 @@ async def availability_page():
                     elif confirmed is not None:
                         effective = L('目前沒有可當值日。', 'You have no available days.')
                     else:
-                        effective = L('尚未確認每週可當值日。', 'No weekly availability has been confirmed.')
+                        effective = L('本學年尚未確認每週可當值日。', 'No weekly availability has been confirmed for this school year.')
                     ui.label(effective).props("data-testid=member-recurring-effective")
                     if pending:
                         ui.label(L('問卷更改待 Head 跟進，尚未生效。', 'The Head needs to review your changes before they take effect.'))
-                    elif confirmed is not None:
-                        ui.label(L('沒有變更便毋須每學年重填。', 'No changes? You do not need to resubmit each academic year.'))
-                    ui.link(L('查看問卷', 'View questionnaire') if pending else L('填寫／修改問卷', 'Submit or correct questionnaire'),
+                    ui.link(L('前往本學年問卷', 'Go to this year’s questionnaire'),
                         '/members/availability-collections/' + questionnaire['collectionId'])
         with timeline:
             ui.label(L("申請及調整紀錄", "Requests and adjustments")).classes("text-lg font-semibold").props("role=heading aria-level=2")

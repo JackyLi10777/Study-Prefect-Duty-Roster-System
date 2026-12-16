@@ -106,10 +106,12 @@ export default {
       this.checkBeforeCorrection();
     },
     restore() {
-      if (this.disposed || this.unresolved || this.checking || !this.saved) return;
+      if (this.disposed || this.unresolved || this.checking || (!this.saved && !this.view.appointmentEnded)) return;
       this.draft = draftFrom(this.saved);
       this.newerSaved = false;
       this.edited();
+      if (this.view.appointmentEnded) this.$nextTick(() =>
+        (this.$el.querySelector('[data-testid=form-current-year]') || this.$el.querySelector('[data-testid=form-closed]'))?.focus());
     },
     checkBeforeCorrection() {
       clearTimeout(this.reviewTimer);
@@ -227,9 +229,9 @@ export default {
       const changed = (view.response?.revision || 0) !== (this.saved?.revision || 0);
       this.view = copy(view); this.saved = this.view.response; this.requiresCheck = false; this.contextValid = true;
       this.dirty = !this.draftMatchesSaved();
-      this.newerSaved = this.dirty && (changed || this.newerSaved || this.notice === 'conflict');
+      this.newerSaved = !view.appointmentEnded && this.dirty && (changed || this.newerSaved);
       if (!this.dirty && this.state === 'not_committed') this.state = 'editing';
-      if (this.notice !== 'conflict') this.notice = 'reloaded';
+      if (view.appointmentEnded || this.notice !== 'conflict') this.notice = 'reloaded';
       // An authorized latest read does not settle the separately retained command.
     },
     changeLocale() {
@@ -274,17 +276,21 @@ export default {
       <button type="button" @click="signOut" data-testid="form-sign-out">{{words.signOut}}</button></div>
     <template v-if="view">
       <header class="availability-title">
-        <h1>{{words.title}}</h1>
+        <h1>{{view.appointmentEnded ? words.pastTitle : words.title}}</h1>
         <span>{{view.collection.yearStart}}/{{view.collection.yearStart + 1}} · {{locale === 'en' ? 'Study Prefects' : '導學風紀'}}</span>
       </header>
       <dl class="availability-identity">
         <div><dt>{{words.name}}</dt><dd data-testid="form-name">{{view.identity.displayName}}</dd></div>
         <div><dt>{{words.className}}</dt><dd>{{view.identity.className}}</dd></div>
       </dl>
-      <p class="availability-hint">{{words.identityHelp}}</p>
-      <p v-if="view.state === 'closed'" role="status" data-testid="form-closed">{{words.closed}}</p>
+      <p v-if="view.state === 'ready'" class="availability-hint">{{words.identityHelp}}</p>
+      <p v-else role="status" tabindex="-1" data-testid="form-closed">
+        {{view.appointmentEnded ? (dirty ? words.pastDraft : saved ? words.pastAnswer : words.pastEmpty) : words.closed}}
+      </p>
+      <a v-if="view.currentCollectionId && !dirty && !unresolved" :href="'/members/availability-collections/' + view.currentCollectionId"
+        data-testid="form-current-year">{{words.currentForm}}</a>
       <div class="availability-content">
-      <form @submit.prevent="submit" novalidate>
+      <form v-if="!view.appointmentEnded || dirty || unresolved" @submit.prevent="submit" novalidate>
         <fieldset :disabled="view.state === 'closed'"><legend>{{words.firstEver}}</legend>
           <label><input type="radio" :name="generation+'-first'" :value="true" v-model="draft.firstEver" @change="edited" :aria-invalid="!!errors.firstEver" :aria-describedby="errors.firstEver ? generation+'-first-error' : undefined" data-testid="form-first-yes">{{words.yes}}</label>
           <label><input type="radio" :name="generation+'-first'" :value="false" v-model="draft.firstEver" @change="edited" :aria-invalid="!!errors.firstEver" :aria-describedby="errors.firstEver ? generation+'-first-error' : undefined" data-testid="form-first-no">{{words.no}}</label>
@@ -298,12 +304,12 @@ export default {
         </fieldset>
         <label :for="generation+'-explanation'" class="availability-field-label">{{words.explanation}}</label>
         <p :id="generation+'-explanation-help'" class="availability-hint">{{words.explanationHelp}}</p>
-        <textarea :disabled="view.state === 'closed'" :id="generation+'-explanation'" v-model="draft.explanation" @input="edited" rows="3" :aria-invalid="!!errors.explanation" :aria-describedby="generation+'-explanation-help '+generation+'-explanation-error'" data-testid="form-explanation"></textarea>
+        <textarea :disabled="view.state === 'closed' && !view.appointmentEnded" :readonly="view.appointmentEnded" :id="generation+'-explanation'" v-model="draft.explanation" @input="edited" rows="3" :aria-invalid="!!errors.explanation" :aria-describedby="generation+'-explanation-help '+generation+'-explanation-error'" data-testid="form-explanation"></textarea>
         <div class="availability-counts">
           <p :id="generation+'-explanation-error'" class="availability-error">{{words[errors.explanation] || ''}}</p>
           <span class="availability-counter">{{count}} / 1,000</span>
         </div>
-        <p v-if="!saved || dirty" class="availability-hint">{{words.effect}}</p>
+        <p v-if="view.state === 'ready' && (!saved || dirty)" class="availability-hint">{{words.effect}}</p>
         <div class="availability-draft" role="status" data-testid="form-draft">
           <strong v-if="dirty && !unresolved">{{words.unsaved}}</strong>
           <span v-for="item in changes" :key="item">{{item}}</span>
@@ -313,14 +319,14 @@ export default {
           <span v-else-if="newerSaved">{{words.remoteChanged}}</span>
         </div>
         <div class="availability-toolbar">
-          <button v-if="!saved || dirty || unresolved" type="submit" :disabled="!canSubmit" data-testid="form-submit">{{saved ? (newerSaved ? words.replace : words.correct) : words.submit}}</button>
-          <button v-if="saved && dirty && !unresolved" @click="restore" :disabled="checking" type="button" data-testid="form-undo">{{words.undo}}</button>
+          <button v-if="view.state === 'ready' && (!saved || dirty || unresolved)" type="submit" :disabled="!canSubmit" data-testid="form-submit">{{saved ? (newerSaved ? words.replace : words.correct) : words.submit}}</button>
+          <button v-if="(saved || view.appointmentEnded) && dirty && !unresolved" @click="restore" :disabled="checking" type="button" data-testid="form-undo">{{view.appointmentEnded ? words.discard : words.undo}}</button>
         </div>
         </form>
         <aside v-if="saved || state !== 'editing' || requiresCheck" class="availability-outcome" :aria-label="words.outcome">
           <div role="status" aria-live="polite" tabindex="-1" data-testid="form-result">
             <p v-if="resultText">{{resultText}}</p>
-            <p v-if="saved" data-testid="form-application-status">{{applicationText}}</p>
+            <p v-if="saved && !view.appointmentEnded" data-testid="form-application-status">{{applicationText}}</p>
             <p v-if="committedReceipt && receipt.backupStatus === 'pending'">{{words.pending}}</p>
             <details v-if="saved" data-testid="form-saved" :open="newerSaved">
               <summary>{{words.currentSaved}} · {{saved.answerKind === 'none_available' ? words.none : saved.weekdays.map(d=>words[d]).join(locale === 'en' ? ', ' : '、')}}</summary>
