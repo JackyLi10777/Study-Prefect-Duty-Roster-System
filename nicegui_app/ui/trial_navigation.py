@@ -633,9 +633,10 @@ def _search_labels():
     return {
         'open': _word('找功能', 'Find a feature'),
         'close': _word('關閉搜尋', 'Close search'),
-        'placeholder': _word('輸入功能名稱，例如：代崗、時數', 'Search features, e.g. cover or hours'),
-        'hint': _word('中英文皆可；按向下鍵選擇結果，Enter 開啟，Esc 關閉。',
-                      'Search in Chinese or English. Down arrow selects a result; Enter opens it; Escape closes.'),
+        'placeholder': _word('例如：代崗、時數', 'Try cover or hours'),
+        'hint': _word('可用中文或英文搜尋。', 'Search in Chinese or English.'),
+        'keyboardHint': _word('按向下鍵選擇，Enter 開啟，Esc 關閉。',
+                              'Down arrow to select, Enter to open, Esc to close.'),
         'loading': _word('核對目前可用功能…', 'Checking available features…'),
         'oneResult': _word('找到 {count} 項功能。', '{count} feature found.'),
         'manyResults': _word('找到 {count} 項功能。', '{count} features found.'),

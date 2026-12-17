@@ -137,7 +137,7 @@ export default {
                data-testid="feature-search-input" :placeholder="labels.placeholder" :aria-label="labels.open"
                aria-describedby="feature-search-hint" @keydown="inputKey"
                @compositionstart="composing=true" @compositionend="composing=false">
-        <p class="trial-search-hint" id="feature-search-hint">{{labels.hint}}</p>
+        <p class="trial-search-hint" id="feature-search-hint">{{labels.hint}} <span class="trial-search-keys">{{labels.keyboardHint}}</span></p>
         <p role="status" aria-live="polite" aria-atomic="true" class="trial-search-hint">{{announcedStatus}}</p>
         <button v-if="!available && !scopeChanged" type="button" class="trial-search-trigger"
                 :disabled="loading" @click="retry">{{labels.retry}}</button>

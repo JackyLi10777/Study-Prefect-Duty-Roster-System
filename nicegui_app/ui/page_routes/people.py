@@ -653,8 +653,12 @@ def _render_inline_prefect_directory(
     day_options = {day.name: day_label(day) for day in SchoolDay}
     last_pending_count = -1
 
-    def update_pending_status() -> None:
+    def update_pending_status(*, edited: bool = False) -> None:
         nonlocal last_pending_count
+        if edited and page_state.get("has_summary"):
+            conflicts = len(edit_session.conflicts)
+            status_refs["result"].set_text(t("prefect_inline_conflict_notice", count=conflicts) if conflicts else "")
+            page_state["has_summary"] = bool(conflicts)
         count = edit_session.pending_count
         if count != last_pending_count:
             last_pending_count = count
@@ -668,9 +672,10 @@ def _render_inline_prefect_directory(
     def stage_snapshot(prefect_id: str, values: Mapping[str, object]) -> None:
         if page_state['saving'] or page_state['save_intent'] is not None:
             return
+        edited = False
         for field, value in values.items():
-            edit_session.stage(prefect_id, field, value)
-        update_pending_status()
+            edited |= edit_session.stage(prefect_id, field, value)
+        update_pending_status(edited=edited)
 
     editor_state = PersonEditorState(stage_snapshot, validate_prefect_editor_values)
 
@@ -725,14 +730,14 @@ def _render_inline_prefect_directory(
             return
         if edit_session.discard_conflict(prefect_id):
             directory_rows.refresh()
-            update_pending_status()
+            update_pending_status(edited=True)
 
     def reapply_conflicted_row(prefect_id: str) -> None:
         if page_state['saving'] or page_state['save_intent'] is not None:
             return
         if edit_session.reapply_conflict(prefect_id):
             directory_rows.refresh()
-            update_pending_status()
+            update_pending_status(edited=True)
 
     async def save_pending_prefect_rows() -> None:
         if page_state['saving'] or not editor_state.closed or not edit_session.dirty:
@@ -750,6 +755,7 @@ def _render_inline_prefect_directory(
             settled[0] = True
             # Preserve the worker outcome before any page-owned presentation.
             page_state['save_result'] = result
+            page_state['has_summary'] = False
             page_state['saving'] = False
             page_state['save_unresolved'] = result is _OPERATION_FAILED
             if result is not _OPERATION_FAILED:
@@ -773,6 +779,7 @@ def _render_inline_prefect_directory(
                         status_refs['result'].set_text(message)
                         directory_rows.refresh()
                     update_pending_status()
+                    page_state['has_summary'] = not page_state['save_unresolved']
                 except Exception as error:
                     reference = record_operator_failure(error, action='prefect_inline_result_presentation')
                     if page_state['save_unresolved']:
@@ -864,7 +871,8 @@ def _render_inline_prefect_directory(
                          "options": options({form: form for form in ("F.3", "F.4", "F.5", "F.6")})},
                         {"name": "className", "kind": "text", "label": t("class_name"), "secondary": True},
                         {"name": "availableDays", "kind": "multiple", "label": t("availability"),
-                         "options": options(day_options)},
+                         "options": [{"value": key, "label": label, "shortLabel": label[:3]}
+                                     for key, label in day_options.items()]},
                         {"name": "needsMentoring", "kind": "boolean", "label": t("needs_mentoring"), "secondary": True},
                         {"name": "fixedGeneralDuty", "kind": "select", "label": t("fixed_assist_day"), "secondary": True,
                          "options": options({"NONE": t("fixed_assist_day_auto"), **day_options})},
