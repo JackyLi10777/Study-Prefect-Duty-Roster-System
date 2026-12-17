@@ -228,18 +228,6 @@ body.body--dark:has(.sy-page-shell) {
   justify-content: center;
 }
 
-.sy-header-eyebrow {
-  overflow: hidden;
-  color: var(--sy-muted);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: .09em;
-  line-height: 1.25;
-  text-overflow: ellipsis;
-  text-transform: uppercase;
-  white-space: nowrap;
-}
-
 .sy-header-leading .sy-header-title {
   line-height: 1.22;
 }
@@ -560,10 +548,6 @@ body .sy-page-dashboard .sy-daily-start {
   }
 
   .sy-page-context-line {
-    display: none;
-  }
-
-  .sy-header-eyebrow {
     display: none;
   }
 

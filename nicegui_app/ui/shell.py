@@ -1793,7 +1793,6 @@ def page_shell(active_path: str, *, compact: bool = True, workspace: bool = True
                     'data-sy-icon-motion-role=menu data-sy-icon-story-category=persistent'
                 ).classes("sy-icon-control sy-desktop-drawer-trigger").style("color: var(--sy-nav-ink) !important")
                 with ui.column().classes("sy-header-context gap-0 min-w-0"):
-                    ui.label(f"{chapter:02d} · {t(navigation_group_key)}").classes("sy-header-eyebrow")
                     context_heading = ui.label(t(title_key)).classes("sy-header-title text-lg font-semibold").props("role=heading aria-level=1")
             with ui.row().classes("sy-header-tools items-center gap-1"):
                 if resolved_music_context:

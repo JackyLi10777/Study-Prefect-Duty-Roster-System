@@ -45,6 +45,12 @@ The shared controls and sign-in page adapt the following Uiverse.io works under 
 
 The [design references](design_system/external_design_sources.v1.json) record the versions, licences and use of each source. IBM Carbon (Apache-2.0) informed the motion categories. Motion Primitives and the Codrops RotatingOnScrollAnimations example (MIT) informed the interactions. React Bits (MIT + Commons Clause) served as a concept reference and MotionSites.ai as visual inspiration.
 
+## 閱讀插畫 / Reading illustrations
+
+「小徑」及「石橋」是為服事經緯以 OpenAI 圖片工具製作的水彩風格插畫，分別配合《使徒行傳》24:16 及《加拉太書》6:2 的練習示例。
+
+The Path and The Bridge are original watercolour illustrations created with OpenAI’s image tool for the practice readings on Acts 24:16 and Galatians 6:2.
+
 ## 音訊與經文 / Audio and Scripture
 
 本機音訊匯入使用 `yt-dlp` 2026.7.4（Unlicense）及 Deno 2.9.2（MIT License）。錄音按原有授權使用。
