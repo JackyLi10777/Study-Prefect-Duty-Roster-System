@@ -9,7 +9,7 @@ from nicegui_app.services.member_portal import MemberPortal
 from nicegui_app.services.operation_context import PageContextWorkflowAdapter
 from nicegui_app.services.workflow_types import PrefectInput
 from nicegui_app.services.guest_workspace import demo_fixture
-from nicegui_app.demo_contract import DemoUnavailable, DemoCapacityError
+from nicegui_app.demo_contract import DEMO_TIMEZONE, DemoUnavailable, DemoCapacityError
 
 _MEMBER_ROLES = frozenset({"member", "member_counterpart"})
 OPERATIONS = {
@@ -141,7 +141,7 @@ def seed_synthetic_roles(workflow, *, scenario_date: date, context_id: str, life
     local._command("local_synthetic_roles_initialized", "synthetic-role-authority",
         {"contextId": context_id, "synthetic": True}, authorities, setup=True)
     from roster_core.collaboration_policy import CollaborationPolicy, v10_self_service
-    portals["head"].save_head_policy(v10_self_service(CollaborationPolicy(timezone="Asia/Hong_Kong",
+    portals["head"].save_head_policy(v10_self_service(CollaborationPolicy(timezone=DEMO_TIMEZONE,
         reply_timeout_enabled=False, return_consent="EXACT_CONFIRMATION", return_scope="EXPLICIT_PER_REQUEST")),
         expected_revision=0, command_id="synthetic-collaboration-policy")
     reader_id = str(uuid4())

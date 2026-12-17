@@ -49,16 +49,17 @@ async def waiver(identity: str):
             busy = True
             for element in (reason, consent, button, refresh_button):
                 element.disable()
+            preview = pending = None
+            consent.set_value(False)
+            preview_body.clear()
             try:
                 latest = await run.io_bound(lambda: portal.reciprocal_obligation(identity))
                 reviewed = await run.io_bound(lambda: portal.preview_reciprocal_waiver(identity, expected_version=latest["version"]))
                 if not mutation.alive():
                     return
-                current, preview, pending = latest, reviewed, None
-                consent.set_value(False)
-                preview_body.clear()
                 with preview_body:
                     proposal_view(reviewed)
+                current, preview = latest, reviewed
                 mutation.note(L("核對內容已更新；原因保留，尚未提交。", "Review updated; reason retained, not submitted."))
             except PermissionError:
                 mutation.deny()
@@ -66,10 +67,13 @@ async def waiver(identity: str):
                 mutation.note(L("暫時無法再次申請。已保留原因，請查看最新的補當值進度。", "Cannot re-propose currently; reason retained, review the latest obligation."))
             finally:
                 busy = False
-                mutation.controls((reason, consent, button, refresh_button), submit=(button, refresh_button, consent))
+                if preview is None:
+                    mutation.controls((reason, refresh_button), submit=(refresh_button,))
+                else:
+                    mutation.controls((reason, consent, button, refresh_button), submit=(button, refresh_button, consent))
         async def submit():
             nonlocal busy, pending
-            if busy or mutation.blocked():
+            if busy or preview is None or mutation.blocked():
                 return
             if not (reason.value or "").strip() or consent.value is not True:
                 receipt.set_text(L("請填寫原因並明確確認。", "Provide a reason and explicitly confirm."))
@@ -87,6 +91,11 @@ async def waiver(identity: str):
             finally:
                 busy = False
                 mutation.controls((reason, consent, button, refresh_button), submit=(button, refresh_button, consent))
+            if mutation.did_not_commit():
+                pending = None
+                consent.set_value(False)
+                await refresh()
+
         reason.on_value_change(lambda _: changed())
         button = ui.button(L("確認並邀請對方", "Confirm and invite counterpart"), on_click=submit).classes("min-h-11").props("data-testid=waiver-submit")
         refresh_button = ui.button(L("重新核對補當值安排及規則", "Refresh obligation and policy review"), on_click=refresh).props("flat data-testid=waiver-refresh").classes("min-h-11")

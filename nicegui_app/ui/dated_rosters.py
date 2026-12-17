@@ -718,14 +718,17 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
             editor.recovery_pending = publication_recovery_pending
         leave = _register_leave_guard(lambda: publication_recovery_pending or opening_unsettled(receipt) or bool(editor and (
             editor.saving or editor.recovery_pending or editor._intent is not None)), receipt)
-        async def return_to_list():
+        async def return_to_list(*, history=False):
             if await leave():
-                navigate_to(return_destination(kind, from_task=from_task, page=page))
+                navigate_to(return_destination(kind, from_task="history" if history else from_task, page=page))
         back.on_click(return_to_list)
-        if publication_recovery_pending:
+        def explain_backup_repair():
             receipt.set_text(L("備份待修復，目前只可查看。修復後請重新開啟這份更表。",
                                "A backup needs repair. You can view this roster now. Reopen it after the repair to make changes."))
             show_backup_recovery(receipt)
+
+        if publication_recovery_pending:
+            explain_backup_repair()
 
         def accept_publication(result):
             nonlocal snapshot, publication, draft, publication_recovery_pending
@@ -1037,7 +1040,25 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
                     opening = state.get("openSeatActions", {}).get(packet["key"])
                     if kind == "open-seat" and opening:
                         reviewed = publication
+                        async def reload_opening():
+                            nonlocal reviewed, snapshot, publication, draft, publication_recovery_pending
+                            latest = await run.io_bound(workflow.publication_snapshot, reviewed.identity)
+                            pending = await run.io_bound(workflow.pending_backup_obligation_count)
+                            if (receipt.is_deleted or publication is not reviewed or latest.identity != reviewed.identity
+                                    or latest.version < reviewed.version):
+                                return
+                            snapshot = publication = reviewed = latest
+                            draft = latest.plan
+                            if pending and not publication_recovery_pending:
+                                explain_backup_repair()
+                            publication_recovery_pending = pending > 0
+                            refresh()
+                            publication_actions.refresh()
+                            return latest
+
                         await open_published_seat_dialog(workflow, reviewed, cell.key,
+                            reload_publication=reload_opening, on_return=lambda: return_to_list(history=True),
+                            backup_pending=lambda: publication_recovery_pending,
                             reopen=opening == "reopen", receipt=receipt, on_commit=accept_publication,
                             on_denied=export_owner.deny,
                             can_submit=lambda: (not receipt.is_deleted and publication is reviewed

@@ -13,7 +13,7 @@ from uuid import uuid4
 
 from starlette.responses import JSONResponse
 from nicegui import ui, run
-from nicegui_app.demo_contract import DemoLease, DemoCleanupPending, DemoCapacityError, DemoTakeoverRequired, OWNER
+from nicegui_app.demo_contract import DEMO_TIMEZONE, DemoLease, DemoCleanupPending, DemoCapacityError, DemoTakeoverRequired, OWNER
 from nicegui_app.services.demo_workspace import DemoRegistry
 from nicegui_app.ui.member_mutation import MemberMutation
 from nicegui_app.ui.member_surface import L, workbench_theme
@@ -349,7 +349,7 @@ class _DemoPage:
             body.clear()
             with body:
                 description = self.registry.describe(lease)
-                until = datetime.now(ZoneInfo("Asia/Hong_Kong")) + timedelta(seconds=description["remainingSeconds"])
+                until = datetime.now(ZoneInfo(DEMO_TIMEZONE)) + timedelta(seconds=description["remainingSeconds"])
                 ui.label(L(f"虛構資料 · {until:%H:%M} 到期", f"Fictional data · expires at {until:%H:%M}")).classes(
                     "sy-demo-muted").props("role=status data-testid=demo-fictional")
                 if lease.role == "head":
@@ -658,7 +658,7 @@ class _DemoPage:
                             pending[0] = (deepcopy(payload), reviewed)
                             preview_area.clear()
                             with preview_area:
-                                proposal_view(reviewed)
+                                proposal_view(reviewed, timezone=DEMO_TIMEZONE)
                                 weekday[0] = weekday_checkbox(reviewed, "applicant")
                             return
                         if not confirm.value:
@@ -681,7 +681,7 @@ class _DemoPage:
                     return
                 area.clear()
                 with area:
-                    proposal_view(current["proposal"], status=current["status"])
+                    proposal_view(current["proposal"], status=current["status"], timezone=DEMO_TIMEZONE)
                     confirm = ui.checkbox(L("我已核對這項決定", "I reviewed this decision"), value=False)
                     weekday = weekday_checkbox(current["proposal"], "recipient") if current["role"] == "recipient" and "accept" in request_actions(current) else None
                     for action in request_actions(current):

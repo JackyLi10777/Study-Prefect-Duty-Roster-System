@@ -92,6 +92,10 @@ class MemberMutation:
     def unresolved(self):
         return self.attempt is not None and self.attempt["state"] in {"in_flight", "unknown"}
 
+    def did_not_commit(self):
+        """A confirmed negative outcome allows a fresh review of the retained input."""
+        return self.alive() and self.attempt is not None and self.attempt["state"] == "not_committed"
+
     def navigation_locked(self):
         """A leave action cannot discard an active or unreconciled attempt."""
         return self.alive() and (self.busy or self.unresolved() or

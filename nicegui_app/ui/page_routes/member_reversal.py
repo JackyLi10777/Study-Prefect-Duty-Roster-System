@@ -2,6 +2,7 @@
 from uuid import uuid4
 from nicegui import run, ui
 from nicegui_app.runtime import get_member_portal
+from nicegui_app.ui.member_exchange_workbench import timed_proposal
 from nicegui_app.ui.member_mutation import MemberMutation
 from nicegui_app.ui.member_surface import L, surface
 from nicegui_app.ui.inbox_navigation import InboxOrigin, inbox_task_link, inbox_submission_options
@@ -36,7 +37,7 @@ async def render_reversal(identity, *, obligation=False):
         try:
             portal = get_member_portal()
             current = await run.io_bound(lambda: context(portal))
-            preview = await run.io_bound(lambda: portal.preview_exchange_reversal(identity, expected_version=current["version"]))
+            preview, zone = await timed_proposal(portal, lambda: portal.preview_exchange_reversal(identity, expected_version=current["version"]))
             if not mutation.alive():
                 return
         except PermissionError:
@@ -53,7 +54,7 @@ async def render_reversal(identity, *, obligation=False):
                 "This proposal uses the corrected current parties and needs fresh consent from both. Original requests, consent and publication documents remain unchanged.")).props("data-testid=reversal-current-owners")
         body = ui.column().classes("w-full gap-2").props("data-testid=reversal-preview")
         with body:
-            proposal_view(preview)
+            proposal_view(preview, timezone=zone)
             one_off = weekday_checkbox(preview, "applicant")
         reason = ui.textarea(L("恢復原因（雙方及 Head 可見，必填）", "Restoration reason (both parties and Head; required)")).props("autogrow maxlength=1000 data-testid=reversal-reason").classes("w-full")
         consent = ui.checkbox(L("我明確同意上述恢復結果，並邀請所示當事人確認", "I explicitly consent to this restoration and invite the shown counterpart"), value=False).classes("min-h-11").props("data-testid=reversal-consent")
@@ -67,18 +68,20 @@ async def render_reversal(identity, *, obligation=False):
             busy = True
             for item in controls():
                 item.disable()
+            preview = pending = None
+            consent.set_value(False)
+            body.clear()
+            one_off = None
             try:
                 latest = await run.io_bound(lambda: context(portal))
-                reviewed = await run.io_bound(lambda: portal.preview_exchange_reversal(identity, expected_version=latest["version"]))
+                reviewed, zone = await timed_proposal(portal, lambda: portal.preview_exchange_reversal(identity, expected_version=latest["version"]))
                 await client.run_javascript("document.querySelector('[data-testid=reversal-receipt]')?.focus({preventScroll:true})")
                 if not mutation.alive():
                     return
-                current, preview, pending = latest, reviewed, None
-                consent.set_value(False)
-                body.clear()
                 with body:
-                    proposal_view(reviewed)
+                    proposal_view(reviewed, timezone=zone)
                     one_off = weekday_checkbox(reviewed, "applicant")
+                current, preview = latest, reviewed
                 mutation.note(L("核對內容已更新；原因保留，請重新確認。", "Review updated; reason retained. Confirm the new review explicitly."))
             except PermissionError:
                 mutation.deny()
@@ -86,10 +89,13 @@ async def render_reversal(identity, *, obligation=False):
                 mutation.note(L("尚未重新取得可恢復安排；原因保留，請核對原申請與目前當值。", "No current restoration available; reason retained. Review the original request and current duties."))
             finally:
                 busy = False
-                mutation.controls(controls(), submit=(submit_button, refresh_button, consent))
+                if preview is None:
+                    mutation.controls((reason, refresh_button), submit=(refresh_button,))
+                else:
+                    mutation.controls(controls(), submit=(submit_button, refresh_button, consent))
         async def submit():
             nonlocal busy, pending
-            if busy or mutation.blocked():
+            if busy or preview is None or mutation.blocked():
                 return
             if not (reason.value or "").strip() or not consent.value or (one_off and not one_off.value):
                 receipt.set_text(L("請填寫原因，並明確確認恢復及所需單次例外。", "Provide a reason and explicitly confirm restoration and any required one-off exception."))
@@ -109,6 +115,13 @@ async def render_reversal(identity, *, obligation=False):
             finally:
                 busy = False
                 mutation.controls(controls(), submit=(submit_button, refresh_button, consent))
+            if mutation.did_not_commit():
+                pending = None
+                consent.set_value(False)
+                if one_off is not None:
+                    one_off.set_value(False)
+                await refresh()
+
         def reason_changed():
             if not busy and mutation.alive():
                 consent.set_value(False)

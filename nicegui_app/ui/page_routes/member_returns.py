@@ -3,10 +3,11 @@ from uuid import uuid4
 from nicegui_app.ui.collaboration_policy_labels import missing_policy_settings
 from nicegui import run, ui
 from nicegui_app.runtime import get_member_portal
+from nicegui_app.services.workflow_types import WorkflowConflictError
 from nicegui_app.ui.member_mutation import MemberMutation
 from nicegui_app.ui.inbox_navigation import InboxOrigin, inbox_task_link, inbox_submission_options, render_empty_return_inbox
 from nicegui_app.ui.member_surface import L, surface
-from nicegui_app.ui.member_exchange_workbench import review_problem, review_failure, duty_change, duty_context, proposal_people
+from nicegui_app.ui.member_exchange_workbench import timed_proposal, recheck_request, review_problem, review_failure, duty_change, duty_context, proposal_people
 from nicegui_app.ui.member_workload import render_workload, render_workload_summary
 from nicegui_app.ui.components import dialog
 from .member_exchanges import duty_label, proposal_view, status_label
@@ -58,13 +59,14 @@ async def propose_return(identity: str):
         preview = ui.column().classes("w-full gap-2").props("data-testid=return-preview")
         confirm = ui.checkbox(L("我同意以上補當值安排", "I agree to the proposed return duty"), value=False).classes("min-h-11").props("data-testid=return-consent")
         confirm.set_visibility(False)
-        def invalidate():
+        def invalidate(*, rejected=False):
             nonlocal pending
-            if not busy and mutation.alive():
+            if (not busy or rejected) and mutation.alive():
                 pending = None
                 confirm.set_value(False)
                 confirm.set_visibility(False)
                 preview.clear()
+                button.set_visibility(True)
                 button.set_text(L("預覽補當值安排", "Preview the return duty"))
         def choose(item, version):
             nonlocal selected
@@ -104,7 +106,7 @@ async def propose_return(identity: str):
                 render_empty_return_inbox(inbox, data, available=lambda: not (busy or loading or mutation.blocked()))
         async def save():
             nonlocal pending, busy
-            if busy or loading or mutation.blocked():
+            if busy or loading or not button.visible or mutation.blocked():
                 return
             busy = True
             for control in (button, note, confirm):
@@ -120,15 +122,21 @@ async def propose_return(identity: str):
                 item, version = selected
                 source = {name: item[name] for name in ("date", "post", "seatIndex")}
                 if pending is None:
-                    result = await run.io_bound(lambda: portal.preview_return(identity, item["scheduleId"], source,
-                        expected_obligation_version=version, expected_publication_version=item["version"]))
+                    try:
+                        result, zone = await timed_proposal(portal, lambda: portal.preview_return(identity, item["scheduleId"], source,
+                            expected_obligation_version=version, expected_publication_version=item["version"]))
+                    except WorkflowConflictError:
+                        if await recheck_request(portal, mutation, item["scheduleId"], source, item["version"],
+                                                 button, preview, rejected=False):
+                            return
+                        raise
                     if not mutation.alive():
                         return
                     mutation.note('')
                     pending = (result, "return-submit:"+uuid4().hex)
                     confirm.set_value(False)
                     with preview:
-                        proposal_view(result)
+                        proposal_view(result, timezone=zone)
                     confirm.set_visibility(True)
                     button.set_text(L("確認並提交補當值提案", "Confirm and submit return proposal"))
                     return
@@ -140,6 +148,9 @@ async def propose_return(identity: str):
                     preview_fingerprint=pending[0]["fingerprint"], request_reason=note.value,
                     confirmed=True, command_id=pending[1]), expected={"kind": "submission", "proposal": pending[0]},
                     **result_options)
+                if mutation.did_not_commit():
+                    invalidate(rejected=True)
+                    await recheck_request(portal, mutation, item["scheduleId"], source, item["version"], button, preview)
             except PermissionError:
                 mutation.deny()
             except Exception as error:
@@ -148,7 +159,7 @@ async def propose_return(identity: str):
                 busy = False
                 mutation.controls((button, note, confirm), submit=(button, confirm))
         button = ui.button(L("預覽補當值安排", "Preview the return duty"), on_click=save).classes("min-h-11").props("data-testid=return-submit")
-        note.on_value_change(lambda _: invalidate())
+        note.on_value_change(lambda _: invalidate() if button.visible else None)
         render(initial)
 
 
@@ -165,7 +176,7 @@ async def confirm_existing_return(identity: str):
         try:
             portal = get_member_portal()
             current = await run.io_bound(lambda: portal.reciprocal_obligation(identity))
-            preview = await run.io_bound(lambda: portal.preview_return_confirmation(identity, expected_version=current["version"]))
+            preview, zone = await timed_proposal(portal, lambda: portal.preview_return_confirmation(identity, expected_version=current["version"]))
             if not mutation.alive():
                 return
         except PermissionError:
@@ -179,7 +190,7 @@ async def confirm_existing_return(identity: str):
             return
         body = ui.column().classes("w-full gap-2")
         with body:
-            proposal_view(preview)
+            proposal_view(preview, timezone=zone)
         note = ui.textarea(L("重新確認原因（雙方及 Head 可見，必填）", "Reconfirmation reason (both parties and Head; required)")).props("rows=4 maxlength=1000 data-testid=return-confirm-reason").classes("w-full")
         consent = ui.checkbox(L("我同意以這一更補當值，並邀請對方確認", "I consent to this existing duty as the original obligation's return and invite the counterpart"), value=False).classes("min-h-11").props("data-testid=return-confirm-consent")
         busy, pending = False, None
@@ -190,16 +201,17 @@ async def confirm_existing_return(identity: str):
             busy = True
             for element in (note, consent, button, refresh_button):
                 element.disable()
+            preview = pending = None
+            consent.set_value(False)
+            body.clear()
             try:
                 latest = await run.io_bound(lambda: portal.reciprocal_obligation(identity))
-                reviewed = await run.io_bound(lambda: portal.preview_return_confirmation(identity, expected_version=latest["version"]))
+                reviewed, zone = await timed_proposal(portal, lambda: portal.preview_return_confirmation(identity, expected_version=latest["version"]))
                 if not mutation.alive():
                     return
-                current, preview, pending = latest, reviewed, None
-                consent.set_value(False)
-                body.clear()
                 with body:
-                    proposal_view(reviewed)
+                    proposal_view(reviewed, timezone=zone)
+                current, preview = latest, reviewed
                 mutation.note(L("核對內容已更新；原因保留，請重新確認。", "Review updated; reason retained. Confirm again."))
                 await client.run_javascript("document.querySelector('[data-testid=return-confirm-receipt]')?.focus({preventScroll:true})")
             except PermissionError:
@@ -208,10 +220,13 @@ async def confirm_existing_return(identity: str):
                 mutation.note(L("暫時無法確認安排。已保留輸入，請返回查看補當值進度。", "No current arrangement available for confirmation; input retained. Review the obligation."))
             finally:
                 busy = False
-                mutation.controls((note, consent, button, refresh_button), submit=(button, refresh_button, consent))
+                if preview is None:
+                    mutation.controls((note, refresh_button), submit=(refresh_button,))
+                else:
+                    mutation.controls((note, consent, button, refresh_button), submit=(button, refresh_button, consent))
         async def submit():
             nonlocal busy, pending
-            if busy or mutation.blocked():
+            if busy or preview is None or mutation.blocked():
                 return
             if not (note.value or "").strip() or consent.value is not True:
                 receipt.set_text(L("請填寫原因並明確確認。", "Provide a reason and explicitly confirm."))
@@ -231,6 +246,11 @@ async def confirm_existing_return(identity: str):
             finally:
                 busy = False
                 mutation.controls((note, consent, button, refresh_button), submit=(button, refresh_button, consent))
+            if mutation.did_not_commit():
+                pending = None
+                consent.set_value(False)
+                await refresh()
+
         def changed():
             if not busy and mutation.alive():
                 consent.set_value(False)
@@ -239,14 +259,14 @@ async def confirm_existing_return(identity: str):
         refresh_button = ui.button(L("重新核對目前安排", "Refresh current arrangements"), on_click=refresh).classes("min-h-11").props("flat data-testid=return-confirm-refresh")
 
 
-async def draft_return_dialog(portal, identity, item, obligation_version, owner, *, inbox=None):
+async def draft_return_dialog(portal, identity, item, obligation_version, owner, *, inbox, reason, on_back):
     if not owner.alive():
         return
     client = ui.context.client
     from nicegui_app.services.member_exchange_validation import seat_value
     source = seat_value(item["before"])
     try:
-        preview = await run.io_bound(lambda: portal.preview_planned_return(identity, item["draftId"], source,
+        preview, zone = await timed_proposal(portal, lambda: portal.preview_planned_return(identity, item["draftId"], source,
             expected_obligation_version=obligation_version, expected_draft_version=item["draftVersion"]))
     except PermissionError:
         owner.deny()
@@ -260,15 +280,18 @@ async def draft_return_dialog(portal, identity, item, obligation_version, owner,
     if not owner.alive():
         return
     with client:
-        _draft_return_dialog_body(portal, identity, item, obligation_version, source, preview, owner, inbox=inbox)
+        _draft_return_dialog_body(portal, identity, item, obligation_version, source, preview, owner, zone,
+                                  inbox=inbox, reason=reason, on_back=on_back)
 
 
-def _draft_return_dialog_body(portal, identity, item, obligation_version, source, preview, owner, *, inbox):
+def _draft_return_dialog_body(portal, identity, item, obligation_version, source, preview, owner, zone, *,
+                              inbox, reason, on_back):
     with dialog(title=L("提出草稿中的補當值安排", "Propose draft return cover"),
-            description=L("同意後仍需操作者發布才生效。", "Consent still requires operator publication to become effective."),
+            description=L("雙方同意並由 Head 發布更表後，安排才會生效。", "The change takes effect once both agree and the Head publishes the roster."),
             test_id="draft-return-submit-dialog") as modal:
-        proposal_view(preview)
+        proposal_view(preview, timezone=zone)
         note = ui.textarea(L("原因（雙方及 Head 可見，必填）", "Reason (both parties and Head; required)")).classes("w-full").props("rows=3 maxlength=1000 data-testid=draft-return-reason")
+        note.set_value(reason)
         consent = ui.checkbox(L("我同意以上安排，並按原有條件邀請補當值的成員確認", "I consent to this exact proposal under the original return terms"), value=False).classes("min-h-11").props("data-testid=draft-return-consent")
         receipt = ui.label().props("role=status aria-live=polite data-testid=draft-return-submit-status")
         mutation = MemberMutation(modal, receipt, describe=lambda value: status_label(value["status"], value["proposal"].get("kind")), test_id="draft-return", parent=owner, concise=True, retry_backup=True, receipt_feedback=True)
@@ -286,10 +309,10 @@ def _draft_return_dialog_body(portal, identity, item, obligation_version, source
         def ready():
             if not mutation.alive():
                 return
-            button.set_enabled(not busy and not mutation.blocked() and bool(str(note.value or "").strip()) and consent.value is True)
+            button.set_enabled(not busy and not mutation.blocked() and consent.enabled and bool(str(note.value or "").strip()) and consent.value is True)
         async def submit_proposal():
             nonlocal busy, pending
-            if busy or mutation.blocked() or not str(note.value or "").strip() or consent.value is not True:
+            if busy or mutation.blocked() or not consent.enabled or not str(note.value or "").strip() or consent.value is not True:
                 return
             intent = (preview["fingerprint"], str(note.value).strip())
             if pending is None or pending[0] != intent:
@@ -311,7 +334,15 @@ def _draft_return_dialog_body(portal, identity, item, obligation_version, source
                     cancel.disable()
                 else:
                     modal.props(remove="persistent")
-                if mutation.alive() and mutation.attempt is not None:
+                if mutation.did_not_commit():
+                    pending = None
+                    consent.set_value(False)
+                    button.disable()
+                    consent.disable()
+                    cancel.set_text(L("返回核對", "Back to review"))
+                    review_problem(mutation, L("未能送出。返回後會更新草稿，再選同一更可沿用已填的原因。",
+                                               "Not sent. Go back to refresh the drafts. Choose the same duty to keep your reason."))
+                elif mutation.alive() and mutation.attempt is not None:
                     cancel.set_text(L("關閉（不會撤回已送出的操作）", "Close (does not withdraw a sent request)"))
                 ready()
         button = ui.button(L("確認提出補當值安排", "Submit return proposal"), on_click=submit_proposal).classes("min-h-11").props("data-testid=draft-return-submit")
@@ -319,12 +350,17 @@ def _draft_return_dialog_body(portal, identity, item, obligation_version, source
         note.on_value_change(lambda _: ready())
         consent.on_value_change(lambda _: ready())
         ready()
-    def closed():
+    async def closed():
         if mutation.navigation_locked():
             modal.open()
             return
+        rejected = mutation.did_not_commit()
+        cancelled = mutation.attempt is None
+        original_reason = note.value
         mutation.dispose()
         modal.delete()
+        if owner.alive() and (cancelled or rejected):
+            await on_back(original_reason if rejected else None)
     modal.on("hide", closed)
     modal.open()
 
@@ -346,13 +382,23 @@ async def return_planning(identity: str, *, head=False):
         def has_unsettled_proposal():
             return mutation.blocked() or any(child.navigation_locked() for child in mutation.children)
 
-        async def open_proposal(portal, item, version):
+        retained = {}
+        async def open_proposal(portal, item, version, trigger):
             nonlocal opening_proposal
             if opening_proposal or loading or not mutation.alive():
                 return
             opening_proposal = True
+            before = item["before"]
+            key = (item["draftId"], before["date"], before["post"], before["seatIndex"])
+            async def on_back(reason):
+                if reason is None:
+                    mutation.client.run_javascript(f"document.getElementById('{trigger.html_id}')?.focus({{preventScroll:true}})")
+                else:
+                    retained[key] = reason
+                    await load(current_page)
             try:
-                await draft_return_dialog(portal, identity, item, version, mutation, inbox=inbox)
+                await draft_return_dialog(portal, identity, item, version, mutation, inbox=inbox,
+                                          reason=retained.get(key, ""), on_back=on_back)
             finally:
                 opening_proposal = False
         body = ui.column().classes("return-planning-list w-full gap-4").props("data-testid=return-planning-results data-generation=0 aria-busy=false")
@@ -436,7 +482,7 @@ async def return_planning(identity: str, *, head=False):
                                             render_workload(item["workload"])
                                 if not head and data["role"] == "entitled" and not item["draftLocked"] and item["assessment"] in {"FEASIBLE", "ONE_OFF_REQUIRED"}:
                                     proposal_buttons.append(ui.button(L("核對並提出補當值安排", "Review and propose return cover"),
-                                        on_click=lambda item=item, version=data["obligationVersion"]: open_proposal(portal, item, version)).classes("min-h-11").props("data-testid=return-planning-propose"))
+                                        on_click=lambda event, item=item, version=data["obligationVersion"]: open_proposal(portal, item, version, event.sender)).classes("min-h-11").props("data-testid=return-planning-propose"))
                         if data["role"] == "entitled":
                             inbox_task_link(inbox, L("核對已發布的當值，再提出補當值安排", "Review published duties and propose formal return cover"),
                                 "/members/reciprocal/"+identity+"/return").classes("min-h-11").props("data-testid=return-planning-published")

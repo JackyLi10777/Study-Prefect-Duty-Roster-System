@@ -63,6 +63,18 @@ Use **Undo changes** to discard unsaved edits. If your current days changed
 elsewhere, check the combined selection before keeping your edits or resetting.
 Keeping edits still requires confirmation.
 
+## 在草稿安排補當值 / Draft return planning
+
+在草稿選擇自己的一更，按「核對並提出補當值安排」。按「取消」會返回剛才選擇的一更，提案不會送出。如要提出申請，請填寫原因、勾選同意，再按「確認提出補當值安排」。雙方同意並由 Head 發布更表後，安排才會生效。
+
+Choose one of your draft duties and select **Review and propose return cover**. **Cancel** takes you back to the same duty without sending a request. To proceed, enter a reason, tick the consent box and select **Submit return proposal**. The change takes effect once both agree and the Head publishes the roster.
+
+## 同一更已有申請 / An existing request for the same duty
+
+同時在手機和電腦填寫互調、代崗或補當值申請時，先預覽不會留起當值。若另一邊已送出，按「查看現有申請」核對進度。在原頁修改原因不會更改已送出的申請。想先保留這一頁的內容，可在離開前選「留下繼續編輯」。互調預覽中斷時，按「重新核對」，再按「核對調更提案」。若更表已更新，請到「我的當值」查看最新安排。若未能確認申請是否已送出，請先在原頁核對結果。
+
+Previewing a swap, cover or return does not reserve a duty. If the request was already sent on another device, select **View existing request**. Editing the reason here leaves the sent request unchanged. Stay on the form to keep your input. If a swap preview is interrupted, refresh the duties and review the proposal again. If the roster has changed, check **My duties**. If you are unsure whether your request was sent, use the original form to check it before trying again.
+
 ## Replying to a swap
 
 Open **Awaiting my reply** on **My duties** to compare your current duty with the proposed swap.

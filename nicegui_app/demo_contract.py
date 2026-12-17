@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 import stat
 
+DEMO_TIMEZONE = "Asia/Hong_Kong"
 ROLES = frozenset({"head", "member", "member_counterpart", "teacher", "workspace"})
 OWNER = re.compile(r"[0-9a-f]{64}\Z")
 CONTEXT = re.compile(r"[0-9a-f]{32}\Z")

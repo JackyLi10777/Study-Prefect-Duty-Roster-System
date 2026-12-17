@@ -5,6 +5,7 @@ from nicegui_app.ui.search_suggestions import attach_loaded_suggestions
 from nicegui_app.ui.collaboration_policy_labels import missing_policy_settings
 from nicegui import run, ui
 from nicegui_app.runtime import get_member_portal
+from nicegui_app.services.workflow_types import WorkflowConflictError
 from nicegui_app.ui.member_mutation import MemberMutation
 from nicegui_app.ui.person_labels import person_label
 from nicegui_app.ui.reference_search_select import ReferenceSearchSelect
@@ -17,6 +18,7 @@ from nicegui_app.ui.business_labels import business_label
 from nicegui_app.ui.workflow_navigation import page_shortcuts, render_task_navigation
 from roster_policy.configurable import BusinessId
 from nicegui_app.ui.member_exchange_workbench import (
+    recheck_request,
     review_problem, review_failure, duty_context, exchange_chrome, has_cover_candidates, request_chrome, request_method_switch, source_view,
 )
 from .member_availability import _pager
@@ -176,12 +178,12 @@ async def new_cover(publication: str = "", date: str = "", post: str = "", index
         def update_action():
             if not mutation.alive():
                 return
-            button.set_enabled(not busy and not mutation.blocked() and bool(selection.options)
+            button.set_enabled(button.visible and not busy and not mutation.blocked() and bool(selection.options)
                                and (pending is None or consent.value is True))
 
         def invalidate():
             nonlocal pending, proposal_revision
-            if mutation.blocked():
+            if mutation.blocked() or not button.visible:
                 return
             proposal_revision += 1
             pending = None
@@ -193,7 +195,7 @@ async def new_cover(publication: str = "", date: str = "", post: str = "", index
 
         async def load_candidates(page=1):
             nonlocal generation
-            if busy or mutation.blocked():
+            if busy or not button.visible or mutation.blocked():
                 clear_suggestions()
                 return
             generation += 1
@@ -229,7 +231,7 @@ async def new_cover(publication: str = "", date: str = "", post: str = "", index
 
         async def save():
             nonlocal pending, busy
-            if busy or mutation.blocked():
+            if busy or not button.visible or mutation.blocked():
                 return
             busy = True
             clear_suggestions()
@@ -282,9 +284,15 @@ async def new_cover(publication: str = "", date: str = "", post: str = "", index
                     request_reason=reason.value, confirmed=True, command_id=pending[1]),
                     expected={"kind": "submission", "proposal": pending[0]},
                     after=submitted)
+                if mutation.did_not_commit():
+                    invalidate()
+                    await recheck_request(portal, mutation, publication, source, choices["version"], button, preview)
             except PermissionError:
                 mutation.deny()
             except Exception as error:
+                if isinstance(error, WorkflowConflictError) and await recheck_request(
+                        portal, mutation, publication, source, choices["version"], button, preview, rejected=False):
+                    return
                 review_problem(mutation, review_failure(error, cover=True))
             finally:
                 busy = False
