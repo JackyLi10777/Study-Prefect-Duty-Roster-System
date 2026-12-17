@@ -174,6 +174,10 @@ class SupportStorageError(SupportIncidentError):
     """The local support store cannot complete an atomic operation."""
 
 
+class SupportCapacityError(SupportStorageError):
+    """Capacity refused this report before any bundle was staged."""
+
+
 class IncidentNotFoundError(SupportIncidentError):
     """The requested incident does not exist in the safe inbox."""
 
@@ -466,10 +470,10 @@ class SupportInbox:
     def _preflight(self, *, estimated_bytes: int, now: datetime) -> None:
         existing = self._incident_directories()
         if len(existing) >= self.limits.incident_count:
-            raise SupportStorageError("support inbox incident limit reached")
+            raise SupportCapacityError("support inbox incident limit reached")
         day_prefix = f"INC-{now.astimezone(timezone.utc):%Y%m%d}-"
         if sum(item.name.startswith(day_prefix) for item in existing) >= self.limits.incidents_per_day:
-            raise SupportStorageError("support inbox daily limit reached")
+            raise SupportCapacityError("support inbox daily limit reached")
         root_size = 0
         for item in existing:
             for candidate in item.rglob("*"):
@@ -479,13 +483,13 @@ class SupportInbox:
                     except OSError as error:
                         raise SupportStorageError("support inbox size cannot be verified") from error
         if root_size + estimated_bytes > self.limits.root_bytes:
-            raise SupportStorageError("support inbox storage quota reached")
+            raise SupportCapacityError("support inbox storage quota reached")
         try:
             free_bytes = shutil.disk_usage(self.root).free
         except OSError as error:
             raise SupportStorageError("support storage capacity cannot be verified") from error
         if free_bytes < self.limits.minimum_free_bytes + estimated_bytes:
-            raise SupportStorageError("support storage does not have enough free space")
+            raise SupportCapacityError("support storage does not have enough free space")
 
     def _write_file(self, path: Path, payload: bytes) -> None:
         if len(payload) > MAX_BUNDLE_BYTES:

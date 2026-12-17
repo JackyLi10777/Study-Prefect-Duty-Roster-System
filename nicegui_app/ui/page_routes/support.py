@@ -34,9 +34,10 @@ from nicegui_app.services.support_incidents import (
     MAX_ATTACHMENTS,
     OP_REFERENCE_PATTERN,
     REQ_REFERENCE_PATTERN,
+    SupportCapacityError,
     SupportInbox,
 )
-from nicegui_app.ui.components import action, status
+from nicegui_app.ui.components import action, list_upload_button, status
 from nicegui_app.ui.downloads import deliver_generated_download
 from nicegui_app.ui.html_safety import attr, text
 from nicegui_app.ui.i18n import current_locale, t
@@ -211,7 +212,7 @@ def _render_admin_support(source_path: str) -> None:
     context.require(Capability.PERSISTENT_WRITE)
     attachments: list[AttachmentInput] = []
     route_default, action_default = _support_defaults(source_path)
-    state = dict(phase='editing', operation=None, receipt=None, uploads=0)
+    state = dict(phase='editing', operation=None, receipt=None, uploads=0, transferring=False)
     receipts = []
     controls = []
     detail_controls = {}
@@ -249,7 +250,36 @@ def _render_admin_support(source_path: str) -> None:
                     "maxlength=12 autocomplete=off"
                 ).classes("w-full")
 
+            ui.label(t("support_attachments")).classes("font-semibold mt-2")
+            ui.label(t("support_attachment_rules")).classes("sy-reading-measure text-xs leading-5 text-[var(--sy-muted)]")
             attachment_summary = ui.column().classes("w-full gap-1")
+            pending = ui.label(t('support_upload_pending')).classes('text-sm').props(
+                'role=status data-testid=support-upload-pending')
+            pending.set_visibility(False)
+
+            def invalidate_preview():
+                preview_consent.set_value(False)
+                if preview_dialog.value:
+                    preview_dialog.close()
+
+            def transfer_busy(active: bool):
+                # Browser transfer starts before NiceGUI can read the file.
+                state['transferring'] = active
+                pending.set_visibility(active)
+                if state['phase'] == 'editing':
+                    preview_button.set_enabled(not active)
+                    if active:
+                        invalidate_preview()
+                if not active:
+                    uploader.reset()
+
+            def remove_attachment(attachment, row):
+                if state['phase'] != 'editing' or row.is_deleted:
+                    return
+                current_page_context().require(Capability.PERSISTENT_WRITE)
+                invalidate_preview()
+                attachments.remove(attachment)
+                row.delete()
 
             async def accept_attachment(event: events.UploadEventArguments) -> None:
                 current_page_context().require(Capability.PERSISTENT_WRITE)
@@ -268,26 +298,18 @@ def _render_admin_support(source_path: str) -> None:
                 if media_type is None or len(content) > MAX_ATTACHMENT_BYTES or len(attachments) >= MAX_ATTACHMENTS:
                     ui.notify(t("support_attachment_rejected"), type="negative")
                     return
-                # An upload may finish after a preview of the previous attachment set.
-                consent.set_value(False)
-                preview_consent.set_value(False)
-                if preview_dialog.value:
-                    preview_dialog.close()
-                attachments.append(
-                    AttachmentInput(
-                        filename=event.file.name,
-                        media_type=media_type,
-                        content=content,
-                        consent_at_utc=datetime.now(timezone.utc).isoformat(),
-                    )
+                invalidate_preview()
+                attachment = AttachmentInput(
+                    filename=event.file.name, media_type=media_type, content=content,
+                    consent_at_utc=datetime.now(timezone.utc).isoformat(),
                 )
-                with attachment_summary:
-                    ui.label(t("support_attachment_added", name=event.file.name)).classes(
-                        "text-xs text-[var(--sy-muted)]"
-                    )
+                attachments.append(attachment)
+                with attachment_summary, ui.row().classes("w-full items-center gap-2") as row:
+                    ui.label(t("support_attachment_added", name=event.file.name)).classes("flex-1 min-w-0 break-words text-sm")
+                    remove = action(t("support_remove_attachment"), icon="close", variant="quiet",
+                        on_click=lambda: remove_attachment(attachment, row))
+                    remove.props['aria-label'] = t('support_remove_attachment') + ' ' + event.file.name
 
-            ui.label(t("support_attachments")).classes("font-semibold mt-2")
-            ui.label(t("support_attachment_rules")).classes("sy-reading-measure text-xs leading-5 text-[var(--sy-muted)]")
             uploader = ui.upload(
                 label=t("support_attachments"),
                 multiple=True,
@@ -298,6 +320,11 @@ def _render_admin_support(source_path: str) -> None:
                 on_rejected=lambda: ui.notify(t("support_attachment_rejected"), type="negative"),
                 auto_upload=True,
             ).props("accept=.txt,.json,.png").classes("w-full")
+            list_upload_button(uploader, choose=t("support_choose_attachments"),
+                cancel=t("cancel"), test_id="support-choose-files")
+            uploader.on("start", lambda: transfer_busy(True), args=[])
+            uploader.on("finish", lambda: transfer_busy(False), args=[])
+            uploader.on("failed", lambda: ui.notify(t("support_attachment_interrupted"), type="warning"), args=[])
             controls.extend((*detail_controls.values(), uploader))
             for control in (*detail_controls.values(), uploader):
                 control.set_enabled(state['phase'] == 'editing')
@@ -305,15 +332,16 @@ def _render_admin_support(source_path: str) -> None:
         lazy_expansion(t("support_add_details"), icon="add_circle_outline",
                        test_id="support-progressive-details", render=render_details).classes("sy-support-details")
         result_area = ui.column().classes("w-full")
-        consent = ui.checkbox(t("support_consent"))
+        result_area.set_visibility(False)
         save_status = ui.label().classes('w-full whitespace-pre-line break-words').props(
             'role=status aria-live=polite data-testid=support-save-result')
-        controls.append(consent)
         with ui.dialog().props('persistent data-testid=support-save-preview') as preview_dialog, ui.card().classes("sy-dialog w-full max-w-xl p-6"):
             ui.label(t("support_preview_title")).classes("sy-dialog-title")
             ui.label(t("support_preview_body")).classes("sy-dialog-description")
-            preview_summary = ui.label().classes("text-sm leading-6")
+            preview_summary = ui.label().classes("text-sm leading-6 whitespace-pre-line")
             preview_consent = ui.checkbox(t("support_consent"))
+            consent_error = ui.label().classes("text-sm").props("role=alert data-testid=support-consent-error")
+            preview_consent.on_value_change(lambda _: consent_error.set_text(""))
             with ui.row().classes("w-full justify-end gap-3 mt-4"):
                 cancel_preview = action(t("cancel"), icon="close", on_click=preview_dialog.close, variant="quiet")
                 save_button = action(t("support_save_action"), icon="save", variant="primary", test_id="save-support-incident")
@@ -331,10 +359,18 @@ def _render_admin_support(source_path: str) -> None:
                 return None
             return steps
 
+        def show_receipt_actions(*, saved: bool, readback: bool) -> None:
+            preview_button.set_visibility(not saved)
+            new_button.set_enabled(saved)
+            new_button.set_visibility(saved)
+            readback_button.set_enabled(readback)
+            readback_button.set_visibility(readback)
+            receipt_actions.set_visibility(saved or readback)
+
         def open_preview() -> None:
             if state['phase'] != 'editing':
                 return
-            if state['uploads']:
+            if state['transferring'] or state['uploads']:
                 ui.notify(t('support_upload_pending'), type='warning')
                 return
             steps = validate_form()
@@ -355,17 +391,21 @@ def _render_admin_support(source_path: str) -> None:
                 characters=characters,
                 attachments=len(attachments),
             )
-            preview_consent.value = bool(consent.value)
+            if receipts:
+                result_area.set_visibility(False)
+                show_receipt_actions(saved=False, readback=True)
+            preview_consent.set_value(False)
+            consent_error.set_text("")
             preview_dialog.open()
 
         async def save_incident() -> None:
             if state['phase'] != 'editing':
                 return
-            if state['uploads']:
+            if state['transferring'] or state['uploads']:
                 ui.notify(t('support_upload_pending'), type='warning')
                 return
             if not preview_consent.value:
-                ui.notify(t("support_consent_error"), type="negative")
+                consent_error.set_text(t("support_consent_error"))
                 return
             steps = validate_form()
             if steps is None:
@@ -402,11 +442,7 @@ def _render_admin_support(source_path: str) -> None:
                     reference=operation_id,
                 )
                 preview_dialog.close()
-                ui.notify(
-                    t("support_save_failed", reference=reference),
-                    type="negative",
-                    timeout=8_000,
-                )
+                save_status.set_text(t("support_save_failed", reference=reference))
                 return
 
             application_mode = current_application_mode()
@@ -436,6 +472,7 @@ def _render_admin_support(source_path: str) -> None:
 
             state.update(phase='in_flight', operation=operation_id, receipt=None)
             set_form_locked(True)
+            show_receipt_actions(saved=False, readback=False)
             save_status.set_text(t('support_save_pending', reference=operation_id))
             settled = [False]
 
@@ -461,25 +498,38 @@ def _render_admin_support(source_path: str) -> None:
                         preview_dialog.close()
                         if attachment_summary is not None:
                             attachment_summary.clear()
-                        ui.notify(t("support_saved"), type="positive")
-                        save_status.set_text(t('support_saved')+'\n'+summary.incident_id)
-                        new_button.enable()
-                        readback_button.enable()
                         render_saved_receipts()
                     except Exception as error:
                         reference = record_operator_failure(error, action='support_result_presentation')
                         if state['phase'] == 'saved':
                             save_status.set_text(t('support_saved_view_failed', incident=summary.incident_id, reference=reference))
-                            new_button.enable()
-                            readback_button.enable()
+                            show_receipt_actions(saved=True, readback=True)
                         else:
                             save_status.set_text(t('support_save_unknown', reference=operation_id))
+
+            def save_failed(error):
+                if form_owner.is_deleted or state['operation'] != operation_id or state['phase'] == 'saved':
+                    return
+                if isinstance(error, SupportCapacityError):
+                    # The capacity check runs before staging. Release only this
+                    # preview and require fresh consent for the next attempt.
+                    settled[0] = True
+                    state.update(phase='editing', operation=None, receipt=None)
+                    preview_consent.set_value(False)
+                    preview_dialog.close()
+                    set_form_locked(False)
+                    show_receipt_actions(saved=False, readback=bool(receipts))
+                    save_status.set_text(t('support_save_full', reference=operation_id))
+                else:
+                    save_status.set_text(t('support_save_unknown', reference=operation_id))
 
             summary = await _run_with_progress(
                 create_incident,
                 title_key="progress_support_save_title",
                 working_key="progress_support_save_working",
                 icon="support_agent",
+                operation_reference=operation_id,
+                on_failure=save_failed,
                 on_settled=retain_receipt,
             )
             # A progress UI error may return before the worker has settled.
@@ -489,13 +539,20 @@ def _render_admin_support(source_path: str) -> None:
         def set_form_locked(locked):
             for control in (*controls, preview_consent, cancel_preview, save_button, preview_button):
                 control.set_enabled(not locked)
+            if attachment_summary is not None:
+                for button in attachment_summary.descendants():
+                    if isinstance(button, ui.button):
+                        button.set_enabled(not locked)
 
         def render_saved_receipts():
             result_area.clear()
             with result_area:
-                for summary in receipts:
-                    with ui.element("section").classes("sy-support-result w-full").props("role=status aria-live=polite"):
-                        status(t("support_saved"), "stable")
+                for summary in reversed(receipts):
+                    with ui.column().classes("w-full gap-2").props("role=status aria-live=polite"):
+                        if summary is state["receipt"]:
+                            status(t("support_saved"), "stable")
+                        else:
+                            ui.label(t("support_previous_receipt")).classes("text-sm font-semibold")
                         ui.label(t("support_incident_id")).classes("text-sm text-[var(--sy-muted)]")
                         ui.label(summary.incident_id).classes("text-xl font-semibold font-mono").props("data-testid=support-incident-id")
                         with ui.row().classes("w-full gap-3 flex-wrap"):
@@ -526,6 +583,11 @@ def _render_admin_support(source_path: str) -> None:
                                     on_click=lambda mailto=mailto: ui.run_javascript(f"window.location.href={json.dumps(mailto)}"),
                                 )
 
+            result_area.set_visibility(True)
+            if state["phase"] == "saved":
+                save_status.set_text("")
+            show_receipt_actions(saved=state["phase"] == "saved", readback=False)
+
         def read_saved_receipts():
             current_page_context().require(Capability.PERSISTENT_WRITE)
             if receipts:
@@ -543,7 +605,6 @@ def _render_admin_support(source_path: str) -> None:
                 setattr(details, name, value)
                 if name in detail_controls:
                     detail_controls[name].set_value(value)
-            consent.set_value(False)
             preview_consent.set_value(False)
             attachments.clear()
             if uploader is not None:
@@ -551,7 +612,8 @@ def _render_admin_support(source_path: str) -> None:
             if attachment_summary is not None:
                 attachment_summary.clear()
             set_form_locked(False)
-            new_button.disable()
+            result_area.set_visibility(False)
+            show_receipt_actions(saved=False, readback=True)
             save_status.set_text(t('support_new_report_ready'))
 
         save_button.on("click", save_incident)
@@ -562,18 +624,17 @@ def _render_admin_support(source_path: str) -> None:
             variant="primary",
             test_id="preview-support-incident",
         ).classes("mt-2")
-        with ui.row().classes('w-full gap-3 flex-wrap'):
+        with ui.row().classes('w-full gap-3 flex-wrap') as receipt_actions:
             readback_button = action(t('support_read_saved_receipt'), icon='receipt_long',
                 on_click=read_saved_receipts, variant='secondary', test_id='read-saved-support-receipts')
             new_button = action(t('support_new_report'), icon='add', on_click=new_report,
                 variant='secondary', test_id='new-support-report')
-            readback_button.disable()
-            new_button.disable()
+        show_receipt_actions(saved=False, readback=False)
 
     from nicegui_app.ui.trial_navigation import confirm_native_page_leave, register_page_leave_guard
     async def leave_report():
         def blocked():
-            return state['phase'] in {'in_flight', 'unknown'} or state['uploads'] > 0
+            return state['phase'] in {'in_flight', 'unknown'} or state['transferring'] or state['uploads'] > 0
         if blocked():
             ui.notify(L('請先核對原報告的提交結果或等待附件完成；不要離頁另建相同報告。',
                 'Reconcile the original report or wait for its attachment before leaving; do not create a duplicate.'), type='warning')
@@ -795,10 +856,23 @@ async def member_support_page():
                         or state["phase"] not in {"capturing", "unresolved"}):
                     return
                 intent = state["intent"]
+                first_attempt = state["phase"] == "capturing"
                 state.update(phase="submitting", inflight=True)
                 sync()
 
+                def save_failed(error):
+                    # A refused retry cannot settle an earlier uncertain submission.
+                    if (first_attempt and isinstance(error, SupportCapacityError)
+                            and state["intent"] is intent and not state["receipt"] and alive()):
+                        state.update(phase="editing", intent=None, inflight=False)
+                        consent.set_value(False)
+                        message.set_text(L("收件箱已滿，報告未儲存。文字仍在此頁，請稍後重新確認並提交。",
+                                           "The support inbox is full. Your text is still here. Review and submit it again later."))
+                        sync()
+
                 def settled(result):
+                    if state["intent"] is not intent:
+                        return
                     # Retain the authoritative outcome before touching the page.
                     state["inflight"] = False
                     if result is _OPERATION_FAILED:
@@ -822,7 +896,7 @@ async def member_support_page():
                 result = await _run_with_progress(
                     lambda: support.submit(intent["payload"], submission_id=intent["id"]),
                     title_key="progress_support_save_title", working_key="progress_support_save_working",
-                    icon="save", on_settled=settled)
+                    icon="save", operation_reference=intent["reference"], on_failure=save_failed, on_settled=settled)
                 # A progress UI failure can return before the worker settles.
                 # Only the actual settlement callback releases this attempt.
                 if result is _OPERATION_FAILED and state["inflight"] and alive():

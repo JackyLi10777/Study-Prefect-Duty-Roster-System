@@ -262,6 +262,7 @@ async def _run_with_progress(
     success_feedback: bool = True,
     feedback: _ExportFeedback | None = None,
     on_settled: Callable[[_OperationResult | object], None] | None = None,
+    operation_reference: str | None = None,
 ) -> _OperationResult | object:
     """Run a durable local operation without leaving the operator guessing.
 
@@ -300,7 +301,7 @@ async def _run_with_progress(
     progress = None
     operation_task: asyncio.Task[_OperationResult] | None = None
     task_owns_operation_claim = False
-    reference = new_operation_reference()
+    reference = operation_reference or new_operation_reference()
     started_at = perf_counter()
     record_operator_event(action=working_key, outcome="started", reference=reference)
     try:
