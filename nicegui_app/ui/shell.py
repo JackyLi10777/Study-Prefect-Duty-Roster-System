@@ -1556,14 +1556,28 @@ def _install_mobile_viewport_accessibility() -> None:
               sync(revealField);
             });
           };
-          const revealFocusedField = event => {
+          const revealFocusedControl = event => {
             const target = event.target;
-            if (!(target instanceof HTMLElement) || !target.matches('input, textarea, select, [contenteditable="true"]')) return;
-            scheduleReveal(target);
+            if (!(target instanceof HTMLElement)) return;
+            if (target.matches('input, textarea, select, [contenteditable="true"]')) {
+              scheduleReveal(target);
+              return;
+            }
+            // After a field loses focus the keyboard may still occupy part of
+            // the layout viewport. Keep the next action above the bottom bar.
+            if (!isMobile() || !target.matches(':focus-visible') || !target.closest('main#main-content') ||
+                !target.matches('button, a[href], [role="button"], [role="tab"], [role="checkbox"]')) return;
+            const bar = document.querySelector('.sy-mobile-tabbar');
+            const bottom = visualViewport.offsetTop + visualViewport.height;
+            const limit = bar && !bar.inert ? Math.min(bottom, bar.getBoundingClientRect().top) : bottom;
+            const edge = target.getBoundingClientRect().bottom;
+            if (limit > 0 && edge > limit) {
+              window.scrollBy({top: Math.ceil(edge - limit) + 12, behavior: 'instant'});
+            }
           };
           visualViewport.addEventListener('resize', () => scheduleSync(true), {passive: true, signal: controller.signal});
           visualViewport.addEventListener('scroll', () => scheduleSync(false), {passive: true, signal: controller.signal});
-          document.addEventListener('focusin', revealFocusedField, {signal: controller.signal});
+          document.addEventListener('focusin', revealFocusedControl, {signal: controller.signal});
           window.addEventListener('orientationchange', () => scheduleSync(true), {passive: true, signal: controller.signal});
           window.__syMobileViewportCleanup = () => {
             controller.abort();

@@ -108,4 +108,9 @@ def support_directory() -> Path:
     """
 
     configured = os.getenv("SING_YIN_SUPPORT_DIR", "").strip()
+    if os.getenv("SING_YIN_APP_MODE", "official").strip().lower() == "practice":
+        inbox = Path(configured).expanduser() if configured else PRACTICE_DATA_DIR / "support"
+        if PRACTICE_DATA_DIR.resolve() not in inbox.resolve().parents:
+            raise RuntimeError("Practice support must stay inside data/practice.")
+        return inbox
     return Path(configured) if configured else CANONICAL_SUPPORT_DIR

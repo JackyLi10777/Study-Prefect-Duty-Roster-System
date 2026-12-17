@@ -80,6 +80,7 @@ $env:SING_YIN_LOCAL_MAINTENANCE = '1'
 $env:SING_YIN_DATABASE_PATH = 'data/practice/runtime/practice.sqlite3'
 $env:SING_YIN_BACKUP_DIR = 'data/practice/backups'
 $env:SING_YIN_LOG_DIR = 'data/practice/logs'
+$env:SING_YIN_SUPPORT_DIR = 'data/practice/support'
 .\.venv\Scripts\python.exe -B -X utf8 -m nicegui_app.launcher
 ```
 
