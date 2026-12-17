@@ -445,10 +445,24 @@ section:has(> .duty-change-totals) {container-type:inline-size}
 @media(max-width:480px) {
     .sy-rotation-table :is(th,td) {padding:9px 4px}
 }
-:is(.workbench-controls,[data-sy-workspace=true]) .sy-roster-week-input {gap:10px}
-:is(.workbench-controls,[data-sy-workspace=true]) .sy-roster-week-input > .text-sm {color:var(--sy-muted)}
-:is(.workbench-controls,[data-sy-workspace=true]) .sy-roster-week-input > [data-testid=dated-generation-summary] {
-    color:var(--sy-role-action);font-variant-numeric:tabular-nums;font-weight:600;text-wrap:pretty
+.sy-weekly-workspace .sy-roster-week-input {gap:14px;container-type:inline-size}
+.sy-week-heading,.sy-week-controls {display:flex;width:100%;align-items:center}
+.sy-week-heading {flex-wrap:wrap;gap:4px 16px;font-variant-numeric:tabular-nums}
+.sy-week-heading [role=heading] {font-size:1.125rem;font-weight:600;text-wrap:balance}
+.sy-week-heading .sy-week-status {color:var(--sy-role-action);font-size:.9375rem;font-weight:600}
+.sy-week-controls {gap:14px 24px;flex-wrap:wrap;justify-content:space-between}
+.sy-week-picker {display:grid;align-items:center;width:100%;grid-template-columns:44px minmax(0,1fr) 44px;gap:8px}
+.sy-week-picker .q-field {min-width:0;width:100%}
+.sy-weekly-workspace .sy-week-picker .q-btn {width:44px;height:44px;color:var(--sy-role-action)}
+.sy-weekly-workspace .sy-week-picker .q-btn::before {box-shadow:none}
+.sy-weekly-workspace .sy-roster-week-input > .text-sm {color:var(--sy-muted)}
+.sy-weekly-workspace :is(.sy-week-status,.sy-roster-week-input > .text-sm):empty,
+.sy-weekly-workspace .sy-week-feedback:has(> .sy-dated-receipt:only-child:empty) {display:none}
+.sy-weekly-workspace .sy-week-feedback {font-variant-numeric:tabular-nums;font-size:.9375rem}
+.sy-week-actions,.sy-week-actions .q-btn {width:100%}
+@container (min-width:34rem) {
+    .sy-week-picker {width:min(59%,22rem)}
+    .sy-week-actions,.sy-week-actions .q-btn {width:auto}
 }
 :is(.workbench-controls,[data-sy-workspace=true]) .sy-weekly-workspace:has(>.sy-roster-week-input) > .sy-saved-rosters {min-width:0;padding-top:16px;border-top:1px solid var(--sy-line)}
 :is(.workbench-controls,[data-sy-workspace=true]) .sy-saved-roster-row {gap:8px 12px;padding-block:16px}
@@ -457,12 +471,11 @@ section:has(> .duty-change-totals) {container-type:inline-size}
 .workbench-controls .sy-saved-roster-row [data-testid=roster-summary-identity] .text-sm {color:var(--sy-muted)}
 :is(.workbench-controls,[data-sy-workspace=true]) .trial-page-content:has(>.sy-weekly-workspace) {container-type:inline-size}
 @container (min-width:800px) {
-    :is(.workbench-controls,[data-sy-workspace=true]) .sy-weekly-workspace:has(>.sy-roster-week-input):has(>.sy-saved-rosters) {
+    :is(.workbench-controls,[data-sy-workspace=true]) .sy-weekly-workspace:has(>.sy-roster-week-input):has(>.sy-saved-rosters:not(.hidden)) {
         display:grid;grid-template-columns:minmax(0,1fr) minmax(16rem,32%);align-items:start;
         column-gap:32px;row-gap:20px;width:100%;max-width:100%
     }
     :is(.workbench-controls,[data-sy-workspace=true]) .sy-weekly-workspace > :not(.sy-roster-task-header,.sy-saved-rosters) {grid-column:1;min-width:0}
-    :is(.workbench-controls,[data-sy-workspace=true]) .sy-weekly-workspace > [data-testid=dated-generate] {justify-self:start}
     :is(.workbench-controls,[data-sy-workspace=true]) .sy-weekly-workspace > .sy-roster-task-header {grid-column:1/-1}
     :is(.workbench-controls,[data-sy-workspace=true]) .sy-weekly-workspace:has(>.sy-roster-week-input) > .sy-saved-rosters {
         grid-column:2;grid-row:2/span 4;padding:0 0 0 24px;border:0;border-left:1px solid var(--sy-line)
@@ -473,7 +486,6 @@ section:has(> .duty-change-totals) {container-type:inline-size}
     :is(.workbench-controls,[data-sy-workspace=true]) .sy-weekly-workspace:has(>.sy-roster-week-input) [data-testid=roster-summary-identity] {flex:none}
 }
 @media(max-width:600px) {
-    :is(.workbench-controls,[data-sy-workspace=true]) .sy-roster-week-input > .q-field,:is(.workbench-controls,[data-sy-workspace=true]) [data-testid=dated-generate] {width:100%}
     :is(.workbench-controls,[data-sy-workspace=true]) .sy-weekly-workspace .sy-roster-generation-options .q-item {padding-inline:12px}
 }
 :is(.workbench-controls,[data-sy-workspace=true]) .sy-roster-generation-options {
