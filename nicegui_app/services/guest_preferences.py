@@ -23,6 +23,7 @@ _ALLOWED_KEYS = frozenset(
         "audio_setup_seen",
         "dashboard_verse_offset",
         "devotional_tone",
+        "devotional_day_theme",
         "locale",
         "music_autoplay",
         "music_playback_mode",

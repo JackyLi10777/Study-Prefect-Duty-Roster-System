@@ -301,14 +301,6 @@ body {
   gap: 1px !important;
 }
 
-.sy-header-eyebrow {
-  color: var(--sy-muted);
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: .085em;
-  text-transform: uppercase;
-}
-
 .sy-header-title {
   max-width: min(46vw, 660px);
   font-size: 16px !important;
@@ -1006,10 +998,6 @@ body {
   .sy-header-title {
     max-width: min(48vw, 360px);
     font-size: 15px !important;
-  }
-
-  .sy-header-eyebrow {
-    display: none;
   }
 
   .sy-header-tools {

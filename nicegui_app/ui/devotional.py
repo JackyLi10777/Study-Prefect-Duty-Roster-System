@@ -2,15 +2,21 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date, timedelta
 from pathlib import Path
 
 from nicegui import ui
 
-from nicegui_app.ui.html_safety import attr
-from nicegui_app.ui.preferences import preference_get, preference_set
+from nicegui_app.ui.html_safety import attr, text as html_text
+from nicegui_app.ui.preferences import preference_delete, preference_get, preference_set
 from nicegui_app.ui.theme import current_theme
-from roster_core import select_daily_verse
+from roster_core import load_devotional_seed, select_daily_verse
+
+PASSAGE_ART = {
+    "Acts 24:16": "devotional-path-v1.webp",
+    "Galatians 6:2": "devotional-bridge-v1.webp",
+}
 
 
 _DEVOTIONAL_GUIDANCE_THEMES = (
@@ -46,18 +52,24 @@ def set_devotional_tone(value: str) -> None:
     if value not in {"auto", "guidance", "comfort"}:
         return
     preference_set("devotional_tone", value)
+    preference_delete("devotional_day_theme")
     preference_set("dashboard_verse_offset", 0)
     _open_new_reading()
 
 
 def dashboard_verse() -> object:
+    today = date.today()
     offset = int(preference_get("dashboard_verse_offset", 0))
-    themes = (
-        _DEVOTIONAL_COMFORT_THEMES
-        if devotional_tone() == "comfort"
-        else _DEVOTIONAL_GUIDANCE_THEMES
-    )
-    return select_daily_verse(date.today() + timedelta(days=offset), themes_any=themes)
+    tone = devotional_tone()
+    if preference_get("devotional_tone", "auto") == "auto":
+        # Keep today's reading order when a language change reloads the page.
+        day, _, selected = str(preference_get("devotional_day_theme", "")).partition("/")
+        if day == today.isoformat() and selected in {"guidance", "comfort"}:
+            tone = selected
+        else:
+            preference_set("devotional_day_theme", f"{today}/{tone}")
+    themes = _DEVOTIONAL_COMFORT_THEMES if tone == "comfort" else _DEVOTIONAL_GUIDANCE_THEMES
+    return select_daily_verse(today + timedelta(days=offset), themes_any=themes)
 
 
 def refresh_dashboard_verse() -> None:
@@ -66,6 +78,15 @@ def refresh_dashboard_verse() -> None:
 
 
 __all__ = ("dashboard_verse", "devotional_tone", "refresh_dashboard_verse", "set_devotional_tone")
+
+
+def _verse_phrases(scripture: str) -> str:
+    """Group short clauses for reading while retaining the source spaces and closing quotes."""
+    parts = re.split(r"(\s+)|(?<=[，。；：？！])(?=\w|[「『])", scripture)
+    return "".join(
+        part if part.isspace() else f"<span>{html_text(part)}</span>"
+        for part in parts if part
+    )
 
 
 def render_daily_summary() -> None:
@@ -110,6 +131,12 @@ def render_devotional_reading(*, return_to='/', return_label=None) -> None:
             with ui.link(target="#devotional-source").classes("sy-devotional-top").props("tabindex=0"):
                 ui.icon("north").props("aria-hidden=true")
                 ui.label("回到經文" if locale_is_zh else "Back to the verse")
+        # Only offer a reading direction when it selects a different group of passages.
+        readings = load_devotional_seed()
+        guidance = {e.id for e in readings if set(e.themes).intersection(_DEVOTIONAL_GUIDANCE_THEMES)}
+        comfort = {e.id for e in readings if set(e.themes).intersection(_DEVOTIONAL_COMFORT_THEMES)}
+        if not guidance or not comfort or guidance == comfort:
+            return
         tone = str(preference_get("devotional_tone", "auto"))
         if tone not in {"auto", "guidance", "comfort"}:
             tone = "auto"
@@ -121,9 +148,13 @@ def render_devotional_reading(*, return_to='/', return_label=None) -> None:
             }, value=tone).props("inline data-testid=devotional-tone aria-labelledby=devotional-tone-label")
             tone_select.on_value_change(lambda event: set_devotional_tone(str(event.value)))
 
-    with ui.element("section").classes("sy-devotional-reader").props(
+    reader = ui.element("section").classes("sy-devotional-reader").props(
         'aria-labelledby=devotional-heading data-testid=devotional-reader'
-    ):
+    )
+    artwork = PASSAGE_ART.get(verse.reference_en)
+    if artwork:
+        reader.classes("sy-illustrated").style(f"--reading-illustration: url('/assets/atmosphere/{artwork}')")
+    with reader:
         with ui.element("header").classes("sy-devotional-header"):
             with ui.button(on_click=lambda: _navigate_with_feedback(return_to)).props(
                 f'flat no-caps data-testid=devotional-return-work aria-label="{attr(back)}" title="{attr(back)}"'
@@ -172,12 +203,11 @@ def render_devotional_reading(*, return_to='/', return_label=None) -> None:
                     ui.label(t("daily_verse")).classes("sy-devotional-caption")
                     ui.label(reference).classes("sy-devotional-reference")
                 with ui.element("blockquote").classes("sy-devotional-quote"):
-                    verse_text = ui.label(scripture).classes("sy-verse")
-                    if len(scripture) > (62 if locale_is_zh else 210):
-                        verse_text.classes("sy-verse-long")
-                    elif locale_is_zh and any(mark in scripture for mark in ("； ", "， ", "。 ")):
-                        # Honour existing phrase breaks without changing the supplied text.
-                        verse_text.classes("sy-verse-phrases")
+                    long_verse = len(scripture) > (62 if locale_is_zh else 210)
+                    if locale_is_zh and not long_verse and any(mark in scripture for mark in "；，。？！"):
+                        ui.html(_verse_phrases(scripture)).classes("sy-verse sy-verse-phrases")
+                    else:
+                        ui.label(scripture).classes("sy-verse sy-verse-long" if long_verse else "sy-verse")
                 ui.label(t("verse_translation_label")).classes("sy-devotional-translation")
                 with ui.element("div").classes("sy-devotional-actions"):
                     with ui.link(target="#devotional-reflection").classes("sy-devotional-reflection-link").props(

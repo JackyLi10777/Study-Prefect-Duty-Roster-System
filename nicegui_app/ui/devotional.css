@@ -171,7 +171,7 @@ body:has(.sy-devotional-reader) {
 }
 .sy-devotional-reader .sy-devotional-scene::after {
   z-index: 0;
-  background: var(--sy-page-background, var(--sy-image-devotional)) 90% 40% / cover no-repeat;
+  background: var(--sy-page-background, var(--reading-illustration, var(--sy-image-devotional))) 90% 40% / cover no-repeat;
 }
 .sy-devotional-reader .sy-devotional-scene::before {
   z-index: 1;
@@ -228,7 +228,13 @@ body:has(.sy-devotional-reader) {
   line-break: strict;
   overflow-wrap: anywhere;
 }
-.sy-verse-phrases { word-break: keep-all; }
+.sy-verse-phrases { white-space: pre-wrap; }
+.sy-verse-phrases > span {
+  display: inline-block;
+  vertical-align: top;
+  max-inline-size: 100%;
+  text-wrap: balance;
+}
 .sy-devotional-reader .sy-devotional-quote .sy-verse-long {
   font-size: calc(var(--reading-size) * clamp(1.32rem, 1.8cqi, 1.7rem));
   text-wrap: pretty;
@@ -395,9 +401,14 @@ body:has(.sy-devotional-reader) {
   .sy-devotional-caption::after { display: none; }
   .sy-devotional-reader .sy-devotional-details .q-item__section--avatar { display: none; }
 }
+/* The passage paintings share a central focal area across both window shapes. */
+.sy-devotional-reader.sy-illustrated .sy-devotional-scene::after,
 :root[data-sy-page-background] .sy-devotional-reader .sy-devotional-scene::after {
   background-position: center;
   background-size: cover;
+}
+:root:not([data-sy-page-background]) .body--dark .sy-illustrated .sy-devotional-scene::after {
+  opacity: .72;
 }
 :root[data-sy-page-background="plain"] .sy-devotional-reader .sy-devotional-scene {
   grid-template-columns: minmax(0,1fr);

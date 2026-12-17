@@ -122,7 +122,7 @@
     else root.dataset.sySitePalette = choices.palette;
     const page = pageKey();
     const reading = page === '/devotional' || page === '/members/devotional' || page === '/members/reading';
-    const background = choices.pages[page] ?? (reading && choices.background === 'plain' ? 'default' : choices.background);
+    const background = choices.pages[page] ?? choices.background;
     setBackground('--sy-page-background', 'syPageBackground',
       background === 'default' && !reading ? 'plain' : background);
     setBackground('--sy-site-sidebar-background', 'sySiteSidebarBackground',
