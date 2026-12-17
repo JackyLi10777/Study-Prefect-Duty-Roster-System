@@ -322,8 +322,8 @@ body:has(.workbench-controls) .workbench-receipt[data-receipt-state=backup-pendi
 .workbench-controls :is(.head-desk-section-title,.head-desk-publication-heading,.head-flow-week) {font-size:var(--sy-text-section);font-weight:650;line-height:1.45}
 .workbench-controls .member-home-action:hover {background:var(--sy-role-action-soft)}
 /* Quasar teleports dialog/select surfaces out of the page root. */
-.workbench-controls :is(.sy-native-dialog--modal,.sy-native-dialog--alert) {inset:0;width:min(560px,calc(100% - 32px));margin:auto;max-height:calc(100dvh - 48px)}
-.workbench-controls .sy-native-dialog>.sy-dialog {padding:24px;gap:16px;border:0;border-radius:var(--sy-radius-panel);background:var(--sy-surface);box-shadow:var(--sy-shadow-float);font:inherit;max-height:calc(100dvh - 48px)}
+.workbench-controls :is(.sy-native-dialog--modal,.sy-native-dialog--alert) {inset:var(--sy-visual-viewport-offset-top,0px) 0 var(--sy-visual-viewport-bottom-inset,0px);width:min(560px,calc(100% - 32px));margin:auto;max-height:calc(var(--sy-visual-viewport-height,100dvh) - 48px)}
+.workbench-controls .sy-native-dialog>.sy-dialog {padding:24px;gap:16px;border:0;border-radius:var(--sy-radius-panel);background:var(--sy-surface);box-shadow:var(--sy-shadow-float);font:inherit;max-height:calc(var(--sy-visual-viewport-height,100dvh) - 48px)}
 .workbench-controls .sy-native-dialog--sheet>.sy-dialog {border-radius:var(--sy-radius-panel) var(--sy-radius-panel) 0 0}
 .workbench-controls .sy-dialog-title {font-size:var(--sy-text-section);font-weight:650;line-height:1.45}
 .workbench-controls :is(.sy-dialog-description,.sy-dialog-consequence) {font-size:var(--sy-text-small);line-height:1.6}
@@ -384,6 +384,22 @@ body:has(.workbench-controls) :is(.q-dialog,.q-menu) :focus-visible {outline:2px
 .duty-change-totals th,.duty-change-totals td {text-align:start;padding:4px 8px;border-bottom:1px solid var(--sy-line);overflow-wrap:anywhere}
 .duty-change-totals thead th {font-weight:500}
 .duty-change-totals tbody th {font-weight:600}
+.duty-change-key {display:none}
+.duty-change-totals :is(th,td):first-child {padding-inline-start:0}
+.duty-change-totals :is(th,td):last-child {padding-inline-end:0}
+.duty-change-totals :is(th,td):not(:first-child) {text-align:end}
+section:has(> .duty-change-totals) {container-type:inline-size}
+@container (max-width:18rem) {
+  .duty-change-totals :is(th,td) {padding-inline:3px}
+}
+/* At large text sizes, keep each change next to its own heading. */
+@container (max-width:13rem) {
+  .duty-change-totals thead {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .duty-change-totals tbody tr {display:block;padding-block:.4em;border-top:1px solid var(--sy-line)}
+  .duty-change-totals tbody :is(th,td) {display:block;padding:.1em 0;border:0}
+  .duty-change-totals tbody td {display:grid;grid-template-columns:minmax(0,1fr) fit-content(52%);gap:.4em;align-items:baseline}
+  .duty-change-key {display:block;text-align:start;color:var(--sy-muted)}
+}
 @media(prefers-reduced-motion:reduce) {
  .workbench-controls *,body:has(.workbench-controls) .q-dialog * {transition:none!important;animation:none!important;scroll-behavior:auto!important}
 }
