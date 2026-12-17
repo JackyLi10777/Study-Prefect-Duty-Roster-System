@@ -27,6 +27,25 @@ body:has([data-sy-workspace=true]) .sy-app-header::before,body:has([data-sy-work
 [data-sy-workspace=true] .sy-dated-dock .q-btn:not(.q-btn--flat):not(.q-btn--outline) {background:var(--sy-button-primary-bg)!important;color:var(--sy-on-action)!important;border:0;box-shadow:none}
 [data-sy-workspace=true] .sy-dated-dock .q-btn::before {box-shadow:none}
 [data-sy-workspace=true] .sy-dated-receipt {font-size:12px;max-width:100%;margin-top:4px}
+/* Weekly guide: one timeline, one next action. */
+.sy-start {width:min(100%, 52rem);margin:8px auto 0}
+.sy-start-week {display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 16px;padding-block:0 20px;color:var(--sy-muted)}
+.sy-start-week time {color:var(--sy-ink);font-weight:600;line-height:1.35;font-size:clamp(1.25rem,3vw,1.625rem);font-variant-numeric:tabular-nums}
+.sy-start-steps {list-style:none;padding:0;margin:0;border-block-end:1px solid var(--sy-line)}
+.sy-start-steps li {display:grid;align-items:center;grid-template-columns:2rem minmax(0,1fr) auto;gap:10px 16px;padding-block:20px;border-block-start:1px solid var(--sy-line)}
+.sy-start-number {align-self:start;font-size:1rem;line-height:1.6;font-variant-numeric:tabular-nums;color:var(--sy-muted)}
+.sy-start-copy h2 {margin:0;font-size:1.0625rem;font-weight:600;line-height:1.5;letter-spacing:normal}
+.sy-start-copy > div {margin-top:4px;line-height:1.6;text-wrap:pretty;color:var(--sy-muted)}
+.sy-start-steps [aria-current=step] .sy-start-number {font-weight:700;color:var(--sy-role-action)}
+.sy-start #start-reference-map {margin-block:8px}
+.sy-start [data-testid=reference-index] .sy-action {justify-content:flex-start;text-align:start}
+@media(max-width:640px) {
+ .sy-start {margin-block-start:0}
+ .sy-start-week {gap:4px 10px;padding-block-end:12px}
+ .sy-start-week time {font-size:1.125rem}
+ .sy-start-steps li {grid-template-columns:1.5rem minmax(0,1fr);gap:8px 10px;padding-block:12px}
+ .sy-start-steps li > .sy-action {grid-column:2;justify-self:start}
+}
 [data-sy-workspace=true] .sy-dashboard-grid {max-width:960px;margin:0 auto;gap:0!important}
 [data-sy-workspace=true] .sy-workbench,[data-sy-workspace=true] .sy-dashboard-history {
   background:var(--sy-v2-rail);border:0;box-shadow:none;border-radius:0;padding:24px;

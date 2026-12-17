@@ -12,6 +12,7 @@ from nicegui_app.access_context import AccessMode
 from nicegui_app.runtime import current_page_context, get_member_portal
 from nicegui_app.ui.business_labels import business_label
 from nicegui_app.ui.html_safety import attr
+from nicegui_app.ui.page_shared import _next_monday
 from nicegui_app.ui.i18n import day_label, t, toggle_locale
 from nicegui_app.ui.member_surface import L, surface as _surface
 from nicegui_app.ui.reference_details import reference_details
@@ -106,8 +107,7 @@ def _head_roster_panel(portal, protected, parent):
                 opening_confirm.set_value(False);publish_confirm.set_value(False)
                 policy_view.clear();workspace.clear()
                 if trial:present_phase('setup')
-            today = date.today()
-            monday_value = today+timedelta(days=(7-today.weekday())%7)
+            monday_value = _next_monday()
             monday = ui.input(L('週一日期', 'Monday'), value=monday_value.isoformat(), on_change=changed).props('type=date data-testid=head-roster-week').classes('w-full')
             closed_dates, offered_dates, closed_checks = set(), set(), []
             closed_week, updating_closed = None, False

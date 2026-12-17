@@ -37,6 +37,7 @@ def resolve_dashboard_next_action(
             "flow_directory_ready", "attention", "open_prefects", "/prefects", "groups"
         )
 
+    planner = f"/rosters?week={week_start.isoformat()}"
     record = selected_week
     if (record is None and latest_week is not None
             and str(latest_week.get("weekStart")) == week_start.isoformat()
@@ -44,12 +45,12 @@ def resolve_dashboard_next_action(
         record = latest_week
     if record is None or str(record.get("weekStart")) != week_start.isoformat():
         return DashboardNextAction(
-            "dashboard_no_active_week", "action", "create_draft", "/rosters", "edit_calendar"
+            "dashboard_no_active_week", "action", "create_draft", planner, "edit_calendar"
         )
     status = record.get("status")
     if status == "withdrawn":
         return DashboardNextAction(
-            "withdrawn", "attention", "create_draft", "/rosters", "edit_calendar"
+            "withdrawn", "attention", "create_draft", planner, "edit_calendar"
         )
     if status not in {"draft", "published"}:
         raise ValueError("Unknown Dashboard roster status.")

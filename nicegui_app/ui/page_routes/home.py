@@ -8,7 +8,6 @@ from nicegui_app.ui.date_display import date_range_text
 from nicegui import run, ui
 from nicegui.elements.mixins.text_element import TextElement
 
-from nicegui_app.config import CANONICAL_PUBLIC_URL
 from nicegui_app.observability import record_operator_failure
 from nicegui_app.ui.components import action
 from nicegui_app.ui.dashboard_flow import resolve_dashboard_next_action
@@ -37,8 +36,8 @@ from nicegui_app.ui.reading_navigation import ReadingNavigation, reading_toc
 from nicegui_app.ui.search_suggestions import attach_loaded_suggestions
 from nicegui_app.ui.shell import page_shell
 
-@ui.page("/")
-def dashboard_page() -> None:
+
+def _weekly_overview():
     workflow = get_workflow()
     week_start = _next_monday()
     summary = workflow.dashboard_summary(week_start)
@@ -52,6 +51,12 @@ def dashboard_page() -> None:
         selected_week=selected_week,
         latest_week=latest,
     )
+    return week_start, latest, next_action
+
+
+@ui.page("/")
+def dashboard_page() -> None:
+    week_start, latest, next_action = _weekly_overview()
     with page_shell("/"):
         with ui.row().classes("sy-dashboard-grid w-full items-stretch"):
             with ui.element("section").classes("sy-workbench grow min-w-0").props(
@@ -117,73 +122,69 @@ def dashboard_alias() -> None:
 
 @ui.page("/getting-started")
 def getting_started_page() -> None:
-    workflow = get_workflow()
-    week_start = _next_monday()
-    summary = workflow.dashboard_summary(week_start)
-    has_prefects = summary["hasPrefects"]
-    selected_week = summary["selectedWeek"]
-    recent = summary["recentWeeks"]
-    next_action = resolve_dashboard_next_action(
-        has_prefects=has_prefects, week_start=week_start,
-        selected_week=selected_week, latest_week=recent[0] if recent else None,
-    )
+    week_start, _, next_action = _weekly_overview()
+    needs_directory = next_action.action_key == "open_prefects"
+    published = next_action.status_key == "published"
+    has_draft = next_action.action_key == "flow_open_draft"
+    if published:
+        steps = (("start_published", "start_export"), ("start_adjust", "start_cover"))
+        current_step = 1
+    else:
+        draft_note = "start_replace" if next_action.status_key == "withdrawn" else "start_leave"
+        steps = (
+            ("start_people", "start_import" if needs_directory else "start_check_people"),
+            ("start_saved", "start_resume") if has_draft else ("start_plan", draft_note),
+            ("start_publish", "start_review"),
+        )
+        current_step = 1 if needs_directory else (3 if has_draft else 2)
+
     with page_shell("/getting-started"):
         navigation = ReadingNavigation()
-        with ui.element("section").classes("w-full max-w-4xl").props("id=start-intro"):
-            with ui.column().classes("gap-2"):
-                ui.label(t("new_user_intro")).classes("text-[var(--sy-muted)] max-w-2xl")
-            ui.label(t(next_action.status_key)).classes("font-semibold mt-3")
-            with ui.row().classes("gap-3 flex-wrap mt-3"):
-                action(t(next_action.action_key), icon=next_action.icon,
-                       on_click=lambda: navigate_to(next_action.destination), test_id="start-next-action")
-                action(t("operator_guide"), icon="help", on_click=lambda: navigate_to("/guide"), variant="quiet")
-        with ui.element("section").classes("flex flex-col gap-4 w-full max-w-4xl").props(
-            f'id=start-first-steps aria-label="{attr(t("start_toc_first_steps"))}"'
-        ):
-            steps = (
-                ("new_user_step_start", "new_user_step_start_detail"),
-                ("new_user_step_prepare", "new_user_step_prepare_detail"),
-                ("new_user_step_week", "new_user_step_week_detail"),
-            )
-            step_states = (
-                "start_step_opened",
-                "start_step_directory_available" if has_prefects else "start_step_directory_missing",
-                next_action.status_key,
-            )
-            for (title_key, detail_key), state_key in zip(steps, step_states, strict=True):
-                with ui.element("article").classes("w-full max-w-3xl py-4 border-b border-[var(--sy-line)]"):
-                    ui.label(t(title_key)).classes("text-lg font-semibold")
-                    ui.label(t(state_key)).classes("text-sm font-semibold text-[var(--sy-muted)]")
-                    ui.label(t(detail_key)).classes("text-sm text-[var(--sy-muted)] mt-1")
-                    if title_key == "new_user_step_start":
-                        ui.label(f"{t('public_address_label')}: {CANONICAL_PUBLIC_URL}").classes(
-                            "font-mono text-sm font-semibold mt-3 break-all"
-                        )
+        with ui.element("section").classes("sy-start").props("id=start-intro"):
+            with ui.element("header").classes("sy-start-week"):
+                ui.label(t("workbench_title"))
+                TextElement(tag="time", text=date_range_text(week_start, week_start + timedelta(days=4))).props(
+                    f"data-testid=start-week datetime={week_start.isoformat()}"
+                )
+            with ui.element("ol").classes("sy-start-steps").props(
+                f'id=start-first-steps aria-label="{attr(t("start_toc_first_steps"))}"'
+            ):
+                for index, (title, detail) in enumerate(steps, 1):
+                    with ui.element("li") as row:
+                        ui.label(f"{index:02}").classes("sy-start-number").props("aria-hidden=true")
+                        with ui.element("div").classes("sy-start-copy"):
+                            ui.html(t(title), tag="h2")
+                            ui.label(t(detail))
+                        if index == current_step:
+                            row.props("aria-current=step")
+                            action(t(next_action.action_key), icon=next_action.icon,
+                                   on_click=lambda: navigate_to(next_action.destination), test_id="start-next-action")
+                        elif published:
+                            action(t("start_adjust_guide"), variant="quiet",
+                                   on_click=lambda: navigate_to("/guide#guide-after-publish"),
+                                   test_id="start-adjust-guide")
+                        elif index == 1:
+                            action(t("start_view_people"), variant="quiet", on_click=lambda: navigate_to("/prefects"),
+                                   test_id="start-view-people")
 
-        reading_toc((("start-first-steps", "start_toc_first_steps"),
-                     ("start-reference-map", "start_toc_reference_map")))
+            def render_reference() -> None:
+                with ui.column().classes("w-full gap-1").props("data-testid=reference-index"):
+                    for icon, label, route in (
+                        ("person_search", "start_help_vacancy", "/guide#guide-issue-vacancy"),
+                        ("update", "start_help_stale", "/guide#guide-issue-stale"),
+                        ("balance", "start_help_fairness", "/guide#guide-fairness-review"),
+                        ("verified_user", "start_help_platform", "/platform"),
+                    ):
+                        action(t(label), icon=icon, variant="quiet",
+                               on_click=lambda destination=route: navigate_to(destination))
 
-        reference_cards = (
-            ("calendar_month", "start_reference_weekly_title", "start_reference_weekly_body", "open_rosters", "/rosters"),
-            ("support", "start_reference_recovery_title", "start_reference_recovery_body", "operator_guide", "/guide"),
-            ("verified_user", "start_reference_trust_title", "start_reference_trust_body", "platform", "/platform"),
-        )
-        def render_reference() -> None:
-            with ui.column().classes("w-full").props("data-testid=reference-index"):
-                ui.label(t("start_reference_copy")).classes("sy-reference-index-copy")
-                for icon, title_key, body_key, action_key, route in reference_cards:
-                    with ui.element("article").classes("w-full py-4 border-b border-[var(--sy-line)]"):
-                        ui.label(t(title_key)).classes("font-semibold")
-                        ui.label(t(body_key)).classes("text-sm leading-6 text-[var(--sy-muted)]")
-                        action(t(action_key), icon=icon, on_click=lambda destination=route: navigate_to(destination),
-                               variant="quiet")
-        with ui.element("section").classes("w-full max-w-4xl").props("id=start-reference-map"):
-            reference_panel = lazy_expansion(t("start_reference_title"), icon="map", test_id="start-reference-details",
-                                             render=render_reference)
-        navigation.register("start-first-steps", lambda: None)
-        navigation.register("start-reference-map", lambda: reference_panel.set_value(True))
-        navigation.install()
-        render_reference_pager(next_=("/guide", "operator_guide"))
+            with ui.element("section").props("id=start-reference-map"):
+                reference_panel = lazy_expansion(t("start_reference_title"), icon="help_outline",
+                                                 test_id="start-reference-details", render=render_reference)
+            navigation.register("start-first-steps", lambda: None)
+            navigation.register("start-reference-map", lambda: reference_panel.set_value(True))
+            navigation.install()
+            render_reference_pager(next_=("/guide", "operator_guide"))
 
 
 @ui.page("/guide")

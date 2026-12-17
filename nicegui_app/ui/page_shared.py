@@ -8,7 +8,7 @@ import math
 import weakref
 from collections.abc import Callable, MutableMapping
 from dataclasses import dataclass, replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from functools import partial
 from time import perf_counter
 from typing import TYPE_CHECKING, Any, TypeVar
@@ -223,7 +223,7 @@ def _show_committed_without_backup(reference: str, *, recovery_required: bool = 
 
 
 def _next_monday() -> date:
-    today = date.today()
+    today = datetime.now(timezone(timedelta(hours=8))).date()
     return today + timedelta(days=(-today.weekday()) % 7)
 
 
