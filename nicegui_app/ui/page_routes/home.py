@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 from nicegui_app.ui.date_display import date_range_text
 from nicegui import run, ui
 from nicegui.elements.mixins.text_element import TextElement
@@ -59,7 +61,7 @@ def dashboard_page() -> None:
                     ui.html(t("workbench_title"), tag="h2").classes("sy-workbench-title").props(
                         "id=dashboard-workbench-title"
                     )
-                    TextElement(tag="time", text=f"{t('week_start')}: {date_range_text(week_start, week_start)}").classes(
+                    TextElement(tag="time", text=date_range_text(week_start, week_start + timedelta(days=4))).classes(
                         "text-sm text-[var(--sy-muted)]"
                     ).props(f"data-testid=dashboard-week-start datetime={week_start.isoformat()}")
                     _tone_badge(t(next_action.status_key), next_action.tone)
@@ -73,24 +75,24 @@ def dashboard_page() -> None:
             with ui.element("aside").classes("sy-dashboard-history").props(
                 "aria-labelledby=dashboard-history-title data-testid=dashboard-history"
             ):
-                with ui.row().classes("sy-dashboard-history-header w-full items-start justify-between gap-3"):
-                    with ui.column().classes("gap-1 min-w-0"):
-                        ui.html(t("roster_workflow_history"), tag="h2").classes("sy-dashboard-history-title").props(
-                            "id=dashboard-history-title"
-                        )
-                if not recent_weeks:
+                with ui.element("header").classes("sy-dashboard-history-header"):
+                    ui.html(t("dashboard_archive"), tag="h2").classes("sy-dashboard-history-title").props(
+                        "id=dashboard-history-title"
+                    )
+                if latest is None:
                     with ui.element("div").classes("sy-dashboard-history-empty").props("role=status"):
                         ui.icon("event_note").classes("sy-dashboard-history-empty-icon").props("aria-hidden=true")
                         with ui.column().classes("gap-1 min-w-0"):
                             ui.label(t("no_rosters")).classes("sy-dashboard-history-empty-title")
                 else:
-                    with ui.element("ul").classes("sy-dashboard-history-list"):
-                        for week in recent_weeks[:1]:
+                    if next_action.destination != f"/rosters/{latest['id']}":
+                        with ui.element("ul").classes("sy-dashboard-history-list"):
                             with ui.element("li").classes("sy-dashboard-history-item"):
                                 with ui.row().classes("w-full items-start justify-between gap-3 no-wrap"):
                                     with ui.column().classes("gap-1 min-w-0"):
-                                        ui.label(date_range_text(week["weekStart"], week["weekStart"])).classes("sy-dashboard-history-week")
-                                    status = str(week["status"])
+                                        start = latest["weekStart"]
+                                        ui.label(date_range_text(start, start + timedelta(days=4))).classes("sy-dashboard-history-week")
+                                    status = str(latest["status"])
                                     _tone_badge(
                                         t("published") if status == "published" else t("withdrawn") if status == "withdrawn" else t("draft"),
                                         "stable" if status == "published" else "attention" if status == "withdrawn" else "action",
@@ -98,12 +100,12 @@ def dashboard_page() -> None:
                                 action(
                                     t("view"),
                                     icon="arrow_forward",
-                                    on_click=lambda item=week: navigate_to(f"/rosters/{item['id']}"),
+                                    on_click=lambda item=latest: navigate_to(f"/rosters/{item['id']}"),
                                     variant="quiet",
                                     test_id="dashboard-history-action",
                                     classes="sy-dashboard-history-action",
                                 )
-                    action(t("roster_workflow_history"), icon="history",
+                    action(t("dashboard_all_rosters"), icon="history",
                         on_click=lambda: navigate_to("/rosters/history"), variant="quiet",
                         test_id="dashboard-all-history", classes="mt-2")
 
@@ -250,7 +252,7 @@ async def operator_guide_page() -> None:
         # Search includes unmounted answers; only this small translated index is
         # eager, not hidden answer controls or a second full table.
         entries = [
-            (anchor, anchor, t(title_key), (guide_text(body_key),))
+            (anchor, anchor, t(title_key), guide_text(body_key).splitlines())
             for anchor, _group_key, sections in groups for title_key, body_key in sections
         ]
         entries.extend(
@@ -274,17 +276,31 @@ async def operator_guide_page() -> None:
                 "role=status aria-live=polite data-testid=guide-no-results"
             ).classes("text-sm text-[var(--sy-muted)]")
             no_results.set_visibility(False)
+            task_links = {
+                'guide-week-start': ('guide_open_draft', '/rosters'),
+                'guide-before-publish': ('guide_open_history', '/rosters/history'),
+                'guide-after-publish': ('guide_open_history', '/rosters/history'),
+                'guide-fairness-review': ('guide_open_fairness', '/prefects?task=fairness'),
+            }
             panels = {}
             for anchor, group, title, paragraphs in entries:
                 if anchor == "guide-issue-vacancy":
                     ui.element("div").props("id=guide-troubleshooting data-testid=guide-troubleshooting")
 
                 def render_answer(values=paragraphs, answer_anchor=anchor) -> None:
+                    target = task_links.get(answer_anchor)
                     for paragraph in values:
                         ui.label(paragraph).classes("text-sm leading-6 whitespace-pre-line text-[var(--sy-muted)]")
-                    if answer_anchor in {'guide-annual-handover', 'guide-issue-backup', 'guide-issue-restore'}:
-                        ui.link(t('open_backup_settings'), '/settings?task=maintenance').classes('min-h-11 inline-flex items-center').props(
-                            f'data-testid=guide-maintenance-{answer_anchor}')
+                    if target:
+                        label, path = target
+                        key = 'task'
+                    elif answer_anchor in {'guide-annual-handover', 'guide-issue-backup', 'guide-issue-restore'}:
+                        label, path = 'open_backup_settings', '/settings?task=maintenance'
+                        key = 'maintenance'
+                    else:
+                        return
+                    ui.link(t(label), path).classes('min-h-11 inline-flex items-center sy-fg-action font-semibold').style(
+                        'text-underline-offset: .25em').props(f'data-testid=guide-{key}-{answer_anchor}')
 
                 with ui.element("section").classes("w-full").props(f"id={anchor}"):
                     panels[anchor] = lazy_expansion(title, icon="help_outline",

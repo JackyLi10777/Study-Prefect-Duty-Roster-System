@@ -55,7 +55,7 @@ MESSAGES = {'current_rosters': {'zh-HK': '目前週表', 'en': 'Current rosters'
  'assist_assignment_mode_constraints': {'zh-HK': '兩種模式均只會選擇可當值且當日沒有請假的助理首席導學風紀；其他角色不可擔任 Assist. in charge。',
                                         'en': 'Both modes use only Assistant Head Study Prefects who are available and not on leave that day; no other role may serve Assist. in charge.'},
  'assist_assignment_mode_used': {'zh-HK': 'Assist. in charge 模式：{mode}', 'en': 'Assist. in charge mode: {mode}'},
- 'create_draft': {'zh-HK': '生成並儲存草稿', 'en': 'Generate and save draft'},
+ 'create_draft': {'zh-HK': '開始排表', 'en': 'Plan a roster'},
  'draft_saved': {'zh-HK': '草稿已自動儲存並完成備份。', 'en': 'Draft saved automatically and backed up.'},
  'published': {'zh-HK': '已發布', 'en': 'Published'},
  'withdrawn': {'zh-HK': '已撤回', 'en': 'Withdrawn'},

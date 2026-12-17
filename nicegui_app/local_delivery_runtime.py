@@ -43,7 +43,8 @@ def run_local(contract, secret):
         app.add_middleware(LocalOperationsMiddleware, owner=operations)
         app.state.service_weave_local_delivery = {"profile": "local-delivery", "syntheticOnly": True,
             "contextId": identities["contextId"], "port": contract["port"]}
-        run()
+        # The owner quiesces writes before shutdown and checks process exit independently.
+        run(bounded_shutdown=True)
     finally:
         try:
             if registry is not None:
