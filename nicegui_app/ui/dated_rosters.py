@@ -35,8 +35,8 @@ from nicegui_app.ui.roster_ui_common import (
     show_backup_recovery,
 )
 from nicegui_app.ui.roster_tasks import (
-    render_hub_navigation, render_saved_heading, render_editor_context, render_empty_history,
-    detail_destination, return_destination, history_context, render_summary_identity,
+    render_hub_navigation, render_saved_heading, render_editor_context, render_saved_rosters,
+    detail_destination, return_destination, history_context,
     dates_text, snapshot_version_text, render_snapshot_identity,
 )
 
@@ -753,22 +753,7 @@ def render_hub(*, history=False, page=1, mode="weekly"):
             if ui.context.client.request.query_params.get('task') == 'leave':
                 options.open()
         else:
-            entries = workflow.dated_roster_summaries(page=page, lookahead=True)
-            with ui.element('section').classes('sy-saved-rosters w-full'):
-                render_saved_heading(history=True)
-                if not entries:
-                    render_empty_history('weekly')
-                for item in entries[:20]:
-                    with ui.row().classes("sy-saved-roster-row w-full items-center justify-between"):
-                        render_summary_identity(item)
-                        ui.button(L("查看", "View"), on_click=lambda entry=item: navigate_to(
-                            detail_destination(entry.route_id, from_task='history', page=page))).props(
-                                "outline no-caps data-testid=roster-open-summary")
-            with ui.row():
-                if page > 1:
-                    ui.button(L("上一頁", "Previous"), on_click=lambda: navigate_to(f"/rosters/history?page={page-1}")).props("flat")
-                if len(entries) > 20:
-                    ui.button(L("下一頁", "Next"), on_click=lambda: navigate_to(f"/rosters/history?page={page+1}")).props("flat")
+            render_saved_rosters(workflow, 'weekly', page=page, history=True, navigate=navigate_to)
 
 
 def render_detail(identity: str, *, adjustment=False, from_task='', page=1):

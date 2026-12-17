@@ -20,8 +20,7 @@ from nicegui_app.ui.page_shared import _OPERATION_FAILED
 from nicegui_app.ui.roster_context import roster_shell as page_shell
 from nicegui_app.ui.business_labels import business_label, display_business_name
 from nicegui_app.ui.roster_tasks import (
-    render_hub_navigation, render_saved_heading, render_empty_history,
-    render_summary_identity, detail_destination,
+    render_hub_navigation, render_saved_rosters,
 )
 
 
@@ -36,21 +35,7 @@ def render_cp_hub(*, history=False, page=1):
                 ui.button(L("建立名冊", "Set up directory"), on_click=lambda: navigate_to("/prefects"))
                 return
             render_creation(workflow)
-        render_saved_heading(history=history)
-        entries = workflow.dated_roster_summaries(mode="cp", page=page)
-        if history and not entries:
-            render_empty_history('cp')
-        for item in entries if history else entries[:1]:
-            with ui.row().classes("w-full justify-between items-center border-b py-3"):
-                render_summary_identity(item)
-                ui.button(L("查看", "View"), on_click=lambda value=item: navigate_to(
-                    detail_destination(value.route_id, from_task='history' if history else '', page=page))).props("outline")
-        if history:
-            with ui.row():
-                if page > 1:
-                    ui.button(L("上一頁", "Previous"), on_click=lambda: navigate_to(f"/rosters/history?mode=cp&page={page-1}")).props("flat")
-                if len(entries) == 20:
-                    ui.button(L("下一頁", "Next"), on_click=lambda: navigate_to(f"/rosters/history?mode=cp&page={page+1}")).props("flat")
+        render_saved_rosters(workflow, 'cp', page=page, history=history, navigate=navigate_to)
 
 
 def render_cp_settings(identity, expected_version):
