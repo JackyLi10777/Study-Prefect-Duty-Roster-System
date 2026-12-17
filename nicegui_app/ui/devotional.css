@@ -292,6 +292,10 @@ body:has(.sy-devotional-reader) {
 .sy-devotional-reader .sy-devotional-details:has(.q-item[aria-expanded=true]) {
   min-height: calc(100svh - 6rem);
 }
+.sy-devotional-reader .sy-devotional-details .q-expansion-item {
+  background: transparent;
+  border-radius: 0;
+}
 .sy-devotional-reader .sy-devotional-details .q-expansion-item > .q-expansion-item__container > .q-item {
   min-height: 4.25rem;
   padding: .75rem 0;
@@ -303,7 +307,15 @@ body:has(.sy-devotional-reader) {
 }
 .sy-devotional-details .q-item__section--side { min-width: 0; color: var(--reading-gold); }
 .sy-devotional-details .q-item__section--main { min-width: 0; }
+/* Keep the reading line height over the layered Quasar 1.2em label rule. */
+@layer components {
+  .sy-devotional-details .q-item__label {
+    line-height: inherit !important;
+    text-wrap: balance;
+  }
+}
 .sy-devotional-reader .sy-devotional-details .q-expansion-item__content { padding: 0; }
+.sy-devotional-details .nicegui-expansion-content { padding: 0 0 1.5rem; }
 .sy-devotional-details-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
