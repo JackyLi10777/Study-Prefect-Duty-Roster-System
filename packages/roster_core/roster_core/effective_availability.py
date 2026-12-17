@@ -77,6 +77,12 @@ class AvailabilityChange:
         return day.weekday() == self.weekday and (self.start is None or self.start <= day <= self.end)
 
 
+# Either restriction prevents a new assignment. Only an exact duty on the
+# current publication can carry forward, subject to its original availability.
+_PAUSED = ("scheduling_paused", "scheduling_continuing")
+_QUESTIONNAIRE = ("questionnaire_ineligible", "questionnaire_continuing")
+
+
 @dataclass(frozen=True)
 class AvailabilityDecision:
     person_id: str
@@ -89,6 +95,7 @@ class AvailabilityDecision:
     membership_id: str | None = None
     membership_version: int = 0
     blocker: str | None = None
+    # Original frozen field for availability before the new-assignment restriction.
     questionnaire_allowed: bool | None = None
     restrictions: tuple[DutyRestriction, ...] = ()
 
@@ -102,17 +109,35 @@ class AvailabilityDecision:
             raise ValueError("Invalid dated availability decision evidence.")
         if (type(self.membership_version) is not int or self.membership_version < 0
                 or (self.membership_id is None) != (self.membership_version == 0)
-                or self.blocker not in {None, "membership_not_effective", "questionnaire_ineligible", "questionnaire_continuing"}
+                or self.blocker not in (None, "membership_not_effective") and not self.blocks_new_assignment
                 or (self.blocker is not None and self.allowed)):
             raise ValueError("Invalid membership eligibility evidence.")
         if (self.questionnaire_allowed is not None and (type(self.questionnaire_allowed) is not bool
-                or self.blocker not in {"questionnaire_ineligible", "questionnaire_continuing"})
-                or self.blocker == "questionnaire_continuing" and self.questionnaire_allowed is None):
-            raise ValueError("Continuing questionnaire evidence requires its underlying availability.")
+                or not self.blocks_new_assignment)
+                or self.continuing and self.questionnaire_allowed is None):
+            raise ValueError("Continuing duty evidence requires its underlying availability.")
+
+    @property
+    def scheduling_paused(self):
+        return self.blocker in _PAUSED
+
+    @property
+    def blocks_new_assignment(self):
+        return self.scheduling_paused or self.blocker in _QUESTIONNAIRE
+
+    @property
+    def continuing(self):
+        return self.blocker in (_PAUSED[1], _QUESTIONNAIRE[1])
+
+    def for_publication(self, retained):
+        if not self.blocks_new_assignment:
+            return self
+        from dataclasses import replace
+        blocked, continuing = _PAUSED if self.scheduling_paused else _QUESTIONNAIRE
+        return replace(self, blocker=continuing if retained and self.questionnaire_allowed is not None else blocked)
 
     def permits(self, continuing):
-        return self.allowed or bool(continuing and self.blocker == "questionnaire_continuing"
-                                    and self.questionnaire_allowed)
+        return self.allowed or bool(continuing and self.continuing and self.questionnaire_allowed)
 
     def payload(self):
         result = [self.person_id, self.duty_date.isoformat(), self.allowed, self.sequence,
@@ -233,13 +258,13 @@ def available_for_seat(person, key, schedule, *, rule_profile="weekly", continui
 def membership_allows_date(person, day, *, continuing=False):
     """Weekday consent/retention cannot manufacture membership eligibility."""
     return person.dated_availability is None or any(item.duty_date == day
-        and (item.blocker is None or continuing and item.blocker == "questionnaire_continuing")
+        and (item.blocker is None or continuing and item.continuing)
         for item in person.dated_availability)
 
 
-def questionnaire_blocks_new_assignment(person, day):
+def blocks_new_assignment(person, day):
     return person.dated_availability is not None and any(item.duty_date == day
-        and item.blocker in {"questionnaire_ineligible", "questionnaire_continuing"}
+        and item.blocks_new_assignment
         for item in person.dated_availability)
 
 

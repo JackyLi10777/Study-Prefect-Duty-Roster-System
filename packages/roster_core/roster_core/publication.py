@@ -154,9 +154,9 @@ class OrdinaryContribution:
     sources: tuple[OccupiedSeat, ...]
 
 
-def _questionnaire_markers(plan):
+def _continuing_markers(plan):
     return {(person.id, item.duty_date) for person in plan.people
-        for item in person.dated_availability or () if item.blocker == "questionnaire_continuing"}
+        for item in person.dated_availability or () if item.continuing}
 
 
 def continuing_duty_fact(value, cell):
@@ -166,19 +166,19 @@ def continuing_duty_fact(value, cell):
 
 
 def _validate_questionnaire_continuity(previous, current):
-    markers = _questionnaire_markers(current.plan)
+    markers = _continuing_markers(current.plan)
     if not markers:
         return
     if (previous is None or previous.status != "published" or current.identity != previous.identity
             or current.version != previous.version + 1 or current.operation in {"published", "republished"}):
-        raise PublicationError("Questionnaire continuation requires the immediately preceding published version.")
+        raise PublicationError("Duty continuation requires the immediately preceding published version.")
     before = {cell.key: cell for cell in previous.plan.cells if cell.state == "assigned"}
     for cell in current.plan.cells:
         if cell.state != "assigned" or (cell.prefect_id, cell.key.duty_date) not in markers:
             continue
         original = before.get(cell.key)
         if original is None or continuing_duty_fact(previous, original) != continuing_duty_fact(current, cell):
-            raise PublicationError("Questionnaire continuation cannot move, restore or change an assignment's person, service or room.")
+            raise PublicationError("Duty continuation cannot move, restore or change an assignment's person, service or room.")
 
 
 def continuing_questionnaire_people(current, changes, people):
@@ -189,7 +189,7 @@ def continuing_questionnaire_people(current, changes, people):
     resolver, so actual membership, dated restrictions, leave and occupancy
     retain their ordinary enforcement.
     """
-    from .effective_availability import questionnaire_blocks_new_assignment
+    from .effective_availability import blocks_new_assignment
     validate_publication(current)
     if current.status != "published" or type(changes) is not dict:
         raise PublicationError("Continuing assignments require a current published plan and explicit changes.")
@@ -201,8 +201,8 @@ def continuing_questionnaire_people(current, changes, people):
         if old is None:
             raise PublicationError("Choose an existing published seat.")
         if identity is not None and identity != old.prefect_id and identity in by_person:
-            if questionnaire_blocks_new_assignment(by_person[identity], key.duty_date):
-                raise PublicationError("A pending questionnaire cannot authorize a new or restored recipient.")
+            if blocks_new_assignment(by_person[identity], key.duty_date):
+                raise PublicationError("This person is not eligible for a new or restored assignment.")
     continuing = {(cell.prefect_id, cell.key.duty_date) for cell in current.plan.cells
         if cell.state == "assigned" and changes.get(cell.key, cell.prefect_id) == cell.prefect_id}
     result = []
@@ -210,13 +210,9 @@ def continuing_questionnaire_people(current, changes, people):
         if person.dated_availability is None:
             result.append(person)
             continue
-        facts = []
-        for item in person.dated_availability:
-            if item.blocker in {"questionnaire_ineligible", "questionnaire_continuing"}:
-                retained = (person.id, item.duty_date) in continuing and item.questionnaire_allowed is not None
-                item = replace(item, blocker="questionnaire_continuing" if retained else "questionnaire_ineligible")
-            facts.append(item)
-        result.append(replace(person, dated_availability=tuple(facts)))
+        facts = tuple(item.for_publication((person.id, item.duty_date) in continuing)
+                      for item in person.dated_availability)
+        result.append(replace(person, dated_availability=facts))
     return tuple(result)
 
 
@@ -230,10 +226,10 @@ def validate_publication(value):
         validate_draft(value.plan)
         if value.plan.exceptions.reopened and value.operation in {"published", "republished"}:
             raise PublicationError("Only a later seat correction may reopen a published seat.")
-        markers = _questionnaire_markers(value.plan)
+        markers = _continuing_markers(value.plan)
         assigned_dates = {(cell.prefect_id, cell.key.duty_date) for cell in value.plan.cells if cell.state == "assigned"}
         if markers and (value.operation in {"published", "republished"} or not markers <= assigned_dates):
-            raise PublicationError("Questionnaire continuation is restricted to continuing published assignments.")
+            raise PublicationError("Duty continuation is restricted to continuing published assignments.")
         if isinstance(value.plan, WeeklyDraft):
             from .daily_assist import validate_choices
             validate_choices(value.plan, require_assignments=True)

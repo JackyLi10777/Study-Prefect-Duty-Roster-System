@@ -388,9 +388,10 @@ class DatedDraftWorkflowMixin(CpWorkflowMixin, CustomWorkflowMixin):
         from nicegui_app.persistence.policy_calendar_models import PolicyCalendarRecord
         from nicegui_app.persistence.models import (AvailabilityCollectionCurrentRecord,
             AvailabilityResponseCurrentRecord, AvailabilityApplicationRecord)
+        from nicegui_app.services.effective_availability import SCHEDULING_CHANGE
         statements = (
             select(OperationCommandRecord.command_id).where(
-                OperationCommandRecord.operation_type == "head_nonservice_corrected",
+                OperationCommandRecord.operation_type.in_(("head_nonservice_corrected", SCHEDULING_CHANGE)),
                 OperationCommandRecord.status == "committed").order_by(OperationCommandRecord.command_id),
             select(PolicyCalendarRecord.year_start, func.max(PolicyCalendarRecord.revision))
                 .group_by(PolicyCalendarRecord.year_start).order_by(PolicyCalendarRecord.year_start),

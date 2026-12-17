@@ -1791,7 +1791,7 @@ async def _read_publish_reviews(workflow, reviewed, entry, *, reconcile=True, on
     initial_review = None
     review_exception = getattr(workflow, "initial_publication_exception_review", None)
     if (review_exception is not None and getattr(workflow, "can_review_initial_publication_exception", False)
-            and not entry.publication_id and return_review["ready"]
+            and not entry.publication_id and return_review["ready"] and not return_review.get("schedulingBlockers")
             and return_review.get("routingBackupStatus") != "pending"):
         initial_review = await _run(lambda: review_exception(reviewed.schedule_id, expected_draft_version=reviewed.version),
                                     on_denied=on_denied)
@@ -2126,7 +2126,7 @@ def _render_publish_dialog(workflow, editor, entry, receipt, reviewed, generatio
         def draw_requirements():
             nonlocal routing_pending, selected_returns, return_consent, override, override_reason, hard_blockers, prior_bases
             warnings = initial_review["warnings"] if initial_review else []
-            blockers = initial_review["blockers"] if initial_review else []
+            blockers = initial_review["blockers"] if initial_review else return_review.get("schedulingBlockers", [])
             external = initial_review["externalOverlaps"] if initial_review else []
             hard_blockers = [row for row in blockers if row["rules"] != ["pending_return"] or warnings]
             routing_pending = return_review.get("routingBackupStatus") == "pending"
@@ -2428,6 +2428,7 @@ def _render_publish_dialog(workflow, editor, entry, receipt, reviewed, generatio
 def _initial_publication_findings(warnings, blockers, *, draft):
     labels = {
         "vacancy": L("仍有崗位尚欠人手", "A required duty is still unfilled"),
+        "scheduling_paused": L("已暫停編更。請改派其他風紀，或先恢復編更。", "Scheduling paused. Choose another prefect or resume scheduling first."),
         "membership_or_questionnaire": L("當日隊籍或可當值日登記未符合要求", "Membership or the availability form does not meet the requirements for this date"),
         "person_changed": L("姓名紀錄已變，須重新核對草稿", "The recorded name changed; review the draft again"),
         "external_overlap": L("與外隊正式當值重疊", "Overlaps an external hard duty"),

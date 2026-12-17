@@ -7,6 +7,7 @@ def candidate_reason_labels():
         "role": L("不符合這項服務的當值資格", "Does not meet this service's duty eligibility"),
         "training": L("當值日未有有效培訓紀錄", "No valid training record on this duty date"),
         "weekday": L("這天或這項當值不符合個人可當值設定", "Unavailable under this date's availability rules"),
+        "scheduling_paused": L("已暫停編更", "Scheduling paused"),
         "membership": L("此日期沒有有效隊籍", "No effective membership on this date"),
         "leave": L("本日已記錄不可當值", "Unavailable on this date"),
         "occupied": L("本日已有其他有效安排", "Another effective assignment on this date"),

@@ -475,3 +475,47 @@ def test_home_uses_dated_membership_after_directory_selection_changes(setup, hea
     assert student.availability_collections().entry(registry.identifier)['state'] == 'activation_required'
     student.activate(command_id='dated-appointment', expected_registration=review['fingerprint'])
     assert student.status()['status'] == 'active'
+
+
+def test_head_can_pause_scheduling_without_disabling_an_account(setup, head_collection):
+    from datetime import timedelta
+    from nicegui_app.services.effective_availability import resolve
+
+    workflow, head, _ = head_collection
+    person = setup[2]('測試暫停', 'pause@example.test')['id']
+    prefect = setup[3]('pause@example.test')
+    prefect.activate(command_id='activate-prefect')
+    original = prefect.my_availability()
+    state = head.head_person_availability(person)['scheduling']
+    key = state['membershipId']
+    with workflow._session() as session:
+        start = session.get(TeamMembershipRecord, key).starts_on
+        monday = start + timedelta(days=(-start.weekday()) % 7)
+
+    def availability(profile):
+        with workflow._session() as session:
+            return resolve(session, team_id='study_prefects', rule_profile=profile,
+                           baselines={person: ()}, dates=[monday]).decisions[0]
+
+    assert availability('weekly').allowed and availability('cp').allowed
+    pause = dict(membership_id=key, expected_revision=0, paused=True, command_id='pause-once')
+    with pytest.raises(PermissionError):
+        prefect.set_head_scheduling_paused(person, **pause)
+    with pytest.raises(WorkflowConflictError):
+        head.set_head_scheduling_paused(person, **dict(pause, membership_id='different-year'))
+    saved = head.set_head_scheduling_paused(person, **pause)
+    assert not saved['replayed'] and head.set_head_scheduling_paused(person, **pause)['replayed']
+    assert prefect.status()['status'] == 'active'
+    assert prefect.my_availability() == dict(original, schedulingPaused=True)
+    assert [row['id'] for row in head.head_availability_people(paused_only=True)['items']] == [person]
+    for profile in ('weekly', 'cp'):
+        decision = availability(profile)
+        assert not decision.allowed and decision.blocker == 'scheduling_paused'
+    head.set_head_scheduling_paused(person, membership_id=key, expected_revision=1,
+                                    paused=False, command_id='resume-once')
+    with pytest.raises(WorkflowConflictError):
+        head.set_head_scheduling_paused(person, **dict(pause, command_id='stale-screen'))
+    assert head.set_head_scheduling_paused(person, **pause)['replayed']
+    assert not head.head_availability_people(paused_only=True)['items']
+    assert prefect.my_availability() == original
+    assert availability('weekly').allowed and availability('cp').allowed

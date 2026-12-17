@@ -30,6 +30,7 @@ from nicegui_app.services.workflow_types import PrefectInput, WorkflowConflictEr
 from nicegui_app.services.member_dated_availability import DatedAvailabilityMixin, restriction_release_window
 from nicegui_app.services.head_dated_availability import HeadDatedAvailabilityMixin
 from nicegui_app.services.member_authorization import member_business_time
+from nicegui_app.services.effective_availability import SCHEDULING_CHANGE, scheduling_states
 
 
 def _json(value):
@@ -243,7 +244,7 @@ class MemberAvailability(DatedAvailabilityMixin, HeadDatedAvailabilityMixin):
         # Keep the same marker for indistinguishable classmates across searches,
         # pages, the individual editor and the final batch review.
         peers = (person.name_zh, person.class_name)
-        return select(person.id, person.name_zh, person.class_name,
+        return select(person.id, person.name_zh, person.class_name, person.membership_id,
             func.count().over(partition_by=peers).label("peer_count"),
             func.row_number().over(partition_by=peers, order_by=person.id).label("peer_number")).where(
                 person.active.is_(True), person.team_id == "study_prefects", person.year_start == year,
@@ -255,7 +256,7 @@ class MemberAvailability(DatedAvailabilityMixin, HeadDatedAvailabilityMixin):
             people.c.peer_count > 1, people.c.id.in_(identities)))
         return {identity: f"{number:02d}" for identity, number in pairs}
 
-    def head_people(self, *, query="", page=1):
+    def head_people(self, *, query="", page=1, paused_only=False):
         self.portal._guard()
         if type(query) is not str or len(query) > 100:
             raise ValueError("Search using at most 100 characters.")
@@ -267,10 +268,18 @@ class MemberAvailability(DatedAvailabilityMixin, HeadDatedAvailabilityMixin):
             if query.strip():
                 statement = statement.where(or_(directory.c.name_zh.contains(query.strip(), autoescape=True),
                     directory.c.class_name.contains(query.strip(), autoescape=True)))
+            if paused_only:
+                states = scheduling_states(session, session.scalars(
+                    statement.with_only_columns(directory.c.membership_id)))
+                paused = [key for key, state in states.items() if state["paused"]]
+                statement = statement.where(directory.c.membership_id.in_(paused))
             result = self._page(session, statement.order_by(directory.c.name_zh, directory.c.id), page)
-            result["items"] = tuple({"id": identity, "name": name, "className": class_name,
-                **({"matchCode": f"{number:02d}"} if count > 1 else {})}
-                for identity, name, class_name, count, number in result["items"])
+            if not paused_only:
+                states = scheduling_states(session, (row.membership_id for row in result["items"]))
+            result["items"] = tuple({"id": row.id, "name": row.name_zh, "className": row.class_name,
+                "scheduling": states[row.membership_id],
+                **({"matchCode": f"{row.peer_number:02d}"} if row.peer_count > 1 else {})}
+                for row in result["items"])
             return result
 
     def _head_targets(self, session, identities):
@@ -301,8 +310,32 @@ class MemberAvailability(DatedAvailabilityMixin, HeadDatedAvailabilityMixin):
             questionnaire = scheduling_status(session, person.membership_id)
             markers = self._name_markers(session, person.year_start, [person.id])
             return {"id": person.id, "name": person.name_zh, "days": effective_days(session, person.id), "version": person.version,
+                "scheduling": scheduling_states(session, [person.membership_id])[person.membership_id],
                 **({"matchCode": markers[person.id], "className": person.class_name} if markers else {}),
                 **({'questionnaire': questionnaire} if questionnaire['managed'] else {})}
+
+    def set_scheduling_paused(self, person_id, *, membership_id, expected_revision, paused, command_id):
+        """Change new scheduling only. Leave account access, availability and issued duties intact."""
+        if type(paused) is not bool or type(expected_revision) is not int or expected_revision < 0:
+            raise ValueError("Choose a scheduling state and its current revision.")
+
+        def authorize(session):
+            _, person = self._head_target(session, person_id)
+            if person.membership_id != membership_id:
+                raise WorkflowConflictError("Review the current school-year membership before saving.")
+
+        def action(session):
+            current = scheduling_states(session, [membership_id])[membership_id]
+            if current["revision"] != expected_revision or current["paused"] == paused:
+                raise WorkflowConflictError("Scheduling changed. Review this prefect again.")
+            from nicegui_app.persistence.member_exchanges import mark_recheck_people
+            mark_recheck_people(session, (person_id,))
+            return dict(operation=SCHEDULING_CHANGE, personId=person_id, scheduling=dict(
+                membershipId=membership_id, paused=paused, revision=expected_revision + 1))
+
+        return self.portal._observed_command(SCHEDULING_CHANGE, command_id,
+            dict(personId=person_id, membershipId=membership_id, expectedRevision=expected_revision, paused=paused),
+            action, study_head=True, authorize_before_claim=authorize)
 
     @staticmethod
     def _scope_impacts(session, preview, year):

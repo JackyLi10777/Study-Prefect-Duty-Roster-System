@@ -10,6 +10,7 @@ def membership_chrome(protected, *, roles=None):
              (L('使用說明', 'Help'), '/members/help')]
     if has_study_work_access(roles):
         links.insert(0, (L('Head 工作台', 'Head workbench'), '/members/head'))
+        links.insert(1, (L('暫停或恢復編更', 'Pause or resume scheduling'), '/members/head/availability/manage'))
     review_chrome(protected, L('新學年隊籍', 'New school-year membership'), tuple(links))
     ui.add_css(Path(__file__).with_suffix('.css').read_text(encoding='utf8'))
     protected.classes('head-settings-workbench')
