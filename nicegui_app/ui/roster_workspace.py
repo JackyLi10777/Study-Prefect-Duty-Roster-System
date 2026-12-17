@@ -315,7 +315,7 @@ class RosterWorkspace(Element, component="roster_workspace.js"):
             "close": L("關閉編輯", "Close editor"), "search": L("搜尋人員與資格", "Search people and eligibility"),
             "loading": L("正在取得合資格人員…", "Loading eligible people…"),
             "empty": L("暫無合資格人選。可查看原因，或先留空缺。", "There are no eligible prefects. Check why or leave the duty vacant."),
-            "noMatch": L("沒有符合搜尋的人員；原有候選仍在。", "No people match this search; the eligible choices are retained."),
+            "noMatch": L("找不到相符的風紀。", "No matching prefects."),
             "clearSearch": L("清除搜尋", "Clear search"),
             "ranking": L("適用規則", "Applicable rules"),
             "rankingHint": L("人選及排序依據按目前資料核對。生成時亦會考慮整份更表的其他安排。",

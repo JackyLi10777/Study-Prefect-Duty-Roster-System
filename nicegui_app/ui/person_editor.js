@@ -192,20 +192,20 @@ export default {
   },
   template: `
     <dialog ref="sheet" class="sy-person-editor" @cancel.prevent="requestFinish('close')" @close="nativeClosed" @click="backdropClick"
-      style="width:100%;max-width:36rem;max-height:90dvh;margin:auto auto 0;top:auto;bottom:0;border:0;padding:0;border-radius:20px 20px 0 0;color:inherit;background:var(--sy-surface)"
+      style="width:100%;max-width:36rem;max-height:min(90dvh,var(--sy-visual-viewport-height,100dvh));margin:auto auto 0;top:auto;bottom:var(--sy-visual-viewport-bottom-inset,0px);border:0;padding:0;border-radius:20px 20px 0 0;color:inherit;background:var(--sy-surface)"
       aria-modal="true" :aria-labelledby="'person-editor-title-' + $attrs.id"
       data-testid="prefect-editor-sheet" :data-person-id="owner?.personId" :data-generation="owner?.generation">
-      <div style="width:100%;max-width:36rem;max-height:90dvh;overflow:auto;padding:20px;padding-bottom:max(20px,env(safe-area-inset-bottom))"
+      <div style="width:100%;max-width:36rem;max-height:inherit;overflow:auto;overscroll-behavior:contain;padding:20px;padding-bottom:max(20px,env(safe-area-inset-bottom))"
         @compositionstart.capture="composing = true" @compositionend.capture="compositionEnded">
-        <div class="row items-start justify-between q-mb-md">
+        <div class="sy-person-heading">
           <div style="min-width:0;overflow-wrap:anywhere">
-            <h2 :id="'person-editor-title-' + $attrs.id" style="font-size:20px;margin:0">{{owner?.title}}</h2>
+            <h2 :id="'person-editor-title-' + $attrs.id" style="font-size:20px;font-weight:650;line-height:1.4;margin:0">{{owner?.title}}</h2>
             <div>{{owner?.subtitle}}</div>
           </div>
-          <button type="button" :aria-label="labels.close" :disabled="busy" @click="requestFinish('close')" style="min-width:44px;min-height:44px">×</button>
+          <button type="button" :aria-label="labels.close" :disabled="busy" @click="requestFinish('close')" class="sy-person-close">×</button>
         </div>
         <button v-if="hasDetails" type="button" :disabled="busy" :aria-expanded="detailsOpen"
-          @click="toggleDetails" data-testid="person-editor-details" style="min-height:44px;margin-bottom:12px">{{labels.details}}</button>
+          @click="toggleDetails" data-testid="person-editor-details" class="sy-person-details">{{labels.details}}<i class="material-icons" aria-hidden="true">{{detailsOpen ? "expand_less" : "expand_more"}}</i></button>
         <div v-for="field in mountedFields" :key="field.name" v-show="Object.hasOwn(values, field.name) && (!field.secondary || detailsOpen)" :data-editor-field="field.name" class="q-mb-md">
           <label v-if="field.kind === 'text'" style="display:block">{{field.label}}<input :ref="field.name"
             :value="values[field.name]" :disabled="busy" style="display:block;min-height:44px;width:100%;font-size:16px;border:1px solid var(--sy-line);border-radius:8px;padding:8px;color:inherit;background:var(--sy-surface)"
@@ -214,10 +214,12 @@ export default {
             :disabled="busy" @change="event => changed(field.name, event.target.checked)" />{{field.label}}</label>
           <fieldset v-else-if="field.kind === 'multiple' || field.kind === 'choice'" style="border:0;padding:0;margin:0;min-width:0">
             <legend>{{field.label}}</legend>
-            <label v-for="option in field.options" :key="option.value" style="display:inline-flex;align-items:center;gap:6px;min-height:44px;min-width:44px;margin-right:12px"><input
+            <div class="sy-person-options">
+              <label v-for="option in field.options" :key="option.value"><input :aria-label="option.label"
               :type="field.kind === 'multiple' ? 'checkbox' : 'radio'" :name="$attrs.id + '-' + field.name" :disabled="busy"
               :checked="field.kind === 'multiple' ? (values[field.name] || []).includes(option.value) : values[field.name] === option.value"
-              @change="event => field.kind === 'multiple' ? checked(field.name, option.value, event.target.checked) : changed(field.name, option.value)" />{{option.label}}</label>
+              @change="event => field.kind === 'multiple' ? checked(field.name, option.value, event.target.checked) : changed(field.name, option.value)" />{{option.shortLabel || option.label}}</label>
+            </div>
           </fieldset>
           <label v-else-if="field.kind === 'select'" style="display:block">
             {{field.label}}
@@ -229,11 +231,11 @@ export default {
             </select>
           </label>
         </div>
-        <p role="status" aria-live="polite">{{error || (finalPacket ? labels.waiting : labels.buffered)}}</p>
-        <div class="row justify-between q-gutter-sm">
+        <p role="status" aria-live="polite" :class="{'sy-person-error':error}">{{error || (finalPacket ? labels.waiting : labels.buffered)}}</p>
+        <div class="sy-person-actions">
           <button type="button" :disabled="busy" @click="requestFinish('full_edit')" style="min-height:44px">{{labels.fullEdit}}</button>
           <button v-if="finalPacket" type="button" @click="retry" style="min-height:44px">{{labels.retry}}</button>
-          <button v-else type="button" :disabled="hydrating" @click="requestFinish('close')" data-testid="close-prefect-editor" style="min-height:44px;background:var(--sy-accent);color:var(--sy-on-action);padding:0 16px;border-radius:8px">{{labels.done}}</button>
+          <button v-else type="button" :disabled="hydrating" @click="requestFinish('close')" data-testid="close-prefect-editor" class="sy-person-done">{{labels.done}}</button>
         </div>
       </div>
     </dialog>`.replace(/>\s+</g, "><"),

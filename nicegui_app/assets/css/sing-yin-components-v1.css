@@ -100,6 +100,42 @@
   line-height: 1.55;
 }
 
+.q-field .q-field__focusable-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.sy-person-heading, .sy-person-actions, .sy-person-details {
+  display:flex; align-items:center; justify-content:space-between; gap:8px;
+}
+.sy-person-heading > div {flex:1}
+.sy-person-heading h2 + div, .sy-person-editor [role=status] {color:var(--sy-muted);line-height:1.55}
+.sy-person-editor [role=status] {text-wrap:balance}
+.sy-person-editor [role=status].sy-person-error {color:var(--sy-role-danger)}
+.sy-person-editor button {
+  min-height:44px; border:0; border-radius:var(--sy-radius-control);
+  background:transparent; color:var(--sy-role-action); font:inherit; font-weight:600; cursor:pointer;
+}
+.sy-person-editor button:disabled {opacity:.6;cursor:default}
+.sy-person-editor .sy-person-close {width:44px;font-size:24px;font-weight:400;color:inherit}
+.sy-person-editor .sy-person-details {
+  width:100%;margin-block:8px 16px;padding:0;text-align:start;
+  border-bottom:1px solid var(--sy-line);border-radius:0;
+}
+.sy-person-details i {font-size:20px}
+.sy-person-actions {flex-wrap:wrap}
+.sy-person-actions button {padding-inline:12px}
+.sy-person-actions .sy-person-done {min-width:88px;background:var(--sy-button-primary-bg);color:var(--sy-on-action)}
+.sy-person-options {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,max(44px,3.1em)),1fr));gap:4px}
+.sy-person-options label {display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:56px;cursor:pointer}
+.sy-person-editor input[type=checkbox],.sy-person-editor input[type=radio] {
+  width:18px;height:18px;accent-color:var(--sy-button-primary-bg);margin:0;
+}
+.sy-person-editor :focus-visible {outline:2px solid var(--sy-focus);outline-offset:2px}
+
 .sy-field[data-invalid="true"] .q-field__control {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--sy-role-danger) 18%, transparent);
 }
