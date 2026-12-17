@@ -9,8 +9,7 @@ from nicegui_app.ui.roster_ui_common import L, status_text, install_roster_style
 from nicegui_app.ui.date_display import date_range_text
 from nicegui_app.ui.roster_context import roster_shell as page_shell
 from nicegui_app.ui.roster_tasks import (
-    render_hub_navigation, render_saved_heading, render_empty_history,
-    render_summary_identity, detail_destination,
+    render_hub_navigation, render_saved_rosters,
 )
 
 
@@ -48,25 +47,7 @@ def render_custom_hub(*, history=False, page=1, identity="", version=0, copy=Fal
                 return
             ui.label(L("自訂日期、地點與時段；先明確選擇沿用哪一套規則。", "Choose dates, rooms and hours. First select the rules to reuse."))
             _render_creation_sources(workflow)
-        render_saved_heading(history=history)
-        entries = workflow.dated_roster_summaries(mode="custom", page=page)
-        if history and not entries:
-            render_empty_history('custom')
-        for item in entries if history else entries[:1]:
-            with ui.row().classes("w-full justify-between items-center border-b py-3"):
-                render_summary_identity(item)
-                ui.button(L("查看", "View"), on_click=lambda value=item: navigate_to(
-                    detail_destination(value.route_id, from_task='history' if history else '', page=page))).props("outline")
-                ui.button(L("重用設定", "Reuse settings"), on_click=lambda value=item: navigate_to(
-                    f"/rosters?mode=custom&custom_edit={value.draft_id}&custom_version={value.draft_version}&custom_copy=true")).props("flat")
-                from nicegui_app.ui.custom_templates import template_dialog
-                ui.button(L("存為範本", "Save as template"), on_click=lambda value=item: template_dialog(workflow,
-                    source=(value.draft_id, value.draft_version, value.title))).props("flat data-testid=custom-save-template")
-        with ui.row():
-            if history and page > 1:
-                ui.button(L("上一頁", "Previous"), on_click=lambda: navigate_to(f"/rosters/history?mode=custom&page={page-1}")).props("flat")
-            if history and len(entries) == 20:
-                ui.button(L("下一頁", "Next"), on_click=lambda: navigate_to(f"/rosters/history?mode=custom&page={page+1}")).props("flat")
+        render_saved_rosters(workflow, 'custom', page=page, history=history, navigate=navigate_to)
 
 
 def _render_creation_sources(workflow, *, initial_profile=None, initial_copy=None, initial_label=None):

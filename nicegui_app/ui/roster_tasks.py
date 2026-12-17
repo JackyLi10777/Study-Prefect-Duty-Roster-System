@@ -1,4 +1,5 @@
 """Shared page-level destinations for the existing dated roster workflows."""
+from datetime import timedelta
 from urllib.parse import quote, urlencode
 from nicegui import ui
 
@@ -42,24 +43,86 @@ def return_destination(mode, *, from_task='', page=1):
 
 
 def summary_identity(item):
-    """Describe one already-authorised summary, without another snapshot query."""
+    """Describe the record that opens first, then its related revision."""
     from nicegui_app.ui.roster_ui_common import status_text
-    mode = mode_labels()[item.mode]
-    title = item.title or mode
-    state = L('待核對', 'Review needed') if item.status == 'draft' else status_text(item.status)
-    context = ' · '.join((date_range_text(item.week_start, item.week_start), *([mode] if mode != title else []), state))
-    versions = [L(f'草稿 v{item.draft_version}', f'Draft v{item.draft_version}')]
-    if item.publication_version is not None:
-        published_state = status_text(item.publication_status)
-        version = L(f'發布 v{item.publication_version}', f'Publication v{item.publication_version}')
-        versions.append(version if item.publication_status == item.status else f'{version} · {published_state}')
-    return title, context, ' / '.join(versions)
+    start = item.week_start
+    if item.mode == 'weekly':
+        period = date_range_text(start, start + timedelta(days=4))
+    else:
+        first = date_range_text(start, start)
+        period = L(f'{first}起', f'From {first}')
+
+    if item.status == 'draft':
+        current = L(f'草稿 v{item.draft_version} · 待核對', f'Draft v{item.draft_version} · Review needed')
+        related = (L(f'發布版 v{item.publication_version} 已撤回', f'Publication v{item.publication_version} withdrawn')
+                   if item.rebuilt else '')
+    else:
+        current = f'{status_text(item.status)} v{item.publication_version}'
+        related = L(f'原草稿 v{item.draft_version}', f'Source draft v{item.draft_version}')
+    return period, current, related
 
 
-def render_summary_identity(item):
-    with ui.column().classes('gap-1 min-w-0').props('data-testid=roster-summary-identity'):
-        for index, text in enumerate(summary_identity(item)):
-            ui.label(text).classes('font-semibold break-words' if index == 0 else 'text-sm break-words')
+def _saved_row(workflow, item, *, navigate, history, page):
+    period, current, related = summary_identity(item)
+    name = ' · '.join(part for part in (item.title, period, current) if part)
+    with ui.element('li').classes('sy-history-row'):
+        with ui.element('div').classes('sy-history-identity').props('data-testid=roster-summary-identity'):
+            with ui.element('div'):
+                if item.title:
+                    ui.label(item.title).classes('sy-history-name')
+                first, separator, last = period.partition('至')
+                with ui.element('div').classes('sy-history-period'):
+                    ui.label(first)
+                    if separator:
+                        ui.label(separator + last)
+            with ui.element('div'):
+                ui.label(current)
+                if related:
+                    ui.label(related).classes('sy-history-reference')
+        view = L('查看', 'View')
+        button = ui.button(view, on_click=lambda: navigate(
+            detail_destination(item.route_id, from_task='history' if history else '', page=page)
+        )).props('outline no-caps data-testid=roster-open-summary')
+        button.props['aria-label'] = f'{view} {name}'
+        if item.mode == 'custom':
+            from nicegui_app.ui.custom_templates import template_dialog
+            with ui.element('div').classes('sy-history-tools'):
+                reuse = L('重用設定', 'Reuse settings')
+                copy = ui.button(reuse, on_click=lambda: navigate(
+                    f'/rosters?mode=custom&custom_edit={item.draft_id}&custom_version={item.draft_version}&custom_copy=true'
+                )).props('flat no-caps')
+                copy.props['aria-label'] = f'{reuse} · {name}'
+                save = L('存為範本', 'Save as template')
+                template = ui.button(save, on_click=lambda: template_dialog(
+                    workflow, source=(item.draft_id, item.draft_version, item.title)
+                )).props('flat no-caps data-testid=custom-save-template')
+                template.props['aria-label'] = f'{save} · {name}'
+
+
+def render_saved_rosters(workflow, mode, *, page, history, navigate):
+    """Use one extra summary to tell a full last page from a page with more records."""
+    entries = workflow.dated_roster_summaries(mode=mode, page=page, lookahead=history)
+    if not history and not entries:
+        return
+    with ui.element('section').classes('sy-saved-rosters w-full'):
+        if not history:
+            render_saved_heading()
+        if not entries:
+            render_empty_history(mode)
+        else:
+            with ui.element('ul').classes('sy-history-list').props('role=list') as records:
+                records.props['aria-label'] = mode_labels()[mode]
+                for item in entries[:20] if history else entries[:1]:
+                    _saved_row(workflow, item, navigate=navigate, history=history, page=page)
+        if history and (page > 1 or len(entries) > 20):
+            with ui.row().classes('items-center'):
+                if page > 1:
+                    ui.button(L('上一頁', 'Previous'), on_click=lambda: navigate(
+                        return_destination(mode, from_task='history', page=page - 1))).props('flat no-caps')
+                ui.label(L(f'第 {page} 頁', f'Page {page}')).props('aria-current=page')
+                if len(entries) > 20:
+                    ui.button(L('下一頁', 'Next'), on_click=lambda: navigate(
+                        return_destination(mode, from_task='history', page=page + 1))).props('flat no-caps')
 
 
 def dates_text(plan):
@@ -119,9 +182,8 @@ def render_hub_navigation(mode, *, history=False, settings=False):
                             'data-testid=roster-task-published data-task-key=published'))
 
 
-def render_saved_heading(*, history=False):
-    ui.label(L('已儲存的草稿與發布版本', 'Saved drafts and publications') if history else
-             L('最近一份排表', 'Most recent roster')).classes('text-lg font-semibold').props(
+def render_saved_heading():
+    ui.label(L('最近一份更表', 'Most recent roster')).classes('text-lg font-semibold').props(
                  'role=heading aria-level=2 data-testid=roster-saved-heading')
 
 
