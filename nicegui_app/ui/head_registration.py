@@ -152,13 +152,14 @@ async def panel(portal,parent, *, workbench=False, initial_identity=''):
                     if not button.is_deleted:
                         button.set_enabled(controls[name])
                         button.props('aria-busy='+str(bool(busy)).lower())
-                swap_review = False
+                if workbench:
+                    editor.set_visibility(state['publication'] is not None)
+                reviewed = state['review'] is not None
+                preview_button.set_visibility(not reviewed)
+                save_button.set_visibility(reviewed)
+                swap_review = drag_swap and reviewed and state['review']['kind'] == 'swap'
                 if drag_swap:
-                    reviewed = state['review'] is not None
-                    swap_review = reviewed and state['review']['kind'] == 'swap'
                     choice_fields.set_visibility(not reviewed)
-                    preview_button.set_visibility(not reviewed)
-                    save_button.set_visibility(reviewed)
                     save_button.set_text(L('確認互調','Confirm swap') if swap_review
                         else L('登記已議定調更','Record agreed change'))
                     modify_preview_button.set_visibility(reviewed)
@@ -246,6 +247,18 @@ async def panel(portal,parent, *, workbench=False, initial_identity=''):
                         if not opening:
                             return
 
+                        async def reload_opening_week():
+                            nonlocal publication
+                            if not mutation.alive() or state['publication'] is not publication:
+                                return
+                            state['needs_reload'] = True
+                            current = await load_week()
+                            if not mutation.alive():
+                                raise PermissionError
+                            if current is not None and current.identity == publication.identity:
+                                publication = current
+                                return current
+
                         def accepted(result):
                             if not mutation.alive() or state['publication'] is not publication:
                                 return
@@ -259,11 +272,12 @@ async def panel(portal,parent, *, workbench=False, initial_identity=''):
                             with root:
                                 ui.timer(0, reload_opening, once=True)
 
-                        await open_published_seat_dialog(portal.roster_workspace(), publication,
-                            registration_seat(packet['key']), reopen=opening == 'reopen', receipt=status, on_commit=accepted,
-                            can_submit=lambda: (mutation.alive() and not mutation.blocked() and not panel_busy()
-                                and not state['needs_reload'] and state['publication'] is publication),
-                            on_close=update_controls, on_denied=mutation.deny)
+                        with root:
+                            await open_published_seat_dialog(portal.roster_workspace(), publication,
+                                registration_seat(packet['key']), reopen=opening == 'reopen', receipt=status, on_commit=accepted,
+                                can_submit=lambda: (mutation.alive() and not mutation.blocked() and not panel_busy()
+                                    and not state['needs_reload'] and state['publication'] is publication),
+                                reload_publication=reload_opening_week, on_close=update_controls, on_denied=mutation.deny)
                         return
                     if packet['action']=='adjust':
                         await choose_source(packet['key'])
@@ -294,6 +308,13 @@ async def panel(portal,parent, *, workbench=False, initial_identity=''):
                     if mutation.alive() and workspace is not None and packet['generation']==state['generation']:
                         workspace.settle(packet['sequence'])
 
+            def clear_selection():
+                person.set_options({}, value=None)
+                target.set_options({}, value=None)
+                selected.set_text('')
+                canvas.clear()
+                changed()
+
             async def load_week(*,from_receipt=False):
                 if (not mutation.alive() or mutation.unresolved() or (mutation.busy and not from_receipt)
                         or state['listing'] or state['reading'] or not chooser.value):return
@@ -308,14 +329,14 @@ async def panel(portal,parent, *, workbench=False, initial_identity=''):
                             'This roster has been withdrawn. Recheck the list or choose another roster.'))
                         state['retry_page']=state['page']
                         retry_index.set_visibility(True)
-                        return
+                        return value
                     prior=state['publication']
                     if prior and prior.identity.value==identity and value.version<prior.version:raise ValueError('Stale read')
                     state.update(publication=value,source=None,generation=state['generation']+1,needs_reload=False)
                     date_label = date_range_text(value.plan.schedule.dates[0], value.plan.schedule.dates[0])
                     chooser.options[identity]=date_label if workbench else f'{date_label} · v{value.version}'
                     chooser.update()
-                    changed();selected.set_text('');canvas.clear()
+                    clear_selection()
                     with canvas:
                         from nicegui_app.ui.head_exports import open_head_exports
                         from nicegui_app.ui.head_sharing import published_sharing
@@ -350,6 +371,7 @@ async def panel(portal,parent, *, workbench=False, initial_identity=''):
                             read_current=lambda: portal.head_roster_publication(identity),
                             read_profile=portal.roster_workspace().export_profile, on_denied=mutation.deny)
                     mutation.projection_loaded()
+                    return value
                 except PermissionError:mutation.deny()
                 except Exception:mutation.note(L('更表未能載入；已提交結果與輸入保留。','Could not load this roster; committed results and input are retained.'))
                 finally:
@@ -439,6 +461,7 @@ async def panel(portal,parent, *, workbench=False, initial_identity=''):
                 except Exception as error:
                     from nicegui_app.observability import record_operator_failure
                     state['review']=None
+                    review_box.clear()
                     reference = record_operator_failure(error, action="head_registration_preview")
                     mutation.note(L('未能核對。已保留輸入，請重新載入本週並核對人選資格。參考編號：',
                                     'Could not review. Input retained. Reload this week and check eligibility. Reference: ') + reference)
@@ -447,7 +470,7 @@ async def panel(portal,parent, *, workbench=False, initial_identity=''):
                     update_controls()
 
             async def save():
-                if mutation.blocked() or panel_busy() or state['review'] is None:return
+                if mutation.blocked() or panel_busy() or state['needs_reload'] or state['review'] is None:return
                 captured=deepcopy(state['review']);epoch=state['epoch']
                 # The original retry may settle after the picker has moved to a different week.
                 dates = state['publication'].plan.schedule.dates
@@ -480,6 +503,42 @@ async def panel(portal,parent, *, workbench=False, initial_identity=''):
                     state['saving']=False
                     update_controls()
 
+                if not mutation.did_not_commit() or epoch != state['epoch']:
+                    return
+                state['needs_reload'] = True
+                changed()
+                mutation.note(L('這次調更未登記，正在核對最新安排…', 'Change not recorded. Checking the latest duties…'))
+                current = await load_week()
+                if current is None or not mutation.alive():
+                    return
+                if current.status != 'published':
+                    mutation.note(L('這次調更未登記。', 'This change was not recorded.'))
+                    return
+                holders = {c.key.value: c.prefect_id for c in current.plan.cells
+                           if c.state == 'assigned' and c.key not in current.plan.locks}
+                refresh_epoch = state['epoch']
+                if (current.identity.value == captured['identity']
+                        and all(holders.get(key) == person_id for key, person_id in captured['before'])
+                        and await choose_source(captured['source'])):
+                    choice = person if captured['kind'] == 'coverage' else target
+                    prior = captured['replacement'] or captured['target']
+                    if prior in choice.options:
+                        choice.set_value(prior)
+                        mutation.note('')
+                        guidance.set_text(L('這次調更未登記。已保留人選，請重新預覽。','Change not recorded. Your selection is still available. Review it again.'))
+                        ui.run_javascript(f"document.getElementById('{preview_button.html_id}')?.focus()")
+                        return
+                    mutation.note('')
+                    guidance.set_text(L('這次調更未登記。請重新選擇代崗成員。','Change not recorded. Choose another prefect to cover this duty.')
+                                  if choice is person else L('這次調更未登記。請另選一更互調。','Change not recorded. Choose another duty to swap.'))
+                    ui.run_javascript(f"""document.getElementById('{choice.html_id}')?.querySelector('input,[tabindex="0"]')?.focus()""")
+                    return
+                if mutation.alive() and state['publication'] is current and refresh_epoch == state['epoch']:
+                    person.set_value(None)
+                    target.set_value(None)
+                    mutation.note(L('這次調更未登記。請從最新更表重新選擇當值。','Change not recorded. Choose a duty from the updated roster.'))
+                    ui.run_javascript(f"document.getElementById('{status.html_id}')?.focus()")
+
             def cancel_preview():
                 if (mutation.blocked() or panel_busy()
                         or state['needs_reload'] or state['review'] is None):return
@@ -506,9 +565,8 @@ async def panel(portal,parent, *, workbench=False, initial_identity=''):
 
             for control in (mode,person,target):control.on_value_change(lambda _:changed())
             def clear_week():
-                state.update(publication=None,source=None,generation=state['generation']+1)
-                selected.set_text('');canvas.clear()
-                changed()
+                state.update(publication=None, source=None, workspace=None, needs_reload=False, generation=state['generation']+1)
+                clear_selection()
                 # Populating the list has its own initial read below. A deliberate
                 # week selection should not require a second click.
                 if chooser.value and not panel_busy():

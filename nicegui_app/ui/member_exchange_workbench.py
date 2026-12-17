@@ -47,6 +47,64 @@ def review_problem(mutation, message):
     }})""")
 
 
+async def timed_proposal(portal, read):
+    """Display the current school clock without adding UI fields to the consent fingerprint."""
+    return await run.io_bound(lambda: (read(), portal.readiness().get("timezone")))
+
+
+async def recheck_request(portal, mutation, publication, source, version, submit, feedback, *, rejected=True):
+    """Resolve this person's duty after a rejection or a read-only conflict."""
+    from nicegui_app.services.member_exchange_validation import seat
+    message = L("這次申請未送出。已保留原因，請重新核對安排。",
+                "Request not sent. Your reason is still here. Review the duty again.")
+    try:
+        key = seat(source).value
+        month = await run.io_bound(portal.duty_month, source["date"][:7])
+    except PermissionError:
+        mutation.deny()
+        return True
+    except Exception:
+        if rejected:
+            review_problem(mutation, message)
+        return False
+    if mutation.blocked() or submit.is_deleted or (rejected and not mutation.did_not_commit()):
+        return False
+    duty = next((row for row in month["duties"] if row["scheduleId"] == publication and row["seat"] == key), None)
+    active = duty and duty.get("reservation")
+    if active:
+        message = L("這一更已有申請，未有重複送出。",
+                    "A request already exists for this duty. Your changes were not sent.")
+        href = "/members/exchanges/" + active["requestId"]
+        label = L("查看現有申請", "View existing request")
+    elif duty is None or duty["version"] != version:
+        message = L("這次申請未送出。請先查看最新當值安排。",
+                    "Request not sent. Check your current duties first.")
+        href = "/members"
+        label = L("查看我的當值", "View my duties")
+    else:
+        if rejected:
+            review_problem(mutation, message)
+        return False
+    if not rejected:
+        message = (L("這一更已有申請。", "There is already a request for this duty.") if active else
+                   L("這一更的安排已更改。", "Your duty has changed."))
+    first_notice = submit.visible
+    submit.set_visibility(False)
+    mutation.note("")
+    feedback.clear()
+    with feedback:
+        update = ui.label(message).props("role=status tabindex=-1 data-testid=duty-already-updated")
+        render_page_shortcuts([(label, href)], label=L("最新安排", "Current arrangements"))
+    if not first_notice:
+        return True
+    mutation.client.run_javascript(f"""requestAnimationFrame(() => {{
+        const update = document.getElementById({update.html_id!r});
+        update?.scrollIntoView({{block:'center', behavior:'instant'}});
+        update?.focus({{preventScroll:true}});
+    }})""")
+    return True
+
+
 def review_failure(error, *, cover=False):
     # The roster validator is authoritative. Do not expose another member's
     # timetable or the original exception text.
@@ -81,11 +139,18 @@ def proposal_people(proposal):
     return person_details((identity, name, "") for identity, name in people.items())
 
 
+def room_label(item):
+    room = str(item.get("room") or "")
+    if room.isdecimal():
+        room = L(f"{room} 室", f"Room {room}")
+    return room
+
+
 def duty_view(item, name=None):
     ui.label(name if name is not None else item['name']).classes('exchange-person')
     ui.label(f"{date_range_text(item['date'],item['date'])} · {item['serviceStart']}–{item['serviceEnd']}").classes('exchange-duty-time')
     post = business_label(item['post'], item.get('postLabel'), item.get('postLabelZh'))
-    ui.label(f"{post} · {item.get('room') or '—'}")
+    ui.label(" · ".join(filter(None, (post, room_label(item)))))
 
 
 def source_view(item):
@@ -198,10 +263,7 @@ def request_method_switch(portal, mutation, method, publication, source, version
 def duty_context(item):
     post = business_label(item['post'], item.get('postLabel'), item.get('postLabelZh'))
     seat = str(item['seatIndex'])
-    room = str(item.get("room") or "")
-    if room.isdecimal():
-        room = L(f"{room} 室", f"Room {room}")
-    return (date_range_text(item['date'],item['date']), f"{item['serviceStart']}–{item['serviceEnd']}", f"{post} ({seat})", room)
+    return (date_range_text(item['date'],item['date']), f"{item['serviceStart']}–{item['serviceEnd']}", f"{post} ({seat})", room_label(item))
 
 
 def duty_change(before, after, *, original, proposed, names=None, test_id="request-reviewed-arrangement"):

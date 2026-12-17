@@ -1,7 +1,6 @@
 """Member exchange proposals and truthful consent/review/application stages."""
 from urllib.parse import urlencode
 from uuid import uuid4
-from nicegui_app.ui.date_display import date_range_text
 from nicegui_app.ui.collaboration_policy_labels import missing_policy_settings
 from nicegui import run, ui
 from nicegui_app.runtime import get_member_portal
@@ -13,12 +12,12 @@ from nicegui_app.ui.member_workflow_tour import unavailable_duty
 from nicegui_app.ui.member_surface import L, surface
 from nicegui_app.ui.i18n import t
 from nicegui_app.ui.head_review_workbench import head_exchange_chrome, head_exchange_destination, review_groups, review_heading
-from nicegui_app.ui.business_labels import display_business_name, business_label
+from nicegui_app.ui.business_labels import display_business_name
 from nicegui_app.services.roster_presentation import service_search_terms
 from nicegui_app.ui.reference_search_select import ReferenceSearchSelect
 from nicegui_app.services.workflow_types import WorkflowConflictError
 from nicegui_app.ui.member_workload import render_workload, render_workload_summary
-from nicegui_app.ui.member_exchange_workbench import review_problem, review_failure, exchange_chrome, request_chrome, source_view, arrangement_view, duty_change, request_method_switch, no_request_candidates, proposal_people
+from nicegui_app.ui.member_exchange_workbench import recheck_request, review_problem, review_failure, exchange_chrome, request_chrome, source_view, arrangement_view, duty_context, duty_change, request_method_switch, no_request_candidates, proposal_people
 from nicegui_app.ui.workflow_navigation import render_back_action, render_task_navigation
 
 
@@ -167,11 +166,9 @@ def current_duty_link(proposal, *, head):
     return label, path + ("?" + urlencode(query) if query else "")
 
 
-def duty_label(item, name=None, *, show_identifier=False):
+def duty_label(item, name=None):
     person = name if name is not None else item['name']
-    if show_identifier and item.get('personId'):
-        person = f"{person} · {item['personId']}"
-    return f"{date_range_text(item['date'], item['date'])} · {item['serviceStart']}–{item['serviceEnd']} · {business_label(item['post'], item.get('postLabel'), item.get('postLabelZh'))} #{item['seatIndex']} · {item.get('room') or '—'} · {person}"
+    return " · ".join(filter(None, (*duty_context(item), person)))
 
 
 def _deadline_line(label, value):
@@ -326,12 +323,12 @@ def proposal_view(proposal, *, consented_scopes=(), status=None, effective_at=No
         role = L("申請人", "Applicant") if scope["party"] == "applicant" else L("對方", "Counterpart")
         state = (L("已另行同意的單次例外", " agreed to this exception")
             if scope in consented_scopes else L("需親自同意的單次例外", " must agree to this exception"))
-        post = business_label(scope["post"], scope.get("postLabel"), scope.get("postLabelZh"))
+        day, hours, post, room = duty_context(scope)
         with ui.element("div").classes("exchange-exception"):
             ui.label(role + state).classes("font-semibold")
-            ui.label(date_range_text(scope["date"], scope["date"]))
-            ui.label(f"{scope['serviceStart']}–{scope['serviceEnd']}")
-            ui.label(f"{post} #{scope['seatIndex']}" + (f" · {scope['room']}" if scope.get("room") else ""))
+            ui.label(day)
+            ui.label(hours)
+            ui.label(" · ".join(filter(None, (post, room))))
     cutoff(L("最後套用期限", "Final application cutoff"))
     workload(L(f"提案來源 v{proposal['publicationVersion']} · 調更規則 v{proposal['policyRevision']}",
                f"Reviewed publication v{proposal['publicationVersion']} · policy v{proposal['policyRevision']}"))
@@ -414,15 +411,16 @@ async def new_exchange(publication: str = "", date: str = "", post: str = "", in
             empty = ui.label(no_swap).props("role=status data-testid=duty-request-unavailable")
             empty.set_visibility(False)
             reason = ui.textarea(L("調更原因（雙方及 Head 可見，必填）", "Reason (both parties and Head can see it; required)")).props("autogrow maxlength=1000 data-testid=exchange-reason").classes("w-full")
+            feedback = ui.column().classes("w-full gap-2 empty:hidden")
             preview_body = ui.column().classes("w-full gap-2").props("data-testid=exchange-preview")
             consent = ui.checkbox(L("我同意以上安排，邀請對方確認", "I agree and invite the other prefect to confirm"), value=False).classes("min-h-11").props("data-testid=exchange-consent")
             consent.set_visibility(False)
         pending = None
         one_off = None
         method_fields.extend((selection, reason, consent))
-        def invalidated():
+        def invalidated(*, rejected=False):
             nonlocal pending, one_off
-            if not busy and mutation.alive():
+            if (not busy or rejected) and mutation.alive():
                 pending = None
                 one_off = None
                 consent.set_value(False)
@@ -432,7 +430,7 @@ async def new_exchange(publication: str = "", date: str = "", post: str = "", in
                 stage.set_text(L("1 填寫調更安排", "1 Enter the exchange details"))
         async def save():
             nonlocal pending, busy, one_off
-            if busy or stale or mutation.blocked():
+            if busy or stale or not button.visible or mutation.blocked():
                 return
             busy = True
             for control in (button, selection, reason, consent):
@@ -451,7 +449,7 @@ async def new_exchange(publication: str = "", date: str = "", post: str = "", in
                 target = {key: item[key] for key in ("date", "post", "seatIndex")}
                 if pending is None:
                     value = await run.io_bound(lambda: portal.preview_exchange(publication, source, target, expected_version=choices["version"]))
-                    if not mutation.alive():
+                    if stale or not mutation.alive():
                         return
                     mutation.note('')
                     pending = (value, "exchange-submit:" + uuid4().hex)
@@ -475,9 +473,15 @@ async def new_exchange(publication: str = "", date: str = "", post: str = "", in
                     request_reason=reason.value, confirmed=True, command_id=pending[1],
                     one_off_confirmed=one_off.value if one_off is not None else False),
                     expected={"kind": "submission", "proposal": pending[0]}, after=submitted)
+                if mutation.did_not_commit():
+                    invalidated(rejected=True)
+                    await recheck_request(portal, mutation, publication, source, choices["version"], button, feedback)
             except PermissionError:
                 lost_access()
             except Exception as error:
+                if isinstance(error, WorkflowConflictError) and await recheck_request(
+                        portal, mutation, publication, source, choices["version"], button, feedback, rejected=False):
+                    return
                 review_problem(mutation, review_failure(error))
             finally:
                 busy = False
@@ -510,10 +514,20 @@ async def new_exchange(publication: str = "", date: str = "", post: str = "", in
                 # The in-flight command keeps its identity. Never auto-resubmit.
                 mark_stale()
                 raise WorkflowConflictError("Wait for the current command receipt before refreshing.")
+            if not stale:
+                stale = True
+                button.disable()
             invalidated()
-            refreshed = await run.io_bound(portal.exchange_choices, publication, source)
+            try:
+                refreshed = await run.io_bound(portal.exchange_choices, publication, source)
+            except WorkflowConflictError:
+                if await recheck_request(portal, mutation, publication, source, choices["version"],
+                                         button, feedback, rejected=False):
+                    return
+                raise
             if not live.alive() or protected.is_deleted or selection.is_deleted or mutation.settled_receipt:
                 return
+            feedback.clear()
             prior = targets.get(selection.value)
             choices = refreshed
             targets = available_targets()

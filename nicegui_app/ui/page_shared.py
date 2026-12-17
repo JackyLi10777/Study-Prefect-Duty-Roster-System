@@ -270,13 +270,12 @@ async def _run_with_progress(
     workflow owns the real transaction and backup timing, while the interface
     explains that the request has been received and is being processed safely.
     """
-    settled = False
+    settled = asyncio.Event()
 
     def settle(result):
-        nonlocal settled
-        if settled:
+        if settled.is_set():
             return
-        settled = True
+        settled.set()
         if on_settled is not None:
             on_settled(result)
 
@@ -431,6 +430,10 @@ async def _run_with_progress(
         if not task_owns_operation_claim:
             release_durable_operation(operation_state)
             settle(_OPERATION_FAILED)
+        elif operation_task.done():
+            # A worker can finish just as the progress delay expires, leaving
+            # its receipt callback queued. Never wait here for a running worker.
+            await settled.wait()
 
 
 def _navigate_with_feedback(path: str) -> None:
