@@ -11,6 +11,8 @@
     pointer-events: none !important;
   }
 
+  /* The moving drawer shell can still intercept taps after its content hides. */
+  html:not(.sy-mobile-drawer-intent-open) .q-drawer:has(> #main-navigation-drawer),
   html:not(.sy-mobile-drawer-intent-open) .q-drawer__backdrop {
     opacity: 0 !important;
     visibility: hidden !important;
@@ -116,10 +118,14 @@
   .sy-mobile-tab--active { color: var(--sy-role-action) !important; background: var(--sy-role-action-soft) !important; }
   .sy-mobile-tab--active .q-btn__content { font-weight: 700; }
 
+  /* Restore More in place as soon as the drawer returns focus. */
+  .sy-mobile-drawer-open .sy-mobile-tabbar {
+    visibility: hidden;
+  }
+
   /* The fixed primary navigation must never cover a focused field when the
    * on-screen keyboard reduces the visual viewport. */
-  .sy-mobile-keyboard-open .sy-mobile-tabbar,
-  .sy-mobile-drawer-open .sy-mobile-tabbar {
+  .sy-mobile-keyboard-open .sy-mobile-tabbar {
     opacity: 0;
     pointer-events: none;
     transform: translateY(100%);
@@ -417,6 +423,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  /* Inherited visibility must reach the close button before focus moves. */
+  #main-navigation-drawer,
+  #main-navigation-drawer *,
   .sy-mobile-tabbar,
   .sy-mobile-setting-tile,
   .q-dialog__inner > .q-card { transition: none !important; }

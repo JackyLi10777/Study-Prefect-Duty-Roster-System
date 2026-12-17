@@ -443,6 +443,8 @@ def _install_auth_status_monitor(principal: Principal) -> None:
             checking = true;
             try {
               const response = await fetch('/auth/status', {
+                // A language change can reload WebKit while this read is in flight.
+                keepalive: true,
                 method: 'GET',
                 credentials: 'same-origin',
                 cache: 'no-store',

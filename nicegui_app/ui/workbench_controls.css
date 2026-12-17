@@ -460,6 +460,10 @@ section:has(> .duty-change-totals) {container-type:inline-size}
 .sy-weekly-workspace .sy-week-feedback:has(> .sy-dated-receipt:only-child:empty) {display:none}
 .sy-weekly-workspace .sy-week-feedback {font-variant-numeric:tabular-nums;font-size:.9375rem}
 .sy-week-actions,.sy-week-actions .q-btn {width:100%}
+@container (max-width:280px) {
+    .sy-week-picker {gap:0}
+    .sy-week-picker .q-field__control {padding-inline:4px}
+}
 @container (min-width:34rem) {
     .sy-week-picker {width:min(59%,22rem)}
     .sy-week-actions,.sy-week-actions .q-btn {width:auto}
