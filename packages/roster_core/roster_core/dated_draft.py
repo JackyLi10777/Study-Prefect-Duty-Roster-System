@@ -1025,10 +1025,10 @@ def edit_draft(draft: WeeklyDraft, changes: Mapping[SeatKey, str | None], *,
             else:
                 if type(identity) is not str or identity not in people_by_id:
                     raise DraftError("Select a known eligible person or explicitly choose vacancy.")
-                from .effective_availability import questionnaire_blocks_new_assignment
+                from .effective_availability import blocks_new_assignment
                 if (identity != cell.prefect_id and
-                        questionnaire_blocks_new_assignment(people_by_id[identity], cell.key.duty_date)):
-                    raise DraftError("A pending questionnaire cannot authorize a new assignment.")
+                        blocks_new_assignment(people_by_id[identity], cell.key.duty_date)):
+                    raise DraftError("This person is not eligible for a new assignment.")
                 cell = DraftCell(cell.key, "assigned", identity, people_by_id[identity].name)
         elif cell.state == "assigned" and cell.prefect_id in people_by_id:
             cell = replace(cell, prefect_name=people_by_id[cell.prefect_id].name)

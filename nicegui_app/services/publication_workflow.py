@@ -51,6 +51,25 @@ def _vacancy_announced(session, plan):
                              notify_non_assignment_revisions=policy.roster_notify_non_assignment_revisions)
 
 
+def _paused_duties(session, draft, transfers):
+    """Check the proposed recipients, including any agreed return cover."""
+    from nicegui_app.persistence.models import TeamMembershipRecord
+    from nicegui_app.services.effective_availability import STUDY_TEAM, scheduling_states
+
+    changes = {item.seat: item.to_person for item in transfers}
+    proposed = {cell.key: changes.get(cell.key, cell.prefect_id)
+                for cell in draft.cells if cell.state == "assigned"}
+    members = session.scalars(select(TeamMembershipRecord).where(
+        TeamMembershipRecord.team_id == STUDY_TEAM, TeamMembershipRecord.year_start == draft.policy_ref.year_start,
+        TeamMembershipRecord.active.is_(True), TeamMembershipRecord.person_id.in_(set(proposed.values())))).all()
+    states = scheduling_states(session, (row.membership_id for row in members))
+    paused = {row.person_id: row for row in members if states[row.membership_id]["paused"]}
+    names = {person.id: person.name for person in draft.people}
+    return [{"rules": ["scheduling_paused"], "seat": [key.duty_date.isoformat(), key.business.value, key.seat_index],
+             "name": names.get(person, "")} for key, person in proposed.items()
+            if person in paused and paused[person].starts_on <= key.duty_date < paused[person].ends_before]
+
+
 class PublicationWorkflowMixin:
     def publication_candidates(self, identity, seat):
         return self.publication_candidate_review(identity, seat).eligible
@@ -358,7 +377,7 @@ class PublicationWorkflowMixin:
             selected = [{key: item[key] for key in ("id", "version", "proposalDigest")} for item in items]
             blocker, missing = None, []
             try:
-                returns.prepare(self, session, source, selected)
+                prepared = returns.prepare(self, session, source, selected)
                 ready = True
             except returns.DraftReturnBoundaryConflict as error:
                 ready, blocker = False, error.code
@@ -369,7 +388,9 @@ class PublicationWorkflowMixin:
                 else:
                     blocker = ("WAITING_RECIPIENT" if any(item["status"] == "WAITING_RECIPIENT" for item in items)
                         else "WAITING_HEAD" if any(item["status"] == "WAITING_HEAD" for item in items) else "REVIEW_CHANGED")
+            paused = _paused_duties(session, source.draft, (row[3] for row in prepared)) if ready else []
             return {"items": items, "ready": ready, "blockerCode": blocker, "missingConfiguration": missing,
+                **({"schedulingBlockers": paused} if paused else {}),
                 "nextActor": "member" if blocker == "WAITING_RECIPIENT" else "head" if blocker in {"WAITING_HEAD", "NOT_CONFIGURED"} else "operator"}
 
     def initial_publication_exception_review(self, draft_id, *, expected_draft_version):

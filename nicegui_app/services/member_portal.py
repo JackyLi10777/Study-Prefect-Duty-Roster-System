@@ -514,7 +514,10 @@ class MemberPortal(StudyWorkAccess):
                 PrefectAvailabilityRecord.membership_id == person.membership_id)).all())
             from nicegui_app.services.questionnaire_availability import scheduling_status
             questionnaire = scheduling_status(session, person.membership_id)
+            from nicegui_app.services.effective_availability import scheduling_states
+            state = scheduling_states(session, [person.membership_id])[person.membership_id]
             return {"version": person.version, "days": days,
+                **({"schedulingPaused": True} if state["paused"] else {}),
                 **({'questionnaire': questionnaire} if questionnaire['managed'] else {})}
 
     def _availability_actions(self):
@@ -560,11 +563,15 @@ class MemberPortal(StudyWorkAccess):
     def head_availability_request(self, request_id):
         return self._availability_actions().head_request(request_id)
 
-    def head_availability_people(self, *, query="", page=1):
-        return self._availability_actions().head_people(query=query, page=page)
+    def head_availability_people(self, *, query="", page=1, paused_only=False):
+        return self._availability_actions().head_people(query=query, page=page, paused_only=paused_only)
 
     def head_person_availability(self, person_id):
         return self._availability_actions().head_person(person_id)
+
+    def set_head_scheduling_paused(self, person_id, *, membership_id, expected_revision, paused, command_id):
+        return self._availability_actions().set_scheduling_paused(person_id,
+            membership_id=membership_id, expected_revision=expected_revision, paused=paused, command_id=command_id)
 
     def preview_head_dated_batch(self, person_ids, start, end, weekdays, **options):
         return self._availability_actions().preview_head_dated_batch(person_ids,start,end,weekdays,**options)

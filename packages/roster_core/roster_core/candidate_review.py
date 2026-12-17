@@ -52,7 +52,9 @@ def review_candidates(draft, seat, *, people=None, leaves=None, occupied=None, o
             qualification = seat_qualification_failure(person, seat, rotation, policy)
             if qualification:
                 reasons.append(qualification)
-        if not membership_allows_date(person, seat.duty_date):
+        if any(item.duty_date == seat.duty_date and item.scheduling_paused for item in person.dated_availability or ()):
+            reasons.append("scheduling_paused")
+        elif not membership_allows_date(person, seat.duty_date):
             reasons.append("membership")
         elif not available_for_seat(person, seat, draft.schedule, rule_profile="cp" if cp else "weekly"):
             reasons.append("weekday")

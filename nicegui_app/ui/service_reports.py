@@ -1,6 +1,7 @@
 """On-demand, actual-date service reports from one reviewed publication snapshot."""
 from nicegui_app.ui.date_display import date_range_text, history_time_text
 from datetime import date, datetime, timedelta
+from unicodedata import normalize
 from zoneinfo import ZoneInfo
 
 from nicegui_app.ui.person_labels import person_options
@@ -66,6 +67,19 @@ def render_service_reports(workflow, *, pdf_preview=False):
     .sy-service-report input {font-size:16px;min-width:0}
     .sy-service-report input[type=radio] {accent-color:var(--sy-role-action)}
     .sy-service-report .q-field {min-width:0;max-width:100%}
+    .sy-fairness-filters {display:grid;width:100%;gap:.75rem;grid-template-columns:repeat(2,minmax(0,1fr))}
+    .sy-fairness-filters .q-field {width:100%}
+    .sy-fairness-filters > :first-child {grid-column:1/-1}
+    .sy-fairness-tools {display:flex;align-items:center;flex-wrap:wrap;gap:.25rem .75rem;width:100%}
+    .sy-fairness-tools [data-testid=service-fairness-retry] {margin-inline-start:auto}
+    .sy-service-report [data-testid=service-fairness-panel] {container-type:inline-size}
+    @container (min-width:32rem) {
+        .sy-fairness-filters {grid-template-columns:minmax(12rem,2fr) repeat(2,minmax(8rem,1fr))}
+        .sy-fairness-filters > :first-child {grid-column:auto}
+    }
+    @container (max-width:18rem) {
+        .sy-fairness-filters {grid-template-columns:minmax(0,1fr)}
+    }
     .sy-service-report .sy-period-search {border:1px solid var(--sy-control-boundary);background:var(--sy-surface);
       color:var(--sy-ink);font:inherit;min-height:44px;padding:.5rem .75rem;max-width:100%;width:min(100%,22rem);
       border-radius:var(--sy-radius-control)}
@@ -162,28 +176,28 @@ def render_service_reports(workflow, *, pdf_preview=False):
                     "Scores use current published duties and manual adjustments. They are independent of service minutes and the hours report’s date range.")).classes(
                         "text-sm").props("data-testid=service-fairness-scope")
                 fairness_status = ui.label().props("role=status aria-live=polite data-testid=service-fairness-status")
-                with ui.row().classes("w-full flex-wrap gap-3") as fairness_filters:
-                    form_filter = ui.select({}, label=L("年級", "Form")).classes("w-36 max-w-full").props(
-                        "outlined data-testid=service-fairness-form")
-                    class_filter = ui.select({}, label=L("班別", "Class")).classes("w-36 max-w-full").props(
-                        "outlined data-testid=service-fairness-class")
+                with ui.element("div").classes("sy-fairness-filters") as fairness_filters:
+                    search = ui.input(L("搜尋姓名或班別", "Search by name or class")).props(
+                        "outlined clearable debounce=150 autocomplete=off data-testid=service-fairness-search")
+                    form_filter = ui.select({}, label=L("年級", "Form")).props("outlined data-testid=service-fairness-form")
+                    class_filter = ui.select({}, label=L("班別", "Class")).props("outlined data-testid=service-fairness-class")
                 fairness_filters.set_visibility(False)
-                match_status = ui.label().props("role=status aria-live=polite data-testid=service-fairness-matches")
+                with ui.element("div").classes("sy-fairness-tools"):
+                    match_status = ui.label().props("role=status aria-live=polite data-testid=service-fairness-matches")
+                    clear = ui.button(L("清除篩選", "Clear filters")).props("flat no-caps data-testid=service-fairness-clear")
+                    clear.set_visibility(False)
+                    retry = ui.button(L("重新核對", "Recheck"), icon="refresh").props(
+                        "outline no-caps data-testid=service-fairness-retry")
+                    retry.set_visibility(False)
                 fairness_rows = ui.column().classes("w-full").props("data-testid=service-fairness-result")
-                checked_at = ui.label().props("data-testid=service-fairness-checked-at")
-                retry = ui.button(L("重新核對公平負擔", "Recheck fairness load")).props(
-                    "outline data-testid=service-fairness-retry")
-                retry.set_visibility(False)
+                checked_at = ui.label().classes("text-sm").props("data-testid=service-fairness-checked-at")
             render_lazy_tab(tabs, "period", lambda: _render_period_summary(workflow, pdf_preview=pdf_preview))
         state = {"loaded": False, "busy": False, "rows": []}
 
-        def show_fairness_rows(_=None):
-            matches = [row for row in state["rows"]
-                       if (not form_filter.value or str(row.get("form", "")) == form_filter.value)
-                       and (not class_filter.value or str(row.get("className", "")) == class_filter.value)]
+        def draw_fairness_table(rows):
             fairness_rows.clear()
             with fairness_rows:
-                _render_responsive_table(rows=matches, columns=[
+                _render_responsive_table(rows=rows, columns=[
                     {"field": "nameZh", "label": L("姓名", "Name"), "sort_by": "nameZh", "sort_locale": "zh-u-co-pinyin"},
                     {"field": "className", "label": L("班別", "Class"), "sort_by": "className"},
                     {"field": "historyWeight", "label": L("負擔", "Load"), "align": "right",
@@ -192,12 +206,48 @@ def render_service_reports(workflow, *, pdf_preview=False):
                      "sort_by": "historyDuties", "sort_type": "number"},
                 ], label=L("公平負擔", "Fairness load"), classes="sy-responsive-table--wide",
                     test_id="service-fairness-table")
+
+        def search_key(value):
+            return "".join(normalize("NFKC", value or "").casefold().split())
+
+        def show_fairness_rows(_=None):
+            if not state["loaded"]:
+                return
+            query = search_key(search.value)
+            rows = state["rows"]
+            matches = [index for index, row in enumerate(rows)
+                       if (not form_filter.value or row.get("form") == form_filter.value)
+                       and (not class_filter.value or row.get("className") == class_filter.value)
+                       and (not query or query in search_key(row.get("nameZh")) or query in search_key(row.get("className")))]
+            clear.set_visibility(bool(rows and (query or form_filter.value or class_filter.value)))
+            fairness_rows.set_visibility(bool(matches))
+            if not rows:
+                match_status.set_text(L("暫時沒有在隊風紀。", "There are no active prefects yet."))
+                return
             match_status.set_text(
                 L(f"顯示 {len(matches)} 人", f"{len(matches)} shown") if matches else
                 L("沒有符合篩選條件的風紀。", "No prefects match these filters."))
+            if not fairness_rows.client.has_socket_connection:
+                return
+            # Sorting moves rows in the browser. Match their original positions without rebuilding the table.
+            ui.run_javascript(f"""
+                const region = getElement({fairness_rows.id}).querySelector('[data-testid="service-fairness-table"]');
+                const visible = new Set({matches});
+                for (const row of region.querySelectorAll('tbody tr')) {{
+                    row.hidden = !visible.has(Number(row.dataset.syTableOrder));
+                }}
+                region.scrollTop = 0;
+            """)
 
-        form_filter.on_value_change(show_fairness_rows)
-        class_filter.on_value_change(show_fairness_rows)
+        def clear_filters():
+            search.set_value("")
+            form_filter.set_value("")
+            class_filter.set_value("")
+            search.run_method("focus")
+
+        clear.on_click(clear_filters)
+        for control in (search, form_filter, class_filter):
+            control.on_value_change(show_fairness_rows)
 
         async def load_fairness(event=None, *, refresh=False):
             selected = event.value if event is not None else tabs.value
@@ -212,11 +262,15 @@ def render_service_reports(workflow, *, pdf_preview=False):
                 if fairness.is_deleted:
                     return
                 if rows is _OPERATION_FAILED:
-                    fairness_status.set_text(L("未能載入公平負擔；服務時數的輸入與預覽保留。",
-                        "Fairness load could not be loaded; service-hours inputs and preview are retained."))
+                    fairness_status.set_text(
+                        L("未能載入最新資料，仍顯示上次核對的結果。", "Could not refresh. The previous results are still shown.")
+                        if state["loaded"] else L("未能載入公平負擔，請重新核對。", "Could not load fairness data. Try again."))
                     retry.set_visibility(True)
                     return
-                state["rows"] = rows
+                state["loaded"] = False
+                if rows != state["rows"]:
+                    draw_fairness_table(rows)
+                    state["rows"] = rows
                 for control, key, all_label in (
                     (form_filter, "form", L("所有年級", "All forms")),
                     (class_filter, "className", L("所有班別", "All classes")),
@@ -225,8 +279,8 @@ def render_service_reports(workflow, *, pdf_preview=False):
                     options = {"": all_label, **{value: value for value in values}}
                     control.set_options(options, value=control.value if control.value in options else "")
                 fairness_filters.set_visibility(bool(rows))
-                show_fairness_rows()
                 state["loaded"] = True
+                show_fairness_rows()
                 checked_at.set_text(L("上次成功核對：", "Last successful check: ") + history_time_text(datetime.now().astimezone()))
                 fairness_status.set_text("")
             finally:

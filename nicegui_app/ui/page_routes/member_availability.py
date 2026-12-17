@@ -56,7 +56,7 @@ def _pager(snapshot, navigate, *, prefix, alive=lambda: True, empty=None):
             ui.label(empty).props(f"role=status tabindex=-1 data-testid={prefix}-empty")
         return
     if snapshot["pages"] <= 1:
-        ui.label(L(f"共 {snapshot['total']} 項", f"{snapshot['total']} items")).props(
+        ui.label(L(f"共 {snapshot['total']} 項", "1 item" if snapshot["total"] == 1 else f"{snapshot['total']} items")).props(
             f"role=status tabindex=-1 data-testid={prefix}-page")
         return
     with ui.row().classes("w-full items-center gap-2"):
@@ -148,6 +148,10 @@ async def availability_page():
             return
         if main.is_deleted:
             return
+        if current.get('schedulingPaused'):
+            ui.label(L("Head 已暫停為你編更。已發布的當值維持不變。",
+                       "The Head has paused new duties for you. Your published duties still apply.")).props(
+                "role=status data-testid=member-scheduling-paused")
         questionnaire = current.get('questionnaire', {})
         with ui.element("div").classes("w-full availability-frame"):
             settings = ui.column().classes("availability-settings")
@@ -744,6 +748,60 @@ async def _render_head_availability(*, request_id=None):
                     await open_review(record)
 
 
+def _scheduling_receipt(result, attempt):
+    from roster_core.command_backup_policy import receipt_backup_valid
+    values = attempt['kwargs']
+    return (receipt_backup_valid(result) and result.get('operation') == 'head_scheduling_changed'
+            and result.get('commandId') == values['command_id'] and result.get('personId') == attempt['args'][0]
+            and type(result.get('replayed')) is bool
+            and result.get('scheduling') == dict(membershipId=values['membership_id'],
+                revision=values['expected_revision'] + 1, paused=values['paused']))
+
+
+def _scheduling_owner(main):
+    message = ui.label(L("暫停編更後，帳戶及已發布的當值不變。",
+                         "Pausing affects new duties only. Accounts and published duties stay unchanged.")).props(
+        "role=status aria-live=polite data-testid=head-scheduling-result")
+    return MemberMutation(main, message, describe=lambda result: "", concise=True, validator=_scheduling_receipt,
+                          retry_backup=True, test_id="head-availability-directory")
+
+
+def _scheduling_action(portal, owner, person, name, refresh):
+    state = person['scheduling']
+    paused = state['paused']
+    title = L("恢復編更", "Resume") if paused else L("暫停編更", "Pause")
+
+    def describe(result):
+        if result['scheduling']['paused']:
+            return L(f"{name} 已暫停編更。", f"{name} · Scheduling paused.")
+        return L(f"{name} 已恢復編更。", f"{name} · Scheduling resumed.")
+
+    async def change():
+        if owner.blocked() or button.is_deleted:
+            return
+
+        async def updated(_receipt):
+            await refresh()
+
+        button.disable()
+        owner.describe = describe
+        try:
+            await owner.submit(portal.set_head_scheduling_paused, (person['id'],), dict(
+                membership_id=state['membershipId'], expected_revision=state['revision'],
+                paused=not paused, command_id=str(uuid4())), expected=None, result_path=None, after=updated)
+            if owner.did_not_commit():
+                await refresh()
+        finally:
+            if owner.alive() and not button.is_deleted:
+                button.set_enabled(not owner.blocked())
+
+    if paused:
+        ui.label(L("已暫停", "Paused")).classes("head-scheduling-status").props("data-testid=head-scheduling-paused")
+    button = ui.button(title, on_click=change).props(
+        "no-caps data-testid=head-scheduling-toggle " + ("outline" if paused else "flat"))
+    button.props["aria-label"] = L(f"{title} · {name}", f"{title} scheduling · {name}")
+
+
 @ui.page("/members/head/availability/manage")
 async def head_availability_directory():
     with surface(L("可當值日管理", "Availability management")) as main:
@@ -757,26 +815,34 @@ async def head_availability_directory():
         if main.is_deleted:
             return
         render_head_availability_tasks(main, 'people', blocked=lambda:
-            not lifetime.alive() or lifetime.busy or lifetime.unresolved())
-        render_page_shortcuts(((L("可當值日說明", "Availability help"), "/members/help#availability"),),
-            label=L("可當值日相關入口", "Availability shortcuts"))
-        review_heading(L('選擇成員', 'Choose a member'))
+            not lifetime.alive() or lifetime.navigation_locked())
+
+        async def batch_dates():
+            from nicegui_app.ui.head_dated_batch import open_head_dated_batch
+            await open_head_dated_batch(portal, lifetime)
+
         with ui.row().classes("head-review-search w-full items-center gap-2"):
             search = ui.input(L("搜尋姓名或班別", "Search name or class")).props(
                 "clearable maxlength=100 enterkeyhint=search data-sy-browse-only data-testid=head-availability-search")
-            ui.button(L("搜尋", "Search"), on_click=lambda: load()).props("outline no-caps")
-        message = ui.label().props("role=status")
-        lifetime = MemberMutation(main, message, describe=availability_receipt_summary, concise=True, describe_details=availability_receipt_details, test_id="head-availability-directory")
-        async def batch_dates():
-            from nicegui_app.ui.head_dated_batch import open_head_dated_batch
-            await open_head_dated_batch(portal,lifetime)
-        ui.button(L('為多位成員設定日期','Set dates for several members'),icon='date_range',on_click=batch_dates).props(
-            'flat no-caps data-testid=head-date-batch-open')
+            ui.button(L("搜尋", "Search"), on_click=lambda: refresh()).props("outline no-caps")
+            paused_filter = ui.checkbox(L("只看已暫停", "Paused only"), on_change=lambda: refresh()).props(
+                "data-sy-browse-only data-testid=head-paused-only")
+        with ui.row().classes("head-scheduling-tools w-full items-center gap-2"):
+            ui.button(L('為多位成員設定日期', 'Set dates for several members'), icon='date_range', on_click=batch_dates).props(
+                'flat no-caps data-testid=head-date-batch-open')
+            ui.link(L("可當值日說明", "Availability help"), "/members/help#availability")
+        lifetime = _scheduling_owner(main)
+        displayed = None
         results = ui.element('div').classes('head-review-people')
-        attach_suggestions(search, lambda term: [row["name"] for row in portal.head_availability_people(query=term)["items"]],
-            submit=lambda: load(), active=lambda: lifetime.alive() and not lifetime.navigation_locked())
+
+        async def refresh(page=1):
+            await load(page, paused_only=paused_filter.value)
+
+        attach_suggestions(search, lambda term: [row["name"] for row in portal.head_availability_people(
+            query=term, paused_only=paused_filter.value)["items"]], submit=lambda: refresh(), active=lambda: lifetime.alive() and not lifetime.navigation_locked())
         sequence = 0
-        async def load(page=1, snapshot=None):
+
+        async def load(page=1, snapshot=None, *, paused_only=False):
             nonlocal sequence
             if not lifetime.alive():
                 return
@@ -784,24 +850,39 @@ async def head_availability_directory():
             current = sequence
             query = search.value or ""
             try:
-                data = snapshot if snapshot is not None else await run.io_bound(portal.head_availability_people, query=query, page=page)
+                data = snapshot if snapshot is not None else await run.io_bound(
+                    portal.head_availability_people, query=query, page=page, paused_only=paused_only)
             except PermissionError:
                 lifetime.deny()
                 return
             except Exception:
                 if lifetime.alive() and current == sequence:
-                    lifetime.note(L("無法更新搜尋，原選擇仍保留。", "Search unavailable; existing choices retained."))
+                    lifetime.note(L("未能更新名單，請再按「搜尋」。", "Could not refresh the list. Select Search again."))
                 return
             if not lifetime.alive() or current != sequence:
                 return
+            render(data, paused_only)
+            lifetime.projection_loaded()
+
+        def render(data, paused_only):
+            nonlocal displayed
+            # A filter can return the very same people. Keep their focused controls intact.
+            if displayed == data and data["items"]:
+                return
+            displayed = data
             results.clear()
             with results:
                 for person in data["items"]:
                     label = person_label(person["name"], person["className"], match_code=person.get("matchCode"))
-                    ui.link(label, f"/members/head/availability/manage/{person['id']}").classes("min-h-11 flex items-center head-review-person-link")
-                _pager(data, load, prefix="head-availability-people", alive=lifetime.alive,
-                       empty=L("找不到符合的人員，請試用其他姓名。", "No one matches. Try another name."))
-        search.on("clear", lambda: load())
+                    with ui.element("div").classes("head-scheduling-row").props("data-testid=head-scheduling-row"):
+                        ui.link(label, f"/members/head/availability/manage/{person['id']}").classes(
+                            "min-h-11 flex items-center head-review-person-link")
+                        _scheduling_action(portal, lifetime, person, label, lambda: refresh(data["page"]))
+                _pager(data, refresh, prefix="head-availability-people", alive=lifetime.alive,
+                       empty=L("沒有符合條件的已暫停成員。", "No paused members match.") if paused_only else
+                             L("找不到符合的人員，請試用其他姓名。", "No one matches. Try another name."))
+
+        search.on("clear", lambda: refresh())
         await load(snapshot=initial)
 
 
@@ -823,6 +904,20 @@ async def head_availability_person(person_id: str):
             (L("返回人員可當值日", "Back to people's availability"), "/members/head/availability/manage"),
             (L("審核與紀錄", "Reviews and history"), "/members/head/availability"),
         ), label=L("可當值日相關入口", "Availability shortcuts"))
+        owner = _scheduling_owner(main)
+        scheduling = ui.element("div").classes("head-scheduling-row")
+
+        async def refresh_scheduling(snapshot=None):
+            current = snapshot or await run.io_bound(portal.head_person_availability, person_id)
+            if not owner.alive():
+                return
+            scheduling.clear()
+            with scheduling:
+                ui.label(L("新當值安排", "New duties")).classes("head-scheduling-title")
+                _scheduling_action(portal, owner, current, name, refresh_scheduling)
+            owner.projection_loaded()
+
+        await refresh_scheduling(person)
         questionnaire = person.get('questionnaire', {})
         if questionnaire.get('managed'):
             confirmed = _confirmed_weekdays(person)

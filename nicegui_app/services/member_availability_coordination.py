@@ -82,7 +82,7 @@ def reviewed_people(people, person_id, preview):
                     if item.duty_date.weekday() not in removals or restriction in item.restrictions:
                         return item
                     return replace(item, restrictions=(*item.restrictions, restriction), preview=True)
-                blocked = item.blocker in {"questionnaire_ineligible", "questionnaire_continuing"}
+                blocked = item.blocks_new_assignment
                 before = item.questionnaire_allowed if blocked else item.allowed
                 if blocked and before is None:
                     raise WorkflowConflictError("Reload current questionnaire availability before previewing dated changes.")

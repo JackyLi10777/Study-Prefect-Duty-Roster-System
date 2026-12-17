@@ -13,6 +13,26 @@ from nicegui_app.services.operation_context import current_operation_actor
 STUDY_TEAM = "study_prefects"
 
 
+SCHEDULING_CHANGE = "head_scheduling_changed"
+
+
+def scheduling_states(session, membership_ids):
+    """Resolve the Head's latest instruction for each school-year membership in a single read."""
+    states = {key: dict(membershipId=key, paused=False, revision=0) for key in membership_ids}
+    if not states:
+        return states
+    receipts = select(OperationCommandRecord.result_json).where(
+        OperationCommandRecord.operation_type == SCHEDULING_CHANGE,
+        OperationCommandRecord.status == "committed",
+        func.json_extract(OperationCommandRecord.result_json, "$.scheduling.membershipId").in_(tuple(states)))
+    for document in session.scalars(receipts):
+        state = json.loads(document)["scheduling"]
+        key = state["membershipId"]
+        if state["revision"] > states[key]["revision"]:
+            states[key] = state
+    return states
+
+
 def change_statement():
     # A member's request owns a personal restriction. A shared school activity
     # belongs to the Head batch receipt, without creating applications on behalf of pupils.
@@ -73,6 +93,7 @@ def resolve(session, *, team_id, rule_profile, baselines, dates, preview_changes
     from nicegui_app.services.questionnaire_availability import scheduling_statuses
     questionnaire_states = scheduling_statuses(session, (member for member in memberships
         if any(member.starts_on <= day < member.ends_before for day in dates)))
+    instructions = scheduling_states(session, questionnaire_states)
     for decision in resolved.decisions:
         matching = [row for row in by_person[decision.person_id] if row.starts_on <= decision.duty_date < row.ends_before]
         if len(matching) > 1:
@@ -81,13 +102,19 @@ def resolve(session, *, team_id, rule_profile, baselines, dates, preview_changes
         effective = member is not None and (membership_activity or {}).get(member.membership_id, member.active)
         allowed = (decision.allowed if decision.sequence else rule_profile == "cp" or
                    member is not None and decision.duty_date.weekday() in baseline_days[member.membership_id])
-        eligible = member is not None and questionnaire_states[member.membership_id]['automaticEligible']
-        decisions.append(replace(decision, allowed=allowed and effective and eligible,
-            questionnaire_allowed=bool(allowed and effective) if effective and not eligible else None,
+        blocker = None
+        if not effective:
+            blocker = "membership_not_effective"
+        elif instructions[member.membership_id]["paused"]:
+            blocker = "scheduling_paused"
+        elif not questionnaire_states[member.membership_id]['automaticEligible']:
+            blocker = "questionnaire_ineligible"
+        decisions.append(replace(decision, allowed=bool(allowed and blocker is None),
+            questionnaire_allowed=bool(allowed) if effective and blocker else None,
             membership_id=member.membership_id if member else None,
             membership_version=member.membership_version if member else 0,
             preview=decision.preview or member is not None and member.membership_id in (membership_activity or {}),
-            blocker="membership_not_effective" if not effective else None if eligible else "questionnaire_ineligible"))
+            blocker=blocker))
     revision = rows[-1][0].sequence if rows else 0
     fingerprint = hashlib.sha256(json.dumps([resolved.fingerprint, revision, [item.payload() for item in decisions]],
         separators=(",", ":")).encode()).hexdigest()

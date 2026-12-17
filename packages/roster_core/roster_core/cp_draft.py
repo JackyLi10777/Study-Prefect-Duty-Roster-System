@@ -257,10 +257,10 @@ def edit_cp_draft(draft, changes, *, people=None, leaves=None, occupied=None, lo
             if identity is None:
                 cell = DraftCell(cell.key, "vacant", reason="operator_vacancy")
             elif type(identity) is str and identity in names:
-                from .effective_availability import questionnaire_blocks_new_assignment
+                from .effective_availability import blocks_new_assignment
                 if (identity != cell.prefect_id and
-                        questionnaire_blocks_new_assignment(people_by_id[identity], cell.key.duty_date)):
-                    raise DraftError("A pending questionnaire cannot authorize a new CP assignment.")
+                        blocks_new_assignment(people_by_id[identity], cell.key.duty_date)):
+                    raise DraftError("This person is not eligible for a new CP assignment.")
                 cell = DraftCell(cell.key, "assigned", identity, names[identity])
             else:
                 raise DraftError("Select an active CP person or explicit vacancy.")
