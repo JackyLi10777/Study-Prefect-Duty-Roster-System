@@ -42,9 +42,10 @@ def render_workload_summary(value, *, history=False):
                     with ui.element("tr"):
                         with ui.element("th").props("scope=row"):
                             ui.label(names[person["personId"]])
-                        for field, _ in fields:
+                        for field, title in fields:
                             before, after = person["before"][field], person["after"][field]
                             with ui.element("td"):
+                                ui.label(title).classes("duty-change-key").props("aria-hidden=true")
                                 ui.label(f"{before:g} → {after:g}" if before != after else f"{before:g}")
 
 
