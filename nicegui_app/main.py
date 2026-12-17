@@ -458,7 +458,7 @@ def open_browser_on_startup() -> bool:
     return os.getenv("SING_YIN_OPEN_BROWSER", "true").strip().lower() not in {"0", "false", "no", "off"}
 
 
-def run() -> None:
+def run(*, bounded_shutdown: bool = False) -> None:
     load_dotenv(PROJECT_ROOT / ".env")
     from nicegui_app.release_access import validate_origin_release
     validate_origin_release(os.environ)
@@ -526,6 +526,9 @@ def run() -> None:
             host=deployment.host,
             port=deployment.port,
             reload=False,
+            # Windows can linger in Server.wait_closed even after the last client
+            # disconnects. Bound ASGI draining in practice and the local host only.
+            timeout_graceful_shutdown=10 if application_mode.is_practice or bounded_shutdown else None,
             show=open_browser_on_startup(),
             storage_secret=storage_secret,
             tailwind=False,

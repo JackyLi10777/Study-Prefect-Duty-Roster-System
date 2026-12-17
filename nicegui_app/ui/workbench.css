@@ -27,16 +27,35 @@ body:has([data-sy-workspace=true]) .sy-app-header::before,body:has([data-sy-work
 [data-sy-workspace=true] .sy-dated-dock .q-btn:not(.q-btn--flat):not(.q-btn--outline) {background:var(--sy-button-primary-bg)!important;color:var(--sy-on-action)!important;border:0;box-shadow:none}
 [data-sy-workspace=true] .sy-dated-dock .q-btn::before {box-shadow:none}
 [data-sy-workspace=true] .sy-dated-receipt {font-size:12px;max-width:100%;margin-top:4px}
-[data-sy-workspace=true] .sy-dashboard-grid {max-width:960px;margin:0 auto;gap:24px}
-[data-sy-workspace=true] .sy-workbench,[data-sy-workspace=true] .sy-dashboard-history {background:var(--sy-v2-rail);background-image:none;border:1px solid var(--sy-line);box-shadow:var(--sy-shadow-panel);border-radius:var(--sy-radius-panel)}
+[data-sy-workspace=true] .sy-dashboard-grid {max-width:960px;margin:0 auto;gap:0!important}
+[data-sy-workspace=true] .sy-workbench,[data-sy-workspace=true] .sy-dashboard-history {
+  background:var(--sy-v2-rail);border:0;box-shadow:none;border-radius:0;padding:24px;
+}
+[data-sy-workspace=true] .sy-dashboard-history {border-inline-start:1px solid var(--sy-line)}
+[data-sy-workspace=true] .sy-dashboard-history-header {padding:0;border:0}
+[data-sy-workspace=true] .sy-dashboard-history-title {margin:0;line-height:1.5}
+[data-sy-workspace=true] [data-testid=dashboard-all-history] {width:auto}
+[data-sy-workspace=true] [data-testid=dashboard-week-start] {font-size:16px;line-height:1.5;font-variant-numeric:tabular-nums}
+@media(min-width:601px) {
+ [data-sy-workspace=true] [data-testid=dashboard-next-action] {width:auto;min-width:160px}
+}
+@media(max-width:1280px) {
+ [data-sy-workspace=true] .sy-dashboard-history {display:block;border-inline-start:0;border-top:1px solid var(--sy-line);padding-block:16px}
+ [data-sy-workspace=true] .sy-dashboard-history:not(:has(.sy-dashboard-history-list)) .sy-dashboard-history-header {
+  position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)
+ }
+ [data-sy-workspace=true] .sy-dashboard-history:not(:has(.sy-dashboard-history-list)) [data-testid=dashboard-all-history] {margin:0}
+ [data-sy-workspace=true] .sy-dashboard-history-empty {margin:0;padding:0;border:0}
+}
 [data-sy-workspace=true] .sy-workbench::before,[data-sy-workspace=true] .sy-workbench::after {content:none}
 [data-sy-workspace=true] .sy-dashboard-history::before,[data-sy-workspace=true] .sy-dashboard-history::after {content:none}
-[data-sy-workspace=true] .sy-workbench-title {font-size:24px;line-height:1.35}
+[data-sy-workspace=true] .sy-workbench-title {margin:0;font-size:24px;line-height:1.35}
 [data-sy-workspace=true] .sy-workbench .q-btn {background:var(--sy-button-primary-bg)!important;color:var(--sy-on-action)!important;min-height:44px}
 [data-sy-workspace=true] .q-field__native,[data-sy-workspace=true] .q-field__input {font-size:16px}
 @media(max-width:600px) {
  body:has([data-sy-workspace=true]) .sy-main {padding:12px 14px!important}
- [data-sy-workspace=true] .sy-dashboard-grid {gap:14px}
+ [data-sy-workspace=true] .sy-workbench,[data-sy-workspace=true] .sy-dashboard-history {padding:16px}
+ [data-sy-workspace=true] .sy-dashboard-history:not(:has(.sy-dashboard-history-list)) {padding-block:10px}
  [data-sy-workspace=true] .sy-workbench-title {font-size:22px}
 }
 @media(forced-colors:active) {
