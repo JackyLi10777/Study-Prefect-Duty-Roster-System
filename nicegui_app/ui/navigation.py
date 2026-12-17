@@ -86,6 +86,7 @@ def install_route_focus_management() -> None:
           window.__syRouteFocusCleanup = () => {};
           if (!shouldFocus || location.hash) return;
           requestAnimationFrame(() => requestAnimationFrame(() => {
+            if (document.activeElement && document.activeElement !== document.body) return;
             document.getElementById('main-content')?.focus({preventScroll: true});
           }));
         })();

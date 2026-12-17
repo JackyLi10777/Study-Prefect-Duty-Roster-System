@@ -269,10 +269,6 @@ def render_hub(*, history=False, page=1, mode="weekly"):
         if history:
             from nicegui_app.ui.trial_navigation import register_page_leave_guard
             register_page_leave_guard(lambda: True)
-        if not history and not workflow.dashboard_summary(_next_monday())["hasPrefects"]:
-            ui.label(L("先建立名冊，再開始排班。", "Set up the directory before generating."))
-            ui.button(L("建立名冊", "Set up directory"), on_click=lambda: navigate_to("/prefects"))
-            return
         if not history:
             initial_week = _next_monday()
             requested_week = ui.context.client.request.query_params.get('week', '')
@@ -283,24 +279,49 @@ def render_hub(*, history=False, page=1, mode="weekly"):
                         initial_week = selected_week
                 except ValueError:
                     pass
+            overview = workflow.dashboard_summary(initial_week)
+            if not overview["hasPrefects"]:
+                ui.label(L("先建立名冊，再開始排班。", "Set up the directory before generating."))
+                ui.button(L("建立名冊", "Set up directory"), on_click=lambda: navigate_to("/prefects"))
+                return
+            selected_week = initial_week
+            saved = overview["selectedWeek"]
+
+            def move_week(days):
+                if selected_week is not None and week.enabled:
+                    week.set_value((selected_week + timedelta(days=days)).isoformat())
+
             with ui.column().classes("sy-roster-week-input w-full"):
-                ui.label(L("選擇當值週", "Choose the duty week")).classes("text-lg font-semibold").props("role=heading aria-level=2")
-                ui.label(L("常規週表為星期一至五。其他日期請選「自訂更表」。",
-                           "Regular rosters cover Monday to Friday. For other dates, choose Custom roster.")).classes("text-sm")
-                week = ui.input(L("週一日期", "Monday"), value=initial_week.isoformat()).props("type=date data-testid=dated-week")
-                planning_summary = ui.label().classes("text-sm").style('white-space: pre-line').props("data-testid=dated-generation-summary")
+                with ui.element("div").classes("sy-week-heading").props("role=status aria-atomic=true"):
+                    period = ui.label().props("role=heading aria-level=2 data-testid=dated-generation-summary")
+                    status_label = ui.label().classes("sy-week-status")
+                with ui.element("div").classes("sy-week-controls"):
+                    with ui.element("div").classes("sy-week-picker"):
+                        previous = ui.button(icon="chevron_left", on_click=lambda: move_week(-7)).props(
+                            f'flat round data-testid=dated-previous-week aria-label="{L("上一週", "Previous week")}"')
+                        week = ui.input(L("週一日期", "Monday"), value=initial_week.isoformat()).props("type=date data-testid=dated-week")
+                        following = ui.button(icon="chevron_right", on_click=lambda: move_week(7)).props(
+                            f'flat round data-testid=dated-next-week aria-label="{L("下一週", "Next week")}"')
+                    actions = ui.element("div").classes("sy-week-actions")
+                planning_summary = ui.label().classes("text-sm").style("white-space:pre-line").props("role=status")
                 daily_summary = ui.label().classes("text-sm").props("data-testid=daily-assist-summary")
+            feedback = ui.column().classes("sy-week-feedback w-full gap-2")
+
+            with feedback:
+                receipt = ui.label().classes("sy-dated-receipt").props("role=status aria-live=polite data-testid=dated-generation-receipt")
+            backup_pending = [False]
             choices = {"closed": set(), "mode": AssistAssignmentMode.LEGACY_FIXED_WEEKDAY.value}
             weight_control = [None]
             rotation_note = [None]
             closed_controls, mode_control = [], [None]
             policy_opening = [False]
             unresolved_command = [None]
-            with ui.expansion(L("停開日與生成選項", "Closures and generation options"),
-                              caption=L("調整停開、請假、主管人選及規則", "Closures, leave, supervisors and rules")).classes(
-                                  "w-full sy-roster-generation-options").props('data-testid=dated-generation-options') as options:
+            with ui.expansion().classes("w-full sy-roster-generation-options").props("data-testid=dated-generation-options") as options:
                 option_actions = ui.row().classes("w-full items-start gap-2")
                 container = ui.column().classes("w-full gap-2")
+                rule_actions = ui.row().classes("w-full items-start gap-2")
+                from nicegui_app.ui.roster_themes import roster_theme_select
+                roster_theme_select()
             mounted = [False]
             def mount_options(event):
                 if not event.value or mounted[0]:
@@ -333,6 +354,8 @@ def render_hub(*, history=False, page=1, mode="weekly"):
                     with ui.row().classes("w-full gap-1"):
                         for index, name in enumerate((L("週一", "Mon"), L("週二", "Tue"), L("週三", "Wed"), L("週四", "Thu"), L("週五", "Fri"))):
                             def changed(event, day=index):
+                                if event.value == (day in choices["closed"]):
+                                    return
                                 choices["closed"].add(day) if event.value else choices["closed"].discard(day)
                                 refresh_planning_context()
                             closed_controls.append(ui.checkbox(name, on_change=changed).props(f'data-testid=dated-closed-{index}'))
@@ -342,10 +365,10 @@ def render_hub(*, history=False, page=1, mode="weekly"):
                              value=choices["mode"], on_change=lambda e: (choices.update(mode=e.value), refresh_planning_context())).props('data-testid=dated-assist-mode')
                     rotation_note[0] = ui.label(L("主管按學年設定：一至四固定，星期五公平輪值。", "Supervisor follows the year settings: fixed Monday–Thursday and fair Friday rotation."))
                     weight_control[0] = ui.number(L("歷史公平權重", "Historical fairness weight"), value=1.0, min=.8, max=2., step=.1).classes('w-full').props('data-testid=dated-history-weight')
+                with rule_actions:
                     settings_button = ui.button(L("崗位與排班規則", "Posts and scheduling rules"), on_click=open_settings).props("outline no-caps data-testid=dated-policy-settings")
                 refresh_planning_context()
             options.on_value_change(mount_options)
-            receipt = ui.label().classes("sy-dated-receipt").props("role=status aria-live=polite data-testid=dated-generation-receipt")
             leave_opening = [False]
             async def manage_leave():
                 if leave_opening[0]:
@@ -363,16 +386,100 @@ def render_hub(*, history=False, page=1, mode="weekly"):
                 finally:
                     leave_opening[0] = False
             with option_actions:
-                ui.button(L("登記排表請假", "Record leave for this week"), icon="event_busy", on_click=manage_leave).props("outline no-caps data-testid=dated-manage-leave")
+                leave_button = ui.button(L("登記排表請假", "Record leave for this week"), icon="event_busy", on_click=manage_leave).props("outline no-caps data-testid=dated-manage-leave")
                 calendar_button = ui.button(L('校務日曆', 'School calendar'), icon='date_range').props(
                     'outline no-caps data-testid=dated-school-calendar')
             daily_choices = [()]
             daily_context = [None]
             calendar_context = [()]
             stale_choices = [False]
+            week_choices = {}
+
+            def update_actions():
+                available = not busy[0] and unresolved_command[0] is None
+                week.set_enabled(available)
+                previous.set_enabled(available and selected_week is not None and selected_week.toordinal() > 7)
+                following.set_enabled(available and selected_week is not None and (date.max - selected_week).days >= 7)
+                generate_button.set_visibility(saved is None)
+                generate_button.set_enabled(available and not stale_choices[0])
+                open_button.set_visibility(saved is not None)
+                open_button.set_enabled(available)
+                clear_daily_button.set_enabled(available and bool(daily_choices[0]))
+
+            def show_week(record):
+                nonlocal saved
+                saved = record
+                status = saved["status"] if saved else None
+                container.set_visibility(not saved)
+                supervisor_button.set_visibility(not saved)
+                leave_button.set_visibility(status in (None, "draft"))
+                if saved:
+                    options.set_text(L("請假、排表與顯示設定", "Leave, scheduling and display settings") if status == "draft"
+                                     else L("排表與顯示設定", "Scheduling and display settings"))
+                    options.props(remove="caption")
+                else:
+                    options.set_text(L("停開日與生成選項", "Closures and generation options"))
+                    caption = L("請假、主管人選、規則及顯示主題", "Leave, supervisors, rules and display theme")
+                    options.props(f'caption="{caption}"')
+                status_label.set_text(f"{status_text(status)} · v{saved['version']}" if saved else "")
+                generate_button.set_text(L("生成草稿", "Generate draft") if selected_week else L("選擇星期一", "Choose a Monday"))
+                generate_button.set_icon("calendar_month" if selected_week else "edit_calendar")
+                if saved:
+                    label, icon = {
+                        "draft": (L("核對草稿", "Review draft"), "fact_check"),
+                        "published": (L("查看已發布更表", "View published roster"), "description"),
+                        "withdrawn": (L("查看已撤回更表", "View withdrawn roster"), "history"),
+                    }[status]
+                    open_button.set_text(label)
+                    open_button.set_icon(icon)
+                    open_button.props(f"data-testid=dated-open-{status}")
+                    planning_summary.set_text("")
+                    daily_summary.set_visibility(False)
+                    clear_daily_button.set_visibility(False)
+                update_actions()
+
             def refresh_planning_context(_=None):
+                nonlocal selected_week, receipt
                 try:
                     selected = date.fromisoformat(str(week.value))
+                    if selected.weekday() != 0:
+                        selected = None
+                except ValueError:
+                    selected = None
+                if selected != selected_week:
+                    # Date-specific choices belong to this open page and their original week.
+                    if selected_week is not None:
+                        if choices["closed"] or daily_choices[0]:
+                            week_choices[selected_week] = (choices["closed"], daily_choices[0], daily_context[0])
+                        else:
+                            week_choices.pop(selected_week, None)
+                    selected_week = selected
+                    choices["closed"], daily_choices[0], daily_context[0] = week_choices.get(selected, (set(), (), None))
+                    for index, control in enumerate(closed_controls):
+                        control.set_value(index in choices["closed"])
+                    if not backup_pending[0]:
+                        receipt.set_text("")
+                        # Remove the previous week's expandable reference, keeping the live region and leave guard.
+                        for child in list(feedback):
+                            if child is not receipt:
+                                child.delete()
+                    current = workflow.dashboard_summary(selected) if selected else None
+                    show_week(current["selectedWeek"] if current else None)
+                    show_recent(current["recentWeeks"] if current else [])
+                if selected is None:
+                    period.set_text(L("選擇當值週", "Choose the duty week"))
+                    planning_summary.set_text("")
+                    calendar_button.set_visibility(False)
+                    daily_summary.set_visibility(False)
+                    clear_daily_button.set_visibility(False)
+                    stale_choices[0] = False
+                    update_actions()
+                    return
+                period.set_text(date_range_text(selected, selected + timedelta(days=4)))
+                if saved:
+                    calendar_button.set_visibility(True)
+                    return
+                try:
                     schedule, revision, calendars = _regular_schedule(workflow, selected, choices['closed'])
                     calendar_button.set_visibility(revision is not None)
                     calendar_context[0] = tuple((item.year_start, item.revision) for item in calendars)
@@ -382,11 +489,12 @@ def render_hub(*, history=False, page=1, mode="weekly"):
                         rotation_note[0].set_visibility(bool(rotation_days))
                     stale_choices[0] = bool(daily_choices[0] and daily_context[0] != _assist_context(schedule))
                     closures = date_selection_text(selected + timedelta(days=i) for i in choices['closed'])
-                    period = date_range_text(selected, selected + timedelta(days=4))
-                    planning_summary.set_text(L(f'當值週期 {period}', f'Duty week {period}')
-                        + (L(f'\n整日停開\n{closures}', f'\nFull-day closures\n{closures}') if closures else '')
-                        + ('\n'+_calendar_summary(calendars, schedule.dates, include_uniform_dates=False, schedule=schedule)
-                           if any(item.calendar for item in calendars) else ''))
+                    details = []
+                    if closures:
+                        details.append(L(f'整日停開：{closures}', f'Full-day closures: {closures}'))
+                    if any(item.calendar for item in calendars):
+                        details.append(_calendar_summary(calendars, schedule.dates, include_uniform_dates=False, schedule=schedule))
+                    planning_summary.set_text("\n".join(details))
                     if stale_choices[0]:
                         daily_summary.set_text(L('週次或 Duty Supervisor 安排已改變。請核對或清除原有人選。',
                             'The week or Duty Supervisor duties changed. Review or clear the retained choices.'))
@@ -399,11 +507,11 @@ def render_hub(*, history=False, page=1, mode="weekly"):
                 except (ValueError, TypeError):
                     calendar_button.set_visibility(False)
                     stale_choices[0] = bool(daily_choices[0])
-                    planning_summary.set_text(L('請選有效的週一日期。', 'Choose a valid Monday.'))
+                    planning_summary.set_text("")
+                    period.set_text(L("請選有效的週一日期。", "Choose a valid Monday."))
                 daily_summary.set_visibility(bool(daily_choices[0]))
                 clear_daily_button.set_visibility(bool(daily_choices[0]))
-                generate_button.set_enabled(not busy[0] and not stale_choices[0] and unresolved_command[0] is None)
-                clear_daily_button.set_enabled(bool(daily_choices[0]) and not busy[0] and unresolved_command[0] is None)
+                update_actions()
 
             async def open_school_calendar():
                 calendar_button.disable()
@@ -445,7 +553,7 @@ def render_hub(*, history=False, page=1, mode="weekly"):
                 finally:
                     daily_opening[0] = False
             with option_actions:
-                ui.button(L("選擇每日 Duty Supervisor 人選", "Choose daily Duty Supervisor assignees"), on_click=daily_options).props(
+                supervisor_button = ui.button(L("選擇每日 Duty Supervisor 人選", "Choose daily Duty Supervisor assignees"), on_click=daily_options).props(
                     "outline no-caps data-testid=dated-daily-assist")
             def clear_daily_choices():
                 if busy[0] or daily_opening[0] or not daily_choices[0] or unresolved_command[0] is not None:
@@ -467,16 +575,51 @@ def render_hub(*, history=False, page=1, mode="weekly"):
             intent = [None]
             busy = [False]
             _register_leave_guard(lambda: busy[0] or unresolved_command[0] is not None, receipt)
+            async def open_selected():
+                if busy[0] or unresolved_command[0] is not None or not saved:
+                    return
+                try:
+                    monday, _ = await _capture_regular_inputs(week.id)
+                except (ValueError, TypeError, TimeoutError, RuntimeError):
+                    receipt.set_text(L("請先核對週一日期。", "Check the Monday date first."))
+                    return
+                if monday != selected_week or not saved:
+                    return
+                existing = workflow.dated_roster_summaries(week_start=monday)
+                if existing:
+                    navigate_to(f"/rosters/{existing[0].route_id}")
+                else:
+                    show_week(None)
+                    refresh_planning_context()
+                    receipt.set_text(L("該週的更表已更改，請重新核對。", "This week has changed. Review it again."))
+
+            def draft_saved(result):
+                snapshot = result.snapshot
+                backup_pending[0] = result.backup_status == "pending"
+                _show_roster_result(receipt, result)
+                if backup_pending[0]:
+                    receipt.set_text(date_range_text(selected_week, selected_week + timedelta(days=4)) + " · " + receipt.text)
+                options.close()
+                recent.set_visibility(False)
+                show_week({"status": "draft", "version": snapshot.version})
+                status_label.set_text("")
+
             async def generate():
-                if busy[0] or unresolved_command[0] is not None:
+                if busy[0] or unresolved_command[0] is not None or saved:
+                    return
+                if selected_week is None:
+                    receipt.set_text(L("請選擇有效星期一。", "Choose a valid Monday."))
+                    week.run_method("focus")
                     return
                 busy[0] = True
-                generate_button.disable()
+                update_actions()
                 try:
                     try:
                         monday, weight, closed, assist_mode = await _capture_generation_inputs(
                             week.id, weight_control[0].id if weight_control[0] is not None else None,
                             [control.id for control in closed_controls], mode_control[0].id if mode_control[0] is not None else None)
+                        if monday != selected_week or saved:
+                            return
                         choices.update(closed=set(closed), mode=assist_mode)
                         schedule, selected_revision, calendars = _regular_schedule(workflow, monday, closed)
                         reviewed_calendars = tuple((item.year_start, item.revision) for item in calendars)
@@ -509,7 +652,9 @@ def render_hub(*, history=False, page=1, mode="weekly"):
                         return
                     existing = workflow.dated_roster_summaries(week_start=monday)
                     if existing:
-                        navigate_to(f"/rosters/{existing[0].route_id}")
+                        receipt.set_text("")
+                        recent.set_visibility(False)
+                        show_week(existing[0].dashboard_week())
                         return
                     payload = (monday, tuple(sorted(choices["closed"])), choices["mode"], weight, daily_choices[0], reviewed_calendars)
                     if intent[0] is None or intent[0][0] != payload:
@@ -538,16 +683,14 @@ def render_hub(*, history=False, page=1, mode="weekly"):
                         receipt.set_text(L("已拒絕，未生成；選擇已保留。請核對固定人員、日期、資格、請假及衝突。", "Rejected; no roster generated. Choices retained. Review Fixed people, dates, eligibility, leave and conflicts.") + "\n" + result.reason)
                     elif result is _OPERATION_FAILED:
                         unresolved_command[0] = command
-                        receipt.set_text(L("生成結果未確定；保留原指令及選擇，請先查閱收據。不會自動重送。", "Generation outcome unknown. Original command and choices retained; check its receipt. No automatic resubmission."))
+                        receipt.set_text(L("尚未確認草稿是否已儲存，請先查閱收據。", "Check the receipt to see whether the draft was saved."))
                         from nicegui_app.ui.daily_assist import offer_receipt_recovery
                         def resolved(value):
                             if (unresolved_command[0] == command and value.command_id == command and
                                     isinstance(value.snapshot, DatedDraftSnapshot) and value.snapshot.draft.schedule.dates[0] == monday):
                                 unresolved_command[0] = None
-                                original_retry.set_visibility(False)
-                                ui.button(L('核對原生成草稿', 'Review original generated draft'),
-                                    on_click=lambda: navigate_to(f'/rosters/{value.snapshot.schedule_id}')).props('data-testid=dated-open-recovered-draft')
-                                refresh_planning_context()
+                                recovery.set_visibility(False)
+                                draft_saved(value)
                                 return True
                             return False
                         async def retry_original_generation():
@@ -559,10 +702,8 @@ def render_hub(*, history=False, page=1, mode="weekly"):
                                 # Reuse the captured policy revision, choices and
                                 # command, never the new visible form values.
                                 repeated = await _run(lambda: guarded_selection(work), progress="generate")
-                                if (isinstance(getattr(repeated, 'snapshot', None), DatedDraftSnapshot)
+                                if not (isinstance(getattr(repeated, 'snapshot', None), DatedDraftSnapshot)
                                         and resolved(repeated)):
-                                    _show_roster_result(receipt, repeated)
-                                else:
                                     receipt.set_text(L('原生成結果仍待核對；原指令與選擇保留，請查閱收據。',
                                         'The original generation still needs reconciliation. Original command and choices retained; check its receipt.'))
                             finally:
@@ -570,39 +711,59 @@ def render_hub(*, history=False, page=1, mode="weekly"):
                                 if not original_retry.is_deleted:
                                     original_retry.set_enabled(unresolved_command[0] == command)
                                 refresh_planning_context()
-                        original_retry = ui.button(L('明確重試原生成', 'Explicitly retry original generation'),
-                            on_click=retry_original_generation).props('outline data-testid=dated-generation-retry')
-                        offer_receipt_recovery(workflow, command, receipt, on_resolved=resolved)
+                        with feedback, ui.column().classes("w-full gap-2") as recovery:
+                            original_retry = ui.button(L('明確重試原生成', 'Explicitly retry original generation'),
+                                on_click=retry_original_generation).props('outline data-testid=dated-generation-retry')
+                        offer_receipt_recovery(workflow, command, original_retry, on_resolved=resolved)
                     elif not isinstance(getattr(result, "snapshot", None), DatedDraftSnapshot):
+                        backup_pending[0] = True
                         receipt.set_text(L("學年設定已儲存，但備份待修復。請前往設定處理。", "Year settings saved; repair the pending backup in Settings."))
                         show_backup_recovery(receipt)
                     else:
-                        _show_roster_result(receipt, result)
-                        ui.button(L("核對草稿", "Review draft"), on_click=lambda: navigate_to(f"/rosters/{result.snapshot.schedule_id}")).props("data-testid=dated-open-draft")
+                        draft_saved(result)
                 finally:
                     busy[0] = False
-                    generate_button.set_enabled(not stale_choices[0] and unresolved_command[0] is None)
-                    clear_daily_button.set_enabled(bool(daily_choices[0]) and unresolved_command[0] is None)
-            from nicegui_app.ui.roster_themes import roster_theme_select
-            roster_theme_select()
-            generate_button = ui.button(L("生成草稿", "Generate draft"), icon="calendar_month", on_click=generate).props("no-caps data-testid=dated-generate")
+                    update_actions()
+            with actions:
+                generate_button = ui.button(L("生成草稿", "Generate draft"), icon="calendar_month", on_click=generate).props("no-caps data-testid=dated-generate")
+                open_button = ui.button(on_click=open_selected).props("no-caps")
+
+            recent = ui.element("section").classes("sy-saved-rosters w-full")
+
+            def show_recent(rows):
+                recent.clear()
+                latest = rows[0] if rows else None
+                visible = latest is not None and latest["weekStart"] != selected_week
+                recent.set_visibility(visible)
+                if visible:
+                    with recent:
+                        render_saved_heading()
+                        with ui.row().classes("sy-saved-roster-row w-full items-center justify-between"):
+                            with ui.column().classes("gap-1 min-w-0"):
+                                start = latest["weekStart"]
+                                ui.label(date_range_text(start, start + timedelta(days=4))).classes("font-semibold")
+                                ui.label(f"{status_text(latest['status'])} · v{latest['version']}").classes("text-sm")
+                            ui.button(L("查看", "View"), on_click=lambda: navigate_to(f"/rosters/{latest['id']}")).props(
+                                "outline no-caps data-testid=roster-open-summary")
+
+            show_recent(overview["recentWeeks"])
             week.on_value_change(refresh_planning_context)
+            show_week(saved)
             refresh_planning_context()
             if ui.context.client.request.query_params.get('task') == 'leave':
                 options.open()
-        entries = workflow.dated_roster_summaries(page=page, lookahead=history)
-        if history or entries:
+        else:
+            entries = workflow.dated_roster_summaries(page=page, lookahead=True)
             with ui.element('section').classes('sy-saved-rosters w-full'):
-                render_saved_heading(history=history)
+                render_saved_heading(history=True)
                 if not entries:
                     render_empty_history('weekly')
-                for item in entries[:20] if history else entries[:1]:
+                for item in entries[:20]:
                     with ui.row().classes("sy-saved-roster-row w-full items-center justify-between"):
                         render_summary_identity(item)
                         ui.button(L("查看", "View"), on_click=lambda entry=item: navigate_to(
-                            detail_destination(entry.route_id, from_task='history' if history else '', page=page))).props(
+                            detail_destination(entry.route_id, from_task='history', page=page))).props(
                                 "outline no-caps data-testid=roster-open-summary")
-        if history:
             with ui.row():
                 if page > 1:
                     ui.button(L("上一頁", "Previous"), on_click=lambda: navigate_to(f"/rosters/history?page={page-1}")).props("flat")
