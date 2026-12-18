@@ -6,7 +6,7 @@ import re
 from nicegui import ui
 
 from nicegui_app.services.workflow_types import WorkflowError
-from nicegui_app.ui.components import dialog as semantic_dialog, field
+from nicegui_app.ui.components import bind_dialog_keyboard, dialog as semantic_dialog, field
 from nicegui_app.ui.i18n import t
 from nicegui_app.ui.page_shared import _OPERATION_FAILED, _run_with_progress
 from nicegui_app.ui.member_surface import L
@@ -51,6 +51,14 @@ class RestoreControls:
             self.summary = ui.label("").classes("text-sm whitespace-pre-wrap break-all w-full").props(
                 "data-testid=restore-reviewed-summary"
             )
+            if not guest:
+                with ui.expansion(t("restore_file_details")).classes("w-full").props(
+                    "data-testid=restore-file-details"
+                ) as self.file_details:
+                    self.file_name = ui.label().classes("text-sm break-all w-full").props(
+                        "data-testid=restore-file-name"
+                    )
+                    self.revision = ui.label().classes("text-sm break-all w-full")
             self.phrase = field(
                 label=t("restore_confirmation_label"),
                 description=t("restore_type_confirmation", phrase=t("restore_confirmation_phrase")),
@@ -64,6 +72,7 @@ class RestoreControls:
                 self.confirm = ui.button(t("confirm_restore"), icon="restore", on_click=self.submit).props(
                     "color=negative data-testid=confirm-restore-action"
                 ).classes("min-h-[44px]")
+        bind_dialog_keyboard(self.dialog, lambda: not self.busy and self.dialog.value)
         self.dialog.on_value_change(lambda event: self.clear_consent() if not event.value else None)
         # Quasar retains its focus trap during the leave transition. Return focus
         # after hide, not just when the server changes the dialog value.
@@ -139,9 +148,14 @@ class RestoreControls:
                 self.reload.set_visibility(True)
                 return
             token, revision = result
-            explanation = t("restore_demo_warning") if self.guest else t("restore_verified_summary", revision=revision)
+            summary = self.options[selected]
+            if not self.guest:
+                summary += "\n" + t("restore_verified_summary")
+                self.file_details.set_value(False)
+                self.file_name.set_text(Path(selected).name)
+                self.revision.set_text(t("restore_database_revision", revision=revision))
             self.reviewed = (selected, token)
-            self.summary.set_text(self.options[selected] + "\n" + explanation)
+            self.summary.set_text(summary)
             self.dialog.open()
             self.phrase.run_method("focus")
         finally:
