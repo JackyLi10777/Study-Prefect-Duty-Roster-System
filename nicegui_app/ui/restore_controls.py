@@ -6,7 +6,7 @@ import re
 from nicegui import ui
 
 from nicegui_app.services.workflow_types import WorkflowError
-from nicegui_app.ui.components import dialog as semantic_dialog, field
+from nicegui_app.ui.components import bind_dialog_keyboard, dialog as semantic_dialog, field
 from nicegui_app.ui.i18n import t
 from nicegui_app.ui.page_shared import _OPERATION_FAILED, _run_with_progress
 from nicegui_app.ui.member_surface import L
@@ -72,6 +72,7 @@ class RestoreControls:
                 self.confirm = ui.button(t("confirm_restore"), icon="restore", on_click=self.submit).props(
                     "color=negative data-testid=confirm-restore-action"
                 ).classes("min-h-[44px]")
+        bind_dialog_keyboard(self.dialog, lambda: not self.busy and self.dialog.value)
         self.dialog.on_value_change(lambda event: self.clear_consent() if not event.value else None)
         # Quasar retains its focus trap during the leave transition. Return focus
         # after hide, not just when the server changes the dialog value.

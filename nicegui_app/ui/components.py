@@ -177,6 +177,28 @@ def status(text: str, tone: StatusTone = "neutral", *, props: str = ""):
     return badge
 
 
+def bind_dialog_keyboard(modal, can_close=lambda: True):
+    # Quasar 2.18.5's shared Escape/focus guards only register on desktop.
+    # A component-owned DOM event also serves hardware keyboards on touch UAs.
+    def escape():
+        if not modal.is_deleted and can_close():
+            modal.close()
+    modal.on("keydown", escape, js_handler=f"""event => {{
+        if (event.isComposing || event.defaultPrevented) return;
+        if (event.key === 'Escape') {{ event.preventDefault(); event.stopPropagation(); emit(); return; }}
+        if (event.key !== 'Tab') return;
+        const node = document.getElementById('c{modal.id}');
+        if (!node) return;
+        const items = Array.from(node.querySelectorAll('button,input,select,textarea,a[href],[tabindex]'))
+          .filter(e => !e.matches(':disabled') && e.getAttribute('aria-disabled') !== 'true'
+            && e.tabIndex >= 0 && e.getClientRects().length);
+        const first = items[0], last = items.at(-1);
+        if (!first) {{event.preventDefault(); return;}}
+        if (event.shiftKey && (document.activeElement === first || !items.includes(document.activeElement))) {{event.preventDefault(); last.focus();}}
+        else if (!event.shiftKey && (document.activeElement === last || !items.includes(document.activeElement))) {{event.preventDefault(); first.focus();}}
+    }}""")
+
+
 @contextmanager
 def dialog(
     *,

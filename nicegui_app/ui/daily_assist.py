@@ -8,7 +8,7 @@ from roster_core.policy_settings import PolicyVersionConflict
 from roster_policy.configurable import row_for_seat
 from nicegui_app.services.daily_assist import DailySelectionError
 from nicegui_app.services.workflow_types import WorkflowConflictError, WorkflowMaintenanceError
-from nicegui_app.ui.components import dialog
+from nicegui_app.ui.components import bind_dialog_keyboard, dialog
 from nicegui_app.ui.daily_assist_controls import DailyAssistControls
 from nicegui_app.ui.date_display import date_range_text
 from nicegui_app.ui.page_shared import _OPERATION_FAILED
@@ -39,28 +39,6 @@ def dispose_sheet(owner):
     # Explicit logical-trigger focus is needed on touch browsers, where clicking
     # the trigger does not necessarily make it the active element for Quasar.
     ui.run_javascript("document.querySelector('[data-testid=dated-daily-assist]')?.focus({preventScroll:true})")
-
-
-def bind_sheet_keyboard(modal, can_close=lambda: True):
-    # Quasar 2.18.5's shared Escape/focus guards only register on desktop.
-    # A component-owned DOM event also serves hardware keyboards on touch UAs.
-    def escape():
-        if not modal.is_deleted and can_close():
-            modal.close()
-    modal.on("keydown", escape, js_handler=f"""event => {{
-        if (event.isComposing || event.defaultPrevented) return;
-        if (event.key === 'Escape') {{ event.preventDefault(); event.stopPropagation(); emit(); return; }}
-        if (event.key !== 'Tab') return;
-        const node = document.getElementById('c{modal.id}');
-        if (!node) return;
-        const items = Array.from(node.querySelectorAll('button,input,select,textarea,a[href],[tabindex]'))
-          .filter(e => !e.matches(':disabled') && e.getAttribute('aria-disabled') !== 'true'
-            && e.tabIndex >= 0 && e.getClientRects().length);
-        const first = items[0], last = items.at(-1);
-        if (!first) {{event.preventDefault(); return;}}
-        if (event.shiftKey && (document.activeElement === first || !items.includes(document.activeElement))) {{event.preventDefault(); last.focus();}}
-        else if (!event.shiftKey && (document.activeElement === last || !items.includes(document.activeElement))) {{event.preventDefault(); first.focus();}}
-    }}""")
 
 
 def assignment_diff(before, after):
@@ -139,7 +117,7 @@ async def open_generation_choices(workflow, schedule, choices, on_apply):
             modal.close()
         ui.button(L("保留選擇，返回生成", "Keep choices for generation"), on_click=apply).props("data-testid=daily-assist-keep")
         ui.button(L("取消本次修改", "Cancel these changes"), on_click=modal.close).props("flat")
-    bind_sheet_keyboard(modal)
+    bind_dialog_keyboard(modal)
     modal.on("hide", lambda: dispose_sheet(lifetime_owner))
     modal.open()
 
@@ -223,6 +201,6 @@ async def open_daily_editor(workflow, editor, receipt, refresh):
 
         confirm = ui.button(L("儲存選擇並重新生成", "Save choices and regenerate"), on_click=submit).props("data-testid=daily-assist-save")
         close = ui.button(L("取消本次修改", "Cancel these changes"), on_click=modal.close).props("flat")
-    bind_sheet_keyboard(modal, lambda: not editor.saving)
+    bind_dialog_keyboard(modal, lambda: not editor.saving)
     modal.on("hide", lambda: dispose_sheet(lifetime_owner))
     modal.open()
