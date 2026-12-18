@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from pathlib import Path
 import json
 
@@ -15,6 +16,7 @@ from nicegui_app.ui.acceptance_readiness import (
     acceptance_check_counts,
     build_supervised_acceptance_worksheet,
 )
+from nicegui_app.ui.date_display import history_time_text
 from nicegui_app.ui.downloads import deliver_generated_download
 from nicegui_app.ui.html_safety import attr
 from nicegui_app.ui.i18n import t
@@ -26,14 +28,11 @@ from nicegui_app.ui.navigation import navigate_to
 from nicegui_app.ui.page_access import is_guest_mode as _is_guest_mode
 from nicegui_app.ui.page_shared import (
     _OPERATION_FAILED,
-    _render_empty_state,
-    _render_operation_hint,
     _run_with_progress,
     _tone_badge,
 )
 from nicegui_app.ui.reference_navigation import render_page_toc, render_reference_pager
 from nicegui_app.ui.restore_controls import RestoreControls
-from nicegui_app.ui.components import empty_state
 from nicegui_app.ui.shell import page_shell
 
 
@@ -54,6 +53,30 @@ def _register_maintenance_leave_guard(locked):
     return leave
 
 
+def _latest_backup_text(overview, guest):
+    status = overview["status"]
+    if guest:
+        return L("已建立", "Saved in memory") if status["latestPath"] else L("未建立", "Not yet created")
+    verification = status["latestVerification"]
+    if not status["latestPath"]:
+        if status.get("latestSuccess") is False:
+            return L("上次備份失敗", "Last backup failed")
+        return L("未有紀錄", "No record")
+    if not verification or verification.get("reasonCode") == "not_rechecked":
+        return L("待核對", "Not checked yet")
+    if verification.get("valid"):
+        return t("backup_last_observed_valid")
+    return L("核對未通過", "Check failed")
+
+
+def _backup_time_text(overview):
+    status = overview["status"]
+    checked = (status["latestVerification"] or {}).get("checkedAt")
+    if checked:
+        return t("backup_checked_time", time=history_time_text(checked, seconds=True))
+    return t("backup_evidence_time", time=history_time_text(overview["evidenceGeneratedAt"], seconds=True))
+
+
 @ui.page("/handover")
 async def handover_page() -> None:
     workflow = get_workflow()
@@ -62,7 +85,6 @@ async def handover_page() -> None:
     guest = _is_guest_mode()
     guidance = maintenance_guidance(overview, guest=guest)
     archive_available = guest or await run.io_bound(workflow.supports_school_year_archive)
-    evidence_time = overview["evidenceGeneratedAt"].astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
     release_evidence = load_release_evidence()
     rollover_state = None
     with page_shell("/handover"):
@@ -82,29 +104,53 @@ async def handover_page() -> None:
                 ("handover-acceptance-section", "acceptance_title"),
             )
         )
-        checks = (
-            ("handover_prefects_ready", f"{readiness['activePrefectCount']}", readiness["activePrefectCount"] > 0),
-            ("handover_rosters_ready", f"{readiness['rosterCount']}", readiness["rosterCount"] > 0),
-            ("handover_backup_ready", t("verified") if readiness["verifiedBackup"] else t("handover_attention"), readiness["verifiedBackup"]),
-        )
         with ui.element("section").classes("sy-handover-readiness-grid w-full").props(
             f'id=handover-readiness-section aria-label="{attr(t("handover_readiness_title"))}" '
             'data-testid=handover-readiness-grid'
         ):
-            for label_key, value, ready in checks:
-                with ui.element("article").classes("sy-surface sy-handover-readiness-card"):
-                    ui.label(t(label_key)).classes("text-sm text-[var(--sy-muted)]")
-                    ui.label(value).classes("text-xl font-semibold mt-1")
-                    _tone_badge(t("handover_ready") if ready else t("handover_attention"), "stable" if ready else "attention").classes("mt-3")
-        with ui.row().classes("w-full items-center justify-between gap-3 flex-wrap"):
-            ui.label(t("backup_evidence_time", time=evidence_time)).classes(
-                "text-xs text-[var(--sy-muted)]"
-            ).props("data-testid=handover-backup-evidence-time")
-            ui.button(
-                t("backup_recheck_now"),
-                icon="refresh",
-                on_click=ui.navigate.reload,
-            ).props("flat data-testid=handover-backup-recheck")
+            for label, count in (("handover_prefects_ready", "activePrefectCount"),
+                                 ("handover_rosters_ready", "rosterCount")):
+                with ui.element("article").classes("sy-handover-readiness-card"):
+                    ui.label(t(label)).classes("text-sm text-[var(--sy-muted)]")
+                    ui.label(str(readiness[count])).classes("text-xl font-semibold")
+            with ui.element("article").classes("sy-handover-readiness-card").props(
+                "role=status aria-live=polite aria-atomic=true"
+            ) as backup_row:
+                ui.label(L("演示模式檢查點", "Demo checkpoint") if guest else t("handover_backup_ready")).classes(
+                    "text-sm text-[var(--sy-muted)]")
+                backup_result = ui.label(_latest_backup_text(overview, guest)).classes("text-base font-semibold").props(
+                    "data-testid=handover-backup-result"
+                )
+                backup_time = ui.label(_backup_time_text(overview)).classes(
+                    "sy-backup-time text-xs text-[var(--sy-muted)]"
+                ).props("data-testid=handover-backup-evidence-time")
+
+        async def recheck_latest() -> None:
+            if backup_row.is_deleted or not recheck_button.enabled:
+                return
+            recheck_button.disable()
+            try:
+                result = await _run_with_progress(
+                    lambda: workflow.backup_overview(refresh=True),
+                    title_key="backup_recheck_now", working_key="backup_recheck_working",
+                    icon="refresh", success_feedback=False,
+                )
+                if result is _OPERATION_FAILED or backup_row.is_deleted:
+                    return
+                backup_result.set_text(_latest_backup_text(result, guest))
+                backup_time.set_text(t("backup_scan_time", time=history_time_text(
+                    result["evidenceGeneratedAt"], seconds=True)))
+            finally:
+                if not backup_row.is_deleted:
+                    recheck_button.enable()
+
+        with ui.row().classes("sy-backup-actions w-full items-center gap-3 flex-wrap"):
+            recheck_button = ui.button(t("backup_recheck_now"), icon="refresh", on_click=recheck_latest).props(
+                "outline data-testid=handover-backup-recheck")
+            if not guest:
+                ui.button(L("備份與復原", "Backup and recovery"), icon="settings_backup_restore",
+                          on_click=lambda: navigate_to("/settings?task=maintenance")).props(
+                    "flat data-testid=handover-open-backups")
 
         with ui.card().classes("sy-surface sy-operations-panel w-full p-6").props(
             f'id=handover-steps-section aria-label="{attr(t("handover_steps_title"))}"'
@@ -445,14 +491,20 @@ async def settings_page(policy_year: int | None = None, task: str = "") -> None:
     manual_snapshot_supported = status.get("manualSnapshotSupported") is True
     manual_snapshot_label = L("建立演練記憶體檢查點", "Create a demo memory checkpoint") if guest else t("create_verified_backup")
     backup_inventory = overview["inventory"]
-    backups = list(backup_inventory["items"])
+    # Keep the actual path as the selection key. File times are local,
+    # whereas the demo adapter records its in-memory checkpoint in UTC.
+    copy_times = {}
+    for item in backup_inventory["items"]:
+        if item["verification"].get("valid"):
+            when = item["createdAt"]
+            copy_times[str(item["path"])] = history_time_text(when if guest else when.astimezone(), seconds=True)
+    # Put the distinction first so it remains visible in the narrow phone selector.
+    # The expanded list maps the same labels to the actual files.
+    times = Counter(copy_times.values())
     backup_options = {
-        str(item["path"]): f"{item['createdAt']:%Y-%m-%d %H:%M} | {item['path'].name}"
-        for item in backups
-        if item["verification"].get("valid")
+        path: f"{position} · {label}" if times[label] > 1 else label
+        for position, (path, label) in enumerate(copy_times.items(), 1)
     }
-    readiness = overview["readiness"]
-    evidence_time = overview["evidenceGeneratedAt"].astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
     recheck_state = dict(busy=False, reloading=False)
     restore_owner = [None]
 
@@ -460,6 +512,11 @@ async def settings_page(policy_year: int | None = None, task: str = "") -> None:
         return bool(restore_owner[0] and restore_owner[0].navigation_locked())
 
     async def show_backup_result(message):
+        # Keep other tabs and the current restore mounted. A newer observation
+        # supersedes the old file counts, choices and package action together.
+        previous_status.set_visibility(False)
+        if not restoring():
+            previous_inventory.set_visibility(False)
         recheck_receipt.set_text(message)
         recheck_receipt.set_visibility(True)
         reload_reviewed.set_visibility(True)
@@ -481,8 +538,8 @@ async def settings_page(policy_year: int | None = None, task: str = "") -> None:
             if dirty:
                 from nicegui_app.ui.trial_navigation import confirm_page_discard
                 confirmed = await confirm_page_discard(L(
-                    '重新載入備份清單會放棄本頁尚未儲存的修改。是否繼續？',
-                    'Reloading the backup list discards unsaved changes on this page. Continue?'))
+                    '重新載入會清除已選的復原點，並放棄本頁尚未儲存的修改。是否繼續？',
+                    'Reloading clears the restore selection and discards unsaved changes on this page. Continue?'))
                 if confirmed is not True or maintenance_root.is_deleted or recheck_state['busy'] or restoring():
                     return
                 # The user has accepted leaving this document. Release only its
@@ -502,15 +559,18 @@ async def settings_page(policy_year: int | None = None, task: str = "") -> None:
         try:
             result = await _run_with_progress(
                 lambda: workflow.backup_overview(refresh=True),
-                title_key="backup_recheck_now", working_key="progress_manual_backup_working", icon="verified_user",
+                title_key="backup_recheck_now", working_key="backup_recheck_working", icon="refresh",
+                success_feedback=False,
             )
             if result is _OPERATION_FAILED or maintenance_root.is_deleted:
                 return
-            fresh_time = result['evidenceGeneratedAt'].astimezone().strftime('%Y-%m-%d %H:%M:%S %Z')
-            inventory = result['inventory']
+            fresh_time = history_time_text(result["evidenceGeneratedAt"], seconds=True)
+            inventory = result["inventory"]
+            valid = sum(item["verification"].get("valid") is True for item in inventory["items"])
+            failed = inventory["invalidCount"]
             await show_backup_result(L(
-                f"本次核對：{fresh_time}。清單內已核對有效 {sum(item['verification'].get('valid') is True for item in inventory['items'])} 份；未通過 {inventory['invalidCount']} 份。\n原清單及復原選擇尚未重新讀取；本頁原有表單與復原確認保持不變。",
-                f"Rechecked at {fresh_time}. Reviewed valid copies in this list: {sum(item['verification'].get('valid') is True for item in inventory['items'])}; invalid: {inventory['invalidCount']}.\nThe original list and restore choices have not been reloaded. Existing forms and restore consent remain unchanged."))
+                f"{fresh_time} 核對完成。有效 {valid} 份，未通過 {failed} 份。\n如有修改，請先儲存，再載入最新清單。",
+                f"{fresh_time} · {valid} valid, {failed} failed.\nSave any changes before reloading the list."))
         finally:
             recheck_state['busy'] = False
             if not maintenance_root.is_deleted:
@@ -521,7 +581,6 @@ async def settings_page(policy_year: int | None = None, task: str = "") -> None:
         _register_maintenance_leave_guard(restoring)
         with ui.column().classes("sy-task-heading w-full gap-2"):
             ui.label(L("設定與維護", "Settings and maintenance")).classes("text-2xl font-semibold").props("role=heading aria-level=1")
-            ui.label(L("切換分區會保留尚未保存的輸入。", "Switching sections keeps unsaved input.")).classes("text-sm text-[var(--sy-muted)]")
         with ResponsiveTabs(value=active_task).classes("w-full sy-fg-action sy-task-tabs").props("data-testid=settings-task-navigation") as tabs:
             ui.tab("policy", label=L("排表政策", "Roster policy"), icon="rule").props("data-testid=settings-task-policy")
             ui.tab("exports", label=L("匯出款式", "Export profiles"), icon="table_chart").props("data-testid=settings-task-exports")
@@ -540,18 +599,10 @@ async def settings_page(policy_year: int | None = None, task: str = "") -> None:
                 from nicegui_app.ui.roster_export_profiles import render_roster_export_profiles
                 render_roster_export_profiles(workflow)
             with ui.tab_panel("maintenance").classes("px-0").props("data-testid=settings-maintenance-panel") as maintenance_root:
-                if not repair_pending:
-                    _render_operation_hint("hint_settings", icon="settings_backup_restore")
-                recheck_receipt = ui.label().classes('whitespace-pre-line break-words').props(
-                    'role=status aria-live=polite data-testid=settings-recheck-result')
-                recheck_receipt.set_visibility(False)
-                reload_reviewed = ui.button(L('重新載入最新清單', 'Reload latest list'), icon='refresh',
-                    on_click=reload_reviewed_backups).props('outline data-testid=settings-reload-reviewed')
-                reload_reviewed.set_visibility(False)
                 if guest:
                     snapshot_policy_notice = L(
-                        "演練只建立目前工作區的記憶體檢查點，不是實體備份，也不能作為正式復原保障。",
-                        "Demo checkpoints retain this workspace in memory only. They are not disk backups or formal recovery protection.")
+                        "演示模式只保留本次練習的記憶體檢查點，不是實體備份。",
+                        "Demo checkpoints stay in memory for this practice session only.")
                 elif repair_pending and not manual_snapshot_supported:
                     snapshot_policy_notice = L(
                         "資料已儲存，備份待修復。請主機負責人檢查備份位置及寫入權限，修復後按程序重啟服務。系統會再次嘗試備份，毋須重做原操作。",
@@ -560,66 +611,66 @@ async def settings_page(policy_year: int | None = None, task: str = "") -> None:
                 elif repair_pending:
                     snapshot_policy_notice = L(
                         "資料已儲存，備份待修復。檢查備份位置及寫入權限後，請在下方建立已驗證的備份，毋須重做原操作。",
-                        "A change was saved, but its backup is pending. Check the backup location and write access, then create a verified backup below.")
+                        "Your change was saved. Check the backup location and write access, then create a verified backup below. No need to submit again.")
                 elif not manual_snapshot_supported:
                     snapshot_policy_notice = L(
-                        "目前政策不提供一般手動快照；日常操作不要求快照，不代表已有已驗證的備份。已有副本仍可核對及復原。",
-                        "The current policy does not provide general manual snapshots. A snapshot-free ordinary operation is not evidence of a verified backup. Existing copies can still be reviewed and restored.")
+                        "此站只可使用已有的備份。日常儲存不會另建備份。",
+                        "You can check and restore existing copies here. Routine saves do not create backups.")
                 else:
                     snapshot_policy_notice = t("create_verified_backup_notice")
-                ui.label(snapshot_policy_notice).classes("text-sm text-[var(--sy-muted)]").props(
-                    "role=note data-testid=settings-manual-snapshot-policy")
-                with ui.card().classes(
-                    "sy-surface sy-operations-panel sy-settings-continuity "
-                    "sy-settings-overview w-full p-6"
+                async def create_verified_backup() -> None:
+                    result = await _run_with_progress(
+                        workflow.create_verified_backup,
+                        title_key="progress_manual_backup_title",
+                        working_key="progress_manual_backup_working",
+                        icon="add_to_drive",
+                    )
+                    if result is not _OPERATION_FAILED and not maintenance_root.is_deleted:
+                        saved = L("已建立演示模式檢查點。", "Demo checkpoint created.") if guest else t("verified_backup_created")
+                        ui.notify(saved, type="positive")
+                        await show_backup_result(saved + L(" 重新載入清單即可查看。", " Reload the list to see it."))
+
+                with ui.element("section").classes(
+                    "sy-settings-overview sy-settings-continuity sy-operations-panel w-full"
                 ):
-                    with ui.row().classes("w-full items-center justify-between gap-4 flex-wrap"):
-                        with ui.column().classes("gap-1"):
-                            ui.label(t("handover")).classes("text-lg font-semibold")
-                        ui.button(
-                            t("open_handover_guide"),
-                            icon="handshake",
-                            on_click=lambda: navigate_to("/handover"),
-                        ).props("outline color=primary")
-                    with ui.row().classes("w-full gap-3 flex-wrap mt-4"):
-                        for label_key, value, ready in (
-                            ("handover_prefects_ready", f"{readiness['activePrefectCount']}", readiness["activePrefectCount"] > 0),
-                            ("handover_rosters_ready", f"{readiness['rosterCount']}", readiness["rosterCount"] > 0),
-                            ("handover_backup_ready", t("verified") if readiness["verifiedBackup"] else t("handover_attention"), readiness["verifiedBackup"]),
-                        ):
-                            with ui.element("div").classes("sy-status-summary"):
-                                ui.label(t(label_key)).classes("text-xs text-[var(--sy-muted)]")
-                                ui.label(value).classes("font-semibold")
-                                ui.icon("check_circle" if ready else "priority_high").classes(
-                                    "sy-fg-stable" if ready else "sy-fg-attention"
-                                ).props("aria-hidden=true")
-                with ui.card().classes(
-                    "sy-surface sy-operations-panel sy-settings-continuity w-full p-6"
-                ):
-                    ui.label(t("persistence_notice")).classes("text-lg font-semibold")
-                    with ui.row().classes("w-full items-center justify-between gap-3 flex-wrap mt-2"):
-                        ui.label(t("backup_evidence_time", time=evidence_time)).classes(
-                            "text-xs text-[var(--sy-muted)]"
-                        ).props("data-testid=settings-backup-evidence-time")
+                    with ui.row().classes("w-full items-center justify-between gap-3 flex-wrap"):
+                        with ui.column().classes("gap-1") as previous_status:
+                            ui.label(L("演示模式檢查點", "Demo checkpoint") if guest else t("handover_backup_ready")).classes(
+                                "text-sm text-[var(--sy-muted)]")
+                            ui.label(_latest_backup_text(overview, guest)).classes("text-xl font-semibold").props(
+                                "role=heading aria-level=2 data-testid=settings-backup-result")
+                            ui.label(_backup_time_text(overview)).classes(
+                                "sy-backup-time text-xs text-[var(--sy-muted)]"
+                            ).props("data-testid=settings-backup-evidence-time")
+                        recheck_receipt = ui.label().classes('whitespace-pre-line break-words').props(
+                            'role=status aria-live=polite data-testid=settings-recheck-result')
+                        recheck_receipt.set_visibility(False)
                         recheck_button = ui.button(
-                            t("backup_recheck_now"),
-                            icon="refresh",
-                            on_click=recheck_backups,
-                        ).props("flat data-testid=settings-backup-recheck")
-                    ui.label(t("backup_last_observed_notice")).classes("text-sm text-[var(--sy-muted)]")
-                    if backup_inventory.get("uncheckedCount"):
-                        ui.label(t("backup_unchecked_count", count=backup_inventory["uncheckedCount"])).props(
-                            "role=status data-testid=backup-unchecked-count"
-                        ).classes("text-sm")
-                    ui.label(f"{t('database')}: {status['databasePath']}").classes("sy-path-value text-sm text-[var(--sy-muted)] mt-3")
-                    ui.label(f"{t('backup_directory')}: {status['backupDirectory']}").classes("sy-path-value text-sm text-[var(--sy-muted)]")
-                    if status["latestPath"]:
-                        ui.label(str(status["latestPath"])).classes("sy-path-value text-xs text-[var(--sy-muted)] mt-2")
-                    verification = status["latestVerification"]
-                    if verification and verification.get("valid"):
-                        _tone_badge(t("backup_last_observed_valid"), "stable").classes("mt-3")
-                        if verification.get("checkedAt"):
-                            ui.label(str(verification["checkedAt"])).classes("text-xs text-[var(--sy-muted)]")
+                            t("backup_recheck_now"), icon="refresh", on_click=recheck_backups,
+                        ).props("outline data-testid=settings-backup-recheck")
+                    reload_reviewed = ui.button(L('重新載入最新清單', 'Reload latest list'), icon='refresh',
+                        on_click=reload_reviewed_backups).props('outline data-testid=settings-reload-reviewed')
+                    reload_reviewed.set_visibility(False)
+                    ui.label(snapshot_policy_notice).classes(
+                        "text-sm sy-fg-attention" if repair_pending else "text-sm text-[var(--sy-muted)]"
+                    ).props("role=note data-testid=settings-manual-snapshot-policy")
+                    if manual_snapshot_supported:
+                        ui.button(manual_snapshot_label, icon="add_to_drive", on_click=create_verified_backup).props(
+                            "outline data-testid=create-verified-backup-action")
+
+                with ui.column().classes("w-full gap-4").props("data-testid=settings-backup-list") as previous_inventory:
+                    with ui.row().classes("sy-backup-counts w-full items-center justify-between gap-3 flex-wrap"):
+                        if backup_options:
+                            count = len(backup_options)
+                            summary = L(f"可供復原 {count} 份", f"Available to restore · {count}")
+                        else:
+                            summary = L("未有可用的檢查點", "No checkpoint to restore") if guest else t("no_verified_backup_title")
+                        ui.label(summary).classes("text-base font-semibold").props(
+                            "id=settings-backup-availability data-testid=settings-backup-available")
+                        if backup_inventory.get("uncheckedCount"):
+                            ui.label(t("backup_unchecked_count", count=backup_inventory["uncheckedCount"])).props(
+                                "role=status data-testid=backup-unchecked-count"
+                            ).classes("text-sm")
                     invalid_backup_count = int(backup_inventory["invalidCount"])
                     if invalid_backup_count:
                         reason_keys = {
@@ -650,90 +701,84 @@ async def settings_page(policy_year: int | None = None, task: str = "") -> None:
                                             message_key = reason_keys.get(str(reason_code), "backup_issue_unknown")
                                             _tone_badge(f"{t(message_key)} × {count}", "attention")
 
-                async def create_verified_backup() -> None:
-                    result = await _run_with_progress(
-                        workflow.create_verified_backup,
-                        title_key="progress_manual_backup_title",
-                        working_key="progress_manual_backup_working",
-                        icon="add_to_drive",
-                    )
-                    if result is not _OPERATION_FAILED and not maintenance_root.is_deleted:
-                        saved = L("已建立演示模式檢查點。", "Demo checkpoint created.") if guest else t("verified_backup_created")
-                        ui.notify(saved, type="positive")
-                        await show_backup_result(saved + L(" 重新載入清單即可查看。", " Reload the list to see it."))
+                    if not guest:
+                        with ui.expansion(t("persistence_notice"), icon="folder_open").classes(
+                            "sy-settings-continuity sy-backup-details w-full"
+                        ).props("data-testid=settings-backup-details"):
+                            ui.label(t("backup_last_observed_notice")).classes("text-sm text-[var(--sy-muted)]")
+                            for label, path in (("database", status["databasePath"]),
+                                                ("backup_directory", status["backupDirectory"]),
+                                                ("handover_backup_ready", status["latestPath"])):
+                                if path:
+                                    ui.label(t(label)).classes("text-sm font-semibold")
+                                    ui.label(str(path)).classes("sy-path-value text-sm text-[var(--sy-muted)]")
+                            if backup_options:
+                                ui.label(L("可用備份（檔案修改時間）", "Usable copies by file modification time")).classes(
+                                    "text-sm font-semibold")
+                                for name, label in backup_options.items():
+                                    ui.label(f"{label} · {Path(name).name}").classes(
+                                        "sy-path-value text-sm text-[var(--sy-muted)]")
 
-                with ui.card().classes(
-                    "sy-surface sy-operations-panel sy-settings-continuity w-full p-6"
-                ):
-                    ui.label(t("handover_backup_package")).classes("text-lg font-semibold")
-                    ui.label(t("handover_backup_package_notice")).classes("text-sm text-[var(--sy-muted)] mt-1")
-                    if backup_options:
-                        with ui.dialog() as handover_package_dialog, ui.card().classes("sy-surface w-full max-w-md p-6"):
-                            ui.label(t("handover_backup_package")).classes("text-lg font-semibold")
-                            ui.label(t("handover_backup_package_warning")).classes("text-sm leading-6 text-[var(--sy-muted)] mt-2")
+                    with ui.element("section").classes(
+                        "sy-operations-panel sy-settings-continuity sy-backup-package w-full"
+                    ):
+                        with ui.row().classes("w-full items-center justify-between gap-3 flex-wrap"):
+                            ui.label(L("交接備份", "Handover copy")).classes("text-lg font-semibold").props(
+                                "role=heading aria-level=2")
+                            ui.button(t("handover"), icon="handshake", on_click=lambda: navigate_to("/handover")).props("flat")
+                        package_label = L("下載演示說明", "Download sample note") if guest else t("handover_backup_package")
+                        if backup_options:
+                            ui.label(L("只下載演示說明，不包含任何資料。", "Download a sample note with no records.")
+                                     if guest else t("handover_backup_package_notice")).classes("text-sm text-[var(--sy-muted)]")
+                            with ui.dialog() as handover_package_dialog, ui.card().classes("sy-surface w-full max-w-md p-6"):
+                                ui.label(package_label).classes("text-lg font-semibold")
+                                ui.label(L("檔案只包含演示說明。", "This file contains a sample note only.")
+                                         if guest else t("handover_backup_package_warning")).classes("text-sm leading-6 text-[var(--sy-muted)] mt-2")
 
-                            async def download_handover_package() -> None:
-                                package = await _run_with_progress(
-                                    workflow.build_verified_handover_package,
-                                    title_key="progress_handover_title",
-                                    working_key="progress_handover_working",
-                                    icon="archive",
-                                )
-                                if package is not _OPERATION_FAILED:
-                                    if not deliver_generated_download(
-                                        package.content,
-                                        package.filename,
-                                        media_type="application/zip",
-                                    ):
-                                        return
-                                    ui.notify(t("handover_backup_package_ready"), type="positive")
-                                    handover_package_dialog.close()
+                                async def download_handover_package() -> None:
+                                    package = await _run_with_progress(
+                                        workflow.build_verified_handover_package,
+                                        title_key="progress_handover_title",
+                                        working_key="progress_handover_working",
+                                        icon="archive",
+                                    )
+                                    if package is not _OPERATION_FAILED:
+                                        if not deliver_generated_download(
+                                            package.content,
+                                            package.filename,
+                                            media_type="application/json" if guest else "application/zip",
+                                        ):
+                                            return
+                                        ui.notify(L("演示說明已備妥。", "Sample note ready.") if guest
+                                                  else t("handover_backup_package_ready"), type="positive")
+                                        handover_package_dialog.close()
 
-                            with ui.row().classes("sy-mobile-actions w-full justify-end gap-3 mt-5"):
-                                ui.button(t("cancel"), icon="close", on_click=handover_package_dialog.close).props("flat")
-                                ui.button(t("confirm_handover_backup_package"), icon="download", on_click=download_handover_package).props("color=primary")
-                        ui.button(
-                            t("handover_backup_package"),
-                            icon="archive",
-                            on_click=handover_package_dialog.open,
-                        ).props("outline color=primary data-testid=handover-package-ready-action").classes("mt-4")
-                    else:
-                        empty_state(
-                            title=L("目前沒有演練檢查點", "No demo checkpoint") if guest else t("no_verified_backup_title"),
-                            body=L("交接包需要可核對的既有副本；目前沒有可用副本，不能下載。",
-                                "A handover package requires a reviewable existing copy. None is available for download."),
-                            icon="inventory_2",
-                        )
-                        if manual_snapshot_supported:
-                            ui.button(manual_snapshot_label, icon="add_to_drive", on_click=create_verified_backup).props(
-                                "outline data-testid=handover-create-verified-backup-action").classes("mt-3")
-                        ui.button(t("handover_backup_package"), icon="archive").props(
-                            "outline disable aria-disabled=true data-testid=handover-package-disabled-no-backup"
-                        ).classes("mt-3")
+                                with ui.row().classes("sy-mobile-actions w-full justify-end gap-3 mt-5"):
+                                    ui.button(t("cancel"), icon="close", on_click=handover_package_dialog.close).props("flat")
+                                    ui.button(package_label if guest else t("confirm_handover_backup_package"),
+                                              icon="download", on_click=download_handover_package).props("color=primary")
+                            ui.button(
+                                package_label,
+                                icon="archive",
+                                on_click=handover_package_dialog.open,
+                            ).props("outline color=primary data-testid=handover-package-ready-action").classes("mt-4")
+                        else:
+                            ui.button(package_label, icon="archive").props(
+                                "outline disable aria-disabled=true aria-describedby=settings-backup-availability "
+                                "data-testid=handover-package-disabled-no-backup"
+                            ).classes("mt-3")
 
-                with ui.card().classes(
-                    "sy-surface sy-operations-panel sy-settings-recovery w-full p-6"
-                ):
-                    ui.label(t("backup_restore")).classes("text-lg font-semibold")
-                    ui.label(t("restore_warning")).classes("text-sm text-[var(--sy-muted)] mt-1")
-                    if manual_snapshot_supported:
-                        ui.button(
-                            manual_snapshot_label,
-                            icon="add_to_drive",
-                            on_click=create_verified_backup,
-                        ).props("outline data-testid=create-verified-backup-action").classes("mt-3")
-                    if backup_options:
-                        restore_owner[0] = RestoreControls(workflow, backup_options, guest=_is_guest_mode())
-                    else:
-                        empty_state(
-                            title=L("目前沒有演練檢查點", "No demo checkpoint") if guest else t("no_verified_backup_title"),
-                            body=L("目前沒有可選的已核對副本，不能進行復原。這不代表已有備份。",
-                                "No reviewed copy is available to select for recovery. This is not evidence of a backup."),
-                            icon="settings_backup_restore",
-                        )
-                        ui.button(t("restore_selected_backup"), icon="restore").props(
-                            "outline disable aria-disabled=true data-testid=restore-disabled-no-backup"
-                        ).classes("mt-3")
+                    with ui.element("section").classes("sy-operations-panel sy-settings-recovery w-full"):
+                        ui.label(t("backup_restore")).classes("text-lg font-semibold").props("role=heading aria-level=2")
+                        if backup_options:
+                            ui.label(t("restore_demo_warning" if guest else "restore_warning")).classes(
+                                "text-sm text-[var(--sy-muted)]")
+                            restore_owner[0] = RestoreControls(workflow, backup_options, guest=guest)
+                        else:
+                            ui.button(t("restore_selected_backup"), icon="restore").props(
+                                "outline disable aria-disabled=true aria-describedby=settings-backup-availability "
+                                "data-testid=restore-disabled-no-backup"
+                            ).classes("mt-3")
             with ui.tab_panel("music").classes("px-0").props("data-testid=settings-music-panel"):
                 if _is_guest_mode():
                     render_guest_music_settings()

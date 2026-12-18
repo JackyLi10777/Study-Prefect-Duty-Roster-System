@@ -86,3 +86,41 @@ body:has([data-sy-workspace=true]) .sy-app-header::before,body:has([data-sy-work
 @media(max-width:900px) {
  body:has([data-sy-workspace=true]) .sy-main {padding-bottom:calc(92px + env(safe-area-inset-bottom))!important}
 }
+
+/* Site records share a baseline. The time belongs to the latest backup. */
+.sy-page-handover .sy-handover-hero {
+ display:flex; align-items:center; gap:12px; min-height:0; padding:0;
+ background:none; border:0; border-radius:0; box-shadow:none;
+}
+.sy-page-handover .sy-handover-hero::before {content:none}
+.sy-page-handover .sy-handover-hero-icon {flex:none}
+.sy-page-handover .sy-handover-hero-copy {margin:0;max-width:68ch}
+.sy-main .sy-handover-readiness-grid {
+ gap:0; grid-template-columns:1fr 1fr 1.5fr; border-block:1px solid var(--sy-v2-hairline)
+}
+.sy-main .sy-handover-readiness-card {
+ display:flex; flex-direction:column; gap:4px; padding:12px 18px; font-variant-numeric:tabular-nums
+}
+.sy-main .sy-handover-readiness-card:first-child {padding-left:0}
+.sy-main .sy-handover-readiness-card + .sy-handover-readiness-card {border-left:1px solid var(--sy-v2-hairline)}
+.sy-backup-time {font-variant-numeric:tabular-nums; word-break:keep-all; overflow-wrap:anywhere; text-wrap:balance}
+.sy-main :is(.sy-backup-actions,.sy-settings-overview) .q-btn {min-height:44px}
+.sy-main.sy-page-settings [data-testid=settings-maintenance-panel] {max-width:58rem; margin-inline:auto}
+.sy-main.sy-page-settings [data-testid=settings-maintenance-panel] .sy-operations-panel {
+ display:flex; flex-direction:column; align-items:stretch; gap:10px; padding:0;
+ border:0; border-radius:0; background:transparent; box-shadow:none;
+}
+.sy-main.sy-page-settings [data-testid=settings-maintenance-panel] .sy-operations-panel > .q-btn {align-self:flex-start; margin-top:0}
+.sy-main.sy-page-settings .sy-backup-counts {
+ padding-block:12px; font-variant-numeric:tabular-nums; border-block:1px solid var(--sy-v2-hairline)
+}
+.sy-main.sy-page-settings .sy-backup-details {border:0}
+.sy-main.sy-page-settings [data-testid=settings-maintenance-panel] .sy-settings-recovery {padding-top:18px; border-top:1px solid var(--sy-v2-hairline)}
+@media(max-width:900px) {
+ .sy-main .sy-handover-readiness-grid {grid-template-columns:1fr}
+ .sy-main .sy-handover-readiness-card {
+  flex-direction:row; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:4px 12px; padding:9px 0
+ }
+ .sy-main .sy-handover-readiness-card + .sy-handover-readiness-card {border-left:0;border-top:1px solid var(--sy-v2-hairline)}
+ .sy-main .sy-handover-readiness-card .sy-backup-time {flex-basis:100%; text-align:right}
+}
