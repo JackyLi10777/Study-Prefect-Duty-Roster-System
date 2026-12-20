@@ -68,27 +68,22 @@ Head 可在發布後按「分享更表」，修改英文訊息，再複製或連
 
 ## 在本機試用
 
-使用 Windows x64 和 Python 3.15。在專案根目錄開啟新的 PowerShell 視窗，執行以下指令。
+首次試用時，在 Windows x64 的獨立專案資料夾開啟 PowerShell，使用 Python 3.15 安裝一次。
 
 ```powershell
 py -3.15 -I -m venv .venv
 .\.venv\Scripts\python.exe -I -B scripts\install_windows.py
-$env:SING_YIN_APP_MODE = 'practice'
-$env:SING_YIN_HOST = '127.0.0.1'
-$env:SING_YIN_PORT = '8090'
-$env:SING_YIN_LOCAL_MAINTENANCE = '1'
-$env:SING_YIN_DATABASE_PATH = 'data/practice/runtime/practice.sqlite3'
-$env:SING_YIN_BACKUP_DIR = 'data/practice/backups'
-$env:SING_YIN_LOG_DIR = 'data/practice/logs'
-$env:SING_YIN_SUPPORT_DIR = 'data/practice/support'
-.\.venv\Scripts\python.exe -B -X utf8 -m nicegui_app.launcher
 ```
 
-開啟[本機練習頁](http://127.0.0.1:8090/)。按 Ctrl+C 停止練習。這個入口讓你用模擬資料練習排更，改動保存在 `data/practice/`。如要切換角色，請使用另行配置的演示模式。
+安裝後及日後每次重開，只需執行這一行。
 
-準備新站時，請從「開始」功能表另開 PowerShell，在新資料夾複製 GitHub 程式庫。原來的視窗仍有練習設定。
+```powershell
+.\.venv\Scripts\python.exe -I -B scripts\start_practice.py
+```
 
-校內登入和電郵通知需另行設定。
+瀏覽器會開啟[本機練習頁](http://127.0.0.1:8090/)。按 Ctrl+C 停止。模擬名單及排更進度會保留在 `data/practice/`。切換角色需另行配置演示模式。
+
+準備校內新站時，請[另建空白網站](docs/HEAD_HANDOVER.md)，保留這份練習。校內登入和電郵通知需另行設定。
 
 ## 程式碼與文件
 
