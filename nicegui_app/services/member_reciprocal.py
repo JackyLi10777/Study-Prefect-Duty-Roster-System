@@ -89,7 +89,8 @@ class MemberReciprocal(MemberExchanges):
             from roster_core.assist_seats import plan_policy, plan_rotation, seat_role_allowed
             frozen = plan_policy(current.plan, source.duty_date)
             rotation = plan_rotation(current.plan, source.duty_date)
-            qualified = tuple(item.id for item in self.workflow._active_prefects(session, dates=(source.duty_date,))
+            qualified = tuple(item.id for item in self.workflow._active_prefects(
+                session, dates=(source.duty_date,), exclude_paused=True)
                 if seat_role_allowed(item, source, rotation, frozen))
             occupied = select(PublicationOccupancyRecord.person_id).where(PublicationOccupancyRecord.duty_date == source.duty_date)
             from nicegui_app.services.member_authorization import has_verified_login, member_business_time

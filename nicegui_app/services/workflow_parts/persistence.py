@@ -560,7 +560,7 @@ class PersistenceWorkflowMixin:
             )
 
 
-    def _active_prefects(self, session: Session, *, dates=None, membership_activity=None) -> list[Prefect]:
+    def _active_prefects(self, session: Session, *, dates=None, membership_activity=None, exclude_paused=False) -> list[Prefect]:
         from nicegui_app.persistence.models import DatedPersonRecord
         from nicegui_app.services.directory_identity import school_year_fields
         if dates is None:
@@ -575,6 +575,10 @@ class PersistenceWorkflowMixin:
                 statement = statement.where(DatedPersonRecord.active.is_(True))
             records = session.scalars(statement).all()
             records = [row for row in records if (membership_activity or {}).get(row.membership_id, row.active)]
+        if exclude_paused:
+            from nicegui_app.services.effective_availability import scheduling_states
+            instructions = scheduling_states(session, (row.membership_id for row in records))
+            records = [row for row in records if not instructions[row.membership_id]["paused"]]
         availability = defaultdict(set)
         for membership_id, day in session.execute(select(PrefectAvailabilityRecord.membership_id, PrefectAvailabilityRecord.day)
                 .where(PrefectAvailabilityRecord.membership_id.in_([row.membership_id for row in records]))):

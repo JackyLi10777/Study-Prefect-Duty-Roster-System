@@ -2,7 +2,7 @@
 from nicegui_app.services.ordinary_history import ordinary_history_arguments
 from datetime import date
 import json
-from sqlalchemy import select
+from sqlalchemy import false, func, or_, select
 from roster_core.command_identity import normalize_command_id
 from roster_core.exchange_time import window, service_instant
 from roster_core.publication import correct_publication, encode_publication, PublicationId
@@ -188,10 +188,25 @@ class MemberReturns(MemberReciprocal):
             account, first, obligation, original = self._context(session, identity)
             ownership = parties(session, first)
             person = ownership["people"][1]
-            query = select(PublicationOccupancyRecord).where(PublicationOccupancyRecord.person_id == person,
-                PublicationOccupancyRecord.mode == "weekly",
-                PublicationOccupancyRecord.duty_date > date.fromisoformat(original["before"][0]["date"]))
-            from sqlalchemy import func
+            from nicegui_app.persistence.models import TeamMembershipRecord, PublicationSeriesRecord, DatedDraftCurrentRecord
+            from nicegui_app.services.effective_availability import scheduling_states, STUDY_TEAM
+            memberships = session.scalars(select(TeamMembershipRecord).where(
+                TeamMembershipRecord.person_id == ownership["people"][0],
+                TeamMembershipRecord.team_id == STUDY_TEAM, TeamMembershipRecord.active.is_(True))).all()
+            states = scheduling_states(session, (row.membership_id for row in memberships))
+            seat_day = PublicationOccupancyRecord.duty_date
+            eligible_dates = [(seat_day >= row.starts_on) & (seat_day < row.ends_before)
+                              for row in memberships if not states[row.membership_id]["paused"]]
+            # Custom rosters can also use weekly occupancy. Count only regular duties
+            # the owing member can take in that school year, before slicing the page.
+            series, draft = PublicationSeriesRecord, DatedDraftCurrentRecord
+            query = (select(PublicationOccupancyRecord)
+                     .join(series, series.schedule_id == PublicationOccupancyRecord.schedule_id)
+                     .join(draft, draft.schedule_id == series.source_draft_id)
+                     .where(PublicationOccupancyRecord.person_id == person,
+                            PublicationOccupancyRecord.mode == "weekly", draft.mode == "weekly",
+                            seat_day > date.fromisoformat(original["before"][0]["date"]),
+                            or_(false(), *eligible_dates)))
             total = session.scalar(select(func.count()).select_from(query.subquery()))
             pages = max(1, (total+19)//20)
             page = min(page, pages)
@@ -200,14 +215,8 @@ class MemberReturns(MemberReciprocal):
             items = []
             for row in rows:
                 if row.schedule_id not in current:
-                    # CP/Custom remain ineligible for member return operations.
-                    try:
-                        current[row.schedule_id] = self._publication(session, row.schedule_id)
-                    except ValueError:
-                        current[row.schedule_id] = None
+                    current[row.schedule_id] = self._publication(session, row.schedule_id)
                 publication = current[row.schedule_id]
-                if publication is None:
-                    continue
                 item = assignment(publication, seat({"date": row.duty_date.isoformat(), "post": row.business, "seatIndex": row.seat_index}))
                 if item["personId"] != person:
                     raise WorkflowConflictError("The publication occupancy index needs reconciliation.")
@@ -232,7 +241,9 @@ class MemberReturns(MemberReciprocal):
         if timing["closed"]:
             raise WorkflowConflictError("The return application cutoff passed.")
         people, leaves, occupied = self.workflow._publication_inputs(session, current.plan, exclude=current.identity)
-        receiver = next(item for item in people if item.id == recipient.prefect_id)
+        receiver = next((item for item in people if item.id == recipient.prefect_id), None)
+        if receiver is None:
+            raise WorkflowConflictError("The other member is no longer on the team for that duty. Choose another date.")
         scopes = []
         from roster_core.effective_availability import available_for_seat
         if not available_for_seat(receiver, source, current.plan.schedule):

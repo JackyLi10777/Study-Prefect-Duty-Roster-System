@@ -761,7 +761,7 @@ def _scheduling_receipt(result, attempt):
 def _scheduling_owner(main):
     message = ui.label(L("暫停編更後，帳戶及已發布的當值不變。",
                          "Pausing affects new duties only. Accounts and published duties stay unchanged.")).props(
-        "role=status aria-live=polite data-testid=head-scheduling-result")
+        "role=status aria-live=polite tabindex=-1 data-testid=head-scheduling-result")
     return MemberMutation(main, message, describe=lambda result: "", concise=True, validator=_scheduling_receipt,
                           retry_backup=True, test_id="head-availability-directory")
 
@@ -781,7 +781,14 @@ def _scheduling_action(portal, owner, person, name, refresh):
             return
 
         async def updated(_receipt):
-            await refresh()
+            buttons = await refresh()
+            if owner.alive() and buttons is not None:
+                # A resumed member may disappear from the paused-only list.
+                target = buttons.get(person["id"], owner.receipt)
+                owner.client.run_javascript(f"""requestAnimationFrame(() => {{
+                    if (document.activeElement === document.body)
+                        document.getElementById({target.html_id!r})?.focus();
+                }})""")
 
         button.disable()
         owner.describe = describe
@@ -800,6 +807,7 @@ def _scheduling_action(portal, owner, person, name, refresh):
     button = ui.button(title, on_click=change).props(
         "no-caps data-testid=head-scheduling-toggle " + ("outline" if paused else "flat"))
     button.props["aria-label"] = L(f"{title} · {name}", f"{title} scheduling · {name}")
+    return button
 
 
 @ui.page("/members/head/availability/manage")
@@ -836,7 +844,7 @@ async def head_availability_directory():
         results = ui.element('div').classes('head-review-people')
 
         async def refresh(page=1):
-            await load(page, paused_only=paused_filter.value)
+            return await load(page, paused_only=paused_filter.value)
 
         attach_suggestions(search, lambda term: [row["name"] for row in portal.head_availability_people(
             query=term, paused_only=paused_filter.value)["items"]], submit=lambda: refresh(), active=lambda: lifetime.alive() and not lifetime.navigation_locked())
@@ -861,8 +869,9 @@ async def head_availability_directory():
                 return
             if not lifetime.alive() or current != sequence:
                 return
-            render(data, paused_only)
+            buttons = render(data, paused_only)
             lifetime.projection_loaded()
+            return buttons
 
         def render(data, paused_only):
             nonlocal displayed
@@ -870,6 +879,7 @@ async def head_availability_directory():
             if displayed == data and data["items"]:
                 return
             displayed = data
+            buttons = {}
             results.clear()
             with results:
                 for person in data["items"]:
@@ -877,10 +887,12 @@ async def head_availability_directory():
                     with ui.element("div").classes("head-scheduling-row").props("data-testid=head-scheduling-row"):
                         ui.link(label, f"/members/head/availability/manage/{person['id']}").classes(
                             "min-h-11 flex items-center head-review-person-link")
-                        _scheduling_action(portal, lifetime, person, label, lambda: refresh(data["page"]))
+                        buttons[person["id"]] = _scheduling_action(
+                            portal, lifetime, person, label, lambda: refresh(data["page"]))
                 _pager(data, refresh, prefix="head-availability-people", alive=lifetime.alive,
                        empty=L("沒有符合條件的已暫停成員。", "No paused members match.") if paused_only else
                              L("找不到符合的人員，請試用其他姓名。", "No one matches. Try another name."))
+            return buttons
 
         search.on("clear", lambda: refresh())
         await load(snapshot=initial)
@@ -914,8 +926,9 @@ async def head_availability_person(person_id: str):
             scheduling.clear()
             with scheduling:
                 ui.label(L("新當值安排", "New duties")).classes("head-scheduling-title")
-                _scheduling_action(portal, owner, current, name, refresh_scheduling)
+                button = _scheduling_action(portal, owner, current, name, refresh_scheduling)
             owner.projection_loaded()
+            return {current["id"]: button}
 
         await refresh_scheduling(person)
         questionnaire = person.get('questionnaire', {})

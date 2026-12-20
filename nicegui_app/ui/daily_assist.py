@@ -12,7 +12,7 @@ from nicegui_app.ui.components import bind_dialog_keyboard, dialog
 from nicegui_app.ui.daily_assist_controls import DailyAssistControls
 from nicegui_app.ui.date_display import date_range_text
 from nicegui_app.ui.page_shared import _OPERATION_FAILED
-from nicegui_app.ui.roster_ui_common import L, run_roster_action, show_receipt
+from nicegui_app.ui.roster_ui_common import L, run_roster_action, show_command_reference, show_receipt
 
 
 @dataclass(frozen=True)
@@ -55,20 +55,30 @@ def assignment_diff(before, after):
     return "\n".join(changed) or L("安排沒有改變。", "No assignment changes.")
 
 
-def offer_receipt_recovery(workflow, command, receipt, *, editor=None, reviewed=None, generation=None, refresh=None, on_resolved=None):
+async def read_save_result(workflow, command):
+    try:
+        result = await run.io_bound(lambda: workflow.dated_draft_command_result(command_id=command))
+    except Exception:
+        return None
+    return result if result is not None and result.command_id == command else None
+
+
+def offer_receipt_recovery(workflow, command, parent_slot, *, editor=None, reviewed=None, generation=None, refresh=None, on_resolved=None):
     """Keep each unresolved identity outside the disposable selection sheet."""
-    with receipt.parent_slot:
-        pending = ui.label(L("待核對指令：", "Unresolved command: ") + command).classes("sy-dated-receipt")
+    with parent_slot:
+        pending = ui.label().classes("sy-dated-receipt w-full").props("role=status")
+        pending.set_visibility(on_resolved is None)
+        if on_resolved is None:
+            pending.set_text(L("尚未確認是否已儲存。", "Save not yet confirmed."))
+            show_command_reference(pending, command)
         reading = [False]
         async def recover():
-            if reading[0]:
+            if reading[0] or button.is_deleted:
                 return
             reading[0] = True
             button.disable()
             try:
-                result = await run.io_bound(lambda: workflow.dated_draft_command_result(command_id=command))
-            except Exception:
-                result = None
+                result = await read_save_result(workflow, command)
             finally:
                 reading[0] = False
                 if not button.is_deleted:
@@ -76,11 +86,15 @@ def offer_receipt_recovery(workflow, command, receipt, *, editor=None, reviewed=
             if pending.is_deleted:
                 return
             if result is None:
-                pending.set_text(command + "\n" + L("未能確認是否已儲存。請先查閱結果，或重試同一組選擇。", "The save outcome is still unknown. Check again or retry the same choices."))
+                pending.set_visibility(True)
+                pending.set_text(L("暫時查不到儲存結果。請稍後再查，或按原有選擇重試。",
+                                   "Save result unavailable. Check again later or retry with the same choices."))
                 return
-            show_receipt(pending, result)
             if on_resolved is not None:
                 on_resolved(result)
+                return
+            button.delete()
+            show_receipt(pending, result)
             if (editor is not None and not editor.saving and not editor.dirty
                     and editor.snapshot == reviewed and editor.generation == generation
                     and result.snapshot.schedule_id == reviewed.schedule_id and result.snapshot.version == reviewed.version + 1):
@@ -88,7 +102,7 @@ def offer_receipt_recovery(workflow, command, receipt, *, editor=None, reviewed=
                 refresh()
             else:
                 pending.set_text(pending.text + "\n" + L("請核對草稿版本；目前輸入未被取代。", "Review the draft version; current inputs were not replaced."))
-        button = ui.button(L("查閱此指令收據", "Check this command receipt"), on_click=recover).props("outline data-testid=daily-assist-recover")
+        button = ui.button(L("查閱儲存結果", "Check save result"), on_click=recover).props("outline no-caps data-testid=daily-assist-recover")
 
 
 async def open_generation_choices(workflow, schedule, choices, on_apply):
@@ -115,8 +129,9 @@ async def open_generation_choices(workflow, schedule, choices, on_apply):
                 return
             on_apply(proposed)
             modal.close()
-        ui.button(L("保留選擇，返回生成", "Keep choices for generation"), on_click=apply).props("data-testid=daily-assist-keep")
-        ui.button(L("取消本次修改", "Cancel these changes"), on_click=modal.close).props("flat")
+        with ui.row().classes("w-full items-center gap-2 mt-3"):
+            ui.button(L("保留選擇，返回生成", "Keep choices for generation"), on_click=apply).props("data-testid=daily-assist-keep")
+            ui.button(L("取消本次修改", "Cancel these changes"), on_click=modal.close).props("flat")
     bind_dialog_keyboard(modal)
     modal.on("hide", lambda: dispose_sheet(lifetime_owner))
     modal.open()
@@ -137,7 +152,7 @@ async def open_daily_editor(workflow, editor, receipt, refresh):
         status = ui.label().classes("sy-dated-receipt").props("role=status aria-live=polite data-testid=daily-assist-status")
         intent = [None]
         capturing, dispatched = [False], [False]
-        unresolved = set()
+        unresolved = {}
 
         def settle(result):
             if result is _OPERATION_FAILED and not dispatched[0]:
@@ -147,26 +162,40 @@ async def open_daily_editor(workflow, editor, receipt, refresh):
             if receipt.is_deleted:
                 return
             if committed:
+                prompt = unresolved.pop(result.command_id, None)
+                if prompt is not None and not prompt.is_deleted:
+                    prompt.delete()
                 show_receipt(receipt, result)
                 receipt.set_text(receipt.text + "\n" + assignment_diff(reviewed.draft, result.snapshot.draft))
                 if not modal.is_deleted:
                     modal.close()
             elif not modal.is_deleted:
-                if isinstance(result, SelectionRejected):
+                command = intent[0][1]
+                if isinstance(result, SelectionRejected) and command not in unresolved:
                     status.set_text(L("已拒絕，未儲存。固定選擇及原草稿保留；請核對當值資格、請假、其他當值、鎖定及草稿版本。", "Rejected; not saved. Fixed choices and the original draft remain. Review eligibility, leave, occupancy, locks and version.") + "\n" + result.reason)
                 else:
-                    status.set_text(L("結果未確定；選擇已保留。先查閱原指令收據；不會自動重送。", "Outcome unknown; choices retained. Check the original command receipt; no automatic resubmission."))
-                    command = intent[0][1]
+                    status.set_text(L("尚未確認是否已儲存。已保留你的選擇。", "Save not yet confirmed. Your choices are kept."))
+                    close.set_text(L("關閉", "Close"))
                     if command not in unresolved:
-                        unresolved.add(command)
-                        offer_receipt_recovery(workflow, command, receipt, editor=editor, reviewed=reviewed, generation=generation, refresh=refresh)
+                        with receipt.parent_slot:
+                            prompt = unresolved[command] = ui.column().classes("w-full gap-1")
+                        offer_receipt_recovery(workflow, command, prompt.default_slot, editor=editor,
+                                               reviewed=reviewed, generation=generation, refresh=refresh)
+                checking = command in unresolved
+                lookup.set_visibility(checking)
+                if checking:
+                    confirm.props("outline")
+                else:
+                    confirm.props(remove="outline")
+                lookup.enable()
                 controls.set_busy(False)
                 confirm.enable()
                 close.enable()
                 modal.props(remove="persistent")
+                ui.run_javascript(f"document.getElementById('{actions.html_id}')?.scrollIntoView({{block:'nearest'}})")
             refresh()
 
-        async def submit():
+        async def submit(*, check_only=False):
             if capturing[0]:
                 return
             if editor.dirty or editor.saving or editor.snapshot != reviewed or editor.generation != generation:
@@ -183,24 +212,40 @@ async def open_daily_editor(workflow, editor, receipt, refresh):
                 capturing[0] = False
             if modal.is_deleted or editor.dirty or editor.saving or editor.snapshot != reviewed or editor.generation != generation:
                 return
+            if check_only and (intent[0] is None or intent[0][0] != proposed):
+                status.set_text(L("選擇已改動。請在關閉後查閱上次的儲存結果。", "Your choices have changed. Close to check the previous save."))
+                return
             if intent[0] is None or intent[0][0] != proposed:
                 intent[0] = (proposed, f"daily-assist:{uuid4().hex}")
             editor.saving = True
             controls.set_busy(True)
             confirm.disable()
+            lookup.disable()
             close.disable()
             modal.props("persistent")
             refresh()
             submitted_choices, command = intent[0]
+            if check_only:
+                status.set_text(L("正在查閱儲存結果…", "Checking the save result…"))
+                result = await read_save_result(workflow, command)
+                settle(result)
+                if result is None and not status.is_deleted:
+                    status.set_text(L("暫時查不到結果。可稍後再查，或按原有選擇重試。",
+                                      "No result yet. Check again later or retry with the same choices."))
+                return
             dispatched[0] = False
             def work():
                 dispatched[0] = True
                 return guarded_selection(lambda: workflow.regenerate_dated_draft(reviewed.schedule_id,
                     expected_version=reviewed.version, command_id=command, assist_choices=submitted_choices))
-            await run_roster_action(work, on_settled=settle, progress="generate")
+            await run_roster_action(work, on_settled=settle, progress="generate", conflict_receipt=status)
 
-        confirm = ui.button(L("儲存選擇並重新生成", "Save choices and regenerate"), on_click=submit).props("data-testid=daily-assist-save")
-        close = ui.button(L("取消本次修改", "Cancel these changes"), on_click=modal.close).props("flat")
+        with ui.row().classes("w-full items-center gap-2 mt-3") as actions:
+            lookup = ui.button(L("查閱儲存結果", "Check save result"), on_click=lambda: submit(check_only=True)).props(
+                "no-caps data-testid=daily-assist-check")
+            lookup.set_visibility(False)
+            confirm = ui.button(L("儲存選擇並重新生成", "Save choices and regenerate"), on_click=submit).props("data-testid=daily-assist-save")
+            close = ui.button(L("取消本次修改", "Cancel these changes"), on_click=modal.close).props("flat")
     bind_dialog_keyboard(modal, lambda: not editor.saving)
     modal.on("hide", lambda: dispose_sheet(lifetime_owner))
     modal.open()

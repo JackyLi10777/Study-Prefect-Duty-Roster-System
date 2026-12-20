@@ -492,6 +492,11 @@ def test_head_can_pause_scheduling_without_disabling_an_account(setup, head_coll
         start = session.get(TeamMembershipRecord, key).starts_on
         monday = start + timedelta(days=(-start.weekday()) % 7)
 
+    def can_receive_duty():
+        with workflow._session() as session:
+            people = workflow._active_prefects(session, dates=(monday,), exclude_paused=True)
+            return any(row.id == person for row in people)
+
     def availability(profile):
         with workflow._session() as session:
             return resolve(session, team_id='study_prefects', rule_profile=profile,
@@ -507,6 +512,7 @@ def test_head_can_pause_scheduling_without_disabling_an_account(setup, head_coll
     assert not saved['replayed'] and head.set_head_scheduling_paused(person, **pause)['replayed']
     assert prefect.status()['status'] == 'active'
     assert prefect.my_availability() == dict(original, schedulingPaused=True)
+    assert not can_receive_duty()
     assert [row['id'] for row in head.head_availability_people(paused_only=True)['items']] == [person]
     for profile in ('weekly', 'cp'):
         decision = availability(profile)
@@ -517,5 +523,6 @@ def test_head_can_pause_scheduling_without_disabling_an_account(setup, head_coll
         head.set_head_scheduling_paused(person, **dict(pause, command_id='stale-screen'))
     assert head.set_head_scheduling_paused(person, **pause)['replayed']
     assert not head.head_availability_people(paused_only=True)['items']
+    assert can_receive_duty()
     assert prefect.my_availability() == original
     assert availability('weekly').allowed and availability('cp').allowed
