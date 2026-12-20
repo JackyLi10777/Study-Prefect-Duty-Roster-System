@@ -48,26 +48,22 @@ Check the saved version and follow the backup instructions on screen. There is n
 
 ## Local practice
 
-On Windows x64 with Python 3.15, open a new PowerShell window in the project folder and run these commands.
+For first use on Windows x64, open PowerShell in a separate copy of the project and install with Python 3.15.
 
 ```powershell
 py -3.15 -I -m venv .venv
 .\.venv\Scripts\python.exe -I -B scripts\install_windows.py
-$env:SING_YIN_APP_MODE = 'practice'
-$env:SING_YIN_HOST = '127.0.0.1'
-$env:SING_YIN_PORT = '8090'
-$env:SING_YIN_LOCAL_MAINTENANCE = '1'
-$env:SING_YIN_DATABASE_PATH = 'data/practice/runtime/practice.sqlite3'
-$env:SING_YIN_BACKUP_DIR = 'data/practice/backups'
-$env:SING_YIN_LOG_DIR = 'data/practice/logs'
-.\.venv\Scripts\python.exe -B -X utf8 -m nicegui_app.launcher
 ```
 
-Open the [practice site](http://127.0.0.1:8090/). Press Ctrl+C to stop. This entry lets you practise scheduling with sample data. It saves changes in `data/practice/`. Switching roles requires a separately configured demo.
+To start now or return later, run this command.
 
-For a new school site, open PowerShell from the Start menu and use a fresh clone. The practice settings stay in the original window after Ctrl+C.
+```powershell
+.\.venv\Scripts\python.exe -I -B scripts\start_practice.py
+```
 
-School sign-in and email notifications require separate setup.
+The [practice site](http://127.0.0.1:8090/) opens in your browser. Press Ctrl+C to stop. Your sample roster and changes stay in `data/practice/`. Role switching requires a separate demo setup.
+
+To prepare a school site, [start with a fresh clone](docs/HEAD_HANDOVER.md) and keep this practice folder. School sign-in and email notifications require separate setup.
 
 ## Code and documentation
 
