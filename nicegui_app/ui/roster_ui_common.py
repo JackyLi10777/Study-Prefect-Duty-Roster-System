@@ -54,7 +54,7 @@ async def run_roster_action(call, *, on_settled=None, conflict_receipt=None, pro
         if not conflict_receipt.is_deleted:
             ui.run_javascript(f"document.getElementById('{conflict_receipt.html_id}')?.scrollIntoView({{block:'center'}})")
 
-    reveal = reveal_receipt if conflict_receipt is not None and on_settled is not None else None
+    reveal = reveal_receipt if conflict_receipt is not None else None
     result = await _run_with_progress(call, title_key=f"progress_{progress}_title",
         working_key=f"progress_{progress}_working", icon="event_available", success_feedback=False,
         on_settled=settle_in_page if on_settled is not None else None,

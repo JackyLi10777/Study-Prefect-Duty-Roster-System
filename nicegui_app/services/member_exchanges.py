@@ -173,7 +173,9 @@ class MemberExchanges:
                 raise WorkflowConflictError("The final application cutoff passed.")
             active = set(session.scalars(select(MemberAccountRecord.prefect_id).where(MemberAccountRecord.status == "active")))
             from roster_core.assist_seats import plan_policy, plan_rotation, seat_role_allowed
-            directory = {item.id: item for item in self.workflow._active_prefects(session, dates=current.plan.schedule.dates)}
+            # Both sides receive a new duty in a swap. The published seats stay visible on the roster.
+            directory = {item.id: item for item in self.workflow._active_prefects(
+                session, dates=current.plan.schedule.dates, exclude_paused=True)}
             source_policy = plan_policy(current.plan, source.duty_date)
             source_rotation = plan_rotation(current.plan, source.duty_date)
             def qualified_target(cell):

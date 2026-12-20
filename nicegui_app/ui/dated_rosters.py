@@ -32,7 +32,7 @@ from nicegui_app.ui.reference_details import reference_details
 from nicegui_app.ui.roster_context import roster_shell as page_shell
 from nicegui_app.ui.roster_ui_common import (
     L, status_text, install_roster_styles as _styles, run_roster_action as _run, show_receipt as _receipt,
-    show_backup_recovery,
+    show_backup_recovery, show_command_reference,
 )
 from nicegui_app.ui.roster_tasks import (
     render_hub_navigation, render_saved_heading, render_editor_context, render_saved_rosters,
@@ -676,14 +676,14 @@ def render_hub(*, history=False, page=1, mode="weekly"):
                             assist_mode=AssistAssignmentMode(payload[2]), history_multiplier=payload[3], assist_choices=payload[4],
                             calendar_revisions=payload[5])
                     from nicegui_app.ui.daily_assist import guarded_selection, SelectionRejected
-                    result = await _run(lambda: guarded_selection(work), progress="generate")
+                    result = await _run(lambda: guarded_selection(work), progress="generate", conflict_receipt=receipt)
                     if result is _OPERATION_FAILED and not dispatched[0]:
                         result = SelectionRejected(L("操作未送出；請等候進行中的操作。", "Not submitted; wait for the operation already in progress."))
                     if isinstance(result, SelectionRejected):
                         receipt.set_text(L("已拒絕，未生成；選擇已保留。請核對固定人員、日期、資格、請假及衝突。", "Rejected; no roster generated. Choices retained. Review Fixed people, dates, eligibility, leave and conflicts.") + "\n" + result.reason)
                     elif result is _OPERATION_FAILED:
                         unresolved_command[0] = command
-                        receipt.set_text(L("尚未確認草稿是否已儲存，請先查閱收據。", "Check the receipt to see whether the draft was saved."))
+                        receipt.set_text(L("尚未確認草稿是否已儲存。", "Draft not yet confirmed."))
                         from nicegui_app.ui.daily_assist import offer_receipt_recovery
                         def resolved(value):
                             if (unresolved_command[0] == command and value.command_id == command and
@@ -701,20 +701,22 @@ def render_hub(*, history=False, page=1, mode="weekly"):
                             try:
                                 # Reuse the captured policy revision, choices and
                                 # command, never the new visible form values.
-                                repeated = await _run(lambda: guarded_selection(work), progress="generate")
-                                if not (isinstance(getattr(repeated, 'snapshot', None), DatedDraftSnapshot)
+                                repeated = await _run(lambda: guarded_selection(work), progress="generate", conflict_receipt=receipt)
+                                if unresolved_command[0] == command and not (
+                                        isinstance(getattr(repeated, 'snapshot', None), DatedDraftSnapshot)
                                         and resolved(repeated)):
-                                    receipt.set_text(L('原生成結果仍待核對；原指令與選擇保留，請查閱收據。',
-                                        'The original generation still needs reconciliation. Original command and choices retained; check its receipt.'))
+                                    receipt.set_text(L("仍未確認草稿是否已儲存。已保留原有選擇，請再查閱儲存結果。",
+                                        "Draft not yet confirmed. Your choices are kept. Check the save result again."))
                             finally:
                                 busy[0] = False
                                 if not original_retry.is_deleted:
                                     original_retry.set_enabled(unresolved_command[0] == command)
-                                refresh_planning_context()
-                        with feedback, ui.column().classes("w-full gap-2") as recovery:
-                            original_retry = ui.button(L('明確重試原生成', 'Explicitly retry original generation'),
-                                on_click=retry_original_generation).props('outline data-testid=dated-generation-retry')
-                        offer_receipt_recovery(workflow, command, original_retry, on_resolved=resolved)
+                                update_actions()
+                        with feedback, ui.row().classes("w-full gap-2") as recovery:
+                            offer_receipt_recovery(workflow, command, recovery.default_slot, on_resolved=resolved)
+                            original_retry = ui.button(L('按原有選擇重試', 'Retry with the same choices'),
+                                on_click=retry_original_generation).props('outline no-caps data-testid=dated-generation-retry')
+                        show_command_reference(receipt, command)
                     elif not isinstance(getattr(result, "snapshot", None), DatedDraftSnapshot):
                         backup_pending[0] = True
                         receipt.set_text(L("學年設定已儲存，但備份待修復。請前往設定處理。", "Year settings saved; repair the pending backup in Settings."))
