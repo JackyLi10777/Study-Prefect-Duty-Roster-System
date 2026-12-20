@@ -18,7 +18,7 @@ import re
 import shutil
 import stat
 from threading import RLock
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Callable, Iterable, Mapping, Sequence
 from uuid import uuid4
 import zipfile
 from io import BytesIO
@@ -573,6 +573,7 @@ class SupportInbox:
         now: datetime | None = None,
         owner_account_digest: str | None = None,
         submission_id: str | None = None,
+        on_prepared: Callable[[Callable[[], IncidentBundleSummary]], None] | None = None,
     ) -> IncidentBundleSummary:
         if report.source not in ALLOWED_SOURCES or report.actor_mode not in ALLOWED_ACTOR_MODES:
             raise IncidentValidationError("invalid incident source or actor mode")
@@ -736,7 +737,10 @@ class SupportInbox:
                     if receipt.submission_digest != submission_digest:
                         raise IncidentValidationError("submission identity was reused for different text")
                     return receipt
-            self._preflight(estimated_bytes=estimated_size, now=created_at)
+            try:
+                self._preflight(estimated_bytes=estimated_size, now=created_at)
+            except OSError as error:
+                raise SupportStorageError("support inbox could not be inspected") from error
             staging = self.root / "staging" / f".{incident_id}-{uuid4().hex}"
             destination = self.inbox / incident_id
             try:
@@ -749,6 +753,11 @@ class SupportInbox:
                 self._validate_bundle_path(staging, expected_incident_id=incident_id)
                 if destination.exists():
                     raise SupportStorageError("incident identifier collision")
+                if on_prepared is not None and report.source == "admin_ui" and report.actor_mode == "admin":
+                    # Keep the identity of this exact submission on the server.
+                    # An OP reference can also be quoted by a different report.
+                    manifest_digest = _sha256(manifest_payload)
+                    on_prepared(lambda: self._confirm_prepared(incident_id, manifest_digest))
                 os.replace(staging, destination)
             except SupportIncidentError:
                 shutil.rmtree(staging, ignore_errors=True)
@@ -769,6 +778,14 @@ class SupportInbox:
             redaction_count=sum(redactions.values()),
             **member_fields,
         )
+
+    def _confirm_prepared(self, incident_id: str, manifest_digest: str) -> IncidentBundleSummary:
+        with self._write_lock:
+            bundle = self._find_incident(incident_id)
+            manifest = self._read_manifest(bundle, expected_incident_id=incident_id)
+            if _sha256(_json_bytes(manifest)) != manifest_digest:
+                raise IncidentValidationError("incident does not match this submission")
+            return self._validate_evidence(bundle, manifest)
 
     def _find_incident(self, incident_id: str) -> Path:
         if not INCIDENT_ID_PATTERN.fullmatch(incident_id):
