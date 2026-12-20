@@ -14,7 +14,7 @@ Set up Service Weave for the incoming Head Study Prefect on this Windows x64 PC.
    py -3.15 -I -m venv .venv
    .\.venv\Scripts\python.exe -I -B scripts\install_windows.py
    .\.venv\Scripts\python.exe -I -B scripts\prepare_new_head.py
-3. Require exit code 0 after each command. Check that pip check passed, the result is LOCAL_EMPTY, writeReady is true, anonymousHome is 403 and every reported count is zero. Confirm the temporary server stopped and git status --porcelain is empty.
+3. Require exit code 0 after each command. Confirm pip check passed. Look for LOCAL_EMPTY, writeReady true and anonymousHome 403. Report checkedDataTables as the number of tables inspected and confirm every value in counts is zero. Confirm the temporary server stopped and git status --porcelain is empty.
 
 Do not import data, backups, accounts, keys or .env files. Keep practice mode, external access and messaging off. Do not grant roles or change any live service. If a prerequisite is missing, the target already exists or a check fails, preserve it and report the next safe step. Keep authentication and hash verification enabled.
 
@@ -24,7 +24,8 @@ Report the commit, local folder, Python version and observed results without per
 ## What to expect
 
 - **Install** uses the public source, a new virtual environment and [hash-checked wheels](https://pip.pypa.io/en/stable/topics/secure-installs/). The installer builds the pinned NiceGUI package locally with its built-in Python JSON backend. It retains the upstream code and licence files.
-- **Prepare** starts a short local check on loopback, verifies write readiness and checks that an anonymous visitor sees the sign-in message. It closes the server and checks the new database. `LOCAL_EMPTY` means the local checks passed. The new database stays in `data/runtime/` on this PC.
+- **Prepare** runs a temporary server on this PC, checks write readiness and confirms that anonymous visitors must sign in. After the server stops, it checks every data table and verifies the default Study Prefects team. `LOCAL_EMPTY` confirms a fresh local site. `checkedDataTables` shows how many tables were checked for records. `counts` lists the main results. The database stays in `data/runtime/`.
+- **If two setup windows are open**, only one can create the site. Check the result in the first window. Leave the folder intact if setup was interrupted.
 - **On an existing installation**, keep the folder intact. Do not rerun setup there, delete records or copy a working directory between devices. Use a separate clone for a rehearsal.
 
 ## Before the first school login
