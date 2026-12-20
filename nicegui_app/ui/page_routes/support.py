@@ -32,15 +32,19 @@ from nicegui_app.services.support_incidents import (
     INCIDENT_ID_PATTERN,
     MAX_ATTACHMENT_BYTES,
     MAX_ATTACHMENTS,
+    MAX_REPRODUCTION_STEPS,
+    MAX_REPRODUCTION_STEP_CHARACTERS,
     OP_REFERENCE_PATTERN,
     REQ_REFERENCE_PATTERN,
     SupportCapacityError,
+    SupportIncidentError,
     SupportInbox,
 )
 from nicegui_app.ui.components import action, list_upload_button, status
 from nicegui_app.ui.downloads import deliver_generated_download
 from nicegui_app.ui.html_safety import attr, text
 from nicegui_app.ui.i18n import current_locale, t
+from nicegui_app.ui.operation_gate import OPERATION_LOCK_KEY
 from nicegui_app.ui.page_shared import _OPERATION_FAILED, _run_with_progress
 from nicegui_app.ui.shell import page_shell
 from nicegui_app.ui.lazy_sections import lazy_expansion
@@ -212,13 +216,13 @@ def _render_admin_support(source_path: str) -> None:
     context.require(Capability.PERSISTENT_WRITE)
     attachments: list[AttachmentInput] = []
     route_default, action_default = _support_defaults(source_path)
-    state = dict(phase='editing', operation=None, receipt=None, uploads=0, transferring=False)
+    state = dict(phase='editing', operation=None, receipt=None, lookup=None, checking=False, uploads=0, transferring=False)
     receipts = []
     controls = []
     detail_controls = {}
 
     with ui.element("section").classes("sy-operations-panel sy-support-admin w-full") as form_owner:
-        with ui.element("div").classes("sy-support-form-grid w-full"):
+        with ui.element("div").classes("sy-support-form-grid w-full") as report_fields:
             expected = ui.textarea(label=t("support_expected")).props("maxlength=4000 autogrow").classes("w-full")
             actual = ui.textarea(label=t("support_actual")).props("maxlength=4000 autogrow").classes("w-full")
             reproduction = ui.textarea(label=t("support_reproduction")).props("maxlength=6000 autogrow").classes("w-full")
@@ -329,8 +333,8 @@ def _render_admin_support(source_path: str) -> None:
             for control in (*detail_controls.values(), uploader):
                 control.set_enabled(state['phase'] == 'editing')
 
-        lazy_expansion(t("support_add_details"), icon="add_circle_outline",
-                       test_id="support-progressive-details", render=render_details).classes("sy-support-details")
+        details_section = lazy_expansion(t("support_add_details"), icon="add_circle_outline",
+            test_id="support-progressive-details", render=render_details).classes("sy-support-details")
         result_area = ui.column().classes("w-full")
         result_area.set_visibility(False)
         save_status = ui.label().classes('w-full whitespace-pre-line break-words').props(
@@ -351,6 +355,9 @@ def _render_admin_support(source_path: str) -> None:
             if not str(expected.value or "").strip() or not str(actual.value or "").strip() or not steps:
                 ui.notify(t("support_required_error"), type="negative")
                 return None
+            if len(steps) > MAX_REPRODUCTION_STEPS or any(len(step) > MAX_REPRODUCTION_STEP_CHARACTERS for step in steps):
+                ui.notify(t("support_step_limit", steps=MAX_REPRODUCTION_STEPS, length=MAX_REPRODUCTION_STEP_CHARACTERS), type="warning")
+                return None
             try:
                 _safe_optional_reference(details.operation_reference, OP_REFERENCE_PATTERN)
                 _safe_optional_reference(details.request_reference, REQ_REFERENCE_PATTERN)
@@ -360,12 +367,18 @@ def _render_admin_support(source_path: str) -> None:
             return steps
 
         def show_receipt_actions(*, saved: bool, readback: bool) -> None:
-            preview_button.set_visibility(not saved)
+            report_fields.set_visibility(not saved)
+            details_section.set_visibility(not saved)
+            save_status.set_visibility(not saved or readback)
+            can_check = state['phase'] == 'unknown' and state['lookup'] is not None
+            check_button.set_visibility(can_check)
+            check_button.set_enabled(can_check and not state['checking'])
+            preview_button.set_visibility(state['phase'] == 'editing')
             new_button.set_enabled(saved)
             new_button.set_visibility(saved)
             readback_button.set_enabled(readback)
             readback_button.set_visibility(readback)
-            receipt_actions.set_visibility(saved or readback)
+            receipt_actions.set_visibility(saved or readback or can_check)
 
         def open_preview() -> None:
             if state['phase'] != 'editing':
@@ -403,6 +416,9 @@ def _render_admin_support(source_path: str) -> None:
                 return
             if state['transferring'] or state['uploads']:
                 ui.notify(t('support_upload_pending'), type='warning')
+                return
+            if form_owner.client.storage.get(OPERATION_LOCK_KEY):
+                consent_error.set_text(t("operation_already_running"))
                 return
             if not preview_consent.value:
                 consent_error.set_text(t("support_consent_error"))
@@ -448,6 +464,7 @@ def _render_admin_support(source_path: str) -> None:
             application_mode = current_application_mode()
             active_locale = current_locale()
             attachment_snapshot = tuple(attachments)
+            prepared = []
 
             def create_incident():  # type: ignore[no-untyped-def]
                 source_fingerprint, _ = release_source_fingerprint()
@@ -468,6 +485,7 @@ def _render_admin_support(source_path: str) -> None:
                         "outcome": "submitted",
                     },),
                     attachments=attachment_snapshot,
+                    on_prepared=prepared.append,
                 )
 
             state.update(phase='in_flight', operation=operation_id, receipt=None)
@@ -482,44 +500,32 @@ def _render_admin_support(source_path: str) -> None:
                 settled[0] = True
                 # This service has no command deduplication. Never resend an
                 # unacknowledged create, even after its waiting caller ends.
-                state['receipt'] = summary
-                state['phase'] = 'unknown' if summary is _OPERATION_FAILED else 'saved'
-                if summary is not _OPERATION_FAILED:
-                    receipts.append(summary)
-                    attachments.clear()
-                if form_owner.is_deleted:
-                    return
-                with form_owner:
-                    try:
-                        if summary is _OPERATION_FAILED:
-                            save_status.set_text(t('support_save_unknown', reference=operation_id))
-                            preview_dialog.close()
-                            return
+                if summary is _OPERATION_FAILED or summary is None:
+                    state.update(phase='unknown', lookup=prepared[0] if prepared else None)
+                    if not form_owner.is_deleted:
                         preview_dialog.close()
-                        if attachment_summary is not None:
-                            attachment_summary.clear()
-                        render_saved_receipts()
-                    except Exception as error:
-                        reference = record_operator_failure(error, action='support_result_presentation')
-                        if state['phase'] == 'saved':
-                            save_status.set_text(t('support_saved_view_failed', incident=summary.incident_id, reference=reference))
-                            show_receipt_actions(saved=True, readback=True)
-                        else:
-                            save_status.set_text(t('support_save_unknown', reference=operation_id))
+                        for field in (expected, actual, reproduction):
+                            field.props('readonly')
+                            field.enable()
+                        show_receipt_actions(saved=False, readback=False)
+                        save_status.set_text(t('support_save_unknown', reference=operation_id))
+                    return
+                accept_receipt(summary)
 
             def save_failed(error):
                 if form_owner.is_deleted or state['operation'] != operation_id or state['phase'] == 'saved':
                     return
-                if isinstance(error, SupportCapacityError):
-                    # The capacity check runs before staging. Release only this
-                    # preview and require fresh consent for the next attempt.
+                if isinstance(error, SupportIncidentError) and not prepared:
+                    # Validation and capacity refusals precede publication.
+                    # A failed rename, on the other hand, must be reconciled.
                     settled[0] = True
                     state.update(phase='editing', operation=None, receipt=None)
                     preview_consent.set_value(False)
                     preview_dialog.close()
                     set_form_locked(False)
                     show_receipt_actions(saved=False, readback=bool(receipts))
-                    save_status.set_text(t('support_save_full', reference=operation_id))
+                    key = 'support_save_full' if isinstance(error, SupportCapacityError) else 'support_not_saved'
+                    save_status.set_text(t(key, reference=operation_id))
                 else:
                     save_status.set_text(t('support_save_unknown', reference=operation_id))
 
@@ -536,7 +542,56 @@ def _render_admin_support(source_path: str) -> None:
             if summary is not _OPERATION_FAILED:
                 retain_receipt(summary)
 
+        def accept_receipt(summary):
+            state.update(phase='saved', receipt=summary, lookup=None)
+            receipts.append(summary)
+            attachments.clear()
+            if form_owner.is_deleted:
+                return
+            with form_owner:
+                try:
+                    preview_dialog.close()
+                    if attachment_summary is not None:
+                        attachment_summary.clear()
+                    render_saved_receipts()
+                except Exception as error:
+                    reference = record_operator_failure(error, action='support_result_presentation')
+                    save_status.set_text(t('support_saved_view_failed', incident=summary.incident_id, reference=reference))
+                    show_receipt_actions(saved=True, readback=True)
+
+        async def check_original_save():
+            lookup = state['lookup']
+            if state['phase'] != 'unknown' or lookup is None or state['checking']:
+                return
+            state['checking'] = True
+            check_button.disable()
+            save_status.set_text(t('support_checking'))
+            try:
+                current_page_context().require(Capability.PERSISTENT_WRITE)
+                summary = await run.io_bound(lookup)
+                if form_owner.is_deleted or state['lookup'] is not lookup:
+                    return
+                current_page_context().require(Capability.PERSISTENT_WRITE)
+                if summary is not None:
+                    accept_receipt(summary)
+                    return
+            except PermissionError:
+                if not form_owner.is_deleted:
+                    save_status.set_text(t('support_check_denied'))
+                return
+            except (OSError, SupportIncidentError) as error:
+                record_operator_failure(error, action='support_check_receipt', reference=state['operation'])
+            finally:
+                state['checking'] = False
+                if not form_owner.is_deleted and state['phase'] == 'unknown':
+                    check_button.enable()
+            if not form_owner.is_deleted:
+                save_status.set_text(t('support_check_unconfirmed', reference=state['operation']))
+
         def set_form_locked(locked):
+            if not locked:
+                for field in (expected, actual, reproduction):
+                    field.props(remove='readonly')
             for control in (*controls, preview_consent, cancel_preview, save_button, preview_button):
                 control.set_enabled(not locked)
             if attachment_summary is not None:
@@ -587,6 +642,13 @@ def _render_admin_support(source_path: str) -> None:
             if state["phase"] == "saved":
                 save_status.set_text("")
             show_receipt_actions(saved=state["phase"] == "saved", readback=False)
+            if state["phase"] == "saved":
+                result_area.props("tabindex=-1")
+                form_owner.client.run_javascript(f"""requestAnimationFrame(() => {{
+                    const receipt = document.getElementById('c{result_area.id}');
+                    receipt?.focus({{preventScroll:true}});
+                    receipt?.scrollIntoView({{block:'center'}});
+                }})""")
 
         def read_saved_receipts():
             current_page_context().require(Capability.PERSISTENT_WRITE)
@@ -615,6 +677,7 @@ def _render_admin_support(source_path: str) -> None:
             result_area.set_visibility(False)
             show_receipt_actions(saved=False, readback=True)
             save_status.set_text(t('support_new_report_ready'))
+            expected.run_method('focus')
 
         save_button.on("click", save_incident)
         preview_button = action(
@@ -625,6 +688,8 @@ def _render_admin_support(source_path: str) -> None:
             test_id="preview-support-incident",
         ).classes("mt-2")
         with ui.row().classes('w-full gap-3 flex-wrap') as receipt_actions:
+            check_button = action(t('support_check_save'), icon='receipt_long',
+                on_click=check_original_save, variant='primary', test_id='check-support-save')
             readback_button = action(t('support_read_saved_receipt'), icon='receipt_long',
                 on_click=read_saved_receipts, variant='secondary', test_id='read-saved-support-receipts')
             new_button = action(t('support_new_report'), icon='add', on_click=new_report,
