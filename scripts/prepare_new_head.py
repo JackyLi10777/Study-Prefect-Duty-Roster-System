@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import json
 import os
@@ -12,25 +13,63 @@ from contextlib import closing
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-TABLES = (
+SUMMARY_TABLES = (
     "prefects", "team_memberships", "member_accounts", "login_identities",
     "roster_weeks", "roster_assignments", "dated_draft_current", "publication_current",
     "member_exchanges",
 )
 
 
+def reserve_runtime(root: Path) -> None:
+    data = root / "data"
+    if data.resolve() != data or not data.is_dir():
+        raise SystemExit("Use a fresh clone with a local data folder.")
+    if any(os.path.lexists(root / name) for name in (".env", "data/backups", "data/practice", "data/support", "logs")):
+        raise SystemExit("This folder already contains site settings or data. Use a new clone. Nothing was changed.")
+    # Two installers can pass the checks together. Only one may initialise the site.
+    try:
+        (data / "runtime").mkdir()
+    except FileExistsError:
+        raise SystemExit("This folder already contains a site or setup is in progress. Keep it intact.") from None
+
+
+def check_empty_site(database: Path) -> dict:
+    from nicegui_app.persistence.database import required_database_tables
+    from nicegui_app.persistence.recovery_evidence import is_empty_business_baseline
+
+    with closing(sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        db.execute("BEGIN")
+        if db.execute("PRAGMA quick_check").fetchall() != [("ok",)] or db.execute("PRAGMA foreign_key_check").fetchone():
+            raise SystemExit("Check the new database before proceeding.")
+        # Include tables created directly by migrations, such as notification delivery.
+        tables = {name for name, in db.execute(
+            "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT GLOB 'sqlite_*'"
+        )}
+        required = required_database_tables()
+        if tables != required:
+            raise SystemExit("Unexpected database layout. Keep this folder for review.")
+        counts = {
+            name: db.execute(f'SELECT count(*) FROM "{name}"').fetchone()[0]
+            for name in required - {"alembic_version"}
+        }
+    if not is_empty_business_baseline(database, counts):
+        raise SystemExit("The site contains records or a different team. Keep this folder for review.")
+    counts.pop("teams")  # The default team is checked separately from the empty data tables.
+    return {"checkedDataTables": len(counts), "counts": {name: counts[name] for name in SUMMARY_TABLES}}
+
+
 def main() -> None:
+    argparse.ArgumentParser(description=__doc__).parse_args()
     if sys.prefix == sys.base_prefix or Path(sys.prefix).resolve() != (ROOT / ".venv").resolve():
         raise SystemExit(r"Use .\.venv\Scripts\python.exe from this checkout.")
     os.chdir(ROOT)
-    if any(os.path.lexists(p) for p in (".env", "data/runtime", "data/backups", "data/practice", "data/support", "logs")):
-        raise SystemExit("This folder already contains site settings or data. Use a new clone. Nothing was changed.")
     site_settings = ("SING_YIN_", "MEMBER_", "NICEGUI_", "ORIGIN_PRINCIPAL_", "SMTP_")
     if any(k == "AUTH_EPOCH" or k.startswith(site_settings) for k in os.environ):
         raise SystemExit("Start in a clean shell without site settings.")
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
+    reserve_runtime(ROOT)
 
     # Only this process uses these settings. No school login or external service is provisioned.
     os.environ.update(
@@ -76,13 +115,8 @@ def main() -> None:
     run()
     if not verified:
         raise SystemExit("Local check incomplete. Keep this folder for review.")
-    with closing(sqlite3.connect(DEFAULT_DATABASE_PATH.resolve().as_uri() + "?mode=ro", uri=True)) as db:
-        counts = {name: db.execute(f"SELECT count(*) FROM {name}").fetchone()[0] for name in TABLES}
-        if db.execute("PRAGMA quick_check").fetchall() != [("ok",)] or db.execute("PRAGMA foreign_key_check").fetchone():
-            raise SystemExit("Check the new database before proceeding.")
-    if any(counts.values()):
-        raise SystemExit("The site contains records. Leave it unchanged for review.")
-    print(json.dumps({"state": "LOCAL_EMPTY", "writeReady": True, "anonymousHome": 403, "counts": counts}))
+    summary = check_empty_site(DEFAULT_DATABASE_PATH)
+    print(json.dumps({"state": "LOCAL_EMPTY", "writeReady": True, "anonymousHome": 403, **summary}))
     print("The local check has stopped. School sign-in and live access still need to be configured.")
 
 

@@ -21,7 +21,7 @@ Set up Service Weave for the incoming Head Study Prefect on this Windows x64 PC.
    py -3.15 -I -m venv .venv
    .\.venv\Scripts\python.exe -I -B scripts\install_windows.py
    .\.venv\Scripts\python.exe -I -B scripts\prepare_new_head.py
-3. Require exit code 0 after each command. Check that pip check passed, the result is LOCAL_EMPTY, writeReady is true, anonymousHome is 403 and every reported count is zero. Confirm the temporary server stopped and git status --porcelain is empty.
+3. Require exit code 0 after each command. Confirm pip check passed. Look for LOCAL_EMPTY, writeReady true and anonymousHome 403. Report checkedDataTables as the number of tables inspected and confirm every value in counts is zero. Confirm the temporary server stopped and git status --porcelain is empty.
 
 Do not import data, backups, accounts, keys or .env files. Keep practice mode, external access and messaging off. Do not grant roles or change any live service. If a prerequisite is missing, the target already exists or a check fails, preserve it and report the next safe step. Keep authentication and hash verification enabled.
 
