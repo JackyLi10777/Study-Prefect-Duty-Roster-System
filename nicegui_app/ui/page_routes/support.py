@@ -204,19 +204,12 @@ def _render_guest_support(source_path: str) -> None:
     ui.html(_guest_report_markup(source_path), sanitize=False).classes("w-full")
 
 
-async def _download_incident_bundle(incident_id: str) -> None:
-    current_page_context().require(Capability.PERSISTENT_WRITE)
-    content = await run.io_bound(lambda: SupportInbox().export_bundle_bytes(incident_id))
-    current_page_context().require(Capability.PERSISTENT_WRITE)
-    deliver_generated_download(content, f"{incident_id}.zip", media_type="application/zip")
-
-
 def _render_admin_support(source_path: str) -> None:
     context = current_page_context()
     context.require(Capability.PERSISTENT_WRITE)
     attachments: list[AttachmentInput] = []
     route_default, action_default = _support_defaults(source_path)
-    state = dict(phase='editing', operation=None, receipt=None, lookup=None, checking=False, uploads=0, transferring=False)
+    state = dict(phase='editing', lost_access=False, operation=None, receipt=None, lookup=None, checking=False, uploads=0, transferring=False)
     receipts = []
     controls = []
     detail_controls = {}
@@ -232,7 +225,8 @@ def _render_admin_support(source_path: str) -> None:
 
         def render_details() -> None:
             nonlocal attachment_summary, uploader
-            current_page_context().require(Capability.PERSISTENT_WRITE)
+            if not has_report_access():
+                return
             with ui.element("div").classes("sy-support-form-grid w-full"):
                 detail_controls['route'] = ui.select(
                     label=t("support_route_category"),
@@ -280,13 +274,15 @@ def _render_admin_support(source_path: str) -> None:
             def remove_attachment(attachment, row):
                 if state['phase'] != 'editing' or row.is_deleted:
                     return
-                current_page_context().require(Capability.PERSISTENT_WRITE)
+                if not has_report_access():
+                    return
                 invalidate_preview()
                 attachments.remove(attachment)
                 row.delete()
 
             async def accept_attachment(event: events.UploadEventArguments) -> None:
-                current_page_context().require(Capability.PERSISTENT_WRITE)
+                if not has_report_access():
+                    return
                 suffix = Path(event.file.name).suffix.lower()
                 media_type = _ATTACHMENT_MEDIA_TYPES.get(suffix)
                 if state['phase'] != 'editing':
@@ -296,7 +292,8 @@ def _render_admin_support(source_path: str) -> None:
                     content = await event.file.read()
                 finally:
                     state['uploads'] -= 1
-                current_page_context().require(Capability.PERSISTENT_WRITE)
+                if not has_report_access():
+                    return
                 if state['phase'] != 'editing':
                     return
                 if media_type is None or len(content) > MAX_ATTACHMENT_BYTES or len(attachments) >= MAX_ATTACHMENTS:
@@ -335,10 +332,10 @@ def _render_admin_support(source_path: str) -> None:
 
         details_section = lazy_expansion(t("support_add_details"), icon="add_circle_outline",
             test_id="support-progressive-details", render=render_details).classes("sy-support-details")
-        result_area = ui.column().classes("w-full")
-        result_area.set_visibility(False)
         save_status = ui.label().classes('w-full whitespace-pre-line break-words').props(
             'role=status aria-live=polite data-testid=support-save-result')
+        result_area = ui.column().classes("w-full")
+        result_area.set_visibility(False)
         with ui.dialog().props('persistent data-testid=support-save-preview') as preview_dialog, ui.card().classes("sy-dialog w-full max-w-xl p-6"):
             ui.label(t("support_preview_title")).classes("sy-dialog-title")
             ui.label(t("support_preview_body")).classes("sy-dialog-description")
@@ -367,8 +364,9 @@ def _render_admin_support(source_path: str) -> None:
             return steps
 
         def show_receipt_actions(*, saved: bool, readback: bool) -> None:
-            report_fields.set_visibility(not saved)
-            details_section.set_visibility(not saved)
+            show_fields = not saved and not state['lost_access']
+            report_fields.set_visibility(show_fields)
+            details_section.set_visibility(show_fields)
             save_status.set_visibility(not saved or readback)
             can_check = state['phase'] == 'unknown' and state['lookup'] is not None
             check_button.set_visibility(can_check)
@@ -381,7 +379,7 @@ def _render_admin_support(source_path: str) -> None:
             receipt_actions.set_visibility(saved or readback or can_check)
 
         def open_preview() -> None:
-            if state['phase'] != 'editing':
+            if state['phase'] != 'editing' or not has_report_access():
                 return
             if state['transferring'] or state['uploads']:
                 ui.notify(t('support_upload_pending'), type='warning')
@@ -412,7 +410,7 @@ def _render_admin_support(source_path: str) -> None:
             preview_dialog.open()
 
         async def save_incident() -> None:
-            if state['phase'] != 'editing':
+            if state['phase'] != 'editing' or preview_dialog.is_deleted:
                 return
             if state['transferring'] or state['uploads']:
                 ui.notify(t('support_upload_pending'), type='warning')
@@ -457,16 +455,27 @@ def _render_admin_support(source_path: str) -> None:
                     action="create_support_incident",
                     reference=operation_id,
                 )
-                preview_dialog.close()
-                save_status.set_text(t("support_save_failed", reference=reference))
+                receipt_access_lost(refused=reference)
                 return
 
             application_mode = current_application_mode()
             active_locale = current_locale()
             attachment_snapshot = tuple(attachments)
             prepared = []
+            refusal = None
 
-            def create_incident():  # type: ignore[no-untyped-def]
+            def create_incident():
+                # The waiter may leave before on_failure runs. Only a known
+                # refusal before preparation can safely unlock the report.
+                nonlocal refusal
+                try:
+                    return write_incident()
+                except SupportIncidentError as error:
+                    if not prepared:
+                        refusal = error
+                    raise
+
+            def write_incident():  # type: ignore[no-untyped-def]
                 source_fingerprint, _ = release_source_fingerprint()
                 return SupportInbox().create_incident(
                     report,
@@ -501,8 +510,18 @@ def _render_admin_support(source_path: str) -> None:
                 # This service has no command deduplication. Never resend an
                 # unacknowledged create, even after its waiting caller ends.
                 if summary is _OPERATION_FAILED or summary is None:
-                    state.update(phase='unknown', lookup=prepared[0] if prepared else None)
-                    if not form_owner.is_deleted:
+                    if refusal is None:
+                        state.update(phase='unknown', lookup=prepared[0] if prepared else None)
+                    if form_owner.is_deleted:
+                        return
+                    # Worker callbacks have no active page for access or locale lookups.
+                    with form_owner:
+                        if refusal is not None:
+                            save_failed(refusal)
+                            return
+                        if not has_report_access():
+                            show_receipt_actions(saved=False, readback=False)
+                            return
                         preview_dialog.close()
                         for field in (expected, actual, reproduction):
                             field.props('readonly')
@@ -520,13 +539,15 @@ def _render_admin_support(source_path: str) -> None:
                     # A failed rename, on the other hand, must be reconciled.
                     settled[0] = True
                     state.update(phase='editing', operation=None, receipt=None)
+                    if not has_report_access():
+                        return
                     preview_consent.set_value(False)
                     preview_dialog.close()
                     set_form_locked(False)
                     show_receipt_actions(saved=False, readback=bool(receipts))
                     key = 'support_save_full' if isinstance(error, SupportCapacityError) else 'support_not_saved'
                     save_status.set_text(t(key, reference=operation_id))
-                else:
+                elif not state['lost_access']:
                     save_status.set_text(t('support_save_unknown', reference=operation_id))
 
             summary = await _run_with_progress(
@@ -542,14 +563,78 @@ def _render_admin_support(source_path: str) -> None:
             if summary is not _OPERATION_FAILED:
                 retain_receipt(summary)
 
+        def receipt_access_lost(*, refused=None):
+            if form_owner.is_deleted or preview_dialog.is_deleted:
+                return
+            preview_dialog.close()
+            state['lost_access'] = True
+            if not history.is_deleted:
+                history.delete()
+            if state['phase'] in {'editing', 'saved'}:
+                saved = state['phase'] == 'saved'
+                form_owner.clear()
+                with form_owner:
+                    message = (t('support_saved') + ' ' if saved else '') + t('support_receipt_denied')
+                    if refused:
+                        message = t('support_save_failed')
+                    ui.label(message).props('role=alert data-testid=support-saved-denied')
+                    ui.link(L('重新登入', 'Sign in again'), '/auth/member').classes('sy-feedback-channel-action')
+                    if refused:
+                        from nicegui_app.ui.reference_details import reference_details
+                        reference_details((L('支援編號', 'Support reference'), refused))
+                return
+            # A denied lookup does not tell us whether the report was saved.
+            # Keep the original lookup for a return of access, never re-submit.
+            result_area.clear()
+            with result_area:
+                ui.link(L('重新登入（另開分頁）', 'Sign in again (new tab)'), '/auth/member', new_tab=True
+                        ).classes('sy-feedback-channel-action').props('data-testid=support-sign-in rel=noopener')
+            result_area.set_visibility(True)
+            report_fields.set_visibility(False)
+            details_section.set_visibility(False)
+            preview_button.set_visibility(False)
+            readback_button.set_visibility(False)
+            save_status.set_text(t('support_check_denied'))
+
+        def has_report_access():
+            if preview_dialog.is_deleted:
+                return False
+            try:
+                current_page_context().require(Capability.PERSISTENT_WRITE)
+            except PermissionError:
+                receipt_access_lost()
+                return False
+            return True
+
+        async def download_receipt(incident_id):
+            if not has_report_access():
+                return
+            try:
+                content = await run.io_bound(lambda: SupportInbox().export_bundle_bytes(incident_id))
+            except (OSError, SupportIncidentError) as error:
+                record_operator_failure(error, action='support_download')
+                if has_report_access():
+                    ui.notify(t('support_download_unavailable'), type='negative')
+                return
+            if has_report_access():
+                deliver_generated_download(content, f"{incident_id}.zip", media_type="application/zip")
+
         def accept_receipt(summary):
+            nonlocal history
+            from_worker = state['phase'] == 'in_flight'
             state.update(phase='saved', receipt=summary, lookup=None)
             receipts.append(summary)
             attachments.clear()
             if form_owner.is_deleted:
                 return
             with form_owner:
+                if from_worker and not has_report_access():
+                    return
                 try:
+                    if state['lost_access']:
+                        state['lost_access'] = False
+                        with form_owner.parent_slot:
+                            history = mount_history()
                     preview_dialog.close()
                     if attachment_summary is not None:
                         attachment_summary.clear()
@@ -567,20 +652,18 @@ def _render_admin_support(source_path: str) -> None:
             check_button.disable()
             save_status.set_text(t('support_checking'))
             try:
-                current_page_context().require(Capability.PERSISTENT_WRITE)
-                summary = await run.io_bound(lookup)
-                if form_owner.is_deleted or state['lookup'] is not lookup:
+                if not has_report_access():
                     return
-                current_page_context().require(Capability.PERSISTENT_WRITE)
+                try:
+                    summary = await run.io_bound(lookup)
+                except (OSError, SupportIncidentError) as error:
+                    record_operator_failure(error, action='support_check_receipt', reference=state['operation'])
+                    summary = None
+                if form_owner.is_deleted or state['lookup'] is not lookup or not has_report_access():
+                    return
                 if summary is not None:
                     accept_receipt(summary)
                     return
-            except PermissionError:
-                if not form_owner.is_deleted:
-                    save_status.set_text(t('support_check_denied'))
-                return
-            except (OSError, SupportIncidentError) as error:
-                record_operator_failure(error, action='support_check_receipt', reference=state['operation'])
             finally:
                 state['checking'] = False
                 if not form_owner.is_deleted and state['phase'] == 'unknown':
@@ -615,7 +698,7 @@ def _render_admin_support(source_path: str) -> None:
                                 t("support_copy_id"),
                                 icon="content_copy",
                                 variant="secondary",
-                                on_click=lambda summary=summary: ui.run_javascript(
+                                on_click=lambda summary=summary: has_report_access() and ui.run_javascript(
                                     f"navigator.clipboard.writeText({json.dumps(summary.incident_id)})"
                                 ),
                             )
@@ -623,7 +706,7 @@ def _render_admin_support(source_path: str) -> None:
                                 t("support_download_bundle"),
                                 icon="archive",
                                 variant="secondary",
-                                on_click=lambda summary=summary: _download_incident_bundle(summary.incident_id),
+                                on_click=lambda summary=summary: download_receipt(summary.incident_id),
                             )
                             if FEEDBACK_EMAIL:
                                 subject = f"Incident {summary.incident_id} / 事件報告"
@@ -635,7 +718,7 @@ def _render_admin_support(source_path: str) -> None:
                                     motion_role="forward",
                                     icon_story_to="forward_to_inbox",
                                     icon_story_category="preview",
-                                    on_click=lambda mailto=mailto: ui.run_javascript(f"window.location.href={json.dumps(mailto)}"),
+                                    on_click=lambda mailto=mailto: has_report_access() and ui.run_javascript(f"window.location.href={json.dumps(mailto)}"),
                                 )
 
             result_area.set_visibility(True)
@@ -651,13 +734,11 @@ def _render_admin_support(source_path: str) -> None:
                 }})""")
 
         def read_saved_receipts():
-            current_page_context().require(Capability.PERSISTENT_WRITE)
-            if receipts:
+            if has_report_access() and receipts:
                 render_saved_receipts()
 
         def new_report():
-            current_page_context().require(Capability.PERSISTENT_WRITE)
-            if state['phase'] != 'saved':
+            if state['phase'] != 'saved' or not has_report_access():
                 return
             state.update(phase='editing', operation=None, receipt=None)
             for control in (expected, actual, reproduction):
@@ -689,7 +770,7 @@ def _render_admin_support(source_path: str) -> None:
         ).classes("mt-2")
         with ui.row().classes('w-full gap-3 flex-wrap') as receipt_actions:
             check_button = action(t('support_check_save'), icon='receipt_long',
-                on_click=check_original_save, variant='primary', test_id='check-support-save')
+                on_click=check_original_save, variant='secondary', test_id='check-support-save')
             readback_button = action(t('support_read_saved_receipt'), icon='receipt_long',
                 on_click=read_saved_receipts, variant='secondary', test_id='read-saved-support-receipts')
             new_button = action(t('support_new_report'), icon='add', on_click=new_report,
@@ -698,6 +779,8 @@ def _render_admin_support(source_path: str) -> None:
 
     from nicegui_app.ui.trial_navigation import confirm_native_page_leave, register_page_leave_guard
     async def leave_report():
+        if state['lost_access'] and state['phase'] != 'in_flight':
+            return True  # Allow sign-in after losing permission to check the receipt.
         def blocked():
             return state['phase'] in {'in_flight', 'unknown'} or state['transferring'] or state['uploads'] > 0
         if blocked():
@@ -712,20 +795,26 @@ def _render_admin_support(source_path: str) -> None:
     register_page_leave_guard(leave_report)
 
     def render_lookup() -> None:
-        current_page_context().require(Capability.PERSISTENT_WRITE)
-        ui.label(t("support_lookup_title")).classes("text-lg font-semibold")
+        if not has_report_access():
+            return
         ui.label(t("support_lookup_body")).classes(
             "sy-reading-measure text-sm leading-6 text-[var(--sy-muted)]"
         )
         lookup_id = ui.input(label=t("support_lookup_label")).props(
             "maxlength=21 autocomplete=off spellcheck=false data-testid=support-lookup-id"
         ).classes("w-full max-w-md font-mono")
-        lookup_result = ui.column().classes("w-full")
+        def entered_id():
+            return str(lookup_id.value or "").strip().upper()
+
+        def clear_result():
+            lookup_result.clear()
+            lookup_result.set_visibility(False)
 
         async def lookup_incident() -> None:
-            current_page_context().require(Capability.PERSISTENT_WRITE)
-            incident_id = str(lookup_id.value or "").strip().upper()
-            lookup_result.clear()
+            if not has_report_access():
+                return
+            incident_id = entered_id()
+            clear_result()
             if not INCIDENT_ID_PATTERN.fullmatch(incident_id):
                 ui.notify(t("support_lookup_invalid"), type="warning")
                 return
@@ -742,32 +831,35 @@ def _render_admin_support(source_path: str) -> None:
                 working_key="progress_support_lookup_working",
                 icon="manage_search",
             )
-            current_page_context().require(Capability.PERSISTENT_WRITE)
-            if summary is _OPERATION_FAILED or lookup_result.is_deleted:
+            if (lookup_result.is_deleted or not has_report_access()
+                    or summary is _OPERATION_FAILED or entered_id() != incident_id):
                 return
             if summary is None:
                 ui.notify(t("support_lookup_not_found"), type="warning")
                 return
+            lookup_result.set_visibility(True)
             with lookup_result:
-                with ui.element("section").classes("sy-support-result w-full").props(
+                with ui.column().classes("w-full gap-2").props(
                     "role=status aria-live=polite data-testid=support-lookup-result"
                 ):
-                    status(t("support_lookup_verified"), "stable")
-                    ui.label(summary.incident_id).classes("text-xl font-semibold font-mono")
+                    with ui.row().classes("w-full items-center gap-2 flex-wrap"):
+                        ui.label(_member_report_status(summary.lifecycle_status)).classes("font-semibold")
+                        ui.label(summary.incident_id).classes("text-sm font-mono break-words")
                     ui.label(
                         t(
                             "support_lookup_summary",
                             page=_option_label(summary.route_category),
                             action=_option_label(summary.workflow_action),
-                            state=summary.lifecycle_status,
                         )
                     ).classes("text-sm leading-6 text-[var(--sy-muted)]")
-                    action(
-                        t("support_download_bundle"),
-                        icon="archive",
-                        variant="secondary",
-                        on_click=lambda incident_id=summary.incident_id: _download_incident_bundle(incident_id),
-                    )
+                    with ui.row().classes("w-full items-center gap-2 flex-wrap"):
+                        action(
+                            t("support_download_bundle"),
+                            icon="archive",
+                            variant="secondary",
+                            on_click=lambda incident_id=summary.incident_id: download_receipt(incident_id),
+                        )
+                        ui.label(t("support_lookup_verified")).classes("text-sm text-[var(--sy-muted)]")
 
         action(
             t("support_lookup_action"),
@@ -776,9 +868,16 @@ def _render_admin_support(source_path: str) -> None:
             variant="secondary",
             test_id="lookup-support-incident",
         )
+        lookup_result = ui.column().classes("w-full")
+        lookup_result.set_visibility(False)
+        lookup_id.on_value_change(clear_result)
+        lookup_id.on('keydown.enter.prevent', lookup_incident)
 
-    lazy_expansion(t("support_lookup_title"), icon="manage_search",
-                   test_id="support-history-lookup", render=render_lookup).classes("sy-operations-panel sy-support-lookup")
+    def mount_history():
+        return lazy_expansion(t("support_lookup_title"), icon="manage_search",
+                              test_id="support-history-lookup", render=render_lookup).classes("sy-operations-panel sy-support-lookup")
+
+    history = mount_history()
 
 
 def _member_report_status(state):

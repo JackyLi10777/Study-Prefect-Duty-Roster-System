@@ -622,8 +622,7 @@
 }
 
 .sy-support-admin,
-.sy-support-browser,
-.sy-support-result {
+.sy-support-browser {
   display: grid;
   gap: 18px;
   padding: clamp(20px, 3vw, 32px);
