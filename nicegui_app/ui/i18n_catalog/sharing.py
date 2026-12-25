@@ -1,55 +1,45 @@
 """Bilingual copy for deliberate, read-only roster sharing."""
 
 MESSAGES = {
-    "access_share_from_roster": {"zh-HK": "先開啟已發布的常規週表，核對內容與版本，再建立只讀分享。CP Test Revision 和自訂表使用檔案下載。", "en": "Open a published regular roster, review its contents and revision, then create a read-only link. CP Test Revision and Custom use file downloads."},
-    "access_open_rosters": {"zh-HK": "開啟值班表紀錄", "en": "Open roster history"},
-    "access_summary_title": {"zh-HK": "目前存取狀態", "en": "Current access status"},
-    "access_summary_identity": {"zh-HK": "身份", "en": "Identity"},
-    "access_summary_session": {"zh-HK": "工作階段", "en": "Session"},
-    "access_summary_security": {"zh-HK": "權限狀態", "en": "Permission status"},
-    "access_summary_active": {"zh-HK": "目前工作階段有效", "en": "Current session active"},
-    "access_summary_expires_at": {"zh-HK": "到期：{value}", "en": "Expires: {value}"},
-    "access_summary_capabilities": {"zh-HK": "此身份具備 {count} 項權限；操作時仍會重新驗證。", "en": "This identity has {count} capabilities; each operation is rechecked."},
-    "access_technical_controls": {"zh-HK": "技術詳情與分享管理", "en": "Technical details and share management"},
+    "access_link_error": {"zh-HK": "未能確認連結是否已撤銷。請查看待撤銷的連結，或再查閱有效連結。", "en": "We could not confirm revocation. Check the pending links or reload active links."},
+    "access_link_created": {"zh-HK": "建立時間：{value}", "en": "Created: {value}"},
+    "access_copy_done": {"zh-HK": "已複製", "en": "Copied"},
+    "access_copy_host": {"zh-HK": "複製本機網址", "en": "Copy local address"},
+    "access_host_maintenance": {"zh-HK": "主機維護", "en": "Host maintenance"},
+    "access_share_from_roster": {"zh-HK": "在已發布的常規週表建立連結。CP Test Revision 及自訂更表可下載檔案。", "en": "Create a link from a published regular roster. Download a file for CP Test Revision or a custom roster."},
+    "access_open_rosters": {"zh-HK": "開啟更表紀錄", "en": "Open roster history"},
+    "access_summary_title": {"zh-HK": "登入狀態", "en": "Sign-in status"},
+    "access_summary_identity": {"zh-HK": "身分", "en": "Role"},
+    "access_summary_session": {"zh-HK": "登入有效至", "en": "Signed in until"},
+    "access_summary_security": {"zh-HK": "登入帳戶", "en": "Signed-in account"},
+    "access_technical_controls": {"zh-HK": "網站入口與更表連結", "en": "Website and roster links"},
     "access_control": {
         "zh-HK": "存取控制台",
         "en": "Access control",
     },
-    "access_control_intro": {
-        "zh-HK": "所有人使用同一個網站：未登入時只可查看你分享的已發布週表；管理員登入並通過身份核實後，才會解鎖完整工作台。",
-        "en": "Everyone uses the same website. Signed-out visitors can view only published rosters you share; the full workspace unlocks only after the administrator signs in and passes identity verification.",
-    },
-    "access_permission_model_title": {
-        "zh-HK": "兩級權限模型",
-        "en": "Two-level permission model",
-    },
     "access_operator_title": {
-        "zh-HK": "OP・可編輯",
-        "en": "OP · Can edit",
+        "zh-HK": "網站入口",
+        "en": "Website address",
     },
     "access_operator_body": {
-        "zh-HK": "在同一個網站點按「管理員登入」，經 Cloudflare Access 核對指定帳戶後，才可生成、發布、調整、審計、備份及還原。系統不保存自製密碼。",
-        "en": "Choose Admin sign-in on the same website. Generate, publish, adjust, audit, back up, and restore only after Cloudflare Access verifies the named account. The system stores no homemade password.",
-    },
-    "access_operator_local": {
-        "zh-HK": "同一個正式網站",
-        "en": "One official website",
+        "zh-HK": "獲授權人員在同一個網站管理更表。使用 Cloudflare Access 時，請以已登記的帳戶登入。",
+        "en": "Authorised users manage rosters on the same website. If prompted by Cloudflare Access, use your registered account.",
     },
     "access_operator_remote": {
-        "zh-HK": "主機維護後備",
-        "en": "Host maintenance fallback",
+        "zh-HK": "主機檢查用網址",
+        "en": "Address for host checks",
     },
     "access_operator_warp_note": {
-        "zh-HK": "日常只派發上方同一個正式網址。本機地址只供主機故障排查，不是另一個日常入口；登出後會立即回到訪客唯讀模式。",
-        "en": "Distribute only the one official address above. The local address is for host troubleshooting, not a second everyday entry; signing out returns the site to guest read-only mode.",
+        "zh-HK": "只可在運行網站的電腦開啟。",
+        "en": "This address works only on the computer running the website.",
     },
     "access_viewer_title": {
-        "zh-HK": "Viewer・僅查看",
-        "en": "Viewer · View only",
+        "zh-HK": "只讀更表連結",
+        "en": "Read-only roster links",
     },
     "access_viewer_body": {
-        "zh-HK": "收件者在一般瀏覽器開啟同一個網站，不需安裝或登入；只有持有完整週表連結時才可解密查看你明確分享的已發布安排。",
-        "en": "Recipients open the same website in a normal browser without installing or signing in. A complete roster link is required to decrypt only the published schedule you explicitly shared.",
+        "zh-HK": "任何持有完整連結的人都可查看該份更表，毋須登入。",
+        "en": "Anyone with the full link can view that roster without signing in.",
     },
     "access_admin_mode": {
         "zh-HK": "管理員模式",
@@ -92,28 +82,20 @@ MESSAGES = {
         "en": "There is no published roster yet. Generate, review, and publish one before creating a Viewer link.",
     },
     "access_manage_links": {
-        "zh-HK": "載入及管理有效連結",
-        "en": "Load and manage active links",
+        "zh-HK": "查看有效連結",
+        "en": "Show active links",
     },
     "access_open_console": {
         "zh-HK": "開啟存取控制台",
         "en": "Open access control",
     },
-    "access_permission_label": {
-        "zh-HK": "權限：{value}",
-        "en": "Permission: {value}",
-    },
-    "access_share_id": {
-        "zh-HK": "連結識別碼：{value}",
-        "en": "Link ID: {value}",
-    },
     "access_week_label": {
-        "zh-HK": "週次：{value}",
-        "en": "Week: {value}",
+        "zh-HK": "當值週由 {value} 開始",
+        "en": "Week starting {value}",
     },
     "access_copy_address": {
-        "zh-HK": "複製入口地址",
-        "en": "Copy entry address",
+        "zh-HK": "複製網址",
+        "en": "Copy address",
     },
     "public_share_title": {
         "zh-HK": "瀏覽器直達查看連結",
@@ -124,8 +106,8 @@ MESSAGES = {
         "en": "Create a read-only link for this published roster. Recipients open it directly in a browser and cannot enter the directory, leave records, fairness ledger, backups, or settings.",
     },
     "public_share_not_configured": {
-        "zh-HK": "公開查看服務尚未完成設定；正式值班系統仍可照常使用。",
-        "en": "The public viewer has not been configured yet; the official roster system remains fully available.",
+        "zh-HK": "此網站未啟用公開閱表連結。",
+        "en": "Public roster links are turned off on this site.",
     },
     "public_share_create": {
         "zh-HK": "建立唯讀查看連結",
@@ -196,36 +178,40 @@ MESSAGES = {
         "en": "Expires: {value}",
     },
     "public_share_active_title": {
-        "zh-HK": "目前有效的查看連結",
-        "en": "Active viewing links",
+        "zh-HK": "有效連結",
+        "en": "Active links",
     },
     "public_share_active_empty": {
-        "zh-HK": "這一週目前沒有有效的查看連結。",
-        "en": "There is currently no active viewing link for this week.",
+        "zh-HK": "目前沒有有效連結。",
+        "en": "There are no active links.",
     },
     "public_share_pending_title": {
-        "zh-HK": "{count} 條舊 Viewer 連結仍待撤銷",
-        "en": "{count} old Viewer link(s) still await revocation",
+        "zh-HK": "待撤銷的連結（{count}）",
+        "en": "Links awaiting revocation ({count})",
     },
     "public_share_pending_body": {
-        "zh-HK": "正式值班變更已經提交；不要重複提交值班變更。這裡只會安全重試移除舊連結的雲端密文。",
-        "en": "The official roster change is already committed; do not resubmit the roster change. This action safely retries only removal of the old links' cloud ciphertext.",
+        "zh-HK": "重試只會撤銷舊連結，毋須重新提交更表。",
+        "en": "Retry only revokes the old links. You do not need to resubmit the roster change.",
+    },
+    "access_retry_again": {
+        "zh-HK": "仍未能撤銷這些連結。請稍後再試，毋須重新提交更表。",
+        "en": "These links are still pending. Try again later. You do not need to resubmit the roster.",
     },
     "public_share_pending_retry": {
-        "zh-HK": "重試待完成撤銷",
-        "en": "Retry pending revocations",
+        "zh-HK": "重試撤銷連結",
+        "en": "Retry revocation",
     },
     "public_share_pending_check_failed": {
-        "zh-HK": "值班變更已保存，但未能確認舊公開連結的撤銷狀態。請到存取控制台檢查；不要重複提交值班變更。",
-        "en": "The roster change is saved, but old public links' revocation status could not be checked. Open Access Control to recover; do not resubmit the roster change.",
+        "zh-HK": "未能確認舊連結是否已撤銷。請在「存取控制台」查看最新狀態，毋須重新提交更表。",
+        "en": "We could not confirm which links were revoked. Check Access control before retrying. You do not need to resubmit the roster change.",
     },
     "public_share_pending_cleared": {
-        "zh-HK": "待完成的舊 Viewer 連結已撤銷。",
-        "en": "The pending old Viewer links were revoked.",
+        "zh-HK": "舊連結已撤銷。",
+        "en": "Old links revoked.",
     },
     "public_share_pending_partial": {
-        "zh-HK": "仍有 {count} 條舊 Viewer 連結待撤銷；值班變更毋須重做。",
-        "en": "{count} old Viewer link(s) still await revocation; the roster change does not need to be repeated.",
+        "zh-HK": "仍有 {count} 條舊連結待撤銷。請在「存取控制台」重試，毋須重新提交更表。",
+        "en": "Links still awaiting revocation: {count}. Retry in Access control. You do not need to resubmit the roster change.",
     },
     "public_share_revoke": {
         "zh-HK": "撤銷",
@@ -236,15 +222,15 @@ MESSAGES = {
         "en": "Revoke this viewing link?",
     },
     "public_share_revoke_confirm_body": {
-        "zh-HK": "撤銷後，原有完整連結將不能再載入值班表；Cloudflare 邊緣快取同步最多可能需要約一分鐘。",
-        "en": "After revocation, the existing complete link can no longer load the roster. Cloudflare edge propagation can take about one minute.",
+        "zh-HK": "撤銷後，任何人都無法再用這條連結查看更表。更改可能需時約一分鐘才生效。",
+        "en": "The link will stop opening the roster for everyone. This may take about a minute.",
     },
     "public_share_revoked": {
-        "zh-HK": "查看連結已撤銷。",
-        "en": "Viewing link revoked.",
+        "zh-HK": "更表連結已撤銷。",
+        "en": "Roster link revoked.",
     },
     "public_share_error": {
-        "zh-HK": "未能完成查看連結操作；正式值班表沒有改動。",
+        "zh-HK": "未能完成連結操作。已發布的更表維持不變。",
         "en": "The viewing-link operation could not be completed. The official roster was not changed.",
     },
 }

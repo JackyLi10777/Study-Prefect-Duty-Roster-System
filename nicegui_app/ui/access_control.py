@@ -4,31 +4,24 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime
 from uuid import uuid4
-from zoneinfo import ZoneInfo
 
-from nicegui_app.ui.date_display import date_range_text
+from nicegui_app.ui.date_display import date_range_text, history_time_text
 from nicegui import ui
 
 from nicegui_app.access_context import Capability
 from nicegui_app.deployment import DeploymentSettings
 from nicegui_app.runtime import current_page_context
+from nicegui_app.services.member_communications import configured_member_origin
 from nicegui_app.services.public_roster_share import (
     PublicRosterShareMetadata,
     PublicRosterShareService,
     PublicRosterShareSettings,
 )
 from nicegui_app.ui.i18n import t
+from nicegui_app.ui.components import action, bind_dialog_keyboard
 from nicegui_app.ui.navigation import navigate_to
 from nicegui_app.ui.page_shared import _OPERATION_FAILED, _delete_dialog_after_close, _run_with_progress
-
-
-_HONG_KONG = ZoneInfo("Asia/Hong_Kong")
-
-
-def _format_timestamp(value: datetime) -> str:
-    return value.astimezone(_HONG_KONG).strftime("%Y-%m-%d %H:%M HKT")
 
 
 def _external_share_allowed() -> bool:
@@ -60,8 +53,10 @@ def _render_external_share_restricted() -> None:
                 )
 
 
-async def _copy_value(value: str) -> None:
+async def _copy_value(value: str, *, feedback=None) -> None:
     current_page_context().require(Capability.EXTERNAL_DELIVERY)
+    if feedback is not None:
+        feedback.set_text("")
     encoded = json.dumps(value, ensure_ascii=False)
     script = f"""
         (async () => {{
@@ -82,7 +77,10 @@ async def _copy_value(value: str) -> None:
         ui.notify(t("copy_failed_manual"), type="warning", timeout=5_000)
     else:
         if result == "copied":
-            ui.notify(t("public_share_copied"), type="positive")
+            if feedback is None:
+                ui.notify(t("public_share_copied"), type="positive")
+            elif not feedback.is_deleted:
+                feedback.set_text(t("access_copy_done"))
         else:
             ui.notify(t("copy_manual_prompt"), type="warning", timeout=5_000)
 
@@ -101,7 +99,7 @@ def _show_share_receipt(receipt) -> None:  # type: ignore[no-untyped-def]
         link_input = ui.input(
             label=t("public_share_link_label"), value=receipt.share_url
         ).props("readonly autocomplete=off data-testid=public-share-url").classes("w-full mt-5")
-        ui.label(t("public_share_expiry", value=_format_timestamp(receipt.expires_at))).classes(
+        ui.label(t("public_share_expiry", value=history_time_text(receipt.expires_at))).classes(
             "text-sm text-[var(--sy-muted)]"
         )
         with ui.row().classes("sy-mobile-actions w-full justify-end gap-3 mt-5 flex-wrap"):
@@ -111,6 +109,7 @@ def _show_share_receipt(receipt) -> None:  # type: ignore[no-untyped-def]
                 icon="content_copy",
                 on_click=lambda: _copy_value(str(link_input.value or receipt.share_url)),
             ).props("color=primary data-testid=copy-public-share")
+    bind_dialog_keyboard(dialog)
     _delete_dialog_after_close(dialog, lifetime_owner=owner)
     dialog.open()
 
@@ -154,6 +153,7 @@ def _open_create_confirmation(service: PublicRosterShareService, roster_week_id,
             ui.button(
                 t("public_share_confirm_action"), icon="link", on_click=create_share
             ).props("color=primary data-testid=confirm-create-public-share")
+    bind_dialog_keyboard(dialog)
     _delete_dialog_after_close(dialog, lifetime_owner=owner)
     dialog.open()
 
@@ -213,36 +213,40 @@ async def flush_publication_revocations(workflow, identity) -> None:
     share_ids = tuple(item["shareId"] for item in pending)
     if not share_ids:
         return
-    result = await _run_with_progress(lambda: revoke_roster_shares(workflow, share_ids),
-        title_key="public_share_revoke_progress_title", working_key="public_share_revoke_progress_working", icon="link_off")
-    if result is _OPERATION_FAILED or result[1]:
-        ui.notify(t("public_share_pending_partial", count=len(share_ids) if result is _OPERATION_FAILED else result[1]),
-            type="warning", timeout=12000)
+    result = await revoke_roster_shares(workflow, share_ids)
+    if result is _OPERATION_FAILED:
+        ui.notify(t("public_share_pending_check_failed"), type="warning", timeout=12000)
+    elif result[1]:
+        ui.notify(t("public_share_pending_partial", count=result[1]), type="warning", timeout=12000)
 
 
-def revoke_roster_shares(workflow, share_ids: tuple[str, ...]) -> tuple[int, int]:  # type: ignore[no-untyped-def]
-    """Deliver durable revocation work after a roster becomes obsolete."""
-
+async def revoke_roster_shares(workflow, share_ids: tuple[str, ...]):  # type: ignore[no-untyped-def]
+    """Bind delivery on the page. The guarded workflow rechecks access for each link."""
     if not share_ids:
         return (0, 0)
-    current_page_context().require(Capability.EXTERNAL_DELIVERY)
-    settings = PublicRosterShareSettings.from_environment()
-    service = _public_share_service(workflow, settings=settings)
-    completed = 0
-    failed = 0
-    for share_id in share_ids:
-        try:
-            service.revoke_share(share_id)
-            workflow.complete_external_share_revocation(share_id)
-        except Exception as error:  # keep the durable outbox pending for a safe retry
-            workflow.fail_external_share_revocation(
-                share_id,
-                error_code=type(error).__name__,
-            )
-            failed += 1
-        else:
-            completed += 1
-    return completed, failed
+    try:
+        service = _public_share_service(workflow)
+    except PermissionError:
+        return _OPERATION_FAILED
+
+    def deliver() -> tuple[int, int]:
+        failed = 0
+        for share_id in share_ids:
+            try:
+                # The service also settles the local receipt after a successful revoke.
+                service.revoke_share(share_id)
+            except PermissionError:
+                raise
+            except Exception as error:
+                workflow.fail_external_share_revocation(share_id, error_code=type(error).__name__)
+                failed += 1
+        return len(share_ids) - failed, failed
+
+    return await _run_with_progress(
+        deliver, title_key="public_share_revoke_progress_title",
+        working_key="public_share_revoke_progress_working", icon="link_off", success_feedback=False,
+        on_denied=lambda: None,  # the caller describes the outstanding links
+    )
 
 
 def _render_pending_revocations(
@@ -250,16 +254,22 @@ def _render_pending_revocations(
     workflow,  # type: ignore[no-untyped-def]
     *,
     settings: PublicRosterShareSettings,
+    active_area=None,
+    retried=False,
 ) -> None:
     """Expose a truthful recovery path for durable Viewer revocation work."""
 
     pending = workflow.pending_external_share_revocations()
     area.clear()
     if not pending:
+        if retried:
+            with area:
+                ui.label(t("public_share_pending_cleared")).classes("py-3 font-semibold").props(
+                    "role=status data-testid=link-retry-complete")
         return
     share_ids = tuple(str(item["shareId"]) for item in pending)
     with area, ui.element("section").classes(
-        "sy-surface sy-restricted-state w-full px-5 py-4"
+        "sw-link-pending w-full"
     ).props("role=status data-testid=pending-public-share-revocations"):
         with ui.row().classes("w-full items-start gap-3 no-wrap"):
             ui.icon("link_off").classes("sy-fg-attention text-xl").props("aria-hidden=true")
@@ -267,7 +277,7 @@ def _render_pending_revocations(
                 ui.label(t("public_share_pending_title", count=len(share_ids))).classes(
                     "font-semibold"
                 )
-                ui.label(t("public_share_pending_body")).classes(
+                ui.label(t("access_retry_again" if retried else "public_share_pending_body")).classes(
                     "text-sm leading-6 text-[var(--sy-muted)]"
                 )
 
@@ -278,24 +288,14 @@ def _render_pending_revocations(
                     return
 
                 async def retry_pending() -> None:
-                    result = await _run_with_progress(
-                        lambda: revoke_roster_shares(workflow, share_ids),
-                        title_key="public_share_revoke_progress_title",
-                        working_key="public_share_revoke_progress_working",
-                        icon="link_off",
-                    )
+                    result = await revoke_roster_shares(workflow, share_ids)
+                    if active_area is not None:
+                        active_area.clear()
                     if result is _OPERATION_FAILED:
+                        ui.notify(t("public_share_pending_check_failed"), type="warning", timeout=8000)
                         return
-                    _completed, failed = result
-                    if failed:
-                        ui.notify(
-                            t("public_share_pending_partial", count=failed),
-                            type="warning",
-                            timeout=8_000,
-                        )
-                    else:
-                        ui.notify(t("public_share_pending_cleared"), type="positive")
-                    _render_pending_revocations(area, workflow, settings=settings)
+                    _render_pending_revocations(area, workflow, settings=settings, active_area=active_area,
+                                                retried=True)
 
                 ui.button(
                     t("public_share_pending_retry"),
@@ -312,6 +312,7 @@ def _render_active_shares(
     shares: list[PublicRosterShareMetadata],
     *,
     roster_week_id: int | None = None,
+    refresh_pending=None,
 ) -> None:  # type: ignore[no-untyped-def]
     area.clear()
     visible = [item for item in shares if roster_week_id is None or item.roster_week_id == roster_week_id]
@@ -320,27 +321,22 @@ def _render_active_shares(
             ui.label(t("public_share_active_empty")).classes("text-sm text-[var(--sy-muted)]")
             return
         for share in visible:
-            with ui.element("article").classes(
-                "sy-surface-subtle w-full px-4 py-4"
-            ).props("data-testid=active-public-share"):
-                with ui.row().classes("w-full items-start justify-between gap-4 flex-wrap"):
-                    with ui.column().classes("gap-1"):
-                        ui.label(t("access_permission_label", value=t("access_viewer_title"))).classes(
-                            "font-semibold"
-                        )
-                        ui.label(t("access_week_label", value=date_range_text(share.week_start, share.week_start))).classes(
-                            "text-sm text-[var(--sy-muted)]"
-                        )
-                        ui.label(t("public_share_expiry", value=_format_timestamp(share.expires_at))).classes(
-                            "text-sm text-[var(--sy-muted)]"
-                        )
-                        ui.label(t("access_share_id", value=share.share_id[-8:])).classes(
-                            "text-xs text-[var(--sy-muted)]"
-                        )
+            with ui.element("article").classes("sw-active-link w-full").props("data-testid=active-public-share"):
+                with ui.column().classes("gap-1 min-w-0"):
+                    ui.label(t("access_week_label", value=date_range_text(share.week_start, share.week_start))).classes(
+                        "font-semibold")
+                    ui.label(t("access_link_created", value=history_time_text(share.created_at, seconds=True))).classes(
+                        "text-sm text-[var(--sy-muted)]")
+                    ui.label(t("public_share_expiry", value=history_time_text(share.expires_at))).classes(
+                        "text-sm text-[var(--sy-muted)]")
 
-                    def confirm_revoke(item: PublicRosterShareMetadata = share) -> None:
-                        with ui.dialog() as revoke_dialog, ui.card().classes("sy-surface w-full max-w-md p-6"):
-                            ui.label(t("public_share_revoke_confirm_title")).classes("text-lg font-semibold")
+                def confirm_revoke(item: PublicRosterShareMetadata = share) -> None:
+                    with ui.context.client.content, ui.element("div").classes("hidden") as owner, ui.dialog() as revoke_dialog:
+                        with ui.card().classes("sy-surface w-full max-w-md p-6"):
+                            title = ui.label(t("public_share_revoke_confirm_title")).classes("text-lg font-semibold")
+                            revoke_dialog.props(f'aria-labelledby="{title.html_id}"')
+                            ui.label(t("access_week_label", value=date_range_text(item.week_start, item.week_start)))
+                            ui.label(t("access_link_created", value=history_time_text(item.created_at, seconds=True)))
                             ui.label(t("public_share_revoke_confirm_body")).classes(
                                 "text-sm leading-6 text-[var(--sy-muted)] mt-2"
                             )
@@ -348,32 +344,35 @@ def _render_active_shares(
                             async def revoke() -> None:
                                 current_page_context().require(Capability.EXTERNAL_DELIVERY)
                                 revoke_dialog.close()
-                                result = await _run_with_progress(
-                                    lambda: service.revoke_share(item.share_id),
-                                    title_key="public_share_revoke_progress_title",
-                                    working_key="public_share_revoke_progress_working",
-                                    icon="link_off",
-                                )
-                                if result is not _OPERATION_FAILED:
-                                    ui.notify(t("public_share_revoked"), type="positive")
-                                    remaining = [record for record in visible if record.share_id != item.share_id]
-                                    _render_active_shares(
-                                        area,
-                                        service,
-                                        remaining,
-                                        roster_week_id=roster_week_id,
+                                with area:
+                                    result = await _run_with_progress(
+                                        lambda: service.revoke_share(item.share_id),
+                                        title_key="public_share_revoke_progress_title",
+                                        working_key="public_share_revoke_progress_working",
+                                        icon="link_off",
+                                        on_failure=lambda _: ui.notify(t("access_link_error"), type="warning"),
                                     )
+                                    if result is not _OPERATION_FAILED:
+                                        ui.notify(t("public_share_revoked"), type="positive")
+                                        remaining = [record for record in visible if record.share_id != item.share_id]
+                                        _render_active_shares(area, service, remaining,
+                                            roster_week_id=roster_week_id, refresh_pending=refresh_pending)
+                                    else:
+                                        area.clear()
+                                    if refresh_pending:
+                                        refresh_pending()
 
                             with ui.row().classes("sy-mobile-actions w-full justify-end gap-3 mt-5"):
-                                ui.button(t("cancel"), on_click=revoke_dialog.close).props("flat")
+                                ui.button(t("cancel"), on_click=revoke_dialog.close).props("flat autofocus")
                                 ui.button(t("public_share_revoke"), icon="link_off", on_click=revoke).props(
                                     "color=negative data-testid=confirm-revoke-public-share"
                                 )
-                        revoke_dialog.open()
+                    bind_dialog_keyboard(revoke_dialog)
+                    _delete_dialog_after_close(revoke_dialog, lifetime_owner=owner)
+                    revoke_dialog.open()
 
-                    ui.button(
-                        t("public_share_revoke"), icon="link_off", on_click=confirm_revoke
-                    ).props("outline color=negative")
+                action(t("public_share_revoke"), icon="link_off", on_click=confirm_revoke,
+                       variant="secondary", test_id="revoke-active-link")
 
 
 def render_access_control_console(workflow) -> None:  # type: ignore[no-untyped-def]
@@ -385,48 +384,46 @@ def render_access_control_console(workflow) -> None:  # type: ignore[no-untyped-
     settings = PublicRosterShareSettings.from_environment()
     service = _public_share_service(workflow, settings=settings)
     local_url = f"http://127.0.0.1:{deployment.port}"
-    canonical_url = settings.base_url if settings.configured else local_url
+    website = configured_member_origin()
+    address = website or local_url
 
-    ui.label(t("access_control_intro")).classes("text-base leading-7 text-[var(--sy-muted)] max-w-4xl")
-    ui.label(t("access_permission_model_title")).classes("text-xl font-semibold mt-2")
-    with ui.row().classes("w-full items-stretch gap-5 flex-wrap"):
-        with ui.element("section").classes("sy-surface flex-1 min-w-[280px] px-6 py-5").props(
-            "data-testid=operator-access-card"
-        ):
-            ui.label(t("access_operator_title")).classes("text-lg font-semibold")
-            ui.label(t("access_operator_body")).classes("text-sm leading-6 text-[var(--sy-muted)] mt-1")
-            ui.label(t("access_operator_local")).classes("font-medium mt-4")
-            ui.label(canonical_url).classes("text-sm break-all text-[var(--sy-muted)]")
-            ui.button(
-                t("access_copy_address"), icon="content_copy", on_click=lambda: _copy_value(canonical_url)
-            ).props("flat").classes("mt-1")
-            ui.label(t("access_operator_remote")).classes("font-medium mt-3")
-            ui.label(local_url).classes("text-sm break-all text-[var(--sy-muted)]")
-            ui.label(t("access_operator_warp_note")).classes(
-                "text-xs leading-5 text-[var(--sy-muted)] mt-3"
-            )
+    with ui.column().classes("sw-access-console w-full gap-0"):
+        pending_area = ui.column().classes("w-full gap-0")
+        with ui.element("section").classes("sw-access-row").props("data-testid=operator-access-card"):
+            with ui.column().classes("min-w-0 gap-1"):
+                ui.label(t("access_operator_title" if website else "access_operator_remote")).classes("font-semibold")
+                ui.label(address).classes("sw-access-address")
+                if not website:
+                    ui.label(t("access_operator_warp_note")).classes("sw-access-note")
+                elif deployment.protect_with_access:
+                    ui.label(t("access_operator_body")).classes("sw-access-note")
+            with ui.row().classes("sw-address-copy items-center gap-2"):
+                action(t("access_copy_address" if website else "access_copy_host"), icon="content_copy",
+                       on_click=lambda: _copy_value(address, feedback=feedback),
+                       variant="secondary", test_id="access-copy-address")
+                feedback = ui.label().classes("text-sm font-semibold").props(
+                    "role=status aria-live=polite data-testid=access-copy-result")
+        with ui.element("section").classes("sw-access-row").props("data-testid=viewer-access-card"):
+            with ui.column().classes("min-w-0 gap-1"):
+                ui.label(t("access_viewer_title")).classes("font-semibold")
+                if settings.configured:
+                    ui.label(t("access_viewer_body")).classes("sw-access-note")
+                    ui.label(t("access_share_from_roster")).classes("sw-access-note")
+                else:
+                    ui.label(t("public_share_not_configured")).classes("sw-access-note")
+            if settings.configured:
+                action(t("access_open_rosters"), icon="calendar_view_week",
+                       on_click=lambda: navigate_to("/rosters/history"), variant="secondary",
+                       test_id="console-open-rosters")
 
-        with ui.element("section").classes("sy-surface flex-1 min-w-[280px] px-6 py-5").props(
-            "data-testid=viewer-access-card"
-        ):
-            ui.label(t("access_viewer_title")).classes("text-lg font-semibold")
-            ui.label(t("access_viewer_body")).classes("text-sm leading-6 text-[var(--sy-muted)] mt-1")
-            if not settings.configured:
-                ui.label(t("public_share_not_configured")).classes(
-                    "text-sm text-[var(--sy-muted)] mt-4"
-                )
-            else:
-                ui.label(t("access_share_from_roster")).classes("text-sm text-[var(--sy-muted)] mt-4")
-                ui.button(t("access_open_rosters"), icon="calendar_view_week",
-                    on_click=lambda: navigate_to("/rosters/history")).props(
-                    "outline data-testid=console-open-rosters").classes("mt-3")
+        def refresh_pending() -> None:
+            try:
+                _render_pending_revocations(pending_area, workflow, settings=settings, active_area=management_area)
+            except PermissionError:
+                pending_area.clear()
+                management_area.clear()
+                _render_external_share_restricted()
 
-    pending_area = ui.column().classes("w-full")
-    _render_pending_revocations(pending_area, workflow, settings=settings)
-
-    ui.label(t("public_share_active_title")).classes("text-xl font-semibold mt-4")
-    management_area = ui.column().classes("w-full gap-3")
-    if settings.configured:
         async def load_active() -> None:
             current_page_context().require(Capability.EXTERNAL_DELIVERY)
             result = await _run_with_progress(
@@ -436,11 +433,10 @@ def render_access_control_console(workflow) -> None:  # type: ignore[no-untyped-
                 icon="manage_accounts",
             )
             if result is not _OPERATION_FAILED:
-                _render_active_shares(management_area, service, list(result))
+                _render_active_shares(management_area, service, list(result), refresh_pending=refresh_pending)
 
-        ui.button(
-            t("access_manage_links"), icon="refresh", on_click=load_active
-        ).props("outline color=primary data-testid=load-public-shares")
-    else:
-        with management_area:
-            ui.label(t("public_share_not_configured")).classes("text-sm text-[var(--sy-muted)]")
+        if settings.configured:
+            action(t("access_manage_links"), icon="refresh", on_click=load_active,
+                   variant="quiet", test_id="load-public-shares")
+        management_area = ui.column().classes("w-full gap-0")
+        refresh_pending()
