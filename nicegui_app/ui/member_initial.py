@@ -52,6 +52,11 @@ def render(snapshot, wording, *, shell_navigation=False):
     notification = f'{l["notifications"]} · {s["unreadCount"]} {l["unread"]}' if s["unreadCount"] else l["notifications"]
     parts = ['<div class="member-live-links">', p(s["name"]),
              link('/members/notifications', notification, 'member-notifications'), '</div>']
+    footer = '' if shell_navigation else (
+        '<footer>' + link('/members/security', l["security"], 'member-security') +
+        link('/members/devotional', l["reading"], 'optional-reading') + '</footer>')
+    if s.get("joiningMessage"):
+        return ''.join(parts) + p(s["joiningMessage"]) + footer
     if not s["membershipActive"]:
         parts.append(p(l["departed"]))
     has_more = len(s["ownDuties"]) > (1 if upcoming else 0)
@@ -148,8 +153,7 @@ def render(snapshot, wording, *, shell_navigation=False):
                   link('/members/availability', l["availability"]), '</nav>']
     if s["head"]:
         parts += ['<nav class="member-live-links">', link('/members/head', l["head"]), link('/members/head/exchanges', l["headReviews"]), link('/members/head/reciprocal', l["headObligations"]), '</nav>']
-    parts += ['<footer>', link('/members/security', l["security"], 'member-security'),
-              link('/members/devotional', l["reading"], 'optional-reading'), '</footer>']
+    parts.append(footer)
     return ''.join(parts)
 
 

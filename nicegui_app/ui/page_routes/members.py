@@ -434,7 +434,7 @@ async def member_home():
         if not getattr(surface, '_trial_navigation_enabled', False):
             with utilities:
                 _home_action(L("English", "中文"), language, "member-language")
-        ui.label(L("我的當值", "My duties")).classes("text-2xl font-semibold").props("role=heading aria-level=1")
+        heading = ui.label(L("我的當值", "My duties")).classes("text-2xl font-semibold").props("role=heading aria-level=1")
         try:
             mode = current_page_context().principal.mode
         except PermissionError:
@@ -471,7 +471,8 @@ async def member_home():
                 return
             ui.run_javascript("history.replaceState(history.state, '', '/members')")
         if status["status"] != "active":
-            if not status.get('registration'):
+            appointment = status.get('headAppointment')
+            if not status.get('registration') and not appointment:
                 _member_home_support(status)
             if status["status"] != "eligible":
                 if status.get("loginNeedsVerification"):
@@ -487,16 +488,31 @@ async def member_home():
                 ui.label(L("請用校內帳戶登入。如仍未能啟用，請聯絡 Head 核對登記資料。",
                     "Sign in with your school account. If you still cannot activate it, ask the Head to check your details."))
                 return
+            from nicegui_app.services.member_portal import activation_review
             registration = status.get('registration')
-            if registration:
-                ui.label(f"{registration['name']} · {registration['className']}").classes(
+            review = registration or appointment
+            if appointment:
+                heading.set_text(L('核對 Head 任期', 'Check your Head appointment'))
+            if review:
+                ui.label(f"{review['name']} · {review['className']}").classes(
                     'text-lg font-semibold').props('data-testid=member-registration-name')
-            prompt = ui.label(L('資料有誤，請先聯絡 Head 核對。', 'If any details are incorrect, check with the Head before continuing.')
-                if registration else L('這個帳戶可查閱已發布的更表。請確認啟用。',
-                'Activate this account to view published duty rosters.') if status.get('readerPreparation') else L("這次新驗證符合已核對的登入轉移。確認後只轉移登入綁定，不合併帳戶、當值或權限。",
-                "This new verification matches the reviewed transfer. Confirmation transfers only this login binding, not accounts, duties or privileges.") if status.get("bindingTransfer") else
-                L("已核對校內電郵。啟用帳戶後，即可查看當值及填寫問卷。",
-                  "Your school email is verified. Activate your account to see your duties and complete the questionnaire."))
+            if appointment:
+                ui.label(date_range_text(appointment['start'], appointment['end'])).classes(
+                    'tabular-nums').props('data-testid=member-head-term')
+                if not appointment['active']:
+                    ui.label(L('任期開始當日才可進入 Head 工作台。', 'Your Head workbench opens when your term starts.'))
+                hint = L('資料有誤，請先聯絡負責老師。', 'If any details are incorrect, check with your teacher first.')
+            elif registration:
+                hint = L('資料有誤，請先聯絡 Head 核對。', 'If any details are incorrect, check with the Head before continuing.')
+            elif status.get('readerPreparation'):
+                hint = L('這個帳戶可查閱已發布的更表。請確認啟用。', 'Activate this account to view published duty rosters.')
+            elif status.get('bindingTransfer'):
+                hint = L('確認後只會轉移這個登入方式，帳戶、當值和權限維持不變。',
+                         'Only this sign-in method will be transferred. Your account, duties and access stay the same.')
+            else:
+                hint = L('已核對校內電郵。啟用帳戶後，即可查看當值及填寫問卷。',
+                         'Your school email is verified. Activate your account to see your duties and complete the questionnaire.')
+            prompt = ui.label(hint)
             receipt = ui.label().props("role=status aria-live=polite data-testid=member-activation-status")
             mutation = MemberMutation(surface, receipt,
                 describe=lambda _: L("帳戶已啟用。", "Account activated."),
@@ -504,6 +520,8 @@ async def member_home():
             if registration and registration.get('openForm'):
                 title = L('填寫可當值日問卷', 'Complete the availability questionnaire')
                 target = '/members/availability-collections/' + registration['openForm']
+            elif appointment and appointment['active']:
+                title, target = L('前往 Head 工作台', 'Go to Head workbench'), '/members?start=1'
             elif status.get('readerPreparation'):
                 title, target = L('查看已發布更表', 'View published rosters'), '/members/rosters'
             elif initial:
@@ -511,26 +529,34 @@ async def member_home():
             else:
                 title, target = L('查看我的當值', 'View my duties'), '/members'
             destination = ui.link(title, target).props("data-testid=member-activation-duties")
-            if registration:
+            if review:
                 destination.classes('member-home-action member-home-action--secondary')
             destination.set_visibility(False)
+            check_again = ui.link(L('重新核對資料', 'Check details again'), '/members').classes(
+                'member-home-action member-home-action--secondary').props('data-testid=member-review-again')
+            check_again.set_visibility(False)
             command = f"member-activate:{uuid4().hex}"
             def presented(_result):
                 if mutation.alive() and not destination.is_deleted:
+                    if appointment:
+                        heading.set_text(L('Head 帳戶', 'Head account'))
                     destination.set_visibility(True)
             async def activate():
                 if mutation.blocked():
                     return
                 button.disable()
                 try:
-                    details = dict(command_id=command)
-                    if registration:
-                        details['expected_registration'] = registration['fingerprint']
+                    details = dict(command_id=command, expected_registration=activation_review(status))
                     await mutation.submit(portal.activate, (), details,
                         expected={"kind": "activation"}, after=presented, result_path=None)
                 finally:
                     mutation.activation_controls(button, prompt)
-            button = ui.button(L('確認啟用', 'Confirm activation') if registration else
+                    if mutation.did_not_commit():
+                        prompt.set_visibility(False)
+                        button.set_visibility(False)
+                        mutation.note(L('未有更改帳戶。', 'No changes made to your account.'))
+                        check_again.set_visibility(True)
+            button = ui.button(L('確認啟用', 'Confirm activation') if review else
                 L('啟用唯讀帳戶', 'Activate read-only account') if status.get('readerPreparation') else L("確認登入轉移", "Confirm login transfer") if status.get("bindingTransfer") else L("啟用我的成員帳戶", "Activate my member account"), on_click=activate).props("data-testid=member-activate")
             return
         from nicegui_app.ui.member_live import MemberLive, notice_arrangements

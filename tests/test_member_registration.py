@@ -103,6 +103,45 @@ def activate(student, identifier):
     return form
 
 
+def test_initial_head_reviews_current_appointment_before_first_sign_in(setup, monkeypatch):
+    from nicegui_app.access_context import PageContext
+    from nicegui_app.member_identity import federated_subject
+    from nicegui_app.services.member_portal import MemberPortal
+
+    workflow, _, add, member = setup
+    email = 'simulated.team@syss.edu.hk'
+    add('合成隊長', email, 'head')
+    current = member(email)._context.principal
+    issuer, subject = 'https://school.example.test', 'synthetic-principal'
+    principal = replace(current, identity_issuer=issuer, identity_subject=subject,
+                        verified_mailbox=current.subject, subject=federated_subject(issuer, subject),
+                        provider_token_issued_at=int(datetime.now().timestamp()) - 5)
+    head = MemberPortal(workflow, PageContext.create(principal), identity_guard=lambda p: p.require_active())
+    monkeypatch.setenv('SING_YIN_INITIAL_HEAD_SUBJECT', principal.subject)
+    assert 'headAppointment' not in member(email).status()
+    review = head.status()['headAppointment']
+    assert review['active'] and (review['name'], review['className']) == ('合成隊長', '4A')
+    assert date.fromisoformat(review['start']) <= date.fromisoformat(review['end'])
+
+    monkeypatch.delenv('SING_YIN_INITIAL_HEAD_SUBJECT')
+    with pytest.raises(WorkflowConflictError):
+        head.activate(command_id='head-changed', expected_registration=review['fingerprint'])
+    with workflow._session() as session:
+        assert not session.scalar(select(func.count()).select_from(MemberAccountRecord))
+
+    monkeypatch.setenv('SING_YIN_INITIAL_HEAD_SUBJECT', principal.subject)
+    assert head.status()['headAppointment'] == review
+    with pytest.raises(WorkflowConflictError):
+        head.activate(command_id='ordinary-screen', expected_registration='member')
+    args = dict(command_id='head-first-login', expected_registration=review['fingerprint'])
+    result = head.activate(**args)
+    assert result['replayed'] is False
+    assert head.activate(**args) == {**result, 'replayed': True} and head.status()['head']
+    with workflow._session() as session:
+        assert session.scalar(select(func.count()).select_from(MemberAccountRecord)) == 1
+        assert session.scalar(select(func.count()).select_from(LoginIdentityRecord)) == 1
+
+
 def test_head_must_still_have_access_when_a_private_read_returns(head_collection, monkeypatch):
     workflow, head, service = head_collection
     identifier = prepare(head_collection).identifier

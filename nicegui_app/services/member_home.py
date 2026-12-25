@@ -266,6 +266,13 @@ def read_home(portal, *, revision_only=False):
             "href": "/members/exchanges/" + r.id} for r in exchanges[:20]] +
             [{"type": "availability", "id": r.id, "version": r.version, "status": r.status,
                 "href": "/members/availability"} for r in availability[:20]])
+        # A first, future term is different from leaving the team. The rows are
+        # already part of this read's revision, so the date also refreshes in place.
+        if not active and not duties and not requests:
+            first = min((m for m in membership_versions if m.person_id == actor.person.id),
+                        key=lambda m: m.starts_on, default=None)
+            if first and first.active and first.starts_on > temporal_context.membership_date:
+                base['joiningOn'] = first.starts_on.isoformat()
         return {**base, "name": actor.person.name_zh, "membershipActive": active,
             "head": actor.global_grant is not None,
             "nextDuty": upcoming[0] if upcoming else None, "ownDuties": duties, "ownDutiesLimit": 50,

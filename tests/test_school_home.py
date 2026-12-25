@@ -21,9 +21,19 @@ def enter(monkeypatch):
                  and node.name == 'member_home')
     route.decorator_list = []
     ui, portal = Mock(), Mock()
+    ui.links = {}
+
+    def link(label, href):
+        control = Mock()
+        control.props.return_value = control.classes.return_value = control
+        ui.links[label] = (href, control)
+        return control
+
+    ui.link.side_effect = link
     context = SimpleNamespace(principal=SimpleNamespace(mode='member'))
     live = SimpleNamespace(MemberLive=Mock(), notice_arrangements=AsyncMock())
     modules = {
+        'nicegui_app.services.member_portal': SimpleNamespace(activation_review=Mock()),
         'nicegui_app.ui.member_live': live,
         'nicegui_app.ui.member_workbench': SimpleNamespace(member_chrome=Mock()),
         'nicegui_app.ui': SimpleNamespace(member_initial=SimpleNamespace(enabled=lambda: False)),
@@ -31,6 +41,7 @@ def enter(monkeypatch):
     for name, module in modules.items():
         monkeypatch.setitem(sys.modules, name, module)
     env = dict(ui=ui, L=lambda zh, en: en, _member_home_support=Mock(),
+               date_range_text=lambda start, end: f'{start} – {end}',
                _surface=lambda *a, **kw: nullcontext(Mock(is_deleted=False, _trial_navigation_enabled=True)),
                current_page_context=lambda: context, AccessMode=SimpleNamespace(MEMBER='member'),
                get_member_portal=lambda: portal, run=Mock(io_bound=AsyncMock(side_effect=lambda fn: fn())),
@@ -82,6 +93,21 @@ def test_head_personal_duties_and_publication_links(enter, query):
 def test_activation_keeps_its_return_intent(enter, query, reader, target):
     ui, portal = enter(query, status='eligible', readerPreparation=reader)
     ui.run_javascript.assert_not_called()
-    assert ui.link.call_args.args[1] == target
-    ui.link.return_value.props.return_value.set_visibility.assert_called_once_with(False)
+    label = 'View published rosters' if reader else 'Go to home page' if query else 'View my duties'
+    href, destination = ui.links[label]
+    assert href == target
+    destination.set_visibility.assert_called_once_with(False)
+    retry, review_again = ui.links['Check details again']
+    assert retry == '/members'
+    review_again.set_visibility.assert_called_once_with(False)
+    portal.activate.assert_not_called()
+
+
+def test_designated_head_returns_through_current_grant_check(enter):
+    appointment = dict(name='Test Head', className='4A', start='2026-09-01', end='2027-08-31', active=True)
+    ui, portal = enter('', status='eligible', headAppointment=appointment)
+    href, destination = ui.links['Go to Head workbench']
+    assert href == '/members?start=1'
+    destination.set_visibility.assert_called_once_with(False)
+    ui.run_javascript.assert_not_called()
     portal.activate.assert_not_called()

@@ -148,6 +148,11 @@ def present(snapshot):
     from nicegui_app.ui.page_routes.member_exchanges import status_label
     from nicegui_app.ui.page_routes.member_availability import _status
     value = {**snapshot}
+    if start := snapshot.get('joiningOn'):
+        from nicegui_app.ui.date_display import date_range_text
+        day = date_range_text(start, start)
+        value['joiningMessage'] = (f'你的隊籍將於{day}生效。' if current_locale() == ZH_HK
+                                   else f'You join the team on {day}.')
     value["posts"] = {b.value: business_label(b) for b in BusinessId}
     value["requestLabels"] = {
         r["id"]: status_label(r["status"], awaiting_your_reply=r.get("role") == "recipient")
