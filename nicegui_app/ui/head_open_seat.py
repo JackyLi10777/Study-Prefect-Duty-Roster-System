@@ -1,17 +1,20 @@
 """Head review of a single closed seat or the vacancy opened by that review."""
 from functools import partial
 from uuid import uuid4
+from roster_core.schedule_draft import draft_kind
 from roster_policy.configurable import row_for_seat
 
-from nicegui_app.ui.date_display import date_range_text
+from nicegui_app.ui.date_display import date_range_text, weekday_text
 from nicegui import run, ui
 
-from nicegui_app.ui.business_labels import display_business_name
-from nicegui_app.ui.components import action, dialog
+from nicegui_app.services.head_roster_workspace import HeadRosterWorkspace
+from nicegui_app.services.roster_presentation import roster_location_label
+from nicegui_app.ui.candidate_labels import candidate_reason_labels
+from nicegui_app.ui.components import action, bind_dialog_keyboard, dialog
 from nicegui_app.ui.person_labels import person_label
 from nicegui_app.ui.publication_dialog_attempt import PublicationDialogAttempt
 from nicegui_app.ui.reference_search_select import ReferenceSearchSelect
-from nicegui_app.ui.roster_rule_details import render_duty_rule_details
+from nicegui_app.ui.roster_rule_details import candidate_metric_text, render_duty_rule_details
 from nicegui_app.ui.roster_ui_common import L, run_roster_action, show_receipt
 from nicegui_app.ui.roster_workspace import candidate_details, published_open_seat_actions
 
@@ -27,19 +30,26 @@ async def open_published_seat_dialog(workflow, publication, seat, *, reopen, rec
         return
     review = None
     checking = False
+    metric = None
+    day = seat.duty_date
     with dialog(title=L("核對當值安排", "Review duty assignment"),
-                description=date_range_text(seat.duty_date, seat.duty_date),
+                description=f"{date_range_text(day, day)} · {weekday_text(day)}",
                 presentation="sheet", persistent=True, test_id="head-open-seat-dialog") as modal:
-        action_label = ui.label().classes("font-semibold")
-        with ui.row().classes("items-baseline gap-x-2 gap-y-0"):
-            place = ui.label()
-            hours = ui.label().classes("whitespace-nowrap tabular-nums")
-        rule_box = ui.column().classes("w-full gap-0")
-        update = ui.label().props("role=status aria-live=polite tabindex=-1 data-testid=head-open-seat-update")
+        # Centre on a wide screen. The shared sheet layout handles narrow screens.
+        modal.props(remove="position").classes("sy-open-seat")
+        with ui.column().classes("w-full gap-0"):
+            place = ui.label().classes("sy-opening-post font-semibold")
+            with ui.row().classes("items-baseline gap-x-2 gap-y-0"):
+                hours = ui.label().classes("tabular-nums")
+                action_label = ui.label()
+        update = ui.label().classes("sy-opening-change").props(
+            "role=status aria-live=polite tabindex=-1 data-testid=head-open-seat-update")
         update.set_visibility(False)
         person = ReferenceSearchSelect({}, label=L("安排人選", "Choose a prefect")).classes("w-full").props("data-testid=head-open-seat-person")
+        rule_box = ui.column().classes("w-full gap-0")
         reason = ui.input(L("原因（選填）", "Reason (optional)")).classes("w-full").props("maxlength=350")
-        notice = ui.label(L("正在核對合資格人選…", "Checking eligible prefects…")).props("role=status aria-live=polite")
+        notice = ui.label(L("正在核對合資格人選…", "Checking eligible prefects…")).props(
+            "role=status aria-live=polite data-testid=head-open-seat-notice")
         options = {}
         empty = "__vacant__"
 
@@ -62,6 +72,8 @@ async def open_published_seat_dialog(workflow, publication, seat, *, reopen, rec
                 if modal.is_deleted:
                     receipt.set_text(L("這次修改未發布。請重新載入更表，核對人選。",
                                        "Change not published. Reload the roster and check the assignment."))
+                    if on_close is not None:
+                        on_close()
                     return
                 request_review()
 
@@ -98,8 +110,8 @@ async def open_published_seat_dialog(workflow, publication, seat, *, reopen, rec
             if on_return is not None and publication.status == "withdrawn" and can_submit():
                 await on_return()
 
-        with ui.row().classes("flex-wrap mt-2"):
-            confirm = action(L("確認並發布新版", "Confirm and publish new version"), on_click=submit,
+        with ui.row().classes("sy-opening-actions"):
+            confirm = action(L("確認並發布新版", "Publish new version"), on_click=submit,
                              variant="primary", test_id="head-open-seat-confirm")
             retry = action(L("重新核對", "Check again"), on_click=lambda: check_choices(refresh=True),
                            variant="secondary", test_id="head-open-seat-refresh")
@@ -107,6 +119,7 @@ async def open_published_seat_dialog(workflow, publication, seat, *, reopen, rec
             cancel = action(L("取消", "Cancel"), on_click=dismiss, variant="secondary")
         confirm.disable()
         person.disable()
+        bind_dialog_keyboard(modal, lambda: cancel.enabled and modal.value)
     def closed():
         if modal.is_deleted:
             return
@@ -120,20 +133,25 @@ async def open_published_seat_dialog(workflow, publication, seat, *, reopen, rec
 
     def show_location():
         row = row_for_seat(publication.plan.schedule, seat)
-        name = row.business_name if row.custom_display else display_business_name(row.business, row.business_name)
-        duty = L(f"第 {seat.seat_index} 項", f"Duty {seat.seat_index}")
-        place.set_text(" · ".join(v for v in (name, row.room, duty) if v))
+        name = roster_location_label(row.business, row.business_name, row.room,
+                                     custom_display=row.custom_display, weekly=draft_kind(publication.plan) == "weekly")
+        if sum(item.business == row.business for item in publication.plan.schedule.rows) > 1:
+            name += L(f" · 第 {seat.seat_index} 席", f" · Seat {seat.seat_index}")
+        place.set_text(name)
         hours.set_text(row.service.start + "–" + row.service.end)
 
     async def check_choices(*, refresh=False):
-        nonlocal publication, reopen, review, checking
+        nonlocal publication, reopen, review, checking, metric
         if checking or modal.is_deleted:
             return
         checking = True
+        review = None
         retry.disable()
         previous = person.value
         try:
             if refresh:
+                update.set_visibility(True)
+                update.set_text(L("正在核對最新更表…", "Checking the latest roster…"))
                 latest = await reload_publication()
                 if modal.is_deleted:
                     return
@@ -181,9 +199,15 @@ async def open_published_seat_dialog(workflow, publication, seat, *, reopen, rec
             action_label.set_text(f"{operation_name()} · v{publication.version} → v{publication.version + 1}")
             rule_box.clear()
             with rule_box:
-                render_duty_rule_details(publication.plan, seat, test_id="head-open-seat-rules")
+                panel = render_duty_rule_details(publication.plan, seat, test_id="head-open-seat-rules",
+                                                 title=L("編更準則", "Assignment rules"))
+                with panel:
+                    metric = ui.label().classes("text-sm").props("data-testid=head-open-seat-ranking")
+                    metric.set_visibility(False)
             value = await run.io_bound(lambda: workflow.published_open_seat_review(
                 publication.identity, seat, expected_version=publication.version, reopen=reopen))
+            if not modal.is_deleted and isinstance(workflow, HeadRosterWorkspace):
+                await run.io_bound(workflow.require_current_dates, publication.plan.schedule.dates)
         except PermissionError:
             if not modal.is_deleted:
                 modal.close()
@@ -202,23 +226,53 @@ async def open_published_seat_dialog(workflow, publication, seat, *, reopen, rec
                 retry.enable()
         if modal.is_deleted:
             return
-        review = value
-        details = candidate_details(review.eligible)
+        details = candidate_details(value.eligible)
         options.clear()
         if reopen:
             options[empty] = L("先保留空缺", "Leave open for later")
-        options.update({candidate.id: person_label(candidate.name, details[candidate.id]) for candidate in review.eligible})
+        options.update({candidate.id: person_label(candidate.name, details[candidate.id]) for candidate in value.eligible})
+        # set_options can clear a rejected choice and emit a value change.
+        # Only a subsequent choice by the Head should dismiss the explanation.
         person.set_options(dict(options), value=previous if previous in options else None)
+        review = value
+        person.set_visibility(bool(options))
         person.set_enabled(bool(options))
-        retry.set_visibility(False)
-        confirm.set_visibility(True)
-        if refresh:
-            if previous in options:
-                update.set_text(L("這次修改未發布。人選已保留，請核對最新安排及通知對象。",
-                                  "Change not published. Your choice is kept. Check the new details and who will be notified."))
+        retry.set_visibility(not options)
+        confirm.set_visibility(bool(options))
+        if not options:
+            action_label.set_text(f"v{publication.version}")
+            update.set_visibility(True)
+            if previous:
+                message = L("這次修改未發布，目前沒有合資格人選。", "Not published. No eligible prefects at present.")
+            elif refresh:
+                message = L("已重新核對，仍未有合資格人選。", "Checked again. No eligible prefects yet.")
             else:
-                update.set_text(L("請按最新安排重新選擇。已填寫的原因會保留。",
-                                  "Choose again from the latest roster. Your reason is still here."))
+                message = L("目前沒有合資格人選。", "No eligible prefects at present.")
+            update.set_text(message)
+        elif refresh:
+            update.set_visibility(True)
+            if previous == empty and reopen:
+                update.set_text(L("這次修改未發布。已保留「先保留空缺」的選擇，請核對通知對象。",
+                                  "Not published. You chose to leave this duty open. Check who will be notified."))
+            elif previous in options:
+                update.set_text(L("這次修改未發布。人選已保留，請核對最新安排及通知對象。",
+                                  "Not published. Your choice is still selected. Check who will be notified."))
+            elif previous and previous != empty:
+                exclusion = next((item for item in review.excluded if item.person.id == previous), None)
+                labels = candidate_reason_labels()
+                detail = next((labels[r] for r in exclusion.reasons if r in labels), "") if exclusion else ""
+                if exclusion and "scheduling_paused" in exclusion.reasons:
+                    update.set_text(L("這次修改未發布。原定人選已暫停編更，請重新選擇。",
+                                      "Not published. Scheduling is paused for this prefect. Choose again."))
+                elif detail:
+                    update.set_text(L(f"這次修改未發布。原定人選不符合要求（{detail}），請重新選擇。",
+                                      f"Not published. This prefect is no longer eligible ({detail}). Choose again."))
+                else:
+                    update.set_text(L("這次修改未發布。原定人選已不適用，請重新選擇。",
+                                      "Not published. This prefect is no longer available. Choose again."))
+            else:
+                update.set_text(L("已重新核對，請選擇安排。", "Checked again. Choose an option."))
+        if refresh:
             ui.run_javascript(f"document.getElementById('{update.html_id}')?.focus()")
         show_outcome()
 
@@ -227,12 +281,15 @@ async def open_published_seat_dialog(workflow, publication, seat, *, reopen, rec
             return
         selected = person.value in options
         confirm.set_enabled(selected)
+        evidence = candidate_metric_text(dict(review.ranking_evidence).get(person.value, ()))
+        metric.set_text(f"{options[person.value]} · {evidence}" if selected and evidence else "")
+        metric.set_visibility(bool(evidence))
         if not selected:
-            message = "" if review.eligible else L("目前沒有合資格人選。", "There are currently no eligible prefects.")
+            message = L("目前沒有合資格人選，可先保留空缺。",
+                        "No eligible prefects. You can leave the duty open.") if reopen and not review.eligible else ""
         elif person.value == empty:
             if review.notify_team_if_vacant:
-                message = L("保留空缺也會在站內通知全隊。",
-                            "The whole team gets an inbox notice even if this duty stays open.")
+                message = L("保留空缺後，會在站內通知全隊。", "The whole team will receive an inbox notice.")
             elif review.notify_head:
                 message = L("保留空缺會在站內通知 Head。", "Leaving this duty open sends Head an inbox notice.")
             else:
@@ -243,6 +300,14 @@ async def open_published_seat_dialog(workflow, publication, seat, *, reopen, rec
         else:
             message = L("站內通知只發給這位風紀。", "Only the assigned prefect gets an inbox notice.")
         notice.set_text(message)
+        notice.set_visibility(bool(message))
 
-    person.on_value_change(show_outcome)
+    def choice_changed():
+        if review is None or checking:
+            return
+        if person.value in options:
+            update.set_visibility(False)
+        show_outcome()
+
+    person.on_value_change(choice_changed)
     await check_choices()

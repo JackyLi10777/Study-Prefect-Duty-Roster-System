@@ -159,16 +159,19 @@ def duty_rule_details(plan, key, *, people=()):
     return {'method': method, 'rows': rows}
 
 
-def render_duty_rule_details(plan, key, *, people=(), test_id):
+def render_duty_rule_details(plan, key, *, people=(), test_id, title=None):
     from nicegui import ui
 
     rules = duty_rule_details(plan, key, people=people)
-    with ui.expansion(f"{L('適用規則', 'Applicable rules')} · {rules['method']}").classes('w-full').props(
-            f'data-testid={test_id}'):
+    summary = title or f"{L('適用規則', 'Applicable rules')} · {rules['method']}"
+    with ui.expansion(summary).classes('w-full').props(f'data-testid={test_id}') as panel:
+        if title:
+            ui.label(rules['method']).classes('text-sm font-semibold')
         for row in rules['rows']:
             with ui.row().classes('w-full gap-2 items-baseline'):
                 ui.label(row['label']).classes('text-sm shrink-0')
                 ui.label(row['value']).classes('text-sm grow basis-32 min-w-0 break-words')
+    return panel
 
 
 def candidate_metric_text(facts):

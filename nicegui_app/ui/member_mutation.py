@@ -18,11 +18,17 @@ def remove_protected_content(protected):
         window.SingYinInterfaceSound?.accountExit?.()""")
     except Exception:
         pass
+    # Once signed out, the account preference is no longer available.
+    locale = getattr(getattr(protected, 'client', None), '_sy_member_locale', None)
+    def page_text(zh, en):
+        if locale in ('zh-HK', 'en'):
+            return en if locale == 'en' else zh
+        return L(zh, en)
     protected.clear()
     with protected:
-        ui.label(L("登入或權限已失效，已移除本頁資料。如剛才已提交，請重新登入核對結果。",
-            "Access is no longer valid; protected content removed. Leaving does not cancel an in-flight operation.")).props("role=alert data-testid=member-denied")
-        ui.link(L("重新登入", "Sign in again"), "/auth/member")
+        ui.label(page_text("登入或權限已失效，已移除本頁資料。如剛才已提交，請重新登入核對結果。",
+            "Access lost and protected content removed. Sign in again to check your last submission.")).props("role=alert data-testid=member-denied")
+        ui.link(page_text("重新登入", "Sign in again"), "/auth/member")
 
 
 class MemberMutation:

@@ -114,6 +114,7 @@ def surface(title, *, home=False, on_language_toggle=None):
     # Capture this document's locale during construction, before any socket work.
     # A queued assignment can arrive after the page is already usable.
     locale = current_locale()
+    ui.context.client._sy_member_locale = locale
     language = 'en' if locale == 'en' else 'zh-Hant-HK'
     ui.add_head_html(f"<script>document.documentElement.lang = {language!r};</script>", shared=False)
     install_route_focus_management()

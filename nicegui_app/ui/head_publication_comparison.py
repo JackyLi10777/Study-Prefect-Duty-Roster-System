@@ -1,5 +1,7 @@
 """Page-owned, read-only comparison of authorized published roster versions."""
+from datetime import date
 from nicegui_app.ui.date_display import date_range_text
+from nicegui_app.services.head_roster_workspace import HeadRosterWorkspace
 from nicegui import run, ui
 
 from nicegui_app.services.publication_transfer import HEAD_REGISTRATION_REASON
@@ -90,7 +92,11 @@ async def open_head_comparison(portal, identity, owner, *, before_version=None, 
             progress = history_status if page is not None else status
             progress.set_text(L('正在核對已儲存版本…', 'Checking saved versions…'))
             try:
-                result = await run.io_bound(lambda: portal.roster_workspace().publication_comparison(identity, **options))
+                workspace = portal.roster_workspace()
+                result = await run.io_bound(lambda: workspace.publication_comparison(identity, **options))
+                if alive() and isinstance(workspace, HeadRosterWorkspace):
+                    days = tuple(date.fromisoformat(day) for day in result['beforeDates'] + result['afterDates'])
+                    await run.io_bound(workspace.require_current_dates, days)
                 if not alive() or epoch != state['epoch']:
                     return
                 state['setting_options'] = True
@@ -126,8 +132,9 @@ async def open_head_comparison(portal, identity, owner, *, before_version=None, 
         def render(result):
             content.clear()
             dates = result['afterDates'] or result['beforeDates']
-            status.set_text(L(f"v{result['beforeVersion']} → v{result['afterVersion']} · {result['changedSeatCount']} 項當值安排有變更",
-                f"v{result['beforeVersion']} → v{result['afterVersion']} · {result['changedSeatCount']} duties changed"))
+            count = result['changedSeatCount']
+            summary = L(f'{count} 項當值安排有變更', '1 duty changed' if count == 1 else f'{count} duties changed')
+            status.set_text(f"v{result['beforeVersion']} → v{result['afterVersion']} · {summary}")
             with content:
                 from nicegui_app.ui.date_display import date_selection_text
                 period = date_selection_text(dates)
@@ -151,8 +158,13 @@ async def open_head_comparison(portal, identity, owner, *, before_version=None, 
                     old_person, new_person = seat_description(earlier), seat_description(later)
                     with ui.element('section').classes('w-full border-b py-3').props('data-testid=head-comparison-change'):
                         with ui.column().classes('w-full gap-2'):
-                            seat = L(f"第 {item['seatIndex']} 項", f"Duty {item['seatIndex']}")
-                            ui.label(' · '.join(filter(None, (date_range_text(item['date'], item['date']), shared_place or business_label(post, (later or earlier).get('postLabel')), seat, shared_time)))).classes('font-semibold break-words')
+                            with ui.row().classes('w-full items-baseline gap-x-3 gap-y-1 text-sm'):
+                                ui.label(date_range_text(item['date'], item['date']))
+                                if shared_time:
+                                    ui.label(shared_time).style('white-space:nowrap')
+                            with ui.row().classes('w-full items-baseline gap-x-2 gap-y-1'):
+                                ui.label(shared_place or business_label(post, (later or earlier).get('postLabel'))).classes('font-semibold break-words')
+                                ui.label(L(f"第 {item['seatIndex']} 席", f"Seat {item['seatIndex']}")).classes('text-sm').style('white-space:nowrap')
                             changes = [L('更換同名同班成員', 'Different member with the same name and class')
                                        if key == 'person' and old_person == new_person else kinds[key] for key in item['kinds']]
                             ui.label(L('、', ', ').join(changes)).classes('text-sm')
@@ -164,10 +176,10 @@ async def open_head_comparison(portal, identity, owner, *, before_version=None, 
                                     with ui.column().classes('col min-w-0 gap-1'):
                                         ui.label(f'{title} · v{version}').classes('text-sm')
                                         ui.label(person).classes('font-semibold break-words')
-                                        details = ' · '.join(filter(None, (context[0] if not shared_place else '',
-                                                                          context[1] if not shared_time else '')))
-                                        if details:
-                                            ui.label(details).classes('text-sm break-words')
+                                        if not shared_place and context[0]:
+                                            ui.label(context[0]).classes('text-sm break-words')
+                                        if not shared_time and context[1]:
+                                            ui.label(context[1]).classes('text-sm').style('white-space:nowrap')
             history.set_visibility(True)
             history_status.set_text(L(f"修訂歷程第 {result['historyPage']} 頁 · 截至 v{state['history_ceiling']}",
                                       f"Revision history, page {result['historyPage']} · through v{state['history_ceiling']}"))
