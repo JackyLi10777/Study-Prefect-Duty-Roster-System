@@ -18,7 +18,7 @@ from roster_policy.policy_codec import encode_cp_policy, encode_weekly_policy
 from nicegui_app.persistence.models import LeaveDeclarationRecord
 from nicegui_app.services.dated_draft_types import draft_identity, draft_version, exception_payload, require_draft_dates
 from nicegui_app.services.publication_types import people_with_publication_fairness
-from nicegui_app.services.ordinary_history import ordinary_history_arguments
+from nicegui_app.services.ordinary_history import ordinary_history_arguments, series_for_source
 from nicegui_app.services.policy_calendars import ActivityCalendarReview, activity_calendar_payload, bind_activity_calendar
 from nicegui_app.services.workflow_types import WorkflowConflictError, WorkflowError
 from nicegui_app.services.custom_templates import CustomTemplateWorkflowMixin
@@ -125,12 +125,14 @@ def bind_custom_reference(reference, active, saved_policy):
 def prepare_custom(owner, storage, identity, expected, reference, custom, leaves, exceptions,
                    assist_mode, multiplier, *, guest=False, old=None, rebuild=None, assist_choices=None, generation_seed=None,
                    calendar_revisions=None):
+    publications = owner._guest_current_publications(storage) if guest else owner._current_publications(storage)
+    live = {} if guest else {"publications": publications}
     if isinstance(reference, CpPolicyRevision):
         read = owner._guest_cp_inputs if guest else owner._cp_inputs
-        people, active_leaves, occupied, history = read(storage, custom.dates, leaves, year_start=reference.year_start)
+        people, active_leaves, occupied, history = read(storage, custom.dates, leaves, year_start=reference.year_start, **live)
     else:
         read = owner._guest_custom_weekly_inputs if guest else owner._custom_weekly_inputs
-        people, active_leaves, occupied = read(storage, custom, leaves=leaves)
+        people, active_leaves, occupied = read(storage, custom, leaves=leaves, **live)
         history = ()
     active = {person.id for person in people}
     if isinstance(reference, PolicyRevision):
@@ -146,8 +148,8 @@ def prepare_custom(owner, storage, identity, expected, reference, custom, leaves
         (getattr(old, "assist_choices", ()) if assist_choices is None else assist_choices),
         (getattr(old, "generation_seed", None) if assist_choices is None else generation_seed),
         calendar=bind_activity_calendar(owner, storage, custom.dates, calendar_revisions, prior=old, guest=guest),
-        **ordinary_history_arguments(reference, (owner._guest_current_publications(storage) if guest
-            else owner._current_publications(storage)), session=None if guest else storage))
+        **ordinary_history_arguments(reference, publications, session=None if guest else storage,
+            exclude=series_for_source(publications, identity)))
 
 
 class CustomWorkflowMixin(CustomTemplateWorkflowMixin):

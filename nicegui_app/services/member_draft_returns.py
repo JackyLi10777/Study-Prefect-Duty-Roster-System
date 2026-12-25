@@ -46,7 +46,8 @@ def live_draft_return(workflow, session, request, document, *, policy_override=N
 
 
 def prepare_live_intent(workflow, session, request, current, document):
-    people, leaves, occupied = workflow._publication_inputs(session, current.draft)
+    publications = workflow._current_publications(session)
+    people, leaves, occupied = workflow._publication_inputs(session, current.draft, publications=publications)
     before, after = document["before"][0], document["after"][0]
     _, allowed = receiving_scopes(document)
     requested = document.get("oneOffRequested", [])
@@ -56,9 +57,10 @@ def prepare_live_intent(workflow, session, request, current, document):
     source = DraftSource.capture(request.draft_id, current.version, current.draft)
     intent = DraftReturnIntent(document["obligationId"], document["obligationVersion"], source,
         seat(seat_value(before)), before["personId"], after["personId"], bool(requested))
-    from nicegui_app.services.ordinary_history import ordinary_history_arguments
+    from nicegui_app.services.ordinary_history import ordinary_history_arguments, series_for_source
     result = prepare_draft_returns(source, current.draft, (intent,), people=people, leaves=leaves, occupied=occupied,
-        **ordinary_history_arguments(current.draft, workflow._current_publications(session), session=session))
+        **ordinary_history_arguments(current.draft, publications, session=session,
+            exclude=series_for_source(publications, request.draft_id)))
     if not same_assignment(after, intended_assignment(result.plan, intent.seat)):
         raise WorkflowConflictError("The received duty differs from the exact reviewed proposal.")
     return result

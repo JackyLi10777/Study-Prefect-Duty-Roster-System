@@ -1,5 +1,5 @@
 """Private, read-only planning against real B draft duties; no artificial cover."""
-from nicegui_app.services.ordinary_history import ordinary_history_arguments
+from nicegui_app.services.ordinary_history import ordinary_history_arguments, series_for_source
 from roster_policy.configurable import parse_business_id
 from datetime import date, timedelta
 import json
@@ -60,14 +60,16 @@ class MemberReturnPlanning(MemberReturns):
         before = intended_assignment(snapshot.draft, key)
         if key.duty_date <= date.fromisoformat(original["before"][0]["date"]):
             raise WorkflowConflictError("A return must use an actual intended duty after the first cover.")
-        people, leaves, occupied = self.workflow._publication_inputs(session, snapshot.draft)
+        publications = self.workflow._current_publications(session)
+        people, leaves, occupied = self.workflow._publication_inputs(session, snapshot.draft, publications=publications)
         owing = next(person for person in people if person.id == ownership["people"][0])
         from roster_core.effective_availability import available_for_seat
         oneoff = not available_for_seat(owing, key, snapshot.draft.schedule)
         source = DraftSource.capture(draft_id, snapshot.version, snapshot.draft)
         intent = DraftReturnIntent(identity, obligation.version, source, key, ownership["people"][1], owing.id, oneoff)
         prepared = prepare_draft_returns(source, snapshot.draft, (intent,), people=people, leaves=leaves, occupied=occupied,
-            **ordinary_history_arguments(snapshot.draft, self.workflow._current_publications(session), session=session))
+            **ordinary_history_arguments(snapshot.draft, publications, session=session,
+                exclude=series_for_source(publications, draft_id)))
         timing = window([before], policy, self.workflow._now())
         if timing["closed"]:
             raise WorkflowConflictError("The return application cutoff passed.")
@@ -150,18 +152,21 @@ class MemberReturnPlanning(MemberReturns):
                 " ORDER BY json_extract(cell.value,'$.key[0]'),c.schedule_id,cell.key LIMIT 20 OFFSET :offset"),
                 {**params, "offset": (page-1)*20}).all()
             snapshots, items = {}, []
+            publications = self.workflow._current_publications(session) if rows else ()
             for draft_id, version, raw in rows:
                 if draft_id not in snapshots:
                     self.workflow._require_editable_publication_draft(session, draft_id)
                     snapshot = self.workflow._read_dated_draft(session, draft_id, version)
-                    snapshots[draft_id] = (snapshot, self.workflow._publication_inputs(session, snapshot.draft))
-                snapshot, (people, leaves, occupied) = snapshots[draft_id]
+                    inputs = self.workflow._publication_inputs(session, snapshot.draft, publications=publications)
+                    history = ordinary_history_arguments(snapshot.draft, publications, session=session,
+                        exclude=series_for_source(publications, draft_id))
+                    snapshots[draft_id] = snapshot, inputs, history
+                snapshot, (people, leaves, occupied), history_args = snapshots[draft_id]
                 raw_key = json.loads(raw)["key"]
                 key = SeatKey(date.fromisoformat(raw_key[0]), parse_business_id(raw_key[1]), raw_key[2])
                 before = intended_assignment(snapshot.draft, key)
                 if before["personId"] != b_id:
                     raise WorkflowConflictError("The planning query differs from its actual draft.")
-                history_args = ordinary_history_arguments(snapshot.draft, self.workflow._current_publications(session), session=session)
                 review = review_candidates(snapshot.draft, key, people=people, leaves=leaves, occupied=occupied, **history_args)
                 excluded = next((item for item in review.excluded if item.person.id == a_id), None)
                 reasons = list(excluded.reasons) if excluded else []

@@ -127,7 +127,8 @@ def _differences(before, after):
     return sum(first.get(key) != last.get(key) for key in first.keys() | last.keys())
 
 
-def _summary(plan, people, source):
+def _summary(plan, inputs, source):
+    corrections = frozenset(inputs.ordinary_history.current_nonservice) if inputs.ordinary_history else ()
     assignments = tuple(cell for cell in plan.cells if cell.state == 'assigned')
     from .ordinary_allocation import context_for_plan
     anchor = SeatKey(plan.schedule.dates[0], BusinessId.STUDY_ROOM, 1)
@@ -137,14 +138,15 @@ def _summary(plan, people, source):
     def minutes(cell):
         return row_for_seat(plan.schedule, cell.key).service_minutes
     entries = []
-    for person in people:
+    for person in inputs.people:
         own = tuple(cell for cell in assignments if cell.prefect_id == person.id)
+        credited = tuple(cell for cell in own if (person.id, cell.key.value) not in corrections) if corrections else own
         past = context.facts(person.id, history_start, anchor.duty_date-timedelta(days=1)) if dated else ()
         existing_duties = len(past) if dated else person.history_duties
         existing_weight = sum(item.workload_weight for item in past) if dated else person.history_weight
         entries.append(PersonScenario(person.id, person.name, person.class_name, existing_duties,
-            existing_weight, len(own), sum(minutes(cell) for cell in own),
-            sum(ordinary_duty_weight(cell.key.business, plan_policy(plan, cell.key.duty_date)) for cell in own)))
+            existing_weight, len(credited), sum(minutes(cell) for cell in own),
+            sum(ordinary_duty_weight(cell.key.business, plan_policy(plan, cell.key.duty_date)) for cell in credited)))
     vacant = sum(cell.state == 'vacant' for cell in plan.cells)
     return ScenarioSummary(len(assignments) + vacant, len(assignments), vacant,
         sum(item.added_minutes for item in entries), _differences(source.plan, plan) if source else None,
@@ -191,5 +193,5 @@ def build_scenario_comparison(inputs, proposed_policy, *, history_multiplier=1.0
     baseline = generate(inputs.reference, inputs.effective_policies, history_multiplier)
     proposed = generate(proposed_ref, (), proposed_history_multiplier)
     return ScenarioComparison(inputs.week_start, baseline, proposed, source,
-        history_multiplier, proposed_history_multiplier, _summary(baseline, inputs.people, source),
-        _summary(proposed, inputs.people, source), _differences(baseline, proposed))
+        history_multiplier, proposed_history_multiplier, _summary(baseline, inputs, source),
+        _summary(proposed, inputs, source), _differences(baseline, proposed))

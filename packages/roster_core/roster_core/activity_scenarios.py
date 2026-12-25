@@ -99,13 +99,17 @@ def activity_spec_from_plan(plan):
 
 def _activity_summary(plan, inputs, directory, *, cp, source):
     counts, minutes, weights = defaultdict(int), defaultdict(int), defaultdict(float)
+    # The saved A plan stays frozen. Apply the same live corrections to both summaries.
+    corrections = frozenset(inputs.ordinary_history.current_nonservice) if not cp and inputs.ordinary_history else ()
     assigned = 0
     for cell in plan.cells:
         if cell.state != 'assigned':
             continue
         assigned += 1
-        counts[cell.prefect_id] += 1
         minutes[cell.prefect_id] += row_for_seat(plan.schedule, cell.key).service_minutes
+        if corrections and (cell.prefect_id, cell.key.value) in corrections:
+            continue
+        counts[cell.prefect_id] += 1
         if not cp:
             weights[cell.prefect_id] += ordinary_duty_weight(cell.key.business, plan_policy(plan, cell.key.duty_date))
     current = {person.id: person for person in inputs.people}

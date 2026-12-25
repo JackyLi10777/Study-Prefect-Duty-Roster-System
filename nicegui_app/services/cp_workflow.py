@@ -156,10 +156,11 @@ class CpWorkflowMixin:
                     PrefectRecord.role_code == "assistant_head" if only_assist else True)
                 .order_by(PrefectRecord.name_zh, PrefectRecord.id)))
 
-    def _cp_inputs(self, session, dates, leaves, *, year_start, exclude=None):
+    def _cp_inputs(self, session, dates, leaves, *, year_start, exclude=None, publications=None):
         from nicegui_app.services.effective_availability import project_people
         people = project_people(session, self._active_prefects(session, dates=dates), dates, rule_profile="cp")
-        return cp_inputs(people, self._current_publications(session), dates, leaves,
+        current = self._current_publications(session) if publications is None else publications
+        return cp_inputs(people, current, dates, leaves,
                          year_start=year_start, exclude=exclude)
 
     def _capture_cp(self, session, identity, expected, draft, *, edit=None, rebuild=None, exceptions=None, locks=None):

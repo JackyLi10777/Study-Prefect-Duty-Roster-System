@@ -11,7 +11,7 @@ from nicegui_app.persistence.models import DatedDraftCurrentRecord
 from nicegui_app.services.policy_calendars import calendar_years, select_calendar_week
 from nicegui_app.services.transaction_policy_repository import TransactionPolicyRepository
 from nicegui_app.services.workflow_types import WorkflowConflictError
-from nicegui_app.services.ordinary_history import capture_ordinary_history, fairness_occupancy
+from nicegui_app.services.ordinary_history import capture_ordinary_history, fairness_occupancy, series_for_source
 
 
 def policy_scenario_preview(workflow, year_start, proposed_policy, week_start, *, expected_revision,
@@ -40,7 +40,9 @@ def policy_scenario_preview(workflow, year_start, proposed_policy, week_start, *
             history_multiplier=history_multiplier, effective_policies=effective, publications=retained_publications)
         inputs = ScenarioInputs(reference, week_start, capture.people, capture.leaves, capture.occupied,
             capture.previous, fairness_occupancy(retained_publications, session=session), effective, source,
-            ordinary_history=capture_ordinary_history(retained_publications, session=session), operational_events=events)
+            ordinary_history=capture_ordinary_history(publications, session=session,
+                exclude=series_for_source(publications, source.identity) if source else None),
+            operational_events=events)
         stamp = workflow._dated_input_stamp(session)
     result = build_scenario_comparison(inputs, proposed_policy, history_multiplier=history_multiplier,
                                        proposed_history_multiplier=proposed_history_multiplier)

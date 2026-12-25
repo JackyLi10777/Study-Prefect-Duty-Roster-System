@@ -14,6 +14,8 @@ from nicegui_app.services.workflow_types import WorkflowError
 def exception_payload(exceptions):
     if not isinstance(exceptions, ScheduleExceptions):
         raise WorkflowError("Explicit dated schedule exceptions are required.")
+    if exceptions.reopened:
+        raise WorkflowError("Published seat reopenings cannot be copied to a draft.")
     return {"closed": [value.isoformat() for value in exceptions.closed_dates],
             "unavailable": [[entry.seat.value, entry.approval_reference] for entry in exceptions.unavailable]}
 

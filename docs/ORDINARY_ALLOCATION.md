@@ -114,6 +114,14 @@ order, rotation, duty count, workload and caps also omit the corrected person
 and seat. This prevents a missed Monday duty from consuming the only weekly
 place on Friday. Same-day conflicts, leave and seat qualifications still apply.
 A subsequent revision freezes that calculation without changing earlier versions.
+
+When a roster is withdrawn and rebuilt, seats return to the draft's approved
+closures. Reopening a seat in a published version affects that version and
+its revisions. Head reviews the closures again before republishing.
+
+In comparisons and rebuilds, a missed duty still belongs to the same roster,
+person and dated seat. Both comparison columns exclude that duty from counts
+and points. Scheduled minutes continue to show the full timetable.
 Coverage, scheduled hours and the published roster still
 describe the issued arrangements. The period report puts the distinction
 beside the totals and offers the calculation details on demand.
