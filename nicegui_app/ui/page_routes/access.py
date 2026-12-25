@@ -1,11 +1,11 @@
 """Local access-control console route."""
 
 from nicegui import ui
-from zoneinfo import ZoneInfo
 
 from nicegui_app.access_context import AccessMode, Capability
 from nicegui_app.runtime import current_page_context, get_workflow
 from nicegui_app.ui.access_control import render_access_control_console
+from nicegui_app.ui.date_display import history_time_text
 from nicegui_app.ui.i18n import t
 from nicegui_app.ui.member_surface import L
 from nicegui_app.ui.lazy_sections import lazy_expansion
@@ -20,29 +20,27 @@ from nicegui_app.ui.shell import page_shell
 def access_control_page() -> None:
     context = current_page_context()
     principal = context.principal
-    session_value = (
-        t("access_summary_expires_at", value=principal.expires_at.astimezone(
-            ZoneInfo("Asia/Hong_Kong")).strftime("%Y-%m-%d %H:%M HKT"))
-        if principal.expires_at is not None else t("access_summary_active")
-    )
+    role = {
+        AccessMode.ADMIN: "access_admin_mode",
+        AccessMode.LOCAL_MAINTENANCE: "access_host_maintenance",
+        AccessMode.GUEST: "access_guest_mode",
+    }[principal.mode]
     with page_shell("/access-control"):
-        ui.label(t("access_control")).classes("text-2xl font-semibold")
-        ui.label(t("access_control_intro")).classes("text-base leading-7 text-[var(--sy-muted)] max-w-4xl")
-        with ui.element("section").classes("sy-surface sy-operations-panel w-full max-w-4xl p-6").props(
-            "data-testid=access-status-summary"
+        ui.label(t("access_control")).classes("text-2xl font-semibold").props("role=heading aria-level=1")
+        rows = [("access_summary_identity", t(role))]
+        if principal.mode is AccessMode.ADMIN and "@" in principal.subject:
+            rows.append(("access_summary_security", principal.subject))
+        if principal.expires_at is not None:
+            rows.append(("access_summary_session", history_time_text(principal.expires_at)))
+        with ui.element("dl").classes("sw-access-summary w-full max-w-4xl").props(
+            f'data-testid=access-status-summary aria-label="{t("access_summary_title")}"'
         ):
-            ui.label(t("access_summary_title")).classes("text-xl font-semibold")
-            with ui.element("dl").classes("w-full grid gap-4 mt-4"):
-                for label_key, value in (
-                    ("access_summary_identity", principal.subject),
-                    ("access_summary_session", session_value),
-                    ("access_summary_security", t("access_summary_capabilities", count=len(context.capabilities))),
-                ):
-                    with ui.element("div").classes("min-w-0 border-b border-[var(--sy-line)] pb-3"):
-                        with ui.element("dt"):
-                            ui.label(t(label_key)).classes("text-xs font-semibold text-[var(--sy-muted)]")
-                        with ui.element("dd"):
-                            ui.label(value).classes("text-sm break-all")
+            for label_key, value in rows:
+                with ui.element("div"):
+                    with ui.element("dt"):
+                        ui.label(t(label_key))
+                    with ui.element("dd"):
+                        ui.label(value)
         if _is_guest_mode():
             _render_restricted_capability(icon="admin_panel_settings")
         else:

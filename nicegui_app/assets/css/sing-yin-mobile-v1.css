@@ -118,6 +118,11 @@
   .sy-mobile-tab--active { color: var(--sy-role-action) !important; background: var(--sy-role-action-soft) !important; }
   .sy-mobile-tab--active .q-btn__content { font-weight: 700; }
 
+  /* Keep feedback above the navigation while its buttons are available. */
+  body:has(.sy-mobile-tabbar:not([aria-hidden=true])) .q-notifications__list--bottom {
+    bottom: calc(var(--sy-mobile-tabbar-height) + var(--sy-visual-viewport-bottom-inset, 0px) + env(safe-area-inset-bottom));
+  }
+
   /* Restore More in place as soon as the drawer returns focus. */
   .sy-mobile-drawer-open .sy-mobile-tabbar {
     visibility: hidden;
