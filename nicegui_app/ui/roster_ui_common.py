@@ -101,10 +101,18 @@ def show_command_reference(label, command):
     reference = getattr(label, "_sy_receipt_reference", None)
     if reference is None or reference.is_deleted:
         with label.parent_slot:
-            with ui.expansion(L("追溯資料", "Reference details")).classes("w-full"):
+            with ui.expansion(L("追溯資料", "Reference details")).classes("w-full") as box:
                 reference = ui.label().classes("text-sm").style("overflow-wrap:anywhere")
+        label._sy_receipt_reference_box = box
         label._sy_receipt_reference = reference
     reference.set_text(L("操作參考編號：", "Command reference: ") + command)
+
+
+def clear_command_reference(label):
+    box = getattr(label, "_sy_receipt_reference_box", None)
+    if box is not None and not box.is_deleted:
+        box.delete()
+    label._sy_receipt_reference = label._sy_receipt_reference_box = None
 
 
 async def read_original_roster_result(reader, command, matches):

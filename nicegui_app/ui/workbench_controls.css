@@ -714,3 +714,15 @@ section:has(> .duty-change-totals) {container-type:inline-size}
   .sw-access-row>.nicegui-column,.sw-active-link>.nicegui-column { flex:0 0 auto; width:100%; }
   .sw-link-pending { padding:.75rem; }
 }
+
+.sy-open-seat .sy-dialog-content {display:flex;flex-direction:column;gap:10px}
+.sy-open-seat .sy-dialog-content > * {min-width:0;overflow-wrap:anywhere}
+.sy-open-seat .sy-opening-post {text-wrap:balance}
+.sy-open-seat .sy-opening-change {padding-inline-start:12px;border-inline-start:3px solid var(--sy-role-action)}
+.sy-open-seat .q-expansion-item .q-item {padding:4px 0;min-height:44px;color:var(--sy-role-action)}
+.sy-open-seat .sy-opening-actions {gap:8px;align-items:center;justify-content:flex-end;margin-top:4px}
+.sy-open-seat .sy-opening-actions button {min-height:44px}
+.sy-open-seat .sy-opening-actions button:disabled::before {box-shadow:none}
+@media (max-width:600px) {
+  .sy-open-seat .sy-opening-actions button:first-child {flex:1 0 auto;max-width:100%}
+}
