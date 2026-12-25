@@ -41,7 +41,8 @@ def build(monkeypatch, client, runner=None, *, details=False):
     writes, checks, notices, failures = [], [], [], []
     def require(capability):
         checks.append(capability)
-    context = SimpleNamespace(require=require, request_reference='')
+    context = SimpleNamespace(require=require, request_reference='',
+        principal=SimpleNamespace(mode=support.AccessMode.ADMIN, subject='support-owner'))
     monkeypatch.setattr(support, 'current_page_context', lambda: context)
     monkeypatch.setattr(support, 't', lambda key, **kw: key)
     monkeypatch.setattr(support, 'status', lambda *args, **kwargs: None)
@@ -279,6 +280,40 @@ def test_lost_save_reads_only_its_own_intact_bundle_with_current_authority(monke
         assert find(client, 'support-history-lookup')
         assert find(client, 'new-support-report')[0].enabled
     run(monkeypatch, scenario)
+
+
+def test_only_original_operator_can_recover_from_a_new_page(monkeypatch, tmp_path):
+    inbox = support.SupportInbox(tmp_path / "support")
+    monkeypatch.setattr(support, "_pending_checks", {})
+    committed = []
+
+    async def first(client):
+        async def lost(action, **kwargs):
+            committed.append(action().incident_id)
+            kwargs["on_settled"](support._OPERATION_FAILED)
+            return support._OPERATION_FAILED
+        case = build(monkeypatch, client, runner=lost)
+        monkeypatch.setattr(support, "SupportInbox", lambda: inbox)
+        await case.save()
+        assert case.state["phase"] == "unknown"
+
+    async def fresh(client, subject, *, available):
+        principal = SimpleNamespace(mode=support.AccessMode.ADMIN, subject=subject)
+        context = SimpleNamespace(principal=principal, require=lambda capability: None)
+        monkeypatch.setattr(support, "current_page_context", lambda: context)
+        monkeypatch.setattr(support.run, "io_bound", asyncio.to_thread)
+        support._render_admin_support("/rosters")
+        assert bool(find(client, "resume-support-check")) is available
+        assert not find(client, "recovered-support-receipt")
+        if available:
+            await handler(client, "resume-support-check")()
+            assert committed[0] in find(client, "recovered-support-receipt")[0].text
+
+    run(monkeypatch, first)
+    run(monkeypatch, lambda client: fresh(client, "someone-else", available=False))
+    run(monkeypatch, lambda client: fresh(client, "support-owner", available=True))
+    run(monkeypatch, lambda client: fresh(client, "support-owner", available=False))
+    assert [folder.name for folder in inbox.inbox.iterdir()] == committed
 
 
 def test_busy_page_and_unreadable_inbox_never_strand_an_unsent_report(monkeypatch, tmp_path):

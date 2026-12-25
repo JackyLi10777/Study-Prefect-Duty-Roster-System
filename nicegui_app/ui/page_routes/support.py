@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from hashlib import sha256
+from time import monotonic
 import asyncio
 from datetime import datetime, timezone
 import json
@@ -20,6 +22,7 @@ from nicegui_app.application_mode import current_application_mode
 from nicegui_app.config import POLICY_VERSION
 from nicegui_app.contact import FEEDBACK_EMAIL, mailto_href
 from nicegui_app.observability import new_operation_reference, record_operator_failure
+from nicegui_app.gateway_identity import ADMIN_SESSION_MAX_SECONDS
 from nicegui_app.release_evidence import release_source_fingerprint
 from nicegui_app.runtime import current_page_context, get_member_portal
 from nicegui_app.services.support_incidents import (
@@ -204,9 +207,28 @@ def _render_guest_support(source_path: str) -> None:
     ui.html(_guest_report_markup(source_path), sanitize=False).classes("w-full")
 
 
+# Keep only the exact read-only check (inbox, incident and manifest digest).
+# The UI loop owns these short-lived checks, never a login or the report text.
+_pending_checks = {}
+
+
+def _report_owner(principal):
+    return sha256(f"{principal.mode.value}\0{principal.subject}".encode()).digest()
+
+
+def _pending_for(owner):
+    now = monotonic()
+    for lookup, (_, deadline) in tuple(_pending_checks.items()):
+        if deadline <= now:
+            del _pending_checks[lookup]
+    return [lookup for lookup, (scope, _) in _pending_checks.items() if scope == owner]
+
+
 def _render_admin_support(source_path: str) -> None:
     context = current_page_context()
     context.require(Capability.PERSISTENT_WRITE)
+    owner = _report_owner(context.principal)
+    pending = _pending_for(owner)
     attachments: list[AttachmentInput] = []
     route_default, action_default = _support_defaults(source_path)
     state = dict(phase='editing', lost_access=False, operation=None, receipt=None, lookup=None, checking=False, uploads=0, transferring=False)
@@ -215,6 +237,11 @@ def _render_admin_support(source_path: str) -> None:
     detail_controls = {}
 
     with ui.element("section").classes("sy-operations-panel sy-support-admin w-full") as form_owner:
+        if pending:
+            with ui.column().classes("w-full") as recovery:
+                recover = action(t('support_resume_check'), icon='receipt_long', variant='secondary',
+                    on_click=lambda: recover_previous(), test_id='resume-support-check')
+                recovery_status = ui.label().props('role=status')
         with ui.element("div").classes("sy-support-form-grid w-full") as report_fields:
             expected = ui.textarea(label=t("support_expected")).props("maxlength=4000 autogrow").classes("w-full")
             actual = ui.textarea(label=t("support_actual")).props("maxlength=4000 autogrow").classes("w-full")
@@ -429,6 +456,8 @@ def _render_admin_support(source_path: str) -> None:
             try:
                 active_context = current_page_context()
                 active_context.require(Capability.PERSISTENT_WRITE)
+                if _report_owner(active_context.principal) != owner:
+                    raise PermissionError("Support account changed.")
                 page_request_reference = active_context.request_reference.strip().upper()
                 request_references = list(_safe_optional_reference(details.request_reference, REQ_REFERENCE_PATTERN))
                 if REQ_REFERENCE_PATTERN.fullmatch(page_request_reference) and page_request_reference not in request_references:
@@ -512,6 +541,10 @@ def _render_admin_support(source_path: str) -> None:
                 if summary is _OPERATION_FAILED or summary is None:
                     if refusal is None:
                         state.update(phase='unknown', lookup=prepared[0] if prepared else None)
+                        if prepared:
+                            if len(_pending_checks) >= 64:
+                                _pending_checks.pop(next(iter(_pending_checks)))
+                            _pending_checks[prepared[0]] = (owner, monotonic() + ADMIN_SESSION_MAX_SECONDS)
                     if form_owner.is_deleted:
                         return
                     # Worker callbacks have no active page for access or locale lookups.
@@ -570,6 +603,8 @@ def _render_admin_support(source_path: str) -> None:
             state['lost_access'] = True
             if not history.is_deleted:
                 history.delete()
+            if pending and not recovery.is_deleted:
+                recovery.delete()
             if state['phase'] in {'editing', 'saved'}:
                 saved = state['phase'] == 'saved'
                 form_owner.clear()
@@ -578,7 +613,7 @@ def _render_admin_support(source_path: str) -> None:
                     if refused:
                         message = t('support_save_failed')
                     ui.label(message).props('role=alert data-testid=support-saved-denied')
-                    ui.link(L('重新登入', 'Sign in again'), '/auth/member').classes('sy-feedback-channel-action')
+                    ui.link(L('重新登入', 'Sign in again'), '/auth/login').classes('sy-feedback-channel-action')
                     if refused:
                         from nicegui_app.ui.reference_details import reference_details
                         reference_details((L('支援編號', 'Support reference'), refused))
@@ -587,20 +622,26 @@ def _render_admin_support(source_path: str) -> None:
             # Keep the original lookup for a return of access, never re-submit.
             result_area.clear()
             with result_area:
-                ui.link(L('重新登入（另開分頁）', 'Sign in again (new tab)'), '/auth/member', new_tab=True
+                ui.link(L('重新登入（另開分頁）', 'Sign in again (new tab)'), '/auth/login', new_tab=True
                         ).classes('sy-feedback-channel-action').props('data-testid=support-sign-in rel=noopener')
             result_area.set_visibility(True)
             report_fields.set_visibility(False)
             details_section.set_visibility(False)
             preview_button.set_visibility(False)
             readback_button.set_visibility(False)
-            save_status.set_text(t('support_check_denied'))
+            if state['lookup'] is None:
+                save_status.set_text(t('support_check_unconfirmed', reference=state['operation']))
+            else:
+                save_status.set_text(t('support_check_denied'))
 
         def has_report_access():
             if preview_dialog.is_deleted:
                 return False
             try:
-                current_page_context().require(Capability.PERSISTENT_WRITE)
+                current = current_page_context()
+                current.require(Capability.PERSISTENT_WRITE)
+                if _report_owner(current.principal) != owner:
+                    raise PermissionError("Support account changed.")
             except PermissionError:
                 receipt_access_lost()
                 return False
@@ -644,6 +685,40 @@ def _render_admin_support(source_path: str) -> None:
                     save_status.set_text(t('support_saved_view_failed', incident=summary.incident_id, reference=reference))
                     show_receipt_actions(saved=True, readback=True)
 
+        async def recover_previous():
+            if recovery.is_deleted or not recover.enabled or not has_report_access():
+                return
+            recover.disable()
+            recovery_status.set_text(t('support_checking'))
+            try:
+                checks = _pending_for(owner)
+                if not checks:
+                    recovery_status.set_text(t('support_resume_expired'))
+                    recover.set_visibility(False)
+                    return
+                for lookup in checks:
+                    try:
+                        summary = await run.io_bound(lookup)
+                    except (OSError, SupportIncidentError) as error:
+                        record_operator_failure(error, action='support_resume_check')
+                        continue
+                    if recovery.is_deleted or not has_report_access():
+                        return
+                    if summary is not None:
+                        with recovery:
+                            ui.label(t('support_saved') + ' ' + summary.incident_id).props(
+                                'role=status data-testid=recovered-support-receipt')
+                            action(t('support_download_bundle'), icon='archive', variant='secondary',
+                                on_click=lambda key=summary.incident_id: download_receipt(key))
+                        _pending_checks.pop(lookup, None)
+                if not recovery.is_deleted and has_report_access():
+                    remaining = bool(_pending_for(owner))
+                    recover.set_visibility(remaining)
+                    recovery_status.set_text(t('support_resume_missing') if remaining else '')
+            finally:
+                if not recovery.is_deleted:
+                    recover.enable()
+
         async def check_original_save():
             lookup = state['lookup']
             if state['phase'] != 'unknown' or lookup is None or state['checking']:
@@ -663,6 +738,7 @@ def _render_admin_support(source_path: str) -> None:
                     return
                 if summary is not None:
                     accept_receipt(summary)
+                    _pending_checks.pop(lookup, None)
                     return
             finally:
                 state['checking'] = False
