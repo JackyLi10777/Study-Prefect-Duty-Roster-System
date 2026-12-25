@@ -32,11 +32,11 @@ Report the commit, local folder, Python version and observed results without per
 
 1. Ask the school to confirm the trusted sign-in route, who will look after backups and when your term begins.
 2. Before you activate your account, the authorised operator must link your prefect record to your school email, set your Head term and match the site's initial Head authorisation to your verified school sign-in. Importing a team list cannot grant this access.
-3. Once the school has enabled sign-in, use your own school account. During your term, check that you can open the Head workspace and account management. If only member options appear, ask the operator to check your appointment and access. Signing in again will not promote an existing member account.
+3. Once the school has enabled sign-in, open the site’s `/members` page with your own school account and confirm activation there. The questionnaire link is for prefect registration. During your term, check that you can open the Head workspace and account management. If only member options appear, ask the operator to check your appointment and access. Signing in again will not promote an existing member account.
 
 ## Set up the team
 
-In **Prefect list and questionnaire**, choose the school year. [Import the registration list](MEMBER_COLLABORATION_GUIDE.md#team-list) while collection is closed. Check the names, classes and school emails, then open the questionnaire and share its link. Each prefect confirms their own details and availability.
+In **Prefect list and questionnaire**, check the academic year at the top. If it still shows last year, check the school time zone and your term dates. Wait for the new year to appear before importing the new list. [Import the registration list](MEMBER_COLLABORATION_GUIDE.md#team-list) while collection is closed. Check the names, classes and school emails, then open the questionnaire and share its link. Each prefect confirms their own details and availability.
 
 ## Head access
 

@@ -13,7 +13,7 @@ from nicegui_app.services.member_registration import UNCHANGED, StudyRegistratio
 from nicegui_app.ui.components import code_sample, list_upload_button
 from nicegui_app.ui.i18n import current_locale
 from nicegui_app.ui.member_mutation import MemberMutation
-from nicegui_app.ui.member_surface import L
+from nicegui_app.ui.member_surface import L, recheck_access
 from nicegui_app.utils.prefect_file_import import read_prefect_upload
 from nicegui_app.utils.prefect_import_limits import MAX_IMPORT_BYTES
 from nicegui_app.utils.registration_list import FIELDS, WorksheetProblem, read_school_list, school_list_template
@@ -125,7 +125,8 @@ def registration_panel(root, service, identifier, *, progress, switches, refresh
         try:
             rows = tuple(row for row in sheet.align(columns) if row.number not in omitted)
             status.set_text(L('正在核對名單…', 'Checking list…'))
-            preview = await run.io_bound(registry.preview, rows)
+            result = await run.io_bound(registry.preview, rows)
+            await recheck_access(service.recheck_head_access, identifier)
         except PermissionError:
             invalidate()
             return
@@ -134,6 +135,7 @@ def registration_panel(root, service, identifier, *, progress, switches, refresh
             return
         if not owner.alive() or locked():
             return
+        preview = result
         total = len(rows)
         unchanged = sum(e in UNCHANGED for e in preview.effects)
         flagged = {r.number for r, effect in zip(rows, preview.effects, strict=True)

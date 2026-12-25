@@ -37,7 +37,7 @@ def attach_loaded_suggestions(field):
     return offer, clear
 
 
-def attach_suggestions(field, lookup, *, submit, active=None, scope=None):
+def attach_suggestions(field, lookup, *, submit, active=None, scope=None, recheck=None, on_denied=None):
     """Enter accepts a highlighted suggestion or runs the same lookup as the button."""
     field.props("enterkeyhint=search")
     panel = SearchSuggestions(field, remote=True)
@@ -72,6 +72,13 @@ def attach_suggestions(field, lookup, *, submit, active=None, scope=None):
 
         try:
             values = await run.io_bound(read)
+            if recheck and revision == generation and available():
+                await recheck()
+        except PermissionError:
+            if on_denied and available():
+                on_denied()
+                return
+            values = []
         except Exception:
             # Suggestions are optional. The original search owns error reporting and retry.
             values = []

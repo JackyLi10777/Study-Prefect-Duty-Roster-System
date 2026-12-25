@@ -103,6 +103,28 @@ def activate(student, identifier):
     return form
 
 
+def test_head_must_still_have_access_when_a_private_read_returns(head_collection, monkeypatch):
+    workflow, head, service = head_collection
+    identifier = prepare(head_collection).identifier
+    year = service.head_collections()['yearStart']
+    team = head.memberships()
+    checks = (
+        lambda: service.recheck_head_access(None, year),
+        lambda: service.recheck_head_access(identifier),
+        team.recheck_head_access,
+        lambda: team.recheck_head_access(classification=True),
+    )
+    for check in checks:
+        assert check() is True
+    with pytest.raises(PermissionError):
+        service.recheck_head_access(None, year + 1)
+
+    monkeypatch.setattr(workflow, '_now', lambda: datetime(year + 1, 9, 1, 9))
+    for check in checks:
+        with pytest.raises(PermissionError):
+            check()
+
+
 def test_fifty_students_single_operation_and_no_preassigned_days(setup, head_collection):
     workflow, head, service = head_collection
     register = prepare(head_collection)

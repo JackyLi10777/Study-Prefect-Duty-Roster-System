@@ -17,6 +17,8 @@ def page():
     route = next(node for node in tree.body if getattr(node, 'name', '') == 'membership_page')
     names = {'changed', 'refresh_history', 'preview', 'blocker_label'}
     functions = [node for node in tree.body + list(ast.walk(route)) if getattr(node, 'name', '') in names]
+    shared = ast.parse((path.parents[1] / 'member_surface.py').read_text(encoding='utf-8'))
+    functions.append(next(node for node in shared.body if getattr(node, 'name', '') == 'recheck_access'))
     mutation = Mock()
     mutation.blocked.return_value = mutation.unresolved.return_value = False
     env = dict(ui=Mock(), mutation=mutation, service=Mock(), evidence=MagicMock(), history=MagicMock(),
@@ -28,6 +30,7 @@ def page():
                date_range_text=Mock(return_value='period'), _person_label=lambda row: row['name'],
                role=SimpleNamespace(options={'study_prefect': 'Study Prefect'}))
     exec(compile(ast.Module(body=functions, type_ignores=[]), str(path), 'exec'), env)
+    env['service'].recheck_head_access.return_value = True
     return SimpleNamespace(**env)
 
 
@@ -37,7 +40,7 @@ def test_history_survives_form_edits_but_rejects_an_older_selection(page, resele
         pending = asyncio.get_running_loop().create_future()
 
         async def read_history(read):
-            return await pending
+            return read() if read is page.service.recheck_head_access else await pending
 
         page.run.io_bound.side_effect = read_history
         loading = asyncio.create_task(page.refresh_history('A'))
@@ -77,3 +80,14 @@ def test_only_an_unblocked_current_review_shows_confirmation(page):
     assert page.state['review'] is None and page.state['command'] is None
     page.submit.set_visibility.assert_called_with(False)
     page.confirmation.set_visibility.assert_called_with(False)
+
+
+def test_expired_term_clears_the_page_before_history_appears(page):
+    page.service.profiles.return_value = [dict(year_start=2027, starts_on='2027-09-01', ends_before='2028-09-01',
+                                               class_name='5B', membership_id='M')]
+    page.service.recheck_head_access.side_effect = PermissionError('Term ended')
+    asyncio.run(page.refresh_history('A'))
+    page.service.profiles.assert_called_once_with('A')
+    page.mutation.deny.assert_called_once_with()
+    page.ui.select.assert_not_called()
+    page.date_range_text.assert_not_called()

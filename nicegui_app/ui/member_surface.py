@@ -11,6 +11,12 @@ def L(zh, en):
     return zh if current_locale() == ZH_HK else en
 
 
+async def recheck_access(check, *args):
+    """A cancelled NiceGUI worker may return None. Only a current grant permits delivery."""
+    if await run.io_bound(check, *args) is not True:
+        raise PermissionError('Access could not be confirmed.')
+
+
 def has_study_work_access(grants):
     """Presentation of the live team grant or the administrator's selected scope."""
     return bool(grants and (grants.get('teamHead') or

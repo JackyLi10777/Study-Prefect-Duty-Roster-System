@@ -8,7 +8,7 @@ from nicegui import ui, run
 from nicegui_app.ui.workflow_navigation import ChoicePager
 from nicegui_app.runtime import get_member_portal
 from nicegui_app.ui.search_suggestions import attach_suggestions
-from nicegui_app.ui.member_surface import L, surface, has_study_work_access
+from nicegui_app.ui.member_surface import L, surface, has_study_work_access, recheck_access
 from nicegui_app.ui.member_mutation import MemberMutation
 from nicegui_app.ui.components import dialog
 from nicegui_app.ui.person_labels import head_overlap_notice, person_label
@@ -61,17 +61,17 @@ def _enrolment_receipt_matches(result, attempt):
 async def membership_page(person_id: str = '', membership_id: str = ''):
     with surface(L("新學年隊籍", "New school-year membership")) as protected:
         from nicegui_app.ui.head_settings_workbench import membership_chrome, MembershipDesk
-        roles = {}
         try:
             portal = get_member_portal()
             service = portal.memberships()
             first_page = await run.io_bound(service.people, with_page=True)
             initial = first_page["items"]
             roles = await run.io_bound(portal.help_context)
+            await recheck_access(service.recheck_head_access)
         except Exception:
             if protected.is_deleted:
                 return
-            membership_chrome(protected, roles=roles)
+            membership_chrome(protected)
             ui.label(L("只有現任 Head 可管理隊籍。", "Only a current Head can manage memberships.")).props("role=alert data-testid=membership-denied")
             return
         if protected.is_deleted:
@@ -187,6 +187,7 @@ async def membership_page(person_id: str = '', membership_id: str = ''):
             state['classificationLoading'] = True
             try:
                 current = await run.io_bound(classification_service.classification, identifier)
+                await recheck_access(service.recheck_head_access, True)
                 if (not mutation.alive() or classification_root.is_deleted
                         or current_generation != classification_generation[0] or person.value != identity
                         or state.get('selectedMembership') != identifier):
@@ -227,6 +228,7 @@ async def membership_page(person_id: str = '', membership_id: str = ''):
             generation, term = state['searchGeneration'], query.value or ''
             try:
                 window = await run.io_bound(lambda: service.people(query=term, page=page, with_page=True))
+                await recheck_access(service.recheck_head_access)
                 rows = window["items"]
                 if not mutation.alive() or generation != state['searchGeneration'] or (query.value or '') != term:
                     return
@@ -282,6 +284,7 @@ async def membership_page(person_id: str = '', membership_id: str = ''):
                 return
             try:
                 rows = await run.io_bound(lambda: service.profiles(identity))
+                await recheck_access(service.recheck_head_access)
                 if not mutation.alive() or person_generation != state.get("personGeneration", 0) or person.value != identity:
                     return
                 with history:
@@ -332,6 +335,7 @@ async def membership_page(person_id: str = '', membership_id: str = ''):
                 option = state["people"][identity]
                 version, proposed = option["version"], values()
                 result = await run.io_bound(lambda: service.preview(identity, expected_version=version, values=proposed))
+                await recheck_access(service.recheck_head_access)
                 if not mutation.alive() or generation != state["generation"]:
                     return
                 if (result['personId'] != identity or result['personVersion'] != version
@@ -431,6 +435,7 @@ async def membership_page(person_id: str = '', membership_id: str = ''):
             query = ui.input(L("搜尋姓名", "Search names")).classes("w-full").props("data-sy-browse-only")
             search_button = ui.button(L("搜尋人員", "Search people"), on_click=lambda: search()).props("outline")
             attach_suggestions(query, lambda term: [row["name"] for row in service.people(query=term)],
+                recheck=lambda: recheck_access(service.recheck_head_access), on_denied=mutation.deny,
                 submit=search, active=lambda: mutation.alive() and not state["busy"] and not mutation.navigation_locked() and not classification_busy())
         pager = ChoicePager(search, first_page["hasNext"])
         person = ReferenceSearchSelect(_person_options(state["people"]), reference=None,
@@ -501,6 +506,7 @@ async def membership_page(person_id: str = '', membership_id: str = ''):
         if person_id and membership_id:
             try:
                 profiles = await run.io_bound(lambda: service.profiles(person_id))
+                await recheck_access(service.recheck_head_access)
             except PermissionError:
                 mutation.deny()
                 return
@@ -519,6 +525,7 @@ async def membership_page(person_id: str = '', membership_id: str = ''):
                 try:
                     current = await run.io_bound(classification_service.classification, membership_id)
                     direct = await run.io_bound(service.person_option, person_id)
+                    await recheck_access(service.recheck_head_access, True)
                 except PermissionError:
                     mutation.deny()
                     return

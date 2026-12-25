@@ -29,7 +29,7 @@ In Duty changes, return cover and notices, select **Time**. If the school time z
 
 ## 風紀名單與問卷 / Prefect list and questionnaire
 
-Head 在「風紀名單與問卷」選擇本學年。如未有問卷，按「建立問卷（先暫停收集）」，再選「匯入名單及管理問卷」。用來排更的名冊不能代替首次登記名單。
+Head 在「風紀名單與問卷」核對頁頂顯示的學年。若仍顯示上學年，請先核對學校時區及任期，待新學年生效後再匯入新名單。如未有問卷，按「建立問卷（先暫停收集）」，再選「匯入名單及管理問卷」。用來排更的名冊不能代替首次登記名單。
 
 1. 按「匯入風紀名單」。可下載 Excel 範本，亦可直接選現有的 .xlsx 或 UTF-8 CSV。每人一行，保留中文姓名、班別（如 4A）及學生的 @syss.edu.hk 校內電郵。次序不限。上載中斷時，直接重新選擇檔案。如要另行整理，可在「用 AI 整理名單」複製英文提示詞。學生資料只交由校方認可的工具處理。
 2. 查看預覽。有多張工作表時可切換。同一欄可並列中英文標題，三項資料的次序可逐行不同。系統會略過標明屬於班主任或家長的聯絡欄，以及標明已過期的電郵或上學年班別。如同時有「校內電郵」和「現用校內電郵」，以後者為準。如有兩欄校內電郵，在「欄位配對」參照欄位字母和例子，選出現用電郵。選擇適用於全表。自動配對後即使手動更改，亦可按「恢復自動配對」。遇到重複或欠缺資料，預覽會先列出待核對的行。重複電郵或同名同班的資料會一併標示另一行的行號。取消勾選「只顯示待核對的行」可查看全表。若待核對的行全部是已確認離隊的風紀，可按「略過已離隊風紀」。確認匯入前可按「恢復原檔預覽」。其他情況請按原行號修正檔案，再按「更換檔案」。系統不會將不同學生所在的行互相拼合。
@@ -42,7 +42,7 @@ Head 在「風紀名單與問卷」選擇本學年。如未有問卷，按「建
 
 ### Import the team list
 
-1. In **Prefect list and questionnaire**, choose the school year. If needed, select **Create closed collection**. Then choose **Import list and manage questionnaire**. Use this list for first registration. The duty directory is for scheduling.
+1. In **Prefect list and questionnaire**, check the academic year at the top. If it still shows last year, check the school time zone and your term dates. Wait for the new year to appear before importing the new list. If needed, select **Create closed collection**. Then choose **Import list and manage questionnaire**. Use this list for first registration. The duty directory is for scheduling.
 2. Select **Import prefect list**. Use **Download Excel template** or choose your own .xlsx or UTF-8 CSV file. Keep each student's Chinese name, current class (e.g. 4A) and current @syss.edu.hk email on one row. The order can vary between rows. For help reformatting the file, copy the English prompt under **Prepare a list with AI**. Use only school-approved tools for student data.
 3. Check the preview. If the workbook opens on a cover sheet, choose the sheet with the list. If two columns have the same heading, use the letters and examples under **Column matching** to select the current school email for the whole list. If you changed an automatic match, **Restore automatic matching** brings it back.
 4. Duplicate entries show the other row number. If all flagged rows belong to confirmed former prefects, select **Skip former prefects** and check the remaining rows. Use **Restore original preview** to bring them back. For other issues, correct the indicated rows and select **Change file**. Check the total before confirming. Importing more students keeps existing accounts and earlier entries.
