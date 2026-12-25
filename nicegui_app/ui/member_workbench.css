@@ -201,6 +201,8 @@
 }
 @media(max-width:480px) {
  .member-workbench.member-surface {padding:16px;gap:16px}
+ .member-workbench-header-actions {column-gap:10px}
+ .member-workbench-header-actions .member-home-action {padding-inline:8px}
  .member-workbench-brand .sy-product-mark {width:36px;height:40px;flex-basis:36px}
  .member-workbench-brand-name {font-size:16px}
  .member-workbench .member-notification-toolbar {align-items:flex-start}
