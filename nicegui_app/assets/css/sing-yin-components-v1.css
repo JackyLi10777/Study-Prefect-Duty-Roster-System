@@ -309,9 +309,32 @@
   overflow: auto;
 }
 
-.sy-roster-export-dialog .sy-roster-preview-zoom svg,
-.sy-roster-export-dialog .sy-roster-preview-zoom canvas {
-  min-width: 720px !important;
+.sy-roster-sheet,
+.sy-roster-export-dialog .sy-report-pdf-sheet {
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior-x: contain;
+}
+.sy-roster-sheet:focus-visible,
+.sy-roster-export-dialog .sy-report-pdf-sheet:focus-visible {
+  outline-offset: -3px !important;
+}
+/* The exported artwork can carry an inline minimum width. Fit every theme
+   inside the viewport until the reader chooses to enlarge it. */
+.sy-roster-sheet :is(svg, img) {
+  display: block;
+  width: 100%;
+  min-width: 0 !important;
+}
+.sy-roster-preview-zoom .sy-roster-sheet,
+.sy-roster-sheet.sy-roster-preview-zoom,
+.sy-roster-export-dialog .sy-report-pdf-sheet.is-enlarged {
+  max-height: min(60dvh, 40rem);
+}
+.sy-roster-preview-zoom :is(svg, img),
+.sy-roster-export-dialog .sy-report-pdf-sheet.is-enlarged .sy-report-pdf-page {
+  width: max(68rem, 140%) !important;
+  max-width: none !important;
 }
 /* Both the roster and the reports embed this PDF viewer. */
 .sy-report-pdf-paging {

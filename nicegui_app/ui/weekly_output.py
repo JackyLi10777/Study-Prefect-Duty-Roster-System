@@ -7,7 +7,7 @@ from nicegui_app.services.head_roster_exports import HeadRosterExportOptions, pr
 from nicegui_app.services.weekly_output import official_weekly, preview_image_svg, preview_svg
 from nicegui_app.services.workflow_types import WorkflowConflictError
 from nicegui_app.ui.member_surface import L
-from nicegui_app.ui.roster_themes import DEFAULT_THEME, roster_theme_appearance, roster_theme_select
+from nicegui_app.ui.roster_themes import DEFAULT_THEME, roster_theme_appearance, roster_theme_select, roster_preview_zoom
 
 
 def _theme_preview_svg(document, theme, page):
@@ -49,6 +49,7 @@ def render_weekly_preview(snapshot, *, read_current, read_profile=None, on_denie
         state['revision'] += 1
         if target.is_deleted:
             return
+        zoom.set_visibility(False)
         if not disclosure.value:
             target.clear()
             return
@@ -87,18 +88,24 @@ def render_weekly_preview(snapshot, *, read_current, read_profile=None, on_denie
                     if svg is None:
                         ui.label(message).props('role=status')
                     else:
-                        with ui.element('div').classes('w-full').style('min-width:0;max-width:100%;overflow-x:auto;box-sizing:border-box').props('tabindex=0 role=region aria-label="Study Prefect Duty Roster" data-testid=weekly-output-scroll'):
+                        with ui.element('div').classes('w-full sy-roster-sheet').props(
+                            f'tabindex=0 role=region aria-label="{L("更表預覽", "Roster preview")}" data-testid=weekly-output-scroll'
+                        ):
                             ui.html(svg, sanitize=False).classes('w-full').style('min-width:0')
+                        zoom.set_visibility(True)
                 return
         finally:
             state['loading'] = False
 
     with ui.expansion(L('更表樣式預覽', 'Roster style preview')).classes('w-full').style('min-width:0;max-width:100%').props('data-testid=weekly-output-preview') as disclosure:
-        theme = None if withdrawn else roster_theme_select(on_change=redraw)
+        with ui.row().classes('w-full items-center gap-2 flex-wrap') as options:
+            theme = None if withdrawn else roster_theme_select(on_change=redraw)
         page = None
         if len(sections) > 1:
             page = ui.select({i: f'{i}/{len(sections)} · ' + date_selection_text(day.duty_date for day in part.days).replace('\n', ' · ')
                               for i, part in enumerate(sections, 1)}, value=1, label=L('預覽頁面', 'Preview page'),
                              on_change=redraw).classes('w-full max-w-sm')
         target = ui.column().classes('w-full').style('min-width:0;display:grid;grid-template-columns:minmax(0,1fr)')
+        with options:
+            zoom = roster_preview_zoom(target, test_id='weekly-output-zoom')
     disclosure.on_value_change(redraw)

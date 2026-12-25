@@ -34,6 +34,14 @@ def install_roster_styles():
     .sy-dated-dock {gap:6px;background:var(--sy-surface,#fff);border:1px solid var(--sy-border,#d5e0df);padding:.7rem;border-radius:12px;width:100%}
     .sy-dated-receipt {white-space:pre-line;overflow-wrap:anywhere;width:100%}
     .sy-dated-dock>.row {align-items:center;gap:6px}
+    .sy-daily-heading,.sy-daily-line {display:flex;align-items:center;justify-content:space-between;gap:.5rem .75rem;flex-wrap:wrap;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+    .sy-daily-heading,.sy-daily-current {color:var(--sy-muted);font-size:.875rem}
+    .sy-daily-heading {padding-bottom:.5rem}
+    .sy-daily-line {padding-block:.625rem;border-top:1px solid var(--sy-line)}
+    .sy-daily-line>div:first-child {flex:1 1 8rem;min-width:0}
+    .sy-daily-fields {display:grid;gap:.375rem;flex:1.25 1 9rem;min-width:0;grid-template-columns:minmax(0,1fr)}
+    .sy-daily-line>[role] {flex-basis:100%}
+    .sy-daily-line>[data-daily-submitted] {max-width:60%}
     @media(max-width:600px) {
         .sy-dated-dock .sy-action {flex:1 1 auto;min-height:44px}
         .sy-dated-dock [data-testid=dated-publish] {flex-basis:100%}

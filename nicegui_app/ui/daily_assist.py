@@ -7,17 +7,26 @@ from roster_core.dated_draft import DraftError
 from roster_core.policy_settings import PolicyVersionConflict
 from roster_policy.configurable import row_for_seat
 from nicegui_app.services.daily_assist import DailySelectionError
+from nicegui_app.services.head_roster_workspace import HeadRosterWorkspace
 from nicegui_app.services.workflow_types import WorkflowConflictError, WorkflowMaintenanceError
 from nicegui_app.ui.components import bind_dialog_keyboard, dialog
 from nicegui_app.ui.daily_assist_controls import DailyAssistControls
 from nicegui_app.ui.date_display import date_range_text
 from nicegui_app.ui.page_shared import _OPERATION_FAILED
-from nicegui_app.ui.roster_ui_common import L, run_roster_action, show_command_reference, show_receipt
+from nicegui_app.ui.roster_ui_common import L, read_original_roster_result, run_roster_action, show_command_reference, show_receipt
 
 
 @dataclass(frozen=True)
 class SelectionRejected:
     reason: str
+    denied: bool = False
+
+
+@dataclass(frozen=True)
+class PendingDailyChoice:
+    choices: tuple
+    source: object
+    prompt: object
 
 
 def guarded_selection(call):
@@ -25,13 +34,15 @@ def guarded_selection(call):
     # Unclassified errors remain with the existing unknown/recovery path.
     try:
         return call()
-    except (DailySelectionError, DraftError, PolicyVersionConflict, WorkflowConflictError, WorkflowMaintenanceError, PermissionError) as error:
+    except PermissionError:
+        return SelectionRejected("", denied=True)
+    except (DailySelectionError, DraftError, PolicyVersionConflict, WorkflowConflictError, WorkflowMaintenanceError) as error:
         return SelectionRejected(str(error))
 
 
 def selection_description():
-    return L("固定人選仍須符合當日當值要求。隨機選人會考慮過往當值，重新開頁不會重選。",
-             "Fixed choices must meet the requirements for that date. Random selection takes earlier duties into account. Reopening the page keeps the existing choices.")
+    return L("固定人選須符合當日要求。隨機選人會考慮過往當值，重開時會保留原有選擇。",
+             "Choose an eligible prefect or use a draw that takes past duties into account. Reopening keeps your choices.")
 
 
 def dispose_sheet(owner):
@@ -55,20 +66,25 @@ def assignment_diff(before, after):
     return "\n".join(changed) or L("安排沒有改變。", "No assignment changes.")
 
 
-async def read_save_result(workflow, command):
-    try:
-        result = await run.io_bound(lambda: workflow.dated_draft_command_result(command_id=command))
-    except Exception:
-        return None
-    return result if result is not None and result.command_id == command else None
+async def read_save_result(workflow, command, reviewed=None):
+    def matches(result):
+        return (result is not None and result.command_id == command and
+                (reviewed is None or (result.snapshot.schedule_id == reviewed.schedule_id
+                                       and result.snapshot.version == reviewed.version + 1)))
+    def lookup(**kwargs):
+        result = workflow.dated_draft_command_result(**kwargs)
+        if result is not None and isinstance(workflow, HeadRosterWorkspace):
+            workflow.require_current_dates(result.snapshot.draft.schedule.dates)
+        return result
+    return await read_original_roster_result(lookup, command, matches)
 
 
-def offer_receipt_recovery(workflow, command, parent_slot, *, editor=None, reviewed=None, generation=None, refresh=None, on_resolved=None):
+def offer_receipt_recovery(workflow, command, parent_slot, *, on_denied, on_resolved, reviewed=None):
     """Keep each unresolved identity outside the disposable selection sheet."""
     with parent_slot:
         pending = ui.label().classes("sy-dated-receipt w-full").props("role=status")
-        pending.set_visibility(on_resolved is None)
-        if on_resolved is None:
+        pending.set_visibility(reviewed is not None)
+        if reviewed is not None:
             pending.set_text(L("尚未確認是否已儲存。", "Save not yet confirmed."))
             show_command_reference(pending, command)
         reading = [False]
@@ -78,7 +94,10 @@ def offer_receipt_recovery(workflow, command, parent_slot, *, editor=None, revie
             reading[0] = True
             button.disable()
             try:
-                result = await read_save_result(workflow, command)
+                result = await read_save_result(workflow, command, reviewed)
+            except PermissionError:
+                on_denied()
+                return
             finally:
                 reading[0] = False
                 if not button.is_deleted:
@@ -87,26 +106,29 @@ def offer_receipt_recovery(workflow, command, parent_slot, *, editor=None, revie
                 return
             if result is None:
                 pending.set_visibility(True)
-                pending.set_text(L("暫時查不到儲存結果。請稍後再查，或按原有選擇重試。",
-                                   "Save result unavailable. Check again later or retry with the same choices."))
+                pending.set_text(L("暫時查不到儲存結果，請稍後再查。",
+                                   "No save result yet. Check again later."))
                 return
-            if on_resolved is not None:
-                on_resolved(result)
-                return
-            button.delete()
-            show_receipt(pending, result)
-            if (editor is not None and not editor.saving and not editor.dirty
-                    and editor.snapshot == reviewed and editor.generation == generation
-                    and result.snapshot.schedule_id == reviewed.schedule_id and result.snapshot.version == reviewed.version + 1):
-                editor.finish(result)
-                refresh()
-            else:
-                pending.set_text(pending.text + "\n" + L("請核對草稿版本；目前輸入未被取代。", "Review the draft version; current inputs were not replaced."))
+            if reviewed is not None:
+                button.delete()
+                show_receipt(pending, result)
+            if not on_resolved(result) and not pending.is_deleted:
+                pending.set_visibility(True)
+                pending.set_text(pending.text + "\n" + L("請核對草稿版本，目前輸入未被取代。",
+                    "Check the draft version. Your current entries have been kept."))
         button = ui.button(L("查閱儲存結果", "Check save result"), on_click=recover).props("outline no-caps data-testid=daily-assist-recover")
 
 
+async def _people(workflow, dates):
+    people = await run.io_bound(lambda: workflow.cp_people_choices(only_assist=True, dates=dates))
+    # The response can arrive after a change of Head or school year.
+    if isinstance(workflow, HeadRosterWorkspace):
+        await run.io_bound(workflow.require_current_dates, dates)
+    return people
+
+
 async def open_generation_choices(workflow, schedule, choices, on_apply):
-    people = await run.io_bound(lambda: workflow.cp_people_choices(only_assist=True, dates=schedule.dates))
+    people = await _people(workflow, schedule.dates)
     with ui.element("div").classes("hidden") as lifetime_owner, dialog(title=L("選擇每日 Duty Supervisor 人選", "Choose daily Duty Supervisor assignees"), description=selection_description(), presentation="sheet", test_id="daily-assist-dialog") as modal:
         controls = DailyAssistControls(schedule, choices, people)
         status = ui.label().props("role=status aria-live=polite data-testid=daily-assist-status")
@@ -137,24 +159,47 @@ async def open_generation_choices(workflow, schedule, choices, on_apply):
     modal.open()
 
 
-async def open_daily_editor(workflow, editor, receipt, refresh):
+async def open_daily_editor(workflow, editor, receipt, refresh, *, unresolved, on_denied):
     if editor.dirty or editor.saving or editor.recovery_pending:
         receipt.set_text(L("請先儲存本頁修改，並處理待修復備份。", "Save page edits and resolve pending backup repair first."))
         return
     reviewed, generation = editor.snapshot, editor.generation
-    people = await run.io_bound(lambda: workflow.cp_people_choices(only_assist=True, dates=reviewed.draft.schedule.dates))
-    if editor.snapshot != reviewed or editor.generation != generation or editor.saving:
+    people = await _people(workflow, reviewed.draft.schedule.dates)
+    if receipt.is_deleted or editor.snapshot != reviewed or editor.generation != generation or editor.saving or editor.dirty:
         return
-    with ui.element("div").classes("hidden") as lifetime_owner, dialog(title=L("每日選擇與重新生成", "Daily choices and regeneration"), description=selection_description(),
-                consequence=L("確認會儲存選擇並重排未鎖定安排；其他日期的人選亦可能改變。完成後會列出實際差異。", "Confirming saves choices and regenerates unlocked assignments. People on other dates may change; the actual diff is shown afterwards."),
+    previous = next(((item.choices, command) for command, item in unresolved.items()
+                     if item.source == reviewed), None)
+    with ui.element("div").classes("hidden") as lifetime_owner, dialog(
+                title=L("每日人選", "Daily Duty Supervisor"),
+                description=selection_description() if not previous else L("重試會沿用上次提交的人選。", "Retrying uses the same choices."),
+                consequence=L("儲存時會重排未鎖定的當值，其他日子的人選也可能改變。", "Saving will reassign unlocked duties, including those on other days."),
                 presentation="sheet", test_id="daily-assist-dialog") as modal:
-        controls = DailyAssistControls(reviewed.draft.schedule, reviewed.draft.assist_choices, people, cells=reviewed.draft.cells, saved=True)
+        controls = DailyAssistControls(reviewed.draft.schedule,
+            previous[0] if previous else reviewed.draft.assist_choices, people, cells=reviewed.draft.cells,
+            saved=True, pending=previous is not None)
         status = ui.label().classes("sy-dated-receipt").props("role=status aria-live=polite data-testid=daily-assist-status")
-        intent = [None]
+        intent = [previous]
         capturing, dispatched = [False], [False]
-        unresolved = {}
+
+        def deny():
+            editor.finish(None)
+            if not lifetime_owner.is_deleted:
+                lifetime_owner.delete()
+            on_denied()
+
+        def check_or_retry():
+            controls.show_submitted()
+            status.set_text(L("尚未確認是否已儲存，請先查閱結果。",
+                              "Check whether your choices were saved."))
+            lookup.set_visibility(True)
+            confirm.set_text(L("按原有選擇重試", "Retry with the same choices"))
+            confirm.props("outline")
+            close.set_text(L("關閉", "Close"))
 
         def settle(result):
+            if isinstance(result, SelectionRejected) and result.denied:
+                deny()
+                return
             if result is _OPERATION_FAILED and not dispatched[0]:
                 result = SelectionRejected(L("操作未送出；請等候進行中的操作。", "Not submitted; wait for the operation already in progress."))
             committed = result is not _OPERATION_FAILED and not isinstance(result, SelectionRejected) and result is not None
@@ -162,9 +207,9 @@ async def open_daily_editor(workflow, editor, receipt, refresh):
             if receipt.is_deleted:
                 return
             if committed:
-                prompt = unresolved.pop(result.command_id, None)
-                if prompt is not None and not prompt.is_deleted:
-                    prompt.delete()
+                previous_save = unresolved.pop(result.command_id, None)
+                if previous_save is not None and not previous_save.prompt.is_deleted:
+                    previous_save.prompt.delete()
                 show_receipt(receipt, result)
                 receipt.set_text(receipt.text + "\n" + assignment_diff(reviewed.draft, result.snapshot.draft))
                 if not modal.is_deleted:
@@ -174,21 +219,25 @@ async def open_daily_editor(workflow, editor, receipt, refresh):
                 if isinstance(result, SelectionRejected) and command not in unresolved:
                     status.set_text(L("已拒絕，未儲存。固定選擇及原草稿保留；請核對當值資格、請假、其他當值、鎖定及草稿版本。", "Rejected; not saved. Fixed choices and the original draft remain. Review eligibility, leave, occupancy, locks and version.") + "\n" + result.reason)
                 else:
-                    status.set_text(L("尚未確認是否已儲存。已保留你的選擇。", "Save not yet confirmed. Your choices are kept."))
-                    close.set_text(L("關閉", "Close"))
                     if command not in unresolved:
                         with receipt.parent_slot:
-                            prompt = unresolved[command] = ui.column().classes("w-full gap-1")
-                        offer_receipt_recovery(workflow, command, prompt.default_slot, editor=editor,
-                                               reviewed=reviewed, generation=generation, refresh=refresh)
-                checking = command in unresolved
-                lookup.set_visibility(checking)
-                if checking:
-                    confirm.props("outline")
+                            prompt = ui.column().classes("w-full gap-1")
+                        unresolved[command] = PendingDailyChoice(intent[0][0], reviewed, prompt)
+                        def reconcile(value):
+                            unresolved.pop(command, None)
+                            # Undo can restore the same draft while advancing the UI generation.
+                            apply = not (editor.saving or editor.dirty or editor.recovery_pending) and editor.snapshot == reviewed
+                            if apply:
+                                editor.finish(value)
+                            refresh()
+                            return apply
+                        offer_receipt_recovery(workflow, command, prompt.default_slot, reviewed=reviewed,
+                                               on_resolved=reconcile, on_denied=on_denied)
+                if command in unresolved:
+                    check_or_retry()
                 else:
-                    confirm.props(remove="outline")
+                    controls.set_busy(False)
                 lookup.enable()
-                controls.set_busy(False)
                 confirm.enable()
                 close.enable()
                 modal.props(remove="persistent")
@@ -203,7 +252,10 @@ async def open_daily_editor(workflow, editor, receipt, refresh):
                 return
             capturing[0] = True
             try:
-                proposed = await controls.capture()
+                if intent[0] and intent[0][1] in unresolved:
+                    proposed = intent[0][0]
+                else:
+                    proposed = await controls.capture()
             except (ValueError, TypeError, TimeoutError, RuntimeError):
                 if not status.is_deleted:
                     status.set_text(L("未能讀取完整選擇；請核對固定人員，尚未提交。", "Could not read complete choices; review Fixed people. Nothing submitted."))
@@ -227,7 +279,11 @@ async def open_daily_editor(workflow, editor, receipt, refresh):
             submitted_choices, command = intent[0]
             if check_only:
                 status.set_text(L("正在查閱儲存結果…", "Checking the save result…"))
-                result = await read_save_result(workflow, command)
+                try:
+                    result = await read_save_result(workflow, command, reviewed)
+                except PermissionError:
+                    deny()
+                    return
                 settle(result)
                 if result is None and not status.is_deleted:
                     status.set_text(L("暫時查不到結果。可稍後再查，或按原有選擇重試。",
@@ -236,8 +292,14 @@ async def open_daily_editor(workflow, editor, receipt, refresh):
             dispatched[0] = False
             def work():
                 dispatched[0] = True
-                return guarded_selection(lambda: workflow.regenerate_dated_draft(reviewed.schedule_id,
+                result = guarded_selection(lambda: workflow.regenerate_dated_draft(reviewed.schedule_id,
                     expected_version=reviewed.version, command_id=command, assist_choices=submitted_choices))
+                if isinstance(workflow, HeadRosterWorkspace) and not isinstance(result, SelectionRejected):
+                    try:
+                        workflow.require_current_dates(reviewed.draft.schedule.dates)
+                    except PermissionError:
+                        return SelectionRejected("", denied=True)
+                return result
             await run_roster_action(work, on_settled=settle, progress="generate", conflict_receipt=status)
 
         with ui.row().classes("w-full items-center gap-2 mt-3") as actions:
@@ -246,6 +308,8 @@ async def open_daily_editor(workflow, editor, receipt, refresh):
             lookup.set_visibility(False)
             confirm = ui.button(L("儲存選擇並重新生成", "Save choices and regenerate"), on_click=submit).props("data-testid=daily-assist-save")
             close = ui.button(L("取消本次修改", "Cancel these changes"), on_click=modal.close).props("flat")
+        if previous:
+            check_or_retry()
     bind_dialog_keyboard(modal, lambda: not editor.saving)
     modal.on("hide", lambda: dispose_sheet(lifetime_owner))
     modal.open()
