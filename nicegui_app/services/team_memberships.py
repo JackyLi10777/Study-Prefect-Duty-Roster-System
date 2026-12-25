@@ -29,6 +29,15 @@ class TeamMemberships:
             return actor
         return self.portal._study_head(session)[0]
 
+    def recheck_head_access(self, classification=False):
+        with self.workflow._session() as session:
+            self.workflow._begin_consistent_read(session)
+            if classification:
+                self.portal._study_head(session)
+            else:
+                self._actor(session)
+            return True
+
     def _year(self, session, actor):
         if actor.global_grant and not self.portal._study_scope.selection:
             return None  # Existing global enrolment governance.

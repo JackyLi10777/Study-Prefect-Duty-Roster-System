@@ -103,6 +103,16 @@ class MemberAvailabilityCollections:
             raise PermissionError('This collection is outside the selected Study school year.')
         return actor, context
 
+    def recheck_head_access(self, identifier, index_year=None):
+        """Re-read the current appointment after a slow read and before displaying private data."""
+        with self.workflow._session() as session:
+            self.workflow._begin_consistent_read(session)
+            if identifier is not None:
+                self._head_context(session, identifier)
+            elif self.portal._study_head(session)[1] != index_year:
+                raise PermissionError('The school year changed.')
+            return True
+
     def create_collection(self, year_start, *, command_id):
         # A generated ID belongs to the new action, never to the retry fingerprint.
         CollectionContext(str(uuid4()), 1, year_start, False)

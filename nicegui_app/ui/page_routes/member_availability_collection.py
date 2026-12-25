@@ -13,7 +13,7 @@ from nicegui import run, ui
 from nicegui_app.runtime import get_member_portal
 from nicegui_app.services.availability_collection_types import collection_id
 from nicegui_app.ui.html_safety import attr
-from nicegui_app.ui.member_surface import surface, L
+from nicegui_app.ui.member_surface import surface, L, recheck_access
 from nicegui_app.ui.i18n import current_locale, t, toggle_locale
 from nicegui_app.ui.availability_form import AvailabilityForm, command_error, labels as form_labels
 from nicegui_app.ui.page_routes.member_availability import _pager
@@ -307,6 +307,7 @@ async def head_collection_index():
         try:
             service = get_member_portal().availability_collections()
             initial = await run.io_bound(service.head_collections)
+            await recheck_access(service.recheck_head_access, None, initial['yearStart'])
         except PermissionError:
             if main.is_deleted:return
             ui.label(L('此頁只供有效的 Head 使用。', 'Active, authorized Head access is required.')).props('role=alert data-testid=head-collection-denied')
@@ -362,6 +363,7 @@ async def head_collection_index():
             generation=state['generation']
             try:
                 result=await run.io_bound(service.head_collections, page=state['page'])
+                await recheck_access(service.recheck_head_access, None, initial_year)
                 if not state['denied'] and generation==state['generation']:render(result)
             except PermissionError:
                 invalidate()
@@ -497,6 +499,7 @@ async def head_collection_page(identifier: str):
         try:
             service = get_member_portal().availability_collections()
             initial = await run.io_bound(service.expected, identifier)
+            await recheck_access(service.recheck_head_access, identifier)
         except (PermissionError, ValueError):
             if main.is_deleted:return
             ui.label(L('此問卷不可用，或權限已失效。', 'This collection is unavailable or access is no longer valid.')).props('role=alert data-testid=head-collection-denied')
@@ -633,6 +636,7 @@ async def head_collection_page(identifier: str):
             generation = state['generation']
             try:
                 preview = await run.io_bound(service.head_application_preview, identifier, person_id)
+                await recheck_access(service.recheck_head_access, identifier)
             except PermissionError:
                 invalidate()
                 return
@@ -707,6 +711,7 @@ async def head_collection_page(identifier: str):
             details.clear()
             try:
                 response = await run.io_bound(service.head_response, identifier, person_id)
+                await recheck_access(service.recheck_head_access, identifier)
                 if state['denied'] or generation != state['generation']:
                     return
                 with details:
@@ -813,6 +818,7 @@ async def head_collection_page(identifier: str):
             try:
                 result = await run.io_bound(service.expected, identifier, page=state['page'], query=query,
                     followup_only=followup_only)
+                await recheck_access(service.recheck_head_access, identifier)
                 if not state['denied'] and generation == state['generation']:
                     render(result)
                     return True
@@ -968,6 +974,7 @@ async def head_collection_page(identifier: str):
                 lambda term, followup_only: [item['displayName'] for item in service.expected(
                     identifier, query=term, followup_only=followup_only)['items']],
                 submit=lambda: refresh(page=1), active=lambda: not main.is_deleted and not state['denied'] and not state['busy'],
+                recheck=lambda: recheck_access(service.recheck_head_access, identifier), on_denied=invalidate,
                 scope=lambda: followup.value)
             ui.button(L('搜尋／核對', 'Search / refresh'), on_click=lambda: refresh(page=1)).props('outline data-testid=head-collection-search-submit')
             followup = ui.checkbox(L('只顯示待跟進', 'Follow-up only'), value=False,
