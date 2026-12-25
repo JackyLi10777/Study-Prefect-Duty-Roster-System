@@ -3,6 +3,7 @@ from datetime import timedelta
 from urllib.parse import quote, urlencode
 from nicegui import ui
 
+from nicegui_app.ui.i18n import t
 from nicegui_app.ui.roster_ui_common import L
 from nicegui_app.ui.date_display import date_range_text, date_selection_text
 from nicegui_app.ui.roster_context import navigate_to
@@ -169,7 +170,7 @@ def render_hub_navigation(mode, *, history=False, settings=False):
         controls['custom'].props('data-testid=custom-mode')
         tasks = render_task_navigation((
             ('create', L('建立草稿', 'Create a draft'), hub_destination(mode)),
-            ('history', L('草稿與歷史', 'Drafts and history'), hub_destination(mode, history=True)),
+            ('history', t('roster_workflow_history'), hub_destination(mode, history=True)),
         ), current='settings' if settings else 'history' if history else 'create',
             label=L('排表工作', 'Roster task'), test_id='roster-task-navigation')
         if mode == 'weekly' and request is not None and (request.url.path == '/members/head/rosters'

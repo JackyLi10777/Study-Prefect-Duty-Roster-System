@@ -46,3 +46,16 @@ def roster_theme_select(*, on_change=None):
     return ui.select(roster_theme_options(),
         label=L('更表顯示主題', 'Roster display theme'), value=current_roster_theme(),
         on_change=changed).classes('w-full max-w-sm').props(f'data-testid=roster-theme persistent-hint hint="{hint}"')
+
+
+def roster_preview_zoom(area, *, test_id):
+    """Scale the copy on screen, keeping the generated file and focus intact."""
+    def toggle():
+        area.classes(toggle='sy-roster-preview-zoom')
+        enlarged = 'sy-roster-preview-zoom' in area.classes
+        button.set_text(L('顯示整頁', 'Fit page') if enlarged else L('放大預覽', 'Enlarge preview'))
+
+    button = ui.button(L('放大預覽', 'Enlarge preview'), on_click=toggle).props(
+        f'flat no-caps aria-controls={area.html_id} data-testid={test_id}')
+    button.set_visibility(False)
+    return button

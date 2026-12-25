@@ -231,15 +231,23 @@ def _assist_context(schedule):
                  if row.business is BusinessId.ASSIST_IN_CHARGE for seat in row.seats)
 
 
-def _register_leave_guard(locked, receipt):
+def _register_leave_guard(locked, receipt, *, daily_pending=None):
     """Retain this existing page's generation/editor recovery before navigation."""
     from nicegui_app.ui.trial_navigation import register_page_leave_guard, confirm_native_page_leave
     async def leave():
+        if receipt.is_deleted:
+            return True
         if locked():
             receipt.set_text(L('操作尚在處理或結果待核對；請保留原頁及操作編號。',
                 'An operation is active or needs reconciliation; retain this page and its command identity.'))
             return False
-        accepted = await confirm_native_page_leave()
+        if daily_pending:
+            from nicegui_app.ui.trial_navigation import confirm_page_discard
+            accepted = await confirm_page_discard(L(
+                "每日人選的儲存結果尚未確認。離開會失去此頁的核對及重試選項，已送出的操作不會取消。",
+                "The daily choices are not yet confirmed. Leaving drops the check and retry options. It will not cancel the submission."))
+        else:
+            accepted = await confirm_native_page_leave()
         if locked():
             receipt.set_text(L('操作狀態已改變，原頁保留，請先核對。',
                 'The operation state changed; the original page is retained for reconciliation.'))
@@ -263,8 +271,13 @@ def render_hub(*, history=False, page=1, mode="weekly"):
     with (
         page_shell("/rosters", compact=True, workspace=True),
         render_locale(current_locale()),
-        ui.column().classes("sy-dated-work sy-weave-hub sy-weekly-workspace"),
+        ui.column().classes("sy-dated-work sy-weave-hub sy-weekly-workspace") as week_area,
     ):
+        def deny_generation():
+            from nicegui_app.ui.member_mutation import remove_protected_content
+            if not week_area.is_deleted:
+                remove_protected_content(week_area)
+
         render_hub_navigation('weekly', history=history)
         if history:
             from nicegui_app.ui.trial_navigation import register_page_leave_guard
@@ -298,10 +311,10 @@ def render_hub(*, history=False, page=1, mode="weekly"):
                 with ui.element("div").classes("sy-week-controls"):
                     with ui.element("div").classes("sy-week-picker"):
                         previous = ui.button(icon="chevron_left", on_click=lambda: move_week(-7)).props(
-                            f'flat round data-testid=dated-previous-week aria-label="{L("上一週", "Previous week")}"')
+                            f'flat round data-testid=dated-previous-week aria-label="{attr(L("上一週", "Previous week"))}"')
                         week = ui.input(L("週一日期", "Monday"), value=initial_week.isoformat()).props("type=date data-testid=dated-week")
                         following = ui.button(icon="chevron_right", on_click=lambda: move_week(7)).props(
-                            f'flat round data-testid=dated-next-week aria-label="{L("下一週", "Next week")}"')
+                            f'flat round data-testid=dated-next-week aria-label="{attr(L("下一週", "Next week"))}"')
                     actions = ui.element("div").classes("sy-week-actions")
                 planning_summary = ui.label().classes("text-sm").style("white-space:pre-line").props("role=status")
                 daily_summary = ui.label().classes("text-sm").props("data-testid=daily-assist-summary")
@@ -396,6 +409,8 @@ def render_hub(*, history=False, page=1, mode="weekly"):
             week_choices = {}
 
             def update_actions():
+                if receipt.is_deleted:
+                    return
                 available = not busy[0] and unresolved_command[0] is None
                 week.set_enabled(available)
                 previous.set_enabled(available and selected_week is not None and selected_week.toordinal() > 7)
@@ -548,6 +563,8 @@ def render_hub(*, history=False, page=1, mode="weekly"):
                         daily_context[0] = _assist_context(schedule)
                         refresh_planning_context()
                     await open_generation_choices(workflow, schedule, daily_choices[0], keep)
+                except PermissionError:
+                    deny_generation()
                 except (ValueError, TypeError, TimeoutError, RuntimeError):
                     receipt.set_text(L("未能開啟每日選擇；請核對日期與連線。", "Could not open daily choices; check the date and connection."))
                 finally:
@@ -680,6 +697,9 @@ def render_hub(*, history=False, page=1, mode="weekly"):
                     if result is _OPERATION_FAILED and not dispatched[0]:
                         result = SelectionRejected(L("操作未送出；請等候進行中的操作。", "Not submitted; wait for the operation already in progress."))
                     if isinstance(result, SelectionRejected):
+                        if result.denied:
+                            deny_generation()
+                            return
                         receipt.set_text(L("已拒絕，未生成；選擇已保留。請核對固定人員、日期、資格、請假及衝突。", "Rejected; no roster generated. Choices retained. Review Fixed people, dates, eligibility, leave and conflicts.") + "\n" + result.reason)
                     elif result is _OPERATION_FAILED:
                         unresolved_command[0] = command
@@ -702,6 +722,9 @@ def render_hub(*, history=False, page=1, mode="weekly"):
                                 # Reuse the captured policy revision, choices and
                                 # command, never the new visible form values.
                                 repeated = await _run(lambda: guarded_selection(work), progress="generate", conflict_receipt=receipt)
+                                if isinstance(repeated, SelectionRejected) and repeated.denied:
+                                    deny_generation()
+                                    return
                                 if unresolved_command[0] == command and not (
                                         isinstance(getattr(repeated, 'snapshot', None), DatedDraftSnapshot)
                                         and resolved(repeated)):
@@ -713,7 +736,8 @@ def render_hub(*, history=False, page=1, mode="weekly"):
                                     original_retry.set_enabled(unresolved_command[0] == command)
                                 update_actions()
                         with feedback, ui.row().classes("w-full gap-2") as recovery:
-                            offer_receipt_recovery(workflow, command, recovery.default_slot, on_resolved=resolved)
+                            offer_receipt_recovery(workflow, command, recovery.default_slot, on_resolved=resolved,
+                                                   on_denied=deny_generation)
                             original_retry = ui.button(L('按原有選擇重試', 'Retry with the same choices'),
                                 on_click=retry_original_generation).props('outline no-caps data-testid=dated-generation-retry')
                         show_command_reference(receipt, command)
@@ -864,8 +888,9 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
         publication_recovery_pending = workflow.pending_backup_obligation_count() > 0
         if editor:
             editor.recovery_pending = publication_recovery_pending
+        daily_pending = {}
         leave = _register_leave_guard(lambda: publication_recovery_pending or opening_unsettled(receipt) or bool(editor and (
-            editor.saving or editor.recovery_pending or editor._intent is not None)), receipt)
+            editor.saving or editor.recovery_pending or editor._intent is not None)), receipt, daily_pending=daily_pending)
         async def return_to_list(*, history=False):
             if await leave():
                 navigate_to(return_destination(kind, from_task="history" if history else from_task, page=page))
@@ -1061,7 +1086,7 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
                 for control in (save_button, save_review_button):
                     control.set_enabled(editor.dirty and available)
                     control.set_visibility(editor.dirty)
-                publish_button.set_enabled(not editor.dirty and available)
+                publish_button.set_enabled(not editor.dirty and available and not daily_pending)
                 publish_button.set_visibility(not editor.dirty)
                 for control in (undo_button, redo_button):
                     control.set_visibility(bool(editor._undo or editor._redo))
@@ -1339,12 +1364,22 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
                 if not is_cp:
                     from nicegui_app.ui.daily_assist import open_daily_editor
                     daily_opening = [False]
+                    def deny_daily():
+                        if export_owner:
+                            export_owner.deny()
+                        elif not work_area.is_deleted:
+                            from nicegui_app.ui.member_mutation import remove_protected_content
+                            remove_protected_content(work_area)
+
                     async def open_daily():
                         if daily_opening[0]:
                             return
                         daily_opening[0] = True
                         try:
-                            await open_daily_editor(workflow, editor, receipt, refresh)
+                            await open_daily_editor(workflow, editor, receipt, refresh,
+                                unresolved=daily_pending, on_denied=deny_daily)
+                        except PermissionError:
+                            deny_daily()
                         except Exception:
                             receipt.set_text(L("未能開啟每日選擇；請核對連線及草稿版本。", "Could not open daily choices; check the connection and draft version."))
                         finally:
@@ -1416,7 +1451,7 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
 
             async def review_publication(*, expected=None):
                 nonlocal reviewing_publication
-                if (reviewing_publication or editor.dirty or editor.saving or editor.recovery_pending
+                if (reviewing_publication or daily_pending or editor.dirty or editor.saving or editor.recovery_pending
                         or editor._intent is not None or getattr(editor, '_published_source_readonly', False)):
                     return
                 if expected is not None and expected != (editor.snapshot, editor.generation):
@@ -1450,7 +1485,7 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
                     if not publish_button.is_deleted:
                         available = not (editor.saving or editor.recovery_pending
                                          or getattr(editor, '_published_source_readonly', False))
-                        publish_button.set_enabled(available and not editor.dirty and editor._intent is None)
+                        publish_button.set_enabled(available and not editor.dirty and editor._intent is None and not daily_pending)
                         save_button.set_enabled(available and editor.dirty)
                         save_review_button.set_enabled(available and editor.dirty)
 

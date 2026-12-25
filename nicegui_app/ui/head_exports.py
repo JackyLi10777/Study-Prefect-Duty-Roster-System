@@ -10,7 +10,7 @@ from nicegui_app.services.head_roster_exports import HeadRosterExportOptions, pr
 from nicegui_app.ui.export_appearance import AppearanceInput, ExportAppearanceEditor
 import json
 from nicegui_app.ui.components import native_dialog
-from nicegui_app.ui.roster_themes import DEFAULT_THEME, current_roster_theme, roster_theme_appearance, roster_theme_options
+from nicegui_app.ui.roster_themes import DEFAULT_THEME, current_roster_theme, roster_theme_appearance, roster_theme_options, roster_preview_zoom
 from html import escape
 
 
@@ -38,7 +38,7 @@ async def open_head_exports(portal,identity,version,owner, *, reload_publication
         owner._head_export_request=None
         owner.note(L('此版本已變更或無法匯出，請先重新載入。','This version changed or is unavailable. Reload before exporting.'));return
     if not owner.alive():owner._head_export_request=None;return
-    session=RosterExportSession();session.open();state=dict(busy=False,disposed=False,zoomed=False)
+    session=RosterExportSession();session.open();state=dict(busy=False,disposed=False)
     with native_dialog(title=L('預覽及下載當值表','Preview and download roster'), description='',
             test_id='head-export-dialog') as dialog:
         dialog.classes('sy-roster-export-dialog')
@@ -142,18 +142,11 @@ async def open_head_exports(portal,identity,version,owner, *, reload_publication
         palette.set_visibility(choices['style'] == 'custom')
         status=ui.element('div').props('role=status aria-live=polite tabindex=-1 data-testid=head-export-status')
         actions = ui.row().classes('w-full gap-2 flex-wrap sy-export-actions')
-        preview_area = ui.column().classes('w-full').style('min-width:0;overflow:auto').props(
+        preview_area = ui.column().classes('w-full sy-roster-sheet').style('min-width:0;overflow:auto').props(
             'data-testid=head-export-preview-image')
         preview_area.set_visibility(False)
-        def zoom_preview():
-            state['zoomed'] = not state['zoomed']
-            preview_area.classes(add='sy-roster-preview-zoom' if state['zoomed'] else '',
-                                 remove='' if state['zoomed'] else 'sy-roster-preview-zoom')
-            zoom_button.set_text(L('顯示整頁','Fit page') if state['zoomed'] else L('放大預覽','Enlarge preview'))
-        zoom_button = ui.button(L('放大預覽','Enlarge preview'),on_click=zoom_preview).props(
-            'flat data-testid=head-export-zoom')
+        zoom_button = roster_preview_zoom(preview_area, test_id='head-export-zoom')
         zoom_button.move(actions)
-        zoom_button.set_visibility(False)
         def alive():return not state['disposed'] and session.opened and owner.alive() and not status.is_deleted
         def message(text, *, error=False):
             if not alive():return
@@ -237,6 +230,7 @@ async def open_head_exports(portal,identity,version,owner, *, reload_publication
                     + json.dumps(page_values) + '.map(([key,label]) => new Option(label,key,false,key==='
                     + json.dumps(choices['page']) + ')))')
             preview_area.clear()
+            preview_area.props(remove='tabindex role aria-label')
             preview_area.set_visibility(False)
             button.set_visibility(True)
             zoom_button.set_visibility(False)
@@ -328,10 +322,9 @@ async def open_head_exports(portal,identity,version,owner, *, reload_publication
                         preview_area.clear()
                         with preview_area:
                             pdf = ReportPdfPreview('/api/generated-download/' + ticket.token, prepared.file[0],
-                                page_label=L('當值表 PDF 頁面', 'Duty roster PDF page')).classes('w-full')
+                                page_label=L('當值表 PDF 頁面', 'Duty roster PDF page'), zoomable=True).classes('w-full')
                             pdf.on('unavailable', lambda: check_source(str(request.generation), preview=True))
                         preview_area.set_visibility(True)
-                        zoom_button.set_visibility(True)
                         button.set_visibility(False)
                         message(layout + ' · PDF ' + L('預覽', 'preview'))
                         return
@@ -357,6 +350,7 @@ async def open_head_exports(portal,identity,version,owner, *, reload_publication
                     preview_area.clear()
                     with preview_area:
                         ui.html(markup, sanitize=False).classes('w-full').style('min-width:0')
+                    preview_area.props(f'tabindex=0 role=region aria-label="{L("更表預覽", "Roster preview")}"')
                     preview_area.set_visibility(True)
                     zoom_button.set_visibility(True)
                     message(layout + ' · ' + L('預覽', 'Preview'))

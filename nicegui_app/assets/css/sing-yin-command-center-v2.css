@@ -11,7 +11,9 @@
    * Visual Viewport API is available. Static fallbacks keep CSS ownership and
    * no-JavaScript rendering deterministic. */
   --sy-visual-viewport-width: 100%;
+  --sy-visual-viewport-height: 100dvh;
   --sy-visual-viewport-offset-left: 0px;
+  --sy-visual-viewport-offset-top: 0px;
   --sy-visual-viewport-bottom-inset: 0px;
   --sy-v2-canvas: #F5F7F8;
   --sy-v2-rail: #FBFCFC;

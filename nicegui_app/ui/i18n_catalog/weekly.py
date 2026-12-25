@@ -238,7 +238,7 @@ MESSAGES = {'current_rosters': {'zh-HK': '目前週表', 'en': 'Current rosters'
  'roster_workflow_generate': {'zh-HK': '生成草稿', 'en': 'Generate draft'},
  'roster_workflow_review': {'zh-HK': '核對與發布', 'en': 'Review and publish'},
  'roster_workflow_adjust': {'zh-HK': '已發布後請假', 'en': 'Published-duty leave'},
- 'roster_workflow_history': {'zh-HK': '歷史與撤回', 'en': 'History and withdrawal'},
+ 'roster_workflow_history': {'zh-HK': '草稿與歷史', 'en': 'Drafts and history'},
  'roster_week_detail': {'zh-HK': '週表詳情', 'en': 'Roster detail'},
  'roster_adjustment_detail': {'zh-HK': '請假調整', 'en': 'Leave adjustment'},
  'withdraw_reason_not_provided': {'zh-HK': '未有填寫', 'en': 'Not provided'},

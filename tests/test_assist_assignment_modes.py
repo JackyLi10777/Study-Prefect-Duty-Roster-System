@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
+from datetime import date
 from itertools import pairwise
+from types import SimpleNamespace
 
 import pytest
 
@@ -496,3 +499,59 @@ def test_flexible_mode_requires_a_nonempty_rotation_key(rotation_key: str | None
 def test_unknown_assist_mode_is_rejected() -> None:
     with pytest.raises(RosterGenerationError, match="Unsupported Assist assignment mode"):
         generate_weekly_roster(_directory(), assist_assignment_mode="surprise-me")
+
+
+@pytest.mark.parametrize('outcome', ['permission', 'offline', 'stale', 'match'])
+def test_daily_receipt_preserves_authority_and_matches_the_original_draft(monkeypatch, outcome):
+    from nicegui_app.ui import daily_assist as daily
+    async def call(reader, **kwargs):
+        return reader(**kwargs)
+    monkeypatch.setattr(daily.run, 'io_bound', call)
+    reviewed = SimpleNamespace(schedule_id='week', version=3)
+    def lookup(*, command_id):
+        assert command_id == 'original'
+        if outcome == 'permission':
+            raise PermissionError('revoked')
+        if outcome == 'offline':
+            raise TimeoutError('lost reply')
+        return SimpleNamespace(command_id=command_id,
+            snapshot=SimpleNamespace(schedule_id='week', version=5 if outcome == 'stale' else 4))
+    workflow = SimpleNamespace(dated_draft_command_result=lookup)
+    if outcome == 'permission':
+        with pytest.raises(PermissionError):
+            asyncio.run(daily.read_save_result(workflow, 'original', reviewed))
+        refusal = daily.guarded_selection(lambda: lookup(command_id='original'))
+        assert refusal.denied and not refusal.reason
+    else:
+        result = asyncio.run(daily.read_save_result(workflow, 'original', reviewed))
+        assert (result is not None) == (outcome == 'match')
+
+
+@pytest.mark.parametrize("operation", ["names", "receipt"])
+def test_head_change_before_display_does_not_deliver_names_or_receipt(monkeypatch, operation):
+    from nicegui_app.ui import daily_assist as daily
+    from nicegui_app.services.head_roster_workspace import HeadRosterWorkspace
+
+    schedule = SimpleNamespace(dates=(date(2026, 11, 30),))
+    snapshot = SimpleNamespace(schedule_id="week", version=4, draft=SimpleNamespace(schedule=schedule))
+    class ChangedHead(HeadRosterWorkspace):
+        def cp_people_choices(self, **kwargs):
+            return ("synthetic",)
+
+        def dated_draft_command_result(self, *, command_id):
+            return SimpleNamespace(command_id=command_id, snapshot=snapshot)
+
+        def require_current_dates(self, dates):
+            assert dates == schedule.dates
+            raise PermissionError("Head changed")
+
+    async def run_now(fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    monkeypatch.setattr(daily.run, "io_bound", run_now)
+    workflow = ChangedHead(SimpleNamespace(_workflow=None))
+    with pytest.raises(PermissionError, match="Head changed"):
+        if operation == "names":
+            asyncio.run(daily._people(workflow, schedule.dates))
+        else:
+            asyncio.run(daily.read_save_result(workflow, "original", SimpleNamespace(schedule_id="week", version=3)))
