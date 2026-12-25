@@ -67,6 +67,8 @@ class MemberSupport:
             environment={"submission_channel": "authenticated_account"},
             health_summary={"capture": "ok"}, attachments=(),
             owner_account_digest=owner, submission_id=submission_id)
+        if self._owner() != owner:
+            raise PermissionError("Support receipt account binding changed.")
         return _receipt(summary)
 
     def receipts(self, *, original_submission=None):
