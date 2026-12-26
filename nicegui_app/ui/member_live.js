@@ -214,7 +214,8 @@ export default {
     dutyView: "list", calendarMonth: null, calendarDate: null, calendarSnapshot: null, calendarState: "idle", calendarSequence: 0, calendarPending: false, calendarQueued: false,
     notice: this.initialNotice, noticeSeat: null, noticeReading: false, focusCalendar: false, revealOnLoad: null,
     concern: null, concernSequence: 0, concernReason: 'correction', concernDetail: '', concernFeedback: '', retainedNotes: [],
-    queued: false, rosterOpen: false, rosterDate: null, dutiesOpen: !this.trialNavigation && (!this.shellNavigation || !!this.presentation || this.initial.ownDuties?.length <= 2), caption: '', captionNotice: '', checkedAt: new Date().toISOString(), disposed: false, presentationDiscarded: false};},
+    queued: false, rosterOpen: this.initialNotice?.status === 'empty' && !!this.initialNotice.roster,
+    rosterDate: null, dutiesOpen: !this.trialNavigation && (!this.shellNavigation || !!this.presentation || this.initial.ownDuties?.length <= 2), caption: '', captionNotice: '', checkedAt: new Date().toISOString(), disposed: false, presentationDiscarded: false};},
   mounted() {
     if (this.presentation && !window.__syMemberPresentation?.attach(this)) {this.discardPresentation(); return;}
     this.onFocus = () => this.refresh("focus");
@@ -713,10 +714,14 @@ export default {
       const roster = displayedRoster(this);
       if (!roster) return;
       this.captionNotice = '';
-      const title = this.noticeRequested ? this.labels.noticeRoster : this.labels.roster;
+      const title = roster.version > 1 ? this.labels.captionUpdated
+        : this.noticeRequested ? this.labels.noticeRoster : this.labels.roster;
+      const firstIssue = roster.version === 1 && roster.cells.some(c =>
+        c.state === 'assigned' && c.date > this.snapshot.referenceTime.slice(0, 10));
+      const instructions = firstIssue ? '\n\n' + this.labels.captionPolicy : '';
       const link = this.shareOrigin && roster.scheduleId
         ? `\n${this.shareOrigin}/members?publication=${encodeURIComponent(roster.scheduleId)}` : '';
-      this.caption = `${title}\n${dutyPeriodText(roster.dates, this.labels.locale).replaceAll(' · ', '\n')}\nv${roster.version} · ${this.labels.captionSnapshot}: ${referenceTimeText(this.snapshot.referenceTime, this.labels.locale)}\n\n${this.labels.captionPolicy}${link}`;
+      this.caption = `${title}\n${dutyPeriodText(roster.dates, this.labels.locale).replaceAll(' · ', '\n')}\nv${roster.version} · ${this.labels.captionSnapshot}: ${referenceTimeText(this.snapshot.referenceTime, this.labels.locale)}${instructions}${link}`;
     },
     toggleCaption() {
       if (this.caption) {
@@ -790,7 +795,7 @@ export default {
     const noticeProblem = this.noticeRequested && (state === 'stale' || this.notice?.status === 'failed');
     const offline = noticeProblem && (!navigator.onLine || this.socket?.disconnected);
     const noticeEnded = ['withdrawn', 'unavailable'].includes(noticeRoster?.status);
-    const showDutyViews = !noticeProblem && !noticeEnded;
+    const showDutyViews = !noticeProblem && !noticeEnded && !(emptyNotice && roster);
     const noticeMessage = noticeProblem
       ? (offline ? l.noticeOffline : this.noticeReading ? l.homeChecking : l.relatedFailed)
       : ({empty: allClosed ? l.relatedClosed : l.relatedEmpty, unavailable: l.relatedUnavailable})[noticeRoster?.status];
@@ -890,14 +895,15 @@ export default {
       }),
       hasOtherDuties ? button(this.dutiesOpen ? l.nextOnly : l.allDuties, () => {this.dutiesOpen = !this.dutiesOpen;}, {'aria-expanded': this.dutiesOpen, 'data-testid': 'member-all-duties'}) : null,
       showDutyViews && this.dutyView === 'calendar' ? this.renderCalendar() : null,
-      showDutyViews && !emptyNotice && s.blockers.some(b => b.code === 'EXCHANGE_POLICY_REQUIRED') ? p(l.policy, {role: 'status'}) : null,
+      showDutyViews && (this.noticeRequested ? this.notice?.duties : s.ownDuties)?.length > 0
+        && s.blockers.some(b => b.code === 'EXCHANGE_POLICY_REQUIRED') ? p(l.policy, {role: 'status'}) : null,
       ]),
       team ? teamDistribution(team, l) : null,
       roster ? h('div', {class: 'member-roster-preview', 'data-testid': 'member-latest-roster'}, [
         sameRoster(roster, noticeRoster) ? null : p(dutyPeriodText(roster.dates, l.locale)
           + (dutiesIdentifyRoster ? '' : ` · ${l.version} v${roster.version}`),
           {class: 'member-live-muted', 'data-testid': 'member-roster-period'}),
-        h('details', {onToggle: event => {this.rosterOpen = event.target.open;}}, [
+        h('details', {open: this.rosterOpen, onToggle: event => {this.rosterOpen = event.target.open;}}, [
           h('summary', this.noticeRequested ? l.viewNoticeRoster : l.viewRoster),
           p(l.distribution, {class: 'member-live-muted', 'data-testid': 'regular-distribution-policy'}),
           commonTime && !allClosed ? h('p', {class: 'member-roster-time'},

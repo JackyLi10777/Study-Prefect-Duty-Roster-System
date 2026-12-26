@@ -410,6 +410,17 @@ def test_listed_prefect_keeps_confirmed_days_while_a_change_is_pending(setup, he
         assert status['recurringSource']['days'] == list(days)
     assert operator.publication_snapshot(issued.identity) == issued
 
+    # Joining later grants home access but does not retroactively deliver a notice.
+    save(registry, BETA)
+    member = setup[3](BETA.email)
+    activate(member, registry.identifier)
+    identity = issued.identity.value
+    linked = member.publication_landing(identity)
+    assert linked['status'] == 'empty' and linked['duties'] == []
+    assert linked['roster'] == member.home_snapshot()['latestPublishedRoster']
+    assert member.publication_duties([identity])[identity]['status'] == 'unavailable'
+    assert member.publication_landing('ROSTER-' + 'f' * 32)['status'] == 'unavailable'
+
 
 def test_only_listed_students_can_register_through_both_entry_points(setup, head_collection):
     workflow, local, add, member = setup

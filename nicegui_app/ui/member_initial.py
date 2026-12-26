@@ -101,7 +101,7 @@ def render(snapshot, wording, *, shell_navigation=False):
                       link('/members/reciprocal/new?' + query, l["cover"], "member-propose-cover"),
                       link('/members/cover/new?' + query, l["oneWayCover"], "member-propose-one-way-cover"), '</div>']
         parts.append('</article>')
-    if any(b["code"] == "EXCHANGE_POLICY_REQUIRED" for b in s["blockers"]):
+    if s["ownDuties"] and any(b["code"] == "EXCHANGE_POLICY_REQUIRED" for b in s["blockers"]):
         parts.append(p(l["policy"]))
     roster = s.get("latestPublishedRoster")
     if roster:

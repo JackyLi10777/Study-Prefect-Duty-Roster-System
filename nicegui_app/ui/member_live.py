@@ -50,6 +50,7 @@ def labels():
         ("distribution", "請以網上更表為準。已下載的圖片及 PDF 不會自動更新。", "Check the online roster for updates. Saved images and PDFs stay unchanged."),
         ("shareRoster", "分享更表", "Share roster"),
         ("caption", "預覽群組訊息", "Preview group message"),
+        ("captionUpdated", "常規更表已更新", "Updated duty roster"),
         ("hideCaption", "收起訊息", "Hide message"),
         ("groupMessage", "群組訊息", "Group message"),
         ("captionCopy", "複製訊息", "Copy message"),
@@ -176,8 +177,7 @@ async def notice_arrangements(portal, publication):
     if not re.fullmatch(r'ROSTER-[a-f0-9]{32}', publication):
         return {"status": "unavailable"}
     try:
-        result = await run.io_bound(portal.publication_duties, [publication], include_roster=True)
-        return result[publication]
+        return await run.io_bound(portal.publication_landing, publication)
     except PermissionError:
         raise
     except Exception:
