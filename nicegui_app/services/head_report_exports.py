@@ -43,7 +43,7 @@ class HeadReportDownloadAuthority:
                 or self.source not in ({"dated", "legacy"} if self.report_kind == "period" else {"all", "weekly", "cp"})
                 or self.format not in {"zh", "en", "json"} or type(self.demo) is not bool
                 or (self.person_id is not None and (type(self.person_id) is not str or not self.person_id))
-                or (self.report_kind == "period" and self.person_id is not None and self.format == "json")
+                or (self.person_id is not None and self.format == "json")
                 or type(self.digest) is not str or re.fullmatch("[0-9a-f]{64}", self.digest) is None):
             raise ValueError("Use one exact Head report source authority.")
         if self.service is not None:
@@ -75,6 +75,8 @@ def _digest(report):
 def _capture(portal, authority):
     if portal.study_scope_token != authority.scope_token or _year(portal) != authority.school_year:
         raise PermissionError("The Head report belongs to another school year.")
+    if authority.demo != current_application_mode().is_practice:
+        raise WorkflowConflictError("The report's application profile changed; review it again.")
     workspace = portal.roster_workspace()
     report = (workspace.build_period_report(period_start=authority.start, period_end=authority.end,
         source_domain=authority.source) if authority.report_kind == "period" else
@@ -88,8 +90,6 @@ def _capture(portal, authority):
                       else {person.person_id for person in report.people})
         if authority.person_id not in identities:
             raise WorkflowConflictError("The selected person is no longer part of the reviewed report.")
-    if authority.report_kind == "period" and authority.person_id is not None and authority.demo != current_application_mode().is_practice:
-        raise WorkflowConflictError("The statement's application profile changed; review it again.")
     return report
 
 
@@ -100,12 +100,12 @@ def issue_period(portal, report, *, kind, person_id=None):
             or person_id not in {person.person_id for person in report.contributions}):
         raise ValueError("Select a report person and a Chinese or English PDF statement.")
     principal = portal._guard()
-    demo = current_application_mode().is_practice if person_id is not None else False
+    demo = current_application_mode().is_practice
     authority = HeadReportDownloadAuthority(principal.subject, _year(portal), "period",
         report.requested_start, report.requested_end, report.source_domain, _digest(report),
         person_id=person_id, format=kind, demo=demo, scope_token=portal.study_scope_token)
     _capture(portal, authority)
-    download = (build_period_report_json(report) if kind == "json" else
+    download = (build_period_report_json(report, demo=demo) if kind == "json" else
                 build_period_report_pdf(report, language=kind, person_id=person_id, demo=demo))
     return _issue(portal, authority, download)
 
@@ -113,15 +113,17 @@ def issue_period(portal, report, *, kind, person_id=None):
 def issue_hours(portal, report, *, kind, person_id=None, appearance=None):
     if type(report) is not ServiceMinutesReport or kind not in {"zh", "en", "json"}:
         raise ValueError("Use a reviewed service-hours report and a fixed export format.")
-    if person_id is not None and person_id not in {person.person_id for person in report.people}:
-        raise ValueError("Select a person from this reviewed report.")
+    if person_id is not None and (type(person_id) is not str or not person_id or kind == "json"
+                                  or person_id not in {person.person_id for person in report.people}):
+        raise ValueError("Select a person from this report and a Chinese or English PDF.")
     principal = portal._guard()
+    demo = current_application_mode().is_practice
     authority = HeadReportDownloadAuthority(principal.subject, _year(portal), "hours",
         report.start, report.end, report.mode, _digest(report), person_id=person_id, format=kind,
-        scope_token=portal.study_scope_token, service=report.service)
+        demo=demo, scope_token=portal.study_scope_token, service=report.service)
     _capture(portal, authority)
-    download = (build_service_report_json(report, demo=False) if kind == "json" else
-        build_service_report_pdf(report, demo=False, language=kind, person_id=person_id, appearance=appearance))
+    download = (build_service_report_json(report, demo=demo) if kind == "json" else
+        build_service_report_pdf(report, demo=demo, language=kind, person_id=person_id, appearance=appearance))
     return _issue(portal, authority, download)
 
 
