@@ -315,14 +315,17 @@ class _DemoPage:
         if not self.current(ticket):
             return
         lease, mutation, body = ticket.lease, ticket.mutation, ticket.body
-        if mutation.blocked():
+        if self.reading or mutation.blocked():
             return
         mutation.note(L("正在核對及處理…", "Checking and processing…"))
         selector = self.role_selector
         selector.set_enabled(False)
         body.props("inert aria-busy=true")
         async def settled(_result):
-            await self.refresh(ticket)
+            if self.matches(ticket):
+                # Remove the submitted controls together with the receipt update.
+                body.clear()
+                await self.refresh(ticket)
         try:
             await mutation.submit(self.registry.call, (lease, operation, deepcopy(payload)),
                 {"command_id": "demo-ui:" + uuid4().hex}, expected={}, after=settled, result_path=None)
@@ -339,6 +342,7 @@ class _DemoPage:
         if self.reading or mutation.unresolved():
             return
         self.reading = True
+        body.props("inert aria-busy=true")
         selector = self.role_selector
         selector.set_enabled(False)
         try:
@@ -373,6 +377,7 @@ class _DemoPage:
         finally:
             self.reading = False
             if self.matches(ticket):
+                body.props(remove="inert aria-busy")
                 selector.set_enabled(True)
 
     def create_draft(self, data, ticket, weeks):
@@ -522,62 +527,83 @@ class _DemoPage:
             if request["status"] == "pending" or request is requests[0]:
                 ui.label(weekday_selection_text(request["removals"]) + " · " + _request_status(request)).props(
                     "data-testid=demo-request-status")
-        with ui.row().classes("sy-demo-days w-full gap-1"):
-            days = {en: ui.checkbox(L(zh, en.title()), value=en in data["availability"]["days"])
+        current = set(data["availability"]["days"])
+        from nicegui_app.ui.member_availability_editor import member_weekday_action, render_member_weekday_review
+        ui.label(L("現時採用 · ", "Currently available · ") + weekday_selection_text(current)).props(
+            "data-testid=demo-availability-current")
+        with ui.row().classes("sy-demo-days w-full gap-1") as controls:
+            days = {en: ui.checkbox(L(zh, en.title()), value=en in current)
                     for zh, en in (DAY_TEXT[index] for index in range(5))}
+        status = ui.label().props("role=status data-testid=demo-availability-status")
+        preview = ui.column().classes("w-full gap-1").props("data-testid=demo-availability-preview")
         reason = ui.textarea(L("減少原因（減少時必填）", "Reason (required for reductions)")).classes("w-full").props("autogrow")
-        preview_label = ui.label().props("role=status data-testid=demo-availability-preview")
         consent = ui.checkbox(L("我已核對以上變更", "I reviewed these changes"), value=False)
-        pending = [None]
+        generation = 0
+        reviewed = None
 
         def selection():
             return [day for day, element in days.items() if element.value]
 
-        def removing():
-            return bool(set(data["availability"]["days"]) - set(selection()))
-
         def ready():
-            if pending[0] is not None:
-                button.set_enabled(consent.value and (not removing() or bool((reason.value or "").strip())))
+            button.set_enabled(reviewed is not None and consent.value
+                and (not current.difference(selection()) or bool((reason.value or "").strip())))
 
-        def changed():
-            if not self.current(ticket):
-                return
-            pending[0] = None
-            consent.set_value(False)
-            consent.set_visibility(False)
-            preview_label.set_text("")
-            desired = set(selection())
-            available = set(data["availability"]["days"])
-            reason.set_visibility(bool(available - desired))
-            button.set_text(L("預覽變更", "Preview changes"))
-            button.set_enabled(desired != available)
-
-        async def save():
-            if not self.current(ticket):
+        async def compare(revision):
+            nonlocal reviewed
+            if revision != generation or controls.is_deleted or not self.current(ticket):
                 return
             payload = {"days": selection(), "expectedVersion": data["availability"]["version"]}
-            if pending[0] is None:
-                review = await self.read(ticket, "member.availability.preview", payload)
-                if review is None or payload["days"] != selection():
-                    return
-                pending[0] = payload
-                parts = []
-                if review["added"]:
-                    parts.append(L("新增 · ", "Added · ") + weekday_selection_text(review["added"]))
-                if review["removals"]:
-                    parts.append(L("申請改為不可當值 · ", "Requested reduction · ") + weekday_selection_text(review["removals"]))
-                preview_label.set_text(" / ".join(parts))
-                consent.set_visibility(True)
-                button.set_text(L("確認儲存", "Confirm and save"))
-                ready()
+            result = await self.read(ticket, "member.availability.preview", payload)
+            if revision != generation or controls.is_deleted or not self.current(ticket):
                 return
-            if not consent.value or pending[0] != payload or removing() and not (reason.value or "").strip():
+            if result is None:
+                status.set_text(L("未能核對，已保留你的修改。", "Could not check your changes. Your edits are here."))
+                retry.set_visibility(True)
+                return
+            reviewed = payload
+            added, removed = result["added"], result["removals"]
+            status.set_text(L("尚未提交", "Not submitted") if removed else L("尚未儲存", "Not yet saved"))
+            with preview:
+                render_member_weekday_review(result)
+            preview.set_visibility(True)
+            consent.set_visibility(True)
+            button.set_text(member_weekday_action(added, removed))
+            ready()
+
+        def changed():
+            nonlocal reviewed, generation
+            if controls.is_deleted or not self.current(ticket):
+                return
+            generation += 1
+            revision = generation
+            reviewed = None
+            desired = set(selection())
+            consent.set_value(False)
+            consent.set_visibility(False)
+            preview.clear()
+            preview.set_visibility(False)
+            reason.set_visibility(bool(current - desired))
+            retry.set_visibility(False)
+            button.set_enabled(False)
+            button.set_text(member_weekday_action(desired - current, current - desired))
+            status.set_visibility(desired != current)
+            if desired != current:
+                status.set_text(L("尚未提交 · 正在核對…", "Not submitted · Checking…"))
+                with controls:
+                    ui.timer(0.18, lambda: compare(revision), once=True)
+
+        async def save():
+            if controls.is_deleted or not self.current(ticket):
+                return
+            desired = selection()
+            text = (reason.value or "").strip() if current.difference(desired) else ""
+            if reviewed is None or reviewed["days"] != desired or not consent.value or (current.difference(desired) and not text):
                 ticket.mutation.note(L("請先核對並確認。", "Review and confirm first."))
                 return
-            await self.write(ticket, "member.availability.save", {**pending[0], "reason": reason.value if removing() else ""})
+            await self.write(ticket, "member.availability.save", {**reviewed, "reason": text})
 
-        button = ui.button(L("預覽變更", "Preview changes"), on_click=save).props("no-caps data-testid=demo-availability-save")
+        retry = ui.button(L("重新核對", "Check again"), on_click=changed).props("flat no-caps")
+        button = ui.button(L("確認儲存", "Confirm and save"), on_click=save).props("no-caps data-testid=demo-availability-save")
         for control in days.values():
             control.on_value_change(lambda _event: changed())
         consent.on_value_change(lambda _event: ready())
@@ -585,7 +611,7 @@ class _DemoPage:
         changed()
 
     def exchanges(self, data, ticket):
-        from nicegui_app.ui.page_routes.member_exchanges import proposal_view, status_label, weekday_checkbox
+        from nicegui_app.ui.page_routes.member_exchanges import proposal_view, request_state_label, weekday_checkbox
         from nicegui_app.services.member_request_actions import request_actions
         ui.label(L("互調及單向代崗", "Exchanges and one-way cover")).props("role=heading aria-level=2")
         duties = [d for d in data["home"]["ownDuties"] if d.get("canSwap") and not d.get("reservation")]
@@ -671,7 +697,7 @@ class _DemoPage:
                     ui.button(L("預覽／確認邀請", "Preview / confirm invitation"), on_click=preview_or_submit).classes("min-h-11")
             ui.button(L("核對可選對方", "Find eligible counterparts"), on_click=choose).classes("min-h-11")
         for request in data["exchanges"]["items"]:
-            ui.label(status_label(request["status"], request["proposal"].get("kind")))
+            ui.label(request_state_label(request, request_actions(request)))
             detail_area = ui.column().classes("w-full gap-2")
             async def detail(request_id=request["id"], area=detail_area):
                 if not self.current(ticket):
@@ -681,10 +707,16 @@ class _DemoPage:
                     return
                 area.clear()
                 with area:
-                    proposal_view(current["proposal"], status=current["status"], timezone=DEMO_TIMEZONE)
+                    choices = request_actions(current)
+                    unavailable = current.get("recheck") or current.get("displayTime", {}).get("replyClosed")
+                    if unavailable:
+                        ui.label(request_state_label(current, choices)).props("role=status")
+                    proposal_view(current["proposal"], status=current["status"], timezone=DEMO_TIMEZONE, reply_closed=bool(unavailable))
+                    if not choices:
+                        return
                     confirm = ui.checkbox(L("我已核對這項決定", "I reviewed this decision"), value=False)
-                    weekday = weekday_checkbox(current["proposal"], "recipient") if current["role"] == "recipient" and "accept" in request_actions(current) else None
-                    for action in request_actions(current):
+                    weekday = weekday_checkbox(current["proposal"], "recipient") if current["role"] == "recipient" and "accept" in choices else None
+                    for action in choices:
                         async def decide(action=action, current=deepcopy(current), confirm=confirm, weekday=weekday):
                             if not self.current(ticket):
                                 return

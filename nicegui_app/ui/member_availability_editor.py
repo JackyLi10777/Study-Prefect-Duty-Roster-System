@@ -84,6 +84,22 @@ def render_affected(rows, *, passive=True):
         ui.label(L("此操作不會自行取消、移動或重新發布當值。", "This action does not cancel, move or republish duties."))
 
 
+def member_weekday_action(added, removed):
+    return (L("儲存並提交申請", "Save and submit") if added and removed else
+            L("提交申請", "Request reduction") if removed else L("確認儲存", "Confirm and save"))
+
+
+def render_member_weekday_review(result):
+    if result["added"]:
+        ui.label(L("新增可當值日：", "Available after saving: ") + days_label(result["added"]))
+    if result["removals"]:
+        ui.label(L("申請改為不可當值：", "Request to remove: ") + days_label(result["removals"]))
+        ui.label(L("Head 批准前，原有的可當值日仍然有效。",
+                   "These days stay available until the Head approves.")).classes("text-sm")
+        if result["affected"]:
+            render_affected(result["affected"])
+
+
 class AvailabilityEditor:
     def __init__(self, portal, snapshot, *, protected, parent=None, person_id=None, refresh_history=None):
         self.portal, self.person_id, self.refresh_history = portal, person_id, refresh_history
@@ -313,19 +329,15 @@ class AvailabilityEditor:
         self.edit_status.set_text(L("尚未提交", "Not submitted") if removed and not self.head else L("尚未儲存", "Not yet saved"))
         self.preview.clear()
         with self.preview:
-            if added:
-                ui.label(L("新增可當值日：", "Available after saving: ") + days_label(added))
             if self.head:
+                if added:
+                    ui.label(L("新增可當值日：", "Available after saving: ") + days_label(added))
                 if removed:
                     ui.label(L("改為不可當值：", "Removed after saving: ") + days_label(removed))
                 ui.label(L("儲存後可當值：", "Available after saving: ") + days_label(result["after"]))
                 render_affected(result["affected"], passive=False)
-            elif removed:
-                ui.label(L("申請改為不可當值：", "Request to remove: ") + days_label(removed))
-                ui.label(L("Head 批准前，原有的可當值日仍然有效。",
-                           "These days stay available until the Head approves.")).classes("text-sm")
-                if result["affected"]:
-                    render_affected(result["affected"])
+            else:
+                render_member_weekday_review(result)
         intent = (desired, self.reason_text(), version)
         self.pending = (intent, f"{self.prefix}:{uuid4().hex}", result.get("fingerprint"), result)
         if self.head:
@@ -340,8 +352,7 @@ class AvailabilityEditor:
                 self.coordination.refresh(result)
                 self.coordination_holder.set_visibility(self.coordinating)
         else:
-            self.save_button.set_text(L("儲存並提交申請", "Save and submit") if added and removed else
-                L("提交申請", "Request reduction") if removed else L("確認儲存", "Confirm and save"))
+            self.save_button.set_text(member_weekday_action(added, removed))
         self.update_dirty()
 
     async def retry_review(self):
