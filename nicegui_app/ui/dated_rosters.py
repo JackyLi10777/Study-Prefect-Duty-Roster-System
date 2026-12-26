@@ -1732,7 +1732,7 @@ async def render_adoption(workflow, editor, receipt, refresh):
         receipt.set_text(L("草稿已使用目前規則。", "This draft already uses the current rules."))
         return
     from nicegui_app.services.policy_form import policy_form_values
-    from nicegui_app.ui.policy_settings import FIELD_LABELS, field_value
+    from nicegui_app.ui.policy_settings import post_setting_changes
     before_dates, after_dates = dict(reviewed.draft.effective_policies), dict(effective)
     groups = []
     for day in reviewed.draft.schedule.dates:
@@ -1767,20 +1767,10 @@ async def render_adoption(workflow, editor, receipt, refresh):
             for days, old, new in groups:
                 ui.label(f'v{old.revision} → v{new.revision}').classes('font-semibold')
                 ui.label(date_selection_text(days)).style('white-space:pre-line')
-                before, after = policy_form_values(old.policy), policy_form_values(new.policy)
-                from nicegui_app.services.policy_form import eligibility_form_values
-                for policy, values in ((old.policy, before), (new.policy, after)):
-                    for post in policy.businesses:
-                        if post.business.value != 'assist_in_charge':
-                            values[post.business.value].update(eligibility_form_values(post.eligibility))
-                for identity, value in after.items():
-                    previous = before.get(identity, {})
-                    changes = [name for name in value if value[name] != previous.get(name)]
-                    if changes:
-                        ui.label(business_label(identity, value.get('display_name'), value.get('display_name_zh'))).classes("font-semibold")
-                        for name in changes:
-                            old_value = field_value(name, previous[name], people=people) if name in previous else L('新增', 'New')
-                            ui.label(f"{L(*FIELD_LABELS[name])}: {old_value} → {field_value(name, value[name], people=people)}").classes("w-full break-words text-sm")
+                for post, changes in post_setting_changes(old.policy, new.policy, people=people):
+                    ui.label(post).classes("font-semibold")
+                    for field, before, after in changes:
+                        ui.label(f"{field}: {before} → {after}").classes("w-full break-words text-sm")
         command, busy = f"dated-adopt:{uuid4().hex}", [False]
         async def submit():
             if busy[0] or editor.dirty or editor.generation != generation or editor.snapshot != reviewed:

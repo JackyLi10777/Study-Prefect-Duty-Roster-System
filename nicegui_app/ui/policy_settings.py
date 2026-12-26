@@ -118,6 +118,8 @@ def field_value(name, value, *, people=None):
                  if name == 'eligible_roles' else people or {})
         return ' / '.join(names.get(identity, L('名冊以外成員', 'Person outside the current directory'))
                           for identity in value) or L('無', 'None')
+    if name == 'display_name_zh' and not value:
+        return L('沿用崗位名稱', 'Use post name')
     if name == 'workload_weight':
         return L('沿用預設分值', 'Default duty points') if value is None or value == '' else str(value)
     if name == 'fallback_groups':
@@ -143,6 +145,40 @@ def field_value(name, value, *, people=None):
         names = (L("一", "Mon"), L("二", "Tue"), L("三", "Wed"), L("四", "Thu"), L("五", "Fri"))
         return " / ".join(names[index] for index in value) or L("全週停開", "Closed all week")
     return str(value) or L("不適用", "Not applicable")
+
+
+def post_setting_changes(current, proposed, *, people=None):
+    """Compare editor values including fields omitted when a default is restored."""
+    from nicegui_app.services.policy_form import allocation_form_values, eligibility_form_values
+    from roster_policy.configurable import BusinessId
+
+    before, after = policy_form_values(current), policy_form_values(proposed)
+    for policy, values in ((current, before), (proposed, after)):
+        for position, post in enumerate(policy.display_businesses, 1):
+            if post.business.value not in before:
+                continue
+            row = values[post.business.value]
+            row.update(display_position=position, display_name_zh=post.display_name_zh or "",
+                       archived=post.archived, public_visible=post.public_visible, location_id=post.location_id,
+                       training_required=post.training_required)
+            row.setdefault("training_records", [])
+            row.setdefault("workload_weight", "")
+            if post.business is BusinessId.ASSIST_IN_CHARGE:
+                row.update(allocation_form_values(policy.allocation))
+            else:
+                row.update(eligibility_form_values(post.eligibility))
+
+    for post in proposed.display_businesses:
+        key = post.business.value
+        previous = before.get(key, {})
+        changes = []
+        for field, value in after[key].items():
+            if field in previous and value == previous[field]:
+                continue
+            original = field_value(field, previous[field], people=people) if previous else L("新增", "New")
+            changes.append((L(*FIELD_LABELS[field]), original, field_value(field, value, people=people)))
+        if changes:
+            yield business_label(post.business, post.display_name, post.display_name_zh), changes
 
 
 async def open_policy_settings(workflow, *, year, on_saved=None, return_focus_id=None, week_start=None):
@@ -372,7 +408,9 @@ def _render_editor(workflow, year, *, on_return=None, on_saved=None, parent_dirt
         def show_row(identity, value, *, new=False):
             name = (value.get('display_name_zh') if current_locale() != 'en' else None) or value.get('display_name') or (
                 L('新增服務', 'New service') if new else business_label(identity))
-            with ui.expansion(f"{name} · {value['capacity']} {L('人', 'prefects')}", value=new).classes('w-full').props(
+            capacity = value['capacity']
+            unit = L('人', 'prefect' if str(capacity) == '1' else 'prefects')
+            with ui.expansion(f"{name} · {capacity} {unit}", value=new).classes('w-full').props(
                     f'data-testid=policy-row-{identity}') as expansion:
                 container = ui.column().classes('w-full')
                 if new:
@@ -825,7 +863,7 @@ def _render_editor(workflow, year, *, on_return=None, on_saved=None, parent_dirt
             native_dirty=await ui.run_javascript(f"document.getElementById('c{root.id}')?.dataset.dirty === 'true'")
             if native_dirty or state['busy'] or state['dirty'] or root.is_deleted:return
             base=state['base']
-            def stage(policy):
+            async def stage(policy):
                 if root.is_deleted or state['busy'] or state['dirty'] or state['blocked'] or state['base'] is not base:return False
                 show(base,staged=policy)
                 dirty()
