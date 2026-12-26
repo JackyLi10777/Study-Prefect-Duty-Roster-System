@@ -212,20 +212,77 @@ def test_registration_and_incoming_head_share_a_single_review(setup, head_collec
         assert session.get(MemberAccountRecord, result["accountId"]).authority == "head"
 
 
-def test_initial_head_reviews_current_appointment_before_first_sign_in(setup, monkeypatch):
+def _school_member(workflow, member, email, subject):
     from nicegui_app.access_context import PageContext
     from nicegui_app.member_identity import federated_subject
     from nicegui_app.services.member_portal import MemberPortal
 
-    workflow, _, add, member = setup
-    email = 'simulated.team@syss.edu.hk'
-    add('合成隊長', email, 'head')
     current = member(email)._context.principal
-    issuer, subject = 'https://school.example.test', 'synthetic-principal'
+    issuer = 'https://school.example.test'
     principal = replace(current, identity_issuer=issuer, identity_subject=subject,
                         verified_mailbox=current.subject, subject=federated_subject(issuer, subject),
                         provider_token_issued_at=int(datetime.now().timestamp()) - 5)
-    head = MemberPortal(workflow, PageContext.create(principal), identity_guard=lambda p: p.require_active())
+    return MemberPortal(workflow, PageContext.create(principal), identity_guard=lambda p: p.require_active())
+
+
+def test_first_binding_checks_school_address_before_saving(setup, monkeypatch):
+    from nicegui_app.access_context import AccessMode, PageContext, Principal
+    from nicegui_app.member_identity import SchoolLoginEmailError
+    from nicegui_app.services.member_portal import MemberPortal
+
+    workflow, _, _, _ = setup
+    operator = MemberPortal(workflow, PageContext.create(Principal(AccessMode.LOCAL_MAINTENANCE, 'local-console')),
+                            identity_guard=lambda p: p.require_active())
+    monkeypatch.delenv('SING_YIN_E2E_RUN_ID', raising=False)
+    person = admin(workflow).create_prefect(PrefectInput(name_zh='合成首任', form='F.4', class_name='4A',
+        role_code='head', available_days=()), command_id='initial-preparation')
+    args = {'expected_version': person['version']}
+    for index, email in enumerate(('typo@syss.edu.hkk', 'typo@syss.edu.hk.example.org', 'local@example.test')):
+        with pytest.raises(SchoolLoginEmailError):
+            operator.preview_member_email(person['id'], email, **args)
+        with pytest.raises(SchoolLoginEmailError):
+            operator.provision_email(person['id'], email, command_id=f'bad-initial-{index}', **args)
+    with workflow._session() as session:
+        assert session.get(MemberEmailRecord, person['id']) is None
+    for domain in ('syss.edu.hk', 'singyin.edu.hk'):
+        review = operator.preview_member_email(person['id'], f' Simulated@{domain.upper()} ', **args)
+        assert review['email'] == 'simulated@' + domain
+
+
+def test_first_school_head_can_retry_after_sign_in_is_matched(setup, monkeypatch):
+    workflow, _, add, member = setup
+    email = 'simulated.initial@syss.edu.hk'
+    add('合成首任', email, 'head')
+    first = _school_member(workflow, member, email, 'initial')
+    for index, configured in enumerate(('', member_subject(email))):
+        monkeypatch.setenv('SING_YIN_INITIAL_HEAD_SUBJECT', configured)
+        assert first.status() == {'status': 'unavailable', 'setupRequired': True}
+        with pytest.raises(WorkflowConflictError):
+            first.activate(command_id=f'premature-{index}', expected_registration='member')
+    with workflow._session() as session:
+        assert not session.scalar(select(func.count()).select_from(MemberAccountRecord))
+        assert not session.scalar(select(func.count()).select_from(LoginIdentityRecord))
+
+    monkeypatch.setenv('SING_YIN_INITIAL_HEAD_SUBJECT', first._context.principal.subject)
+    review = first.status()['headAppointment']
+    first.activate(command_id='matched-initial', expected_registration=review['fingerprint'])
+    assert first.status()['head']
+
+    # An incumbent can still review and authorise a second Head through succession.
+    second_email = 'simulated.second@syss.edu.hk'
+    add('合成接任', second_email, 'head')
+    second = _school_member(workflow, member, second_email, 'second')
+    assert second.status() == {'status': 'eligible'}
+    second.activate(command_id='second-login', expected_registration='member')
+    assert not second.status()['head']
+
+
+def test_initial_head_reviews_current_appointment_before_first_sign_in(setup, monkeypatch):
+    workflow, _, add, member = setup
+    email = 'simulated.team@syss.edu.hk'
+    add('合成隊長', email, 'head')
+    head = _school_member(workflow, member, email, 'synthetic-principal')
+    principal = head._context.principal
     monkeypatch.setenv('SING_YIN_INITIAL_HEAD_SUBJECT', principal.subject)
     assert 'headAppointment' not in member(email).status()
     review = head.status()['headAppointment']

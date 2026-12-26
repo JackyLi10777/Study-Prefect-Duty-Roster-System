@@ -30,6 +30,10 @@ def _trusted_terms(session, since):
         member.role_code == "head", member.team_id == "study_prefects", member.ends_before > since)).all()
 
 
+def has_current_head(session, day):
+    return any(term.active and term.starts_on <= day for term, _ in _trusted_terms(session, day))
+
+
 def preserve_last_head(session, prefect_id=None, *, on=None, activity=None, suspended=()):
     if would_leave_head_gap(session, prefect_id, on=on, activity=activity, suspended=suspended):
         raise WorkflowConflictError("This change would remove the last usable Head. Complete controlled Head succession first.")
