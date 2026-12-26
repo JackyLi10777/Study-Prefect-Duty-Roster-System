@@ -102,6 +102,31 @@ def require_head_registration_deadline(workflow, session, captured):
     require_head_registration_before_start(workflow, head_registration_deadline(workflow, session, captured))
 
 
+def registration_swap_choices(current, source, review, started):
+    """Check both recipients against live dates. A same-day swap frees both original duties."""
+    from roster_core.assist_seats import plan_policy, plan_rotation, seat_role_allowed
+    from roster_core.effective_availability import available_for_seat, membership_allows_date
+    from roster_policy.configurable import ScheduleMode
+
+    plan = current.plan
+    people = {person.id: person for person in review.eligible}
+    people.update((row.person.id, row.person) for row in review.excluded)
+    cp = plan.schedule.mode is ScheduleMode.CP
+
+    def can_receive(person_id, key):
+        person = people.get(person_id)
+        day = key.duty_date
+        return (person is not None and membership_allows_date(person, day)
+                and available_for_seat(person, key, plan.schedule, rule_profile="cp" if cp else "weekly")
+                and (cp or seat_role_allowed(person, key, plan_rotation(plan, day), plan_policy(plan, day))))
+
+    return tuple(cell for cell in plan.cells
+                 if cell.state == "assigned" and cell.prefect_id != source.prefect_id
+                 and cell.key not in plan.locks and cell.key.value not in started
+                 and can_receive(cell.prefect_id, source.key)
+                 and can_receive(source.prefect_id, cell.key))
+
+
 def head_registration_review(workflow, session, current, *, actor, kind, source, replacement=None, target=None):
     from nicegui_app.persistence.member_retention import current_retentions
     from roster_core.publication import effective_occupancy

@@ -121,3 +121,30 @@ def test_a_new_whole_day_limit_needs_fresh_consent_only_on_that_date():
         day_change.committed_at = instant
         with pytest.raises(WorkflowConflictError):
             check_reviewed_exceptions(consent, current, session=session, request_id="request")
+
+
+def test_same_day_swap_checks_both_new_duties_even_when_neither_can_also_cover():
+    from types import SimpleNamespace
+    from nicegui_app.services.publication_transfer import registration_seat, registration_swap_choices
+    from roster_core.candidate_review import CandidateReview, ExcludedCandidate
+    from roster_core.effective_availability import AvailabilityDecision
+    from roster_policy.configurable import ScheduleMode
+
+    a = SimpleNamespace(key=registration_seat('2026-09-16:study_room:1'), prefect_id='a', state='assigned')
+    b = SimpleNamespace(key=registration_seat('2026-09-16:homework_completion:1'), prefect_id='b', state='assigned')
+    plan = SimpleNamespace(cells=(a, b), locks=(), schedule=SimpleNamespace(mode=ScheduleMode.CP))
+    current = SimpleNamespace(plan=plan)
+
+    def candidates(paused=None):
+        people = []
+        for member in ('a', 'b'):
+            day = AvailabilityDecision(member, WED, member != paused,
+                                       blocker='scheduling_paused' if member == paused else None)
+            person = Prefect(member, member, 'F.4', '4A', PrefectRole.STUDY_PREFECT,
+                             frozenset({SchoolDay.WEDNESDAY}), 0, dated_availability=(day,))
+            people.append(ExcludedCandidate(person, ('same_day',)))
+        return CandidateReview((), tuple(people))
+
+    assert registration_swap_choices(current, a, candidates(), set()) == (b,)
+    for person in ('a', 'b'):
+        assert not registration_swap_choices(current, a, candidates(person), set())
