@@ -754,7 +754,7 @@ export default {
     },
     cellContext(row, date) {
       const c = this.cell(row, date);
-      if (!row.variableContext || !c?.context || c.state === 'not_applicable') return '';
+      if (!row.variableContext || !c?.context || c.state === 'not_applicable' || c.state === 'day_closed') return '';
       return `${c.context.displayLabel} · ${c.context.serviceStart}–${c.context.serviceEnd}`;
     },
   },
@@ -769,6 +769,12 @@ export default {
     const today = s?.referenceTime?.slice(0, 10);
     const dates = roster?.dates || [];
     const selectedDay = dates.includes(this.rosterDate) ? this.rosterDate : dates.includes(today) ? today : dates[0];
+    const closedDates = new Set();
+    const emptyNotice = this.noticeRequested && this.notice?.status === 'empty';
+    if (roster && (this.rosterOpen || emptyNotice)) {
+      for (const cell of roster.cells) if (cell.state === 'day_closed') closedDates.add(cell.date);
+    }
+    const allClosed = dates.length > 0 && dates.every(date => closedDates.has(date));
     const firstRow = this.rosterOpen && roster?.rows[0];
     const commonTime = firstRow?.serviceStart && firstRow.serviceEnd && roster.rows.every(row =>
       !row.variableContext && row.serviceStart === firstRow.serviceStart && row.serviceEnd === firstRow.serviceEnd)
@@ -787,7 +793,7 @@ export default {
     const showDutyViews = !noticeProblem && !noticeEnded;
     const noticeMessage = noticeProblem
       ? (offline ? l.noticeOffline : this.noticeReading ? l.homeChecking : l.relatedFailed)
-      : ({empty: l.relatedEmpty, unavailable: l.relatedUnavailable})[noticeRoster?.status];
+      : ({empty: allClosed ? l.relatedClosed : l.relatedEmpty, unavailable: l.relatedUnavailable})[noticeRoster?.status];
     const checkingLabel = this.home ? l.homeChecking : l.checking;
     const checkedLabel = this.home ? l.homeChecked : l.checked;
     const compact = this.shellNavigation && !this.presentation && !!s && state === 'ok';
@@ -884,7 +890,7 @@ export default {
       }),
       hasOtherDuties ? button(this.dutiesOpen ? l.nextOnly : l.allDuties, () => {this.dutiesOpen = !this.dutiesOpen;}, {'aria-expanded': this.dutiesOpen, 'data-testid': 'member-all-duties'}) : null,
       showDutyViews && this.dutyView === 'calendar' ? this.renderCalendar() : null,
-      showDutyViews && s.blockers.some(b => b.code === 'EXCHANGE_POLICY_REQUIRED') ? p(l.policy, {role: 'status'}) : null,
+      showDutyViews && !emptyNotice && s.blockers.some(b => b.code === 'EXCHANGE_POLICY_REQUIRED') ? p(l.policy, {role: 'status'}) : null,
       ]),
       team ? teamDistribution(team, l) : null,
       roster ? h('div', {class: 'member-roster-preview', 'data-testid': 'member-latest-roster'}, [
@@ -894,13 +900,15 @@ export default {
         h('details', {onToggle: event => {this.rosterOpen = event.target.open;}}, [
           h('summary', this.noticeRequested ? l.viewNoticeRoster : l.viewRoster),
           p(l.distribution, {class: 'member-live-muted', 'data-testid': 'regular-distribution-policy'}),
-          commonTime ? h('p', {class: 'member-roster-time'}, `Service time ${commonTime}`) : null,
+          commonTime && !allClosed ? h('p', {class: 'member-roster-time'},
+            (closedDates.size ? 'Service time on open days ' : 'Service time ') + commonTime) : null,
           this.rosterOpen && dates.length > 1 ? h('div', {ref: 'rosterDays', class: 'member-roster-days', role: 'group', 'aria-label': l.date},
             dates.map(date => {
               const label = rosterDay(date);
-              return button([h('span', label.slice(0, 3)), h('strong', label.split(' ')[1])],
-                () => this.showRosterDay(this.$refs.rosterGrid, dates, date), {
-                  key: date, 'aria-label': label, 'aria-pressed': selectedDay === date,
+              const closed = closedDates.has(date);
+              return button([h('span', label.slice(0, 3)), h('strong', label.split(' ')[1]),
+                closed ? h('small', 'Closed') : null], () => this.showRosterDay(this.$refs.rosterGrid, dates, date), {
+                  key: date, 'aria-label': closed ? label + ' · Closed all day' : label, 'aria-pressed': selectedDay === date,
                   'aria-current': date === today ? 'date' : null, 'data-roster-date': date});
             })) : null,
           this.rosterOpen ? h('div', {
@@ -913,10 +921,12 @@ export default {
             h('table', [
               h('caption', `Version v${roster.version}`),
               h('thead', [h('tr', [h('th', {scope: 'col'}, [h('span', 'Duty / Location')]), ...dates.map(date =>
-                h('th', {key: date, scope: 'col', style: 'white-space: pre-line'}, [h('span', rosterDay(date).replace(' ', '\n'))]))])]),
+                h('th', {key: date, scope: 'col', style: 'white-space: pre-line'}, [
+                  h('span', rosterDay(date).replace(' ', '\n') + (closedDates.has(date) ? '\nClosed all day' : '')),
+                ]))])]),
               h('tbody', roster.rows.map(row => h('tr', {key: row.post + row.seatIndex}, [
                 h('th', {scope: 'row'}, row.variableContext ? (row.postLabel || s.posts[row.post]) :
-                  commonTime ? [row.displayLabel] : [row.displayLabel, h('br'), `${row.serviceStart}–${row.serviceEnd}`]),
+                  commonTime || allClosed ? [row.displayLabel] : [row.displayLabel, h('br'), `${row.serviceStart}–${row.serviceEnd}`]),
                 ...roster.dates.map(date => h('td', {key: date, 'aria-label': this.cell(row, date)?.state === 'day_closed' ? 'Closed all day' : null}, [
                   this.cellText(row, date), this.cellContext(row, date) ? h('small', {class: 'member-live-muted', style: 'display:block'}, this.cellContext(row, date)) : null,
                 ])),

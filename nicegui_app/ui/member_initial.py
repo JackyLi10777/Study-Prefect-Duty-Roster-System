@@ -109,24 +109,29 @@ def render(snapshot, wording, *, shell_navigation=False):
         if not s["ownDuties"] or any(d["scheduleId"] != roster.get("scheduleId") or d["version"] != roster["version"]
                                       for d in s["ownDuties"]):
             period += f'\n{l["version"]} v{roster["version"]}'
+        closed_dates = {cell['date'] for cell in roster['cells'] if cell['state'] == 'day_closed'}
+        all_closed = closed_dates.issuperset(roster['dates'])
         times = {(row['serviceStart'], row['serviceEnd']) for row in roster['rows'] if not row.get('variableContext')}
         common = len(times) == 1 and not any(row.get('variableContext') for row in roster['rows'])
         period_time = '–'.join(next(iter(times))) if common else ''
+        time_label = 'Service time on open days' if closed_dates else 'Service time'
         parts += ['<div data-testid="member-latest-roster">',
                   '<p class="member-live-muted" style="white-space:pre-line" data-testid="member-roster-period">'
                   + text(period) + '</p>',
                   f'<details data-b-roster><summary>{text(l["viewRoster"])}</summary><p class="member-live-muted">{text(l["distribution"])}</p>',
-                  f'<p class="member-roster-time">Service time {text(period_time)}</p>' if common else '',
+                  f'<p class="member-roster-time">{time_label} {text(period_time)}</p>' if common and not all_closed else '',
                   f'<div class="member-live-table" tabindex="0" aria-label="{attr(l["roster"])}"><table>',
                   f'<caption>Version v{text(roster["version"])}</caption><thead><tr><th scope="col">Duty / Location</th>',
-                  *[f'<th scope="col" data-day="{attr(value)}">{text(roster_day(value))}</th>' for value in roster["dates"]], '</tr></thead><tbody>']
+                  *[f'<th scope="col" data-day="{attr(value)}">{text(roster_day(value))}'
+                    f'{"<br>Closed all day" if value in closed_dates else ""}</th>' for value in roster["dates"]],
+                  '</tr></thead><tbody>']
         by_seat = {(c["date"], c["post"], c["seatIndex"]): c for c in roster["cells"]}
         for row in roster["rows"]:
             if row.get('variableContext'):
                 heading = text(row.get("postLabel") or s["posts"][row["post"]])
             else:
                 heading = text(row["displayLabel"])
-                if not common:
+                if not common and not all_closed:
                     heading += f'<br>{text(row["serviceStart"])}–{text(row["serviceEnd"])}'
             parts.append(f'<tr><th scope="row">{heading}</th>')
             for day_key in roster["dates"]:
@@ -134,7 +139,8 @@ def render(snapshot, wording, *, shell_navigation=False):
                 state = cell['state'] if cell else None
                 value = (cell['name'] + (' *' if cell.get('exception') else '') if state == 'assigned' else
                          {'vacant': 'Vacant', 'business_closed': 'Closed', 'unavailable': 'Unavailable'}.get(state, ''))
-                context = cell.get('context') if cell and cell['state'] != 'not_applicable' and row.get('variableContext') else None
+                context = (cell.get('context') if cell and row.get('variableContext')
+                           and state not in ('not_applicable', 'day_closed') else None)
                 detail = (f'<small class="member-live-muted" style="display:block">{text(context["displayLabel"])} · '
                           f'{text(context["serviceStart"])}–{text(context["serviceEnd"])}</small>') if context else ''
                 label = ' aria-label="Closed all day"' if state == 'day_closed' else ''
