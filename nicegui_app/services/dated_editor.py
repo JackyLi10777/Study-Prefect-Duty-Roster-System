@@ -2,7 +2,7 @@
 from dataclasses import dataclass, field
 from uuid import uuid4
 
-from roster_core.schedule_draft import edit_draft
+from roster_core.schedule_draft import stage_draft
 from roster_core.dated_draft import canonical_locks, DraftLockError
 from nicegui_app.services.dated_draft_types import DatedDraftSnapshot
 from nicegui_app.services.workflow_types import WorkflowError
@@ -40,7 +40,7 @@ class DatedEditor:
     def _apply(self, changes, *, candidates=None, locks=None):
         people = {person.id: person for person in self.snapshot.draft.people}
         people.update(self._candidate_people if candidates is None else candidates)
-        return edit_draft(self.snapshot.draft, changes, people=tuple(sorted(people.values(), key=lambda person: person.id)),
+        return stage_draft(self.snapshot.draft, changes, people=tuple(sorted(people.values(), key=lambda person: person.id)),
                           locks=self.locks if locks is None else locks)
 
     def stage_lock(self, key, locked):

@@ -73,14 +73,12 @@ class DatedCalculation:
 
     def calculate(self):
         if self.original is not None:
-            original = self.original
+            inputs = dict(people=self.people, leaves=self.leaves, occupied=self.occupied, locks=self.locks)
+            if self.ordinary_history is not None:
+                inputs["ordinary_history"] = self.ordinary_history
             if self.revised_exceptions is not None:
-                original = revise_exceptions(original, self.revised_exceptions, people=self.people,
-                                             leaves=self.leaves, occupied=self.occupied,
-                                             **({"ordinary_history": self.ordinary_history} if self.ordinary_history is not None else {}))
-            return edit_draft(original, dict(self.changes), people=self.people,
-                              leaves=self.leaves, occupied=self.occupied, locks=self.locks,
-                              **({"ordinary_history": self.ordinary_history} if self.ordinary_history is not None else {})), {}
+                return revise_exceptions(self.original, self.revised_exceptions, changes=dict(self.changes), **inputs), {}
+            return edit_draft(self.original, dict(self.changes), **inputs), {}
         draft = generate_draft(self.reference, self.monday, self.people, exceptions=self.exceptions,
             leaves=self.leaves, occupied=self.occupied, assist_mode=self.assist_mode,
             history_multiplier=self.history_multiplier, previous_assist=dict(self.previous), locked_cells=self.fixed_cells,

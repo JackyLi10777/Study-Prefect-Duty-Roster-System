@@ -1,9 +1,8 @@
 """Lazy proposal comparison; applying stages one undoable page edit, not a save."""
-import hashlib
 from datetime import date
 
 from nicegui import run, ui
-from roster_core.schedule_draft import draft_kind, encode_draft
+from roster_core.schedule_draft import draft_kind
 from roster_core.dated_draft import DraftLockError, WeeklyDraft
 from roster_core.assist_seats import plan_policy
 from roster_policy.configurable import SeatState, row_for_seat
@@ -75,8 +74,7 @@ def open_repair(workflow, editor, receipt, refresh):
             if state["busy"] or editor.saving or not current():
                 status.set_text(L("本頁已改變，請關閉並重新比較。", "The page changed. Close and compare again."))
                 return
-            digest = hashlib.sha256(encode_draft(editor.preview).encode("utf-8")).hexdigest()
-            if digest != preview.result.source_digest:
+            if not preview.matches_editor(editor):
                 status.set_text(L("原安排已改變，請重新比較。", "The source changed. Compare again."))
                 return
             changes = {change.key:change.after.prefect_id for change in proposal.changes}

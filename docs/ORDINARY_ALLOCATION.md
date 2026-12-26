@@ -2,8 +2,8 @@
 
 Head can opt into a saved ordinary-service allocation strategy in the existing
 school-year policy editor or custom weekly form. The setting is versioned with
-the policy, effective-date rules, profiles and templates. An omitted setting
-keeps the previous codec and scheduling path; CP rules remain independent.
+the policy, effective-date rules, profiles and templates. Without a local setting, the usual ranking order applies.
+CP rules remain independent.
 
 ## What the settings mean
 
@@ -65,6 +65,10 @@ keeps the previous codec and scheduling path; CP rules remain independent.
   the person's other published ordinary duties. Each rolling limit keeps the
   number of weeks and maximum set for that duty. A later week can limit a new
   assignment without increasing earlier experience or workload scores.
+  For example, if next week's published roster limits a prefect to one duty
+  over two weeks, reopening a seat this week still respects that limit. This
+  applies to default, fixed, manual and ordered assignments. Withdrawing the
+  later duty or recording non-service frees that capacity.
   The search for people to fill gaps uses the remaining capacity after
   published and locked duties. A partial week does not limit the whole week.
 - Missing dated history is not evidence that somebody has never served. Undated

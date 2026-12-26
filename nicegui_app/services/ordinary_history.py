@@ -5,7 +5,7 @@ from roster_core.assist_seats import plan_policy, plan_rotation, supervisor_hist
 from roster_core.ordinary_allocation import OrdinaryAssignmentFact, OrdinaryHistory
 from roster_core.ordinary_fairness import ordinary_duty_weight
 from roster_core.publication import effective_occupancy, ordinary_contributions
-from roster_policy.configurable import BusinessId, ScheduleMode
+from roster_policy.configurable import BusinessId, ScheduleMode, WeeklyPolicy
 
 
 def fairness_occupancy(publications, *, session=None):
@@ -50,12 +50,27 @@ def capture_ordinary_history(publications, *, exclude=None, session=None):
         and (item.schedule_id.value, item.person_id, item.seat.value) not in exclusions), current_nonservice=own)
 
 
+def has_published_limits(publications):
+    for item in publications:
+        if item.status != "published":
+            continue
+        plan = item.plan
+        for ref in (plan.policy_ref, *(ref for _, ref in getattr(plan, "effective_policies", ()))):
+            if isinstance(ref.policy, WeeklyPolicy) and (rule := ref.policy.allocation) is not None:
+                if rule.history_window == "rolling_weeks" and rule.max_duties_per_period is not None:
+                    return True
+    return False
+
+
 def ordinary_history_arguments(plan, publications, *, exclude=None, effective_policies=(), session=None):
-    """Retain legacy inputs unless this document/date explicitly adopts allocation."""
+    """Recheck other published limits even if the local policy no longer sets one."""
     reference = getattr(plan, "policy_ref", plan)
+    if not isinstance(reference.policy, WeeklyPolicy):
+        return {}
     policies = (reference.policy, *(item.policy for _, item in
         (effective_policies or getattr(plan, "effective_policies", ()))))
-    if not any(getattr(policy, "uses_allocation", False) for policy in policies):
+    if (not any(policy.uses_allocation for policy in policies)
+            and getattr(plan, "ordinary_history", None) is None and not has_published_limits(publications)):
         return {}
     return {"ordinary_history": capture_ordinary_history(publications, exclude=exclude, session=session)}
 
@@ -67,10 +82,10 @@ def ranking_history_arguments(plan, publications, *, seat=None, exclude=None, se
         return args
     rotation = plan_rotation(plan)
     if rotation is not None:
-        skip = getattr(exclude, "value", exclude)
-        current = tuple(pub for pub in publications if pub.identity.value != skip)
+        # Friday counts earlier published days, including this roster's Monday
+        # to Thursday. supervisor_history excludes Friday itself and later duties.
         args["friday_history"] = supervisor_history(
-            rotation, fairness_occupancy(current, session=session), plan.schedule.dates[-1])
+            rotation, fairness_occupancy(publications, session=session), plan.schedule.dates[-1])
     return args
 
 

@@ -7,14 +7,27 @@ def draft_kind(draft):
     return "custom" if draft.custom is not None else draft.schedule.mode.value
 
 
-def validate_draft(draft):
-    return cp.validate_cp_draft(draft) if isinstance(draft, cp.CpDraft) else weekly.validate_draft(draft)
+def validate_draft(draft, *, live_limits=False):
+    return cp.validate_cp_draft(draft) if isinstance(draft, cp.CpDraft) else weekly.validate_draft(draft, live_limits=live_limits)
 
 
 def edit_draft(draft, changes, **live_inputs):
     if isinstance(draft, cp.CpDraft):
         live_inputs.pop("ordinary_history", None)
     return cp.edit_cp_draft(draft, changes, **live_inputs) if isinstance(draft, cp.CpDraft) else weekly.edit_draft(draft, changes, **live_inputs)
+
+
+def stage_draft(draft, changes, *, people=None, locks=None):
+    """Check a page edit locally. Other publications may have changed since this snapshot."""
+    if not changes and (locks is None or locks == draft.locks) and people is None:
+        return draft
+    history = getattr(draft, "ordinary_history", None)
+    if history is not None and history.facts:
+        from dataclasses import replace
+        # Keep the roster's own limits and non-service corrections. Live candidate,
+        # repair and save operations obtain current facts from the service.
+        history = replace(history, facts=())
+    return edit_draft(draft, changes, people=people, locks=locks, ordinary_history=history)
 
 
 def encode_draft(draft):
