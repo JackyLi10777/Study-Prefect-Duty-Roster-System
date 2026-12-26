@@ -51,16 +51,15 @@ def validate_confirmation(workflow, session, request, document, current):
 
 
 def validate_existing_duty(workflow, session, current):
-    from nicegui_app.services.ordinary_history import ordinary_history_arguments
     # Reuse core final-state validation without manufacturing a changed version.
     # Existing published retention/weekday consent remains scoped to its duty.
-    people, leaves, occupied = workflow._publication_inputs(session, current.plan, exclude=current.identity)
+    people, leaves, occupied, history_args = workflow._correction_inputs(session, current)
     from roster_core.publication import continuing_questionnaire_people
     people = continuing_questionnaire_people(current, {}, people)
     from nicegui_app.persistence.member_retention import current_retentions
     plan = replace(current.plan, retained_weekdays=current_retentions(session, current))
     edit_draft(plan, {}, people=people, leaves=leaves, occupied=occupied,
-        **ordinary_history_arguments(plan, workflow._current_publications(session), exclude=current.identity, session=session))
+        **history_args)
 
 
 def record_confirmation(session, request, current, *, actor_id, command_id, now, policy):

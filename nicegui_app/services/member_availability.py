@@ -582,11 +582,12 @@ class MemberAvailability(DatedAvailabilityMixin, HeadDatedAvailabilityMixin):
         if assignment not in preview["affected"]:
             raise WorkflowConflictError("Choose an affected assignment from the current preview.")
         current = self.workflow._read_publication(session, PublicationId(normalized["scheduleId"]))
-        people, leaves, occupied = self.workflow._publication_inputs(session, current.plan, exclude=current.identity)
+        publications = self.workflow._current_publications(session)
+        people, leaves, occupied = self.workflow._publication_inputs(session, current.plan, exclude=current.identity, publications=publications)
         retained = current_retentions(session, current)
         seat = SeatKey(date.fromisoformat(normalized["date"]), parse_business_id(normalized["post"]), normalized["seatIndex"])
         result = publication_candidate_review(current, seat, people=people, leaves=leaves, occupied=occupied, retained_weekdays=retained,
-            **ranking_history_arguments(current.plan, self.workflow._current_publications(session),
+            **ranking_history_arguments(current.plan, publications,
                                         exclude=current.identity, seat=seat, session=session))
         return {"eligible": tuple({"id": item.id, "name": item.name} for item in result.eligible if item.id != person.id),
             "excluded": tuple({"id": item.person.id, "name": item.person.name, "reasons": item.reasons} for item in result.excluded),

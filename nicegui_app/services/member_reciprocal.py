@@ -1,5 +1,4 @@
 """First reciprocal leg and private linked obligation, using member transaction owners."""
-from nicegui_app.services.ordinary_history import ordinary_history_arguments
 import json
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import aliased
@@ -138,7 +137,7 @@ class MemberReciprocal(MemberExchanges):
         timing = window([old], policy, self.workflow._now())
         if timing["closed"]:
             raise WorkflowConflictError("The first-cover application cutoff passed.")
-        people, leaves, occupied = self.workflow._publication_inputs(session, current.plan, exclude=current.identity)
+        people, leaves, occupied, history_args = self.workflow._correction_inputs(session, current)
         receiver = next((item for item in people if item.id == recipient_id), None)
         if receiver is None:
             raise ValueError("The chosen counterpart is no longer eligible.")
@@ -153,7 +152,7 @@ class MemberReciprocal(MemberExchanges):
             request_id="00000000-0000-0000-0000-000000000000", proposal_digest="0"*64)
         proposed = correct_publication(current, {source: recipient_id}, people=people, leaves=leaves, occupied=occupied,
             retained_weekdays=current_retentions(session, current), weekday_consents=grants,
-            reason="Read-only reciprocal first-cover proposal", command_id="reciprocal-preview", **ordinary_history_arguments(current.plan, self.workflow._current_publications(session), exclude=current.identity, session=session))
+            reason="Read-only reciprocal first-cover proposal", command_id="reciprocal-preview", **history_args)
         value = {"kind": "RECIPROCAL_COVER", "scheduleId": identity, "publicationVersion": current.version,
             "policyRevision": revision, "before": [old], "after": [assignment(proposed, source)],
             "recipientPersonId": recipient_id, "returnTerms": bounds.value(), **reviewed_exceptions(scopes, people),

@@ -2,7 +2,6 @@
 
 A validated proposal is never consent, Head approval or publication authority.
 """
-from nicegui_app.services.ordinary_history import ordinary_history_arguments
 from roster_policy.configurable import parse_business_id
 import hashlib
 import json
@@ -194,7 +193,7 @@ def proposed_correction(workflow, session, request, current, document, *, comman
         return prepare_reversal(workflow, session, current, document, request_id=request.id, command_id=command_id)
     if document.get("kind") == "RECIPROCAL_WAIVER":
         return None  # No assignment changes; never construct a fake publication.
-    people, leaves, occupied = workflow._publication_inputs(session, current.plan, exclude=current.identity)
+    people, leaves, occupied, history_args = workflow._correction_inputs(session, current)
     requested = document.get("oneOffRequested", [])
     _, scopes = receiving_scopes(document)
     available = {person.id: person for person in people}
@@ -208,4 +207,4 @@ def proposed_correction(workflow, session, request, current, document, *, comman
     changes = {seat(seat_value(item)): item["personId"] for item in document["after"]}
     return correct_publication(current, changes, reason="Bilateral member exchange", command_id=command_id,
         people=people, leaves=leaves, occupied=occupied, retained_weekdays=current_retentions(session, current), weekday_consents=granted,
-        **ordinary_history_arguments(current.plan, workflow._current_publications(session), exclude=current.identity, session=session))
+        **history_args)

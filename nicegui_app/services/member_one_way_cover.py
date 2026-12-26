@@ -1,5 +1,4 @@
 """True one-way member cover: one effective duty, no return obligation."""
-from nicegui_app.services.ordinary_history import ordinary_history_arguments
 from roster_core.command_identity import normalize_command_id
 from roster_core.exchange_time import window
 from roster_core.publication import correct_publication, encode_publication
@@ -43,7 +42,7 @@ class MemberOneWayCover(MemberReciprocal):
         timing = window([old], policy, self.workflow._now())
         if timing["closed"]:
             raise WorkflowConflictError("The one-way cover cutoff passed.")
-        people, leaves, occupied = self.workflow._publication_inputs(session, current.plan, exclude=current.identity)
+        people, leaves, occupied, history_args = self.workflow._correction_inputs(session, current)
         receiver = next((item for item in people if item.id == recipient_id), None)
         if receiver is None:
             raise ValueError("The chosen counterpart is no longer eligible.")
@@ -55,7 +54,7 @@ class MemberOneWayCover(MemberReciprocal):
             request_id="00000000-0000-0000-0000-000000000000", proposal_digest="0" * 64)
         proposed = correct_publication(current, {source: recipient_id}, people=people, leaves=leaves, occupied=occupied,
             retained_weekdays=current_retentions(session, current), weekday_consents=grants,
-            reason="Read-only one-way cover proposal", command_id="one-way-preview", **ordinary_history_arguments(current.plan, self.workflow._current_publications(session), exclude=current.identity, session=session))
+            reason="Read-only one-way cover proposal", command_id="one-way-preview", **history_args)
         value = {"kind": "ONE_WAY_COVER", "selfServicePolicyVersion": 2, "scheduleId": identity,
             "publicationVersion": current.version, "policyRevision": revision, "before": [old],
             "after": [assignment(proposed, source)], "recipientPersonId": recipient_id,
