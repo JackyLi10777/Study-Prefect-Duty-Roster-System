@@ -80,6 +80,48 @@ ALPHA = StudentRow(2, '合成學生甲', '4A', 'roster.demo01@syss.edu.hk')
 BETA = StudentRow(3, '合成學生乙', '5B', 'roster.demo02@syss.edu.hk')
 
 
+def test_reader_activation_from_login_preserves_review_and_history(setup, head_collection):
+    import json
+    from nicegui_app.persistence.database import database_readiness
+    from nicegui_app.persistence.models import TeacherReaderRevisionRecord
+    from nicegui_app.services.member_portal import activation_review
+    from nicegui_app.services.teacher_readers import validate
+    from roster_core.command_identity import operation_fingerprint
+
+    workflow, head, _ = head_collection
+    teachers = head.teacher_readers()
+    email = 'roster-reader@example.test'
+    review = teachers.preview(str(uuid4()), expected_version=0, action='grant', name='合成老師',
+                              email=email, target_account_id=None, reason='')
+    grant = teachers.apply(review=review['review'], fingerprint=review['fingerprint'], confirmed=True,
+                           command_id='prepare-teacher')
+    reader = setup[3](email)
+    intent = dict(command_id='activate-teacher', expected_registration=activation_review(reader.status()))
+    assert intent['expected_registration'] == 'reader'
+    reader.activate(**intent)
+    assert database_readiness(workflow.database_path) == 'ok'
+    assert reader.activate(**intent)['replayed'] is True
+    assert reader.teacher_readers().snapshot()['publications'] == []
+    with pytest.raises(PermissionError):
+        reader.my_duties()
+
+    with workflow._session() as session:
+        record = session.get(TeacherReaderRevisionRecord, (grant['readerId'], 2))
+        proof = json.loads(record.document)
+        payload = proof['payload']
+        assert payload == {'actor': member_subject(email), 'registration': 'reader'}
+        # Older web activations recorded the actor alone, despite the reviewed command.
+        del payload['registration']
+        record.document = json.dumps(proof)
+        session.flush()
+        validate(session)
+        command = session.get(OperationCommandRecord, intent['command_id'])
+        command.request_fingerprint = operation_fingerprint('member_activated', {**payload, 'registration': 'member'})
+        session.flush()
+        with pytest.raises(WorkflowConflictError):
+            validate(session)
+
+
 def prepare(head_collection):
     workflow, head, service = head_collection
     year = service.head_collections()['yearStart']

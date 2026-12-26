@@ -208,7 +208,7 @@ function teamDistribution(team, labels) {
 
 // Reads only. No mutation, consent, or command retry is performed by this clock.
 export default {
-  props: {initial: Object, labels: Object, home: Boolean, presentation: String, trialNavigation: Boolean, shellNavigation: Boolean, noticePublication: String, initialNotice: Object},
+  props: {initial: Object, labels: Object, home: Boolean, presentation: String, trialNavigation: Boolean, shellNavigation: Boolean, shareOrigin: String, noticePublication: String, initialNotice: Object},
   emits: ["refresh", "calendar", "duty_concern", "share_roster"],
   data() {return {snapshot: this.initial, state: "ok", sequence: 0, inFlight: false,
     dutyView: "list", calendarMonth: null, calendarDate: null, calendarSnapshot: null, calendarState: "idle", calendarSequence: 0, calendarPending: false, calendarQueued: false,
@@ -681,13 +681,38 @@ export default {
       if (!roster) return;
       this.captionNotice = '';
       const title = this.noticeRequested ? this.labels.noticeRoster : this.labels.roster;
-      const path = this.noticeRequested ? `/members?publication=${encodeURIComponent(this.noticePublication)}` : '/members';
-      this.caption = `${title}\n${dutyPeriodText(roster.dates, this.labels.locale).replaceAll(' · ', '\n')}\nv${roster.version} · ${this.labels.captionSnapshot}: ${referenceTimeText(this.snapshot.referenceTime, this.labels.locale)}\n\n${this.labels.captionPolicy}\n${location.origin}${path}`;
+      const link = this.shareOrigin && roster.scheduleId
+        ? `\n${this.shareOrigin}/members?publication=${encodeURIComponent(roster.scheduleId)}` : '';
+      this.caption = `${title}\n${dutyPeriodText(roster.dates, this.labels.locale).replaceAll(' · ', '\n')}\nv${roster.version} · ${this.labels.captionSnapshot}: ${referenceTimeText(this.snapshot.referenceTime, this.labels.locale)}\n\n${this.labels.captionPolicy}${link}`;
+    },
+    toggleCaption() {
+      if (this.caption) {
+        this.caption = this.captionNotice = '';
+        return;
+      }
+      this.prepareCaption();
+      this.$nextTick(() => {
+        const field = this.$refs.caption;
+        if (!field) return;
+        field.style.height = (field.scrollHeight + field.offsetHeight - field.clientHeight) + 'px';
+        this.$refs.message.scrollIntoView({block: 'nearest'});
+      });
     },
     async copyCaption() {
       if (!this.caption || this.state !== 'ok' || !displayedRoster(this)) return;
-      try {await navigator.clipboard.writeText(this.caption); this.captionNotice = this.labels.captionCopied;}
-      catch {this.captionNotice = this.labels.captionCopyFailed; this.$refs.caption?.focus(); this.$refs.caption?.select();}
+      const message = this.caption;
+      try {
+        await navigator.clipboard.writeText(message);
+        if (this.caption === message) this.captionNotice = this.labels.captionCopied;
+      } catch {
+        if (this.caption !== message) return;
+        this.captionNotice = this.labels.captionCopyFailed;
+        this.$nextTick(() => {
+          this.$refs.caption?.focus();
+          this.$refs.caption?.select();
+          this.$refs.message?.scrollIntoView({block: 'nearest'});
+        });
+      }
     },
     cellText(row, date) {
       const c = this.cell(row, date);
@@ -843,11 +868,15 @@ export default {
           ]) : null,
           s.head ? button(l.shareRoster, () => this.$emit('share_roster', [roster.scheduleId, roster.version]),
             {disabled: state !== 'ok', 'data-testid': 'head-share-image'}) :
-            button(l.caption, this.prepareCaption, {disabled: state !== 'ok' || !s.referenceTime, 'data-testid': 'group-caption-prepare'}),
-          this.caption ? h('div', [
-            h('label', [l.caption, h('textarea', {ref: 'caption', value: this.caption, readonly: true, rows: '7', 'data-testid': 'group-caption-text'})]),
-            button(l.captionCopy, this.copyCaption), p(this.captionNotice, {role: 'status'}),
-          ]) : null,
+            h('div', {ref: 'message', class: 'member-group-message'}, [
+              button(this.caption ? l.hideCaption : l.caption, this.toggleCaption, {
+                'aria-expanded': !!this.caption, disabled: !this.caption && (state !== 'ok' || !s.referenceTime),
+                'data-testid': 'group-caption-prepare'}),
+              this.caption ? button(l.captionCopy, this.copyCaption, {disabled: state !== 'ok', 'data-testid': 'group-caption-copy'}) : null,
+              this.caption ? h('span', {role: 'status'}, this.captionNotice) : null,
+              this.caption ? h('textarea', {ref: 'caption', 'aria-label': l.groupMessage, value: this.caption,
+                readonly: true, rows: 5, 'data-testid': 'group-caption-text'}) : null,
+            ]),
         ]),
       ]) : !this.noticeRequested && s.ownDuties.length ? h('div', {class: 'member-roster-preview'}, [h('h2', l.roster), p(l.noRoster)]) : null,
       !this.shellNavigation && (s.membershipActive || s.requests.length) ? h('section', {class: 'member-task-rail trial-member-secondary member-activity', 'aria-label': l.requests}, [

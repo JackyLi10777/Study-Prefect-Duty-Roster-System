@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
-from urllib.parse import parse_qsl
+from urllib.parse import parse_qsl, urlencode
 from uuid import uuid4
 
 import pytest
@@ -42,7 +42,7 @@ def enter(monkeypatch):
     }
     for name, module in modules.items():
         monkeypatch.setitem(sys.modules, name, module)
-    env = dict(ui=ui, L=lambda zh, en: en, _member_home_support=Mock(),
+    env = dict(ui=ui, urlencode=urlencode, L=lambda zh, en: en, _member_home_support=Mock(),
                date_range_text=lambda start, end: f'{start} – {end}',
                _surface=lambda *a, **kw: nullcontext(Mock(is_deleted=False, _trial_navigation_enabled=True)),
                current_page_context=lambda: context, AccessMode=SimpleNamespace(MEMBER='member'),
@@ -69,6 +69,29 @@ def enter(monkeypatch):
 def test_school_home_uses_current_grant(enter, status, destination):
     ui, portal = enter('start=1', **status)
     ui.run_javascript.assert_called_once_with(f"window.location.replace('{destination}')")
+    portal.home_snapshot.assert_not_called()
+
+
+@pytest.mark.parametrize('reader', [True, False])
+def test_first_sign_in_keeps_the_selected_roster(enter, reader):
+    query = 'publication=ROSTER-' + '1' * 32
+    ui, portal = enter(query, status='eligible', readerPreparation=reader)
+    for caption in ('View this roster', 'Check details again'):
+        href, link = ui.links[caption]
+        assert href == '/members?' + query
+        link.set_visibility.assert_called_once_with(False)
+    portal.activate.assert_not_called()
+
+
+@pytest.mark.parametrize('value, expected', [
+    ('ROSTER-' + '2' * 32, 'ROSTER-' + '2' * 32),
+    ('', ''),
+    ('a&publication=b', ''),
+    ('a%27%23', 'a%27%23'),
+])
+def test_reader_share_selects_one_roster_instead_of_the_latest(enter, value, expected):
+    ui, portal = enter('publication=' + value, status='reader')
+    ui.run_javascript.assert_called_once_with(f"window.location.replace('/members/rosters?identity={expected}')")
     portal.home_snapshot.assert_not_called()
 
 

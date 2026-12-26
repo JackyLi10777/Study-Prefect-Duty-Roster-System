@@ -431,7 +431,7 @@ async def notifications():
                         dates = date_selection_text((duty['date'],)).splitlines()[0]
                         time_range = f"{duty['serviceStart']}–{duty['serviceEnd']}"
                         caption = ' · '.join(part for part in (dates, time_range, _duty_place(duty)) if part)
-                        destination = '/members?' + urlencode({'publication': duty['scheduleId']}) if trial else '/members'
+                        destination = '/members?' + urlencode({'publication': duty['scheduleId']})
                         guarded_navigation_link(ui.link(caption, destination).classes('min-h-11 break-words').props(
                             'data-testid=notification-duty-reminder'))
             refresh_page = data['page']
@@ -527,7 +527,7 @@ async def notifications():
                                 action_path = InboxOrigin(view, order, data['page'], action_focus, position).task(action_href)
                                 guarded_navigation_link(ui.link(_action_label(item), action_path).classes('min-h-11 font-semibold')
                                     .props(f'data-testid=notification-open-action data-inbox-focus={action_focus} data-inbox-position={position}'))
-                        if trial and publication:
+                        if publication:
                             target = '/members?' + urlencode({'publication': publication['scheduleId']})
                         detail_focus = inbox_focus(item, "detail")
                         detail_path = target if personal else ('/members/reciprocal/' if reciprocal else '/members/exchanges/') + item['requestId']

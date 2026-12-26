@@ -57,7 +57,12 @@ def validate_reader_history(execute):
                 or after['command_id'] != command or before != previous or command in seen):
             raise ValueError('Reader revision chain disagrees.')
         operation, fingerprint, receipt = commands[command]
-        if operation != proof['operation'] or operation_fingerprint(operation, payload) != fingerprint:
+        # Earlier sign-in pages bound 'reader' in the command but stored only the
+        # actor in the revision. Accept that exact pair without rewriting history.
+        matches = operation_fingerprint(operation, payload) == fingerprint
+        if not matches and operation == 'member_activated' and type(payload) is dict and set(payload) == {'actor'}:
+            matches = operation_fingerprint(operation, {**payload, 'registration': 'reader'}) == fingerprint
+        if operation != proof['operation'] or not matches:
             raise ValueError('Reader command binding disagrees.')
         if previous and any(previous[key] != after[key] for key in ('id', 'person_id', 'email', 'mailbox_subject', 'issuer')):
             raise ValueError('Reader identity was silently rebound.')
@@ -87,7 +92,8 @@ def validate_reader_history(execute):
                     or type(after['account_id']) is not str or not after['account_id']
                     or type(verified) is not dict or set(verified) != {'subject', 'issuer', 'providerSubject', 'mailbox', 'loginId'}
                     or verified['issuer'] != after['issuer'] or verified['mailbox'] != after['mailbox_subject']
-                    or payload != {'actor': verified['subject']}
+                    or payload not in ({'actor': verified['subject']},
+                                       {'actor': verified['subject'], 'registration': 'reader'})
                     or receipt != {'status': 'active', **reader_receipt(after)}):
                 raise ValueError('Reader activation lacks verified identity evidence.')
             activated.add(after['account_id'])
