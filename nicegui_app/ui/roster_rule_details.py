@@ -83,7 +83,7 @@ def duty_rule_details(plan, key, *, people=()):
         'fixed_assignment': ('請核對固定及後備人選，或選擇其他合資格風紀。', 'Review the fixed and backup choices or select another eligible prefect.'),
         'rotation_assignment': ('請核對輪值人員，或選擇其他合資格風紀。', 'Review the rotation group or select another eligible prefect.'),
         'no_eligible_person': ('請核對當日可當值情況及資格。', 'Review availability and eligibility for this date.'),
-        'constraints_require_review': ('請核對同日、相鄰日及其他當值安排。', 'Review duties on the same and adjacent dates.'),
+        'constraints_require_review': ('請核對人選的當值安排及次數上限。', 'Check existing duties and assignment limits.'),
         'search_limit': ('自動編排已達搜尋上限。可選人或比較補位方案。', 'Generation reached its search limit. Select a prefect or compare repair options.'),
     }
     if reason in vacancy:

@@ -115,6 +115,30 @@ def set_settings_dirty(root, value: bool, *, policy: bool, parent_dirty=False) -
     }})()""")
 
 
+def supervisor_choice_message(problem):
+    """Read a weekday and seat as an assignment, never as a slash-separated date."""
+    from nicegui_app.ui.date_display import weekday_selection_text
+    from roster_policy import SchoolDay
+    english = current_locale() == EN
+    by_day = {}
+    for day, seat in sorted(problem.seats):
+        by_day.setdefault(day, []).append(seat)
+    groups = {}
+    for day, seats in by_day.items():
+        groups.setdefault(tuple(seats), []).append(SchoolDay(day))
+    lines = []
+    for seats, days in groups.items():
+        numbers = (", " if english else "、").join(
+            f"seat {number}" if english else f"第 {number} 席" for number in seats)
+        lines.append(f"{weekday_selection_text(days)} · {numbers}")
+    if problem.missing:
+        action = "Choose a Duty Supervisor for these duties." if english else "請為以下席位選擇 Duty Supervisor。"
+    else:
+        action = ("Choose another Assistant Head Study Prefect who is available on the day."
+                  if english else "原人選未能當值，請另選當日可當值的助理首席。")
+    return "\n".join([action, *lines])
+
+
 def _operation_error_message(reference: str) -> str:
     return f"{t('operation_error')} {t('error_reference', reference=reference)}"
 
@@ -396,13 +420,7 @@ async def _run_with_progress(
             return _OPERATION_FAILED
         ownership = error if isinstance(error, AssistOwnershipError) else error.__cause__
         if isinstance(ownership, AssistOwnershipError):
-            fields = ", ".join(f"{day + 1}/{seat}" for day, seat in ownership.seats[:10])
-            if len(ownership.seats) > 10:
-                fields += f" (+{len(ownership.seats) - 10})"
-            message = ("請核對 Assist. in charge 的當值日及人數設定：" if current_locale() != EN else
-                       "Review Assist. in charge ownership (weekday / seat): ") + fields
-            message += ("。每格須明確選擇當日可值班的助理首席；原草稿未覆寫。" if current_locale() != EN else
-                        ". Choose an active assistant head available on that weekday for each seat. The saved draft was not overwritten.")
+            message = supervisor_choice_message(ownership)
         elif on_failure is not None:
             # The retained attempt owns its receipt, including an uncertain commit.
             on_failure(error)

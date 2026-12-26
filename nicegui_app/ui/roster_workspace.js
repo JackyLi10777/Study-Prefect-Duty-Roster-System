@@ -1,5 +1,12 @@
 // The browser owns navigation and focus. Only server-acknowledged proposals
 // change roster data; neither component props nor events assert a database save.
+function filterCandidates(people, query, reasons) {
+  const term = query.trim().toLowerCase();
+  if (!term) return people;
+  return people.filter(person => (person.name + " " + person.detail).toLowerCase().includes(term)
+    || (reasons && person.reasons.some(key => reasons[key].toLowerCase().includes(term))));
+}
+
 export default {
   props: {model: Object, labels: Object, readerToday: String, eligibilityLinks: {type: Array, default: () => []}},
   emits: ["workspace-action"],
@@ -37,11 +44,11 @@ export default {
     canLoadCandidates() {
       return this.model.editable && this.interactive(this.activeCell) && this.activeCell.state !== "unavailable";
     },
-    matchingPeople() {const query = this.query.trim().toLocaleLowerCase();
-      return this.people.filter(person => (person.name + " " + person.detail + " " + person.id).toLocaleLowerCase().includes(query));},
+    searchTerm() {return this.query.trim().toLowerCase();},
+    matchingPeople() {return filterCandidates(this.people, this.query);},
     shownPeople() {return this.matchingPeople.slice(0, this.candidateLimit);},
-    matchingExcluded() {const query = this.query.trim().toLocaleLowerCase();
-      return this.excluded.filter(person => (person.name + " " + person.detail + " " + person.id).toLocaleLowerCase().includes(query));},
+    matchingExcluded() {return filterCandidates(this.excluded, this.query, this.labels.reasons);},
+    onlyExcluded() {return !!this.searchTerm && !this.matchingPeople.length && this.matchingExcluded.length > 0;},
     shownExcluded() {return this.matchingExcluded.slice(0, this.excludedLimit);},
     disabled() {return this.model.busy || this.activeAction !== null;},
     posts() {
@@ -83,7 +90,7 @@ export default {
   },
   watch: {
     daily(value) {if (value && this.readerSize) this.$nextTick(() => this.revealReaderDay());},
-    query() {this.candidateLimit = 20; this.excludedLimit = 20;},
+    query() {this.candidateLimit = 20; this.excludedLimit = 20; this.showExcluded = this.onlyExcluded;},
     "model.days"(days) {
       this.hiddenDates = this.hiddenDates.filter(id => days.some(day => day.id === id));
       if (this.hiddenDates.length === days.length) this.hiddenDates = [];
@@ -443,6 +450,7 @@ export default {
       if (sequence !== this.candidateSequence || generation !== this.model.generation || key !== this.selected) return;
       this.candidateStale = stale;
       this.people = people; this.excluded = excluded; this.ruleDetails = rules; this.error = error; this.loading = false;
+      this.showExcluded = this.onlyExcluded;
     },
     stage(person) {if (!this.disabled) this.activeAction = this.emitAction("stage", {person});},
     toggleLock() {if (!this.disabled) this.activeAction = this.emitAction("lock", {locked: !this.activeCell.locked});},
@@ -703,12 +711,15 @@ export default {
                 </template>
               </div>
             <template v-if="model.editable && activeCell.state !== 'unavailable' && !activeCell.locked">
-              <label class="weave-search"><i class="material-icons" aria-hidden="true">search</i>
-                <input v-model="query" type="search" :placeholder="labels.search" :aria-label="labels.search" data-testid="workspace-search" /></label>
+              <div class="weave-search"><i class="material-icons" aria-hidden="true">search</i>
+                <input ref="searchField" v-model="query" type="search" :placeholder="labels.search" :aria-label="labels.search" data-testid="workspace-search" />
+                <button v-if="query" type="button" :aria-label="labels.clearSearch" :title="labels.clearSearch"
+                  @click="query = ''; $refs.searchField.focus()" data-testid="workspace-clear-search"><span class="material-icons" aria-hidden="true">close</span></button>
+              </div>
               <p v-if="loading" role="status" class="weave-note">{{labels.loading}}</p>
               <div v-else-if="!shownPeople.length && !error" class="weave-note" role="status" data-testid="workspace-candidate-empty">
-                <p>{{query.trim() && people.length ? labels.noMatch : labels.empty}}</p>
-                <button v-if="query.trim()" type="button" @click="query = ''" data-testid="workspace-clear-search">{{labels.clearSearch}}</button>
+                <p v-if="searchTerm">{{onlyExcluded ? labels.excludedMatch : labels.noMatch}}</p>
+                <p v-else>{{labels.empty}} {{ruleDetails?.limitNote}}</p>
               </div>
               <div v-else-if="!error" class="weave-candidates">
                 <p v-if="shownPeople[0]?.draftLoad" class="weave-note">{{labels.draftLoadScope}}</p>
@@ -721,17 +732,19 @@ export default {
                 </button>
                 <button v-if="matchingPeople.length > candidateLimit" type="button" @click="candidateLimit += 20">{{labels.more}} · {{candidateLimit}} / {{matchingPeople.length}}</button>
               </div>
-              <details v-if="!loading && !error && matchingExcluded.length" class="weave-excluded" @toggle="showExcluded = $event.target.open" data-testid="workspace-excluded">
-                <summary>{{labels.excluded}} · {{matchingExcluded.length}}</summary>
-                <div v-if="showExcluded">
-                  <p class="weave-note">{{labels.eligibilityHint}}</p>
-                  <a v-for="link in eligibilityLinks" :key="link.href" :href="link.href" target="_blank" rel="noopener"
-                    @click="eligibilityReview = true" :title="labels.eligibilityNewTab" data-testid="workspace-eligibility-link">{{link.label}} ↗</a>
-                  <button v-if="eligibilityLinks.length" type="button" class="weave-text-action"
-                    :disabled="disabled" @click="retry" data-testid="workspace-reload-eligibility">{{labels.retry}}</button>
+              <details v-if="!loading && !error && matchingExcluded.length" class="weave-excluded" :open="showExcluded" @toggle="showExcluded = $event.target.open" data-testid="workspace-excluded">
+                <summary>{{labels.excluded}} · {{matchingExcluded.length}}<template v-if="searchTerm"> / {{excluded.length}}</template></summary>
+                <div v-if="showExcluded" class="weave-reasons">
                   <div v-for="person in shownExcluded" :key="person.id" class="weave-excluded-person" :data-testid="'workspace-excluded-' + person.id">
                     <strong>{{person.name}}</strong><span v-if="person.detail">{{person.detail}}</span>
                     <ul><li v-for="reason in person.reasons" :key="reason">{{labels.reasons[reason]}}</li></ul>
+                  </div>
+                  <div v-if="eligibilityLinks.length" class="weave-eligibility-tools" :class="{'weave-before-results': !searchTerm}">
+                    <p v-if="!searchTerm" class="weave-note">{{labels.eligibilityHint}}</p>
+                    <a v-for="link in eligibilityLinks" :key="link.href" :href="link.href" target="_blank" rel="noopener"
+                      @click="eligibilityReview = true" :title="labels.eligibilityNewTab" data-testid="workspace-eligibility-link">{{link.label}} ↗</a>
+                    <button type="button" class="weave-text-action"
+                      :disabled="disabled" @click="retry" data-testid="workspace-reload-eligibility">{{labels.retry}}</button>
                   </div>
                   <button v-if="matchingExcluded.length > excludedLimit" type="button" @click="excludedLimit += 20">{{labels.more}} · {{excludedLimit}} / {{matchingExcluded.length}}</button>
                 </div>

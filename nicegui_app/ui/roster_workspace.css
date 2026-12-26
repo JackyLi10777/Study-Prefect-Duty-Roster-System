@@ -86,16 +86,23 @@
 .weave-search {display:block;position:relative;margin-bottom:10px}
 .weave-search i {position:absolute;left:8px;top:50%;transform:translateY(-50%);pointer-events:none}
 .weave-search input {box-sizing:border-box;width:100%;min-width:0;min-height:46px;border:1px solid var(--weave-line);border-radius:7px;padding:0 8px 0 34px;background:transparent;color:inherit;font-size:16px}
+.weave-search input:not(:placeholder-shown) {padding-right:46px}
+.weave-search input::-webkit-search-cancel-button {display:none}
+.weave-search button {position:absolute;right:1px;top:1px;width:44px;height:44px;display:grid;place-items:center;padding:0}
+.weave-reasons {display:flex;flex-direction:column}
+.weave-eligibility-tools {display:flex;flex-wrap:wrap;align-items:center;column-gap:10px}
+.weave-eligibility-tools a {display:inline-flex;align-items:center;min-height:44px}
+.weave-eligibility-tools.weave-before-results {order:-1}
 .weave-candidates {max-height:270px;overflow:auto}
 .weave-candidates button {display:grid;grid-template-columns:1fr auto;width:100%;text-align:left;padding:9px 8px}
 .weave-candidates strong {font-weight:550;font-size:15px}
 .weave-candidates span {grid-column:1;font-size:12px;color:var(--weave-muted)}
 .weave-candidates i {grid-column:2;grid-row:1/3;align-self:center;color:var(--weave-blue)}
-.weave-excluded {border-top:1px solid var(--weave-line);margin-top:8px;font-size:13px}
-.weave-excluded summary {cursor:pointer;min-height:44px;padding:12px 0;box-sizing:border-box}
+.weave-excluded {margin-top:8px;font-size:13px}
 .weave-excluded-person {padding:10px 0;border-top:1px solid var(--weave-line);overflow-wrap:anywhere}
-.weave-excluded-person strong,.weave-excluded-person span {display:block}
-.weave-excluded-person span,.weave-excluded-person li {color:var(--weave-muted);font-size:12px}
+.weave-excluded-person strong {font-size:14px;font-weight:600}
+.weave-excluded-person span {margin-inline-start:8px}
+.weave-excluded-person span,.weave-excluded-person li {color:var(--weave-muted);font-size:13px}
 .weave-excluded-person ul {padding-left:18px;margin:5px 0}
 .weave-edit-actions {display:flex;gap:8px;border-top:1px solid var(--weave-line);padding-top:12px;margin-top:12px}
 .weave-edit-actions button {font-size:13px;padding:6px 8px;border:1px solid var(--weave-line);flex:1}
@@ -118,9 +125,6 @@
 .sy-dated-work:has(.weave-workspace) {gap:10px}
 .weave-edit-tools {display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin-bottom:10px}
 .workbench-controls .weave-edit-tools .weave-view-switch button {padding-inline:var(--sy-space-2)}
-.weave-edit-tools .weave-view-filters:not([open]) {padding:0 10px}
-.workbench-controls .weave-edit-tools .weave-view-filters {padding:0;border:0}
-.weave-edit-tools .weave-view-filters summary {min-height:44px;line-height:24px;padding:10px 0}
 .weave-edit-tools .weave-view-filters[open] {flex-basis:100%}
 .weave-edit-tools>.weave-note {order:1;margin:0}
 .weave-edit-tools .weave-range-tools {padding:0}
@@ -153,8 +157,7 @@
 .weave-batch-content ul {max-height:min(48dvh,340px);overflow:auto;list-style:none;padding:0;margin:10px 0}
 .weave-batch-content li {padding:9px 0;border-top:1px solid var(--weave-line)}
 .weave-batch-content li small {display:block;color:var(--weave-muted)}
-.weave-view-filters {padding:8px 12px;border:1px solid var(--weave-line);border-radius:8px}
-.weave-view-filters summary {cursor:pointer;min-height:32px;padding:5px 0;font-weight:650}
+.weave-view-filters {min-width:0;max-width:100%}
 .weave-view-filters fieldset {min-width:0;margin:8px 0;padding:4px 0;border:0}
 .weave-filter-choices {display:flex;flex-wrap:wrap;gap:4px 16px;max-height:12rem;overflow:auto;overscroll-behavior:contain}
 .weave-view-filters legend {color:var(--weave-muted);font-size:13px}
