@@ -680,8 +680,11 @@ class MemberPortal(StudyWorkAccess):
         with self._workflow._session() as session:
             self._workflow._begin_consistent_read(session)
             actor = resolve_actor(session, self._guard(), require_team=False)
+            from roster_core.publication import PublicationRead
+            documents = PublicationRead()
+            contexts = publication_notice_contexts(session, documents=documents)
             return project_publication_duties(self._workflow, session, actor, set(schedule_ids),
-                                               publication_notice_contexts(session), include_roster=include_roster,
+                                               contexts, documents=documents, include_roster=include_roster,
                                                landing=landing)
 
     def home_revision(self):

@@ -126,7 +126,7 @@ def _validate_event(payload, previous, value, read_policy):
         raise ValueError('Publication-notice recipients do not match the frozen audience and changed owners.')
 
 
-def validate_history(execute, *, include_template_text=False):
+def validate_history(execute, *, include_template_text=False, documents=None):
     """Validate both directions, including complete event/notice removal.
 
     Membership authority is frozen at commit. Today's mutable membership or
@@ -141,9 +141,14 @@ def validate_history(execute, *, include_template_text=False):
             decoded_policies[revision] = decode_policy(policies[revision])
         return decoded_policies[revision]
 
+    current = {schedule: version for schedule, version in execute('SELECT schedule_id,version FROM publication_current')}
     publications, previous = {}, {}
     for schedule, version, document, command, created, operation, status, receipt in execute(PUBLICATION_QUERY):
-        value, canonical = decode_publication_with_canonical(document)
+        # The projection reads just the current row and its immediate predecessor.
+        if documents is not None and type(version) is int and current.get(schedule) in (version, version + 1):
+            value, canonical = documents.capture(document)
+        else:
+            value, canonical = decode_publication_with_canonical(document)
         result = _json(receipt)
         if (value.identity.value != schedule or value.version != version or value.command_id != command
                 or canonical != document or operation != 'publication_' + value.operation
@@ -173,7 +178,6 @@ def validate_history(execute, *, include_template_text=False):
         expected_notices.update((event_id, person, payload['kind'], command, created) for person in payload['recipients'])
     if events != set(publications):
         raise ValueError('Publication-notice history is incomplete.')
-    current = {schedule: version for schedule, version in execute('SELECT schedule_id,version FROM publication_current')}
     if current != {identity: value.version for identity, value in previous.items()}:
         raise ValueError('Publication-notice current reference is inconsistent.')
     actual = set()

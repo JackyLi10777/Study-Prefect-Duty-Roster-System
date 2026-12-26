@@ -360,7 +360,7 @@ def read_duty_concern(portal, identity, seat, version):
         return {"status": "ok", "duty": duty, "email": contact['email'] if contact else None}
 
 
-def project_publication_duties(workflow, session, actor, schedules, contexts, *, include_roster=False, landing=False):
+def project_publication_duties(workflow, session, actor, schedules, contexts, *, documents=None, include_roster=False, landing=False):
     """Inbox reads require a personal notice. A link can also open the team's home roster."""
     result = {identity: dict(scheduleId=identity, status="unavailable", version=None, dates=[], duties=[])
               for identity in schedules}
@@ -373,7 +373,13 @@ def project_publication_duties(workflow, session, actor, schedules, contexts, *,
             visible.add(current[0])
     if not visible:
         return result
-    publications = [workflow._read_publication(session, PublicationId(identity)) for identity in sorted(visible)]
+    identities = tuple(PublicationId(identity) for identity in sorted(visible))
+    if len(identities) == 1:
+        publications = (workflow._read_publication(session, identities[0], documents=documents),)
+    else:
+        publications = workflow._read_publication_rows(session, identities=identities, documents=documents)
+        if tuple(pub.identity for pub in publications) != identities:
+            raise WorkflowConflictError("A requested publication is missing from the current roster history.")
     occupied = session.scalars(select(PublicationOccupancyRecord).where(
         PublicationOccupancyRecord.person_id == actor.person.id,
         PublicationOccupancyRecord.schedule_id.in_(visible))).all()

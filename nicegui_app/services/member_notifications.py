@@ -81,10 +81,11 @@ def _validate_history(session):
         raise WorkflowConflictError('Personal notification state needs recovery review.') from error
 
 
-def publication_notice_contexts(session, *, include_template_text=False):
+def publication_notice_contexts(session, *, include_template_text=False, documents=None):
     from nicegui_app.persistence.publication_notices import validate_history
     try:
-        return validate_history(lambda statement: session.execute(text(statement)), include_template_text=include_template_text)
+        return validate_history(lambda statement: session.execute(text(statement)), include_template_text=include_template_text,
+                                documents=documents)
     except (ValueError, TypeError, KeyError, AttributeError) as error:
         raise WorkflowConflictError('Publication notification evidence needs recovery review.') from error
 
@@ -196,7 +197,9 @@ class MemberNotifications:
                     if receipt['allowed'] and any(day.get('restrictionCount') and day['date'] in change['dates']
                                                   for day in own['calendar']):
                         change['restrictionsRetained'] = True
-            contexts = publication_notice_contexts(session, include_template_text=True)
+            from roster_core.publication import PublicationRead
+            documents = PublicationRead() if with_current_duties or show_duty_reminders else None
+            contexts = publication_notice_contexts(session, include_template_text=True, documents=documents)
             publication_items = [(item, contexts[item['requestId']]) for item in items
                                  if item['scope'] == 'person' and item['requestId'] in contexts]
             schedules = {reference['scheduleId'] for _, reference in publication_items}
@@ -222,7 +225,7 @@ class MemberNotifications:
                 from nicegui_app.services.member_home import project_publication_duties
                 try:
                     scoped = (schedules if with_current_duties else set()) | reminder_schedules
-                    duties = project_publication_duties(self.workflow, session, actor, scoped, contexts)
+                    duties = project_publication_duties(self.workflow, session, actor, scoped, contexts, documents=documents)
                 except (ValueError, SQLAlchemyError):
                     # The notices were read successfully. Keep their history and
                     # offer a read retry; never turn an unverifiable index into empty duties.

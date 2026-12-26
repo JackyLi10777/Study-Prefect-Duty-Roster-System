@@ -415,7 +415,11 @@ def test_listed_prefect_keeps_confirmed_days_while_a_change_is_pending(setup, he
     member = setup[3](BETA.email)
     activate(member, registry.identifier)
     identity = issued.identity.value
-    linked = member.publication_landing(identity)
+    from unittest.mock import patch
+    from roster_core import publication
+    with patch.object(publication, '_decode_publication', wraps=publication._decode_publication) as decode:
+        linked = member.publication_landing(identity)
+    assert decode.call_count == 1  # Notice checks and the team link share the same revision.
     assert linked['status'] == 'empty' and linked['duties'] == []
     assert linked['roster'] == member.home_snapshot()['latestPublishedRoster']
     assert member.publication_duties([identity])[identity]['status'] == 'unavailable'

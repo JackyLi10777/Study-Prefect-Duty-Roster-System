@@ -4,7 +4,7 @@ import hashlib
 import logging
 from pathlib import Path
 
-from sqlalchemy import delete, select, text, tuple_
+from sqlalchemy import bindparam, delete, select, text, tuple_
 
 from roster_core.command_identity import normalize_command_id
 from roster_core.dated_draft import DutyCommitment
@@ -179,7 +179,7 @@ class PublicationWorkflowMixin:
             raise WorkflowError("Publication series or revision was not found.")
         return values[0]
 
-    def _read_publication_rows(self, session, *, identity=None, version=None, documents=None):
+    def _read_publication_rows(self, session, *, identity=None, identities=None, version=None, documents=None):
         """One bounded join over requested/current versions, not an N+1 history walk.
 
         Full historical integrity belongs to startup, backup and restore. Normal
@@ -211,12 +211,17 @@ class PublicationWorkflowMixin:
         if identity is not None:
             query += " WHERE s.schedule_id=:identity"
             params["identity"] = identity.value
-        query += " ORDER BY s.schedule_id"
+        elif identities is not None:
+            query += " WHERE s.schedule_id IN :identities"
+            params["identities"] = tuple(item.value for item in identities)
+        statement = text(query + " ORDER BY s.schedule_id")
+        if "identities" in params:
+            statement = statement.bindparams(bindparam("identities", expanding=True))
         decode_pair = documents.publication if documents is not None else decode_publication_and_source
         decode_previous = documents.previous if documents is not None else decode_publication
         values = []
         frozen_policy_refs = {}
-        for row in session.execute(text(query), params).mappings():
+        for row in session.execute(statement, params).mappings():
             if row["document"] is None:
                 raise WorkflowError("Publication current pointer or revision is missing.")
             value, canonical, source = decode_pair(row["document"], row["draft_document"])
