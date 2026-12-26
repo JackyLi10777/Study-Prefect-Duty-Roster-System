@@ -230,12 +230,16 @@ class MemberAvailabilityCollections:
         if session.scalar(select(LoginIdentityRecord.id).where(LoginIdentityRecord.mailbox_subject == mailbox_subject,
                 LoginIdentityRecord.bound.is_(True))):
             raise PermissionError('A controlled login binding already exists.')
-        from nicegui_app.services.member_registration import registration_offer
         # The yearless lookup in own_collections only identifies a candidate.
-        # Each form then checks its year, including pre-appointed future members.
-        if year is not None and registration_offer(session, mailbox, year=year) is None:
-            raise PermissionError('No registration for this school year.')
-        return session.get(PersonRecord, mailbox.prefect_id), 'mailbox', mailbox
+        person = session.get(PersonRecord, mailbox.prefect_id)
+        if year is not None:
+            from nicegui_app.services.member_portal import activation_offer
+            offer = activation_offer(session, principal, mailbox, year=year)
+            if not offer:
+                raise PermissionError('No registration for this school year.')
+            if 'headAppointment' in offer:
+                return person, 'head_review', offer
+        return person, 'mailbox', mailbox
 
     def own_collections(self):
         self.portal._guard()
@@ -265,12 +269,14 @@ class MemberAvailabilityCollections:
             with self.workflow._session() as session:
                 self.workflow._begin_consistent_read(session)
                 context = self._context(session, identifier)
-                person, state, _ = self._candidate(session, year=context.year_start)
+                person, state, binding = self._candidate(session, year=context.year_start)
                 member, context, ended = _respondent_context(session, context, person.id)
                 identity = IdentitySnapshot(person.id, person.version, member.membership_id, member.membership_version,
                     person.name_zh, member.class_name)
                 view = {'state': 'activation_required' if state != 'active' else 'ready' if context.is_open else 'closed',
                     'collection': context.to_transport(), 'identity': identity.to_transport()}
+                if state == 'head_review':
+                    view['activationReview'] = binding
                 if state == 'active':
                     view['response'] = self._response(session, identifier, person.id)
                     if ended:
@@ -329,6 +335,8 @@ class MemberAvailabilityCollections:
         def eligible(session):
             context = self._context(session, identifier)
             person, state, binding = self._candidate(session, year=context.year_start)
+            if state == 'head_review':
+                raise WorkflowConflictError('Check the Head appointment before activating this account.')
             person, member = selected_membership(session, context, person.id)
             if 'expectedPersonId' in payload and (person.id, member.membership_id) != (
                     expected_person_id, expected_membership_id):
