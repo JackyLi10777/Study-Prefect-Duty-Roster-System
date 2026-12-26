@@ -81,11 +81,11 @@ def _validate_history(session):
         raise WorkflowConflictError('Personal notification state needs recovery review.') from error
 
 
-def publication_notice_contexts(session, *, include_template_text=False, documents=None):
+def publication_notice_contexts(session, *, include_template_text=False, documents=None, schedules=(), notice_ids=()):
     from nicegui_app.persistence.publication_notices import validate_history
     try:
         return validate_history(lambda statement: session.execute(text(statement)), include_template_text=include_template_text,
-                                documents=documents)
+                                documents=documents, schedules=schedules, notice_ids=notice_ids)
     except (ValueError, TypeError, KeyError, AttributeError) as error:
         raise WorkflowConflictError('Publication notification evidence needs recovery review.') from error
 
@@ -197,9 +197,15 @@ class MemberNotifications:
                     if receipt['allowed'] and any(day.get('restrictionCount') and day['date'] in change['dates']
                                                   for day in own['calendar']):
                         change['restrictionsRetained'] = True
+            reminder_schedules, reminder_until = set(), None
+            if show_duty_reminders:
+                temporal = member_business_time(session)
+                reminder_schedules, reminder_until = _reminder_schedules(session, actor, temporal)
             from roster_core.publication import PublicationRead
-            documents = PublicationRead() if with_current_duties or show_duty_reminders else None
-            contexts = publication_notice_contexts(session, include_template_text=True, documents=documents)
+            notice_ids = {item['requestId'] for item in items if item['scope'] == 'person' and with_current_duties}
+            documents = PublicationRead() if notice_ids or reminder_schedules else None
+            contexts = publication_notice_contexts(session, include_template_text=True, documents=documents,
+                                                   schedules=reminder_schedules, notice_ids=notice_ids)
             publication_items = [(item, contexts[item['requestId']]) for item in items
                                  if item['scope'] == 'person' and item['requestId'] in contexts]
             schedules = {reference['scheduleId'] for _, reference in publication_items}
@@ -217,10 +223,6 @@ class MemberNotifications:
                 if 'message' in reference:
                     item['publication']['message'] = reference['message']
             result = {"page": page, "pages": pages, "total": total, "unreadTotal": unread_total, "items": items, 'view': view}
-            reminder_schedules, reminder_until = set(), None
-            if show_duty_reminders:
-                temporal = member_business_time(session)
-                reminder_schedules, reminder_until = _reminder_schedules(session, actor, temporal)
             if with_current_duties or reminder_schedules:
                 from nicegui_app.services.member_home import project_publication_duties
                 try:

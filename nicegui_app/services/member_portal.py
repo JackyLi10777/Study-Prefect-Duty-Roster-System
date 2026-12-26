@@ -682,7 +682,7 @@ class MemberPortal(StudyWorkAccess):
             actor = resolve_actor(session, self._guard(), require_team=False)
             from roster_core.publication import PublicationRead
             documents = PublicationRead()
-            contexts = publication_notice_contexts(session, documents=documents)
+            contexts = publication_notice_contexts(session, documents=documents, schedules=schedule_ids)
             return project_publication_duties(self._workflow, session, actor, set(schedule_ids),
                                                contexts, documents=documents, include_roster=include_roster,
                                                landing=landing)
