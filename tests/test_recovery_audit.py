@@ -6,7 +6,9 @@ import sqlite3
 import pytest
 
 from nicegui_app.access_context import AccessMode, Principal
-from nicegui_app.persistence.recovery_evidence import RecoveryEvidenceError, isolated_restore_check
+from nicegui_app.persistence.recovery_evidence import (
+    RecoveryEvidenceError, checkpoint_history_matches, isolated_restore_check,
+)
 from nicegui_app.services.member_sessions import persistent_session_is_revoked, revoke_persistent_session
 from nicegui_app.services.roster_workflow import RosterWorkflow
 
@@ -28,6 +30,10 @@ def test_restore_keeps_earlier_audits_and_denials(tmp_path: Path):
         with isolated_restore_check(snapshot, database, expected_sha256=reviewed):
             workflow.restore_backup(snapshot, expected_sha256=reviewed)
         assert persistent_session_is_revoked(workflow, principal)
+        assert checkpoint_history_matches(snapshot, database, restore_sha256=reviewed)
+        assert not checkpoint_history_matches(snapshot, database)
+        with pytest.raises(RecoveryEvidenceError, match="does not identify this snapshot"):
+            checkpoint_history_matches(snapshot, database, restore_sha256="0" * 64)
 
         # Same count and a genuine new restore entry, but different prior content.
         with pytest.raises(RecoveryEvidenceError, match="protected records"):
@@ -40,6 +46,7 @@ def test_restore_keeps_earlier_audits_and_denials(tmp_path: Path):
                         ).rowcount == 1
                 finally:
                     connection.close()
+        assert not checkpoint_history_matches(snapshot, database, restore_sha256=reviewed)
     finally:
         workflow._dispose_database_connections()
 
