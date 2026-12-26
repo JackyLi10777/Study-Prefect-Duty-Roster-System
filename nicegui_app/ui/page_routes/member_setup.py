@@ -8,8 +8,18 @@ from nicegui_app.services.member_setup import MemberMappingError
 from nicegui_app.services.workflow_types import WorkflowConflictError
 from nicegui_app.ui.backup_presentation import backup_label
 from nicegui_app.ui.search_suggestions import attach_suggestions
-from nicegui_app.ui.i18n import toggle_locale
+from nicegui_app.ui.i18n import role_label, toggle_locale
 from nicegui_app.ui.member_surface import L, surface
+
+
+def _membership_line(person):
+    parts = [person["form"], person["className"]]
+    if "roleCode" in person:
+        parts.append(role_label(person["roleCode"]))
+    if "yearStart" in person:
+        year = person["yearStart"]
+        parts.append(f"{year}/{year + 1}")
+    return " · ".join(parts)
 
 
 @ui.page("/members/setup")
@@ -25,11 +35,10 @@ async def member_setup():
             ui.label(L("此設定只供受信任的本機維護身份使用。管理員、Head、成員或訪客登入均不能使用此入口。",
                 "Only the trusted local maintenance identity can use this setup. Administrator, Head, member and guest sign-in do not grant access.")).props("role=alert data-testid=setup-denied")
             return
-        ui.link(L("返回存取控制台", "Back to access control"), "/access-control").classes("min-h-11")
-        ui.label(L("選擇風紀，核對電郵地址後儲存。風紀須自行驗證電郵及啟用帳戶。",
-            "Choose a prefect and check their email address before saving. Each prefect verifies their email and activates their account."))
-        ui.label(L("只供首次設定。此操作不會發出電郵或更改權限。",
-            "First-time setup only. No email is sent and access stays the same.")).classes("text-sm")
+        with ui.row().classes("w-full justify-between items-center gap-2") as navigation:
+            ui.link(L("返回存取控制台", "Back to access control"), "/access-control").classes("min-h-11 inline-flex items-center")
+        ui.label(L("首次設定後，風紀須自行登入及啟用帳戶。儲存電郵不會寄信或更改權限。",
+            "Each prefect signs in to activate their account. Saving an address sends no email and leaves access unchanged."))
         editor_slot = ui.column().classes("w-full gap-3")
         status = ui.label().props("role=status aria-live=polite tabindex=-1 data-testid=setup-status").style("overflow-wrap:anywhere")
         selected, review, command = None, None, None
@@ -60,17 +69,21 @@ async def member_setup():
                             collection_choice, collection_previous, collection_next, *row_buttons):
                 control.set_enabled(not busy)
             filters.set_enabled(not busy and not collection_mode)
+            collection_choice.set_visibility(bool(collection_options["total"] or collection_mode))
+            collection_pages.set_visibility(collection_page > 1 or collection_options["total"] > 20)
             collection_previous.set_enabled(not busy and collection_page > 1)
             collection_next.set_enabled(not busy and collection_page * 20 < collection_options['total'])
+            directory_pages.set_visibility(page_number > 1 or data["total"] > 20)
             previous.set_enabled(not busy and page_number > 1)
             following.set_enabled(not busy and page_number*20 < data["total"])
             if not editor:
                 return
             unbound = selected is not None and selected["status"] == "unmapped"
             editor["email"].set_enabled(not busy and unbound)
-            for action in ("email", "review_button", "refresh", "consent", "save"):
+            for action in ("email", "review_button", "refresh", "save"):
                 editor[action].set_visibility(unbound)
             editor["review_button"].set_enabled(not busy and unbound and bool((editor["email"].value or "").strip()))
+            editor["consent"].set_visibility(unbound and review is not None)
             editor["consent"].set_enabled(not busy and review is not None)
             editor["save"].set_enabled(not busy and unbound and review is not None and editor["consent"].value is True)
             editor["refresh"].set_enabled(not busy and selected is not None)
@@ -105,10 +118,11 @@ async def member_setup():
                 editor["consent"].set_value(False)
                 editor["preview"].clear()
                 with editor["preview"]:
-                    ui.label(L("核對電郵 · 尚未儲存", "Check email · not saved")).classes("font-semibold")
-                    ui.label(f"{result['name']} · {result['form']} · {result['className']}").style("overflow-wrap:anywhere")
+                    ui.label(L("待確認", "Awaiting confirmation")).classes("font-semibold")
+                    ui.label(result["name"]).style("overflow-wrap:anywhere")
+                    ui.label(_membership_line(result))
                     ui.label(result["email"]).style("overflow-wrap:anywhere").props("data-testid=setup-reviewed-email")
-                status.set_text(L("請核對姓名及電郵地址，再確認儲存。", "Check the name and email address, then confirm."))
+                status.set_text(L("尚未儲存。", "Not saved."))
             except Exception as error:
                 status.set_text(explain(error))
             finally:
@@ -166,19 +180,22 @@ async def member_setup():
                     with editor_slot:
                         ui.separator()
                         editor["name"] = ui.label().classes("text-lg font-semibold").props("role=heading aria-level=2 data-testid=setup-selected")
+                        editor["membership"] = ui.label().props("data-testid=setup-membership")
                         editor["state"] = ui.label().props("role=status data-testid=setup-mapping-state").style("overflow-wrap:anywhere")
                         editor["email"] = ui.input(L("電郵地址（必填）", "Email address (required)"), on_change=lambda _: changed()).classes("w-full").props(
                             "type=email autocomplete=off autocapitalize=off spellcheck=false maxlength=254 data-testid=setup-email").style("font-size:16px")
-                        editor["refresh"] = ui.button(L("重新載入名冊", "Reload directory"),
-                            on_click=lambda: bind_person(selected["id"], preserve=True)).props("flat data-testid=setup-refresh")
-                        editor["review_button"] = ui.button(L("核對電郵", "Check email"), on_click=prepare).props("outline data-testid=setup-review")
+                        with ui.row().classes("w-full items-center gap-2"):
+                            editor["review_button"] = ui.button(L("核對電郵", "Check email"), on_click=prepare).props("outline data-testid=setup-review")
+                            editor["refresh"] = ui.button(L("重新載入名冊", "Reload directory"),
+                                on_click=lambda: bind_person(selected["id"], preserve=True)).props("flat data-testid=setup-refresh")
                         editor["preview"] = ui.column().classes("w-full gap-2").props("data-testid=setup-preview")
                         editor["consent"] = ui.checkbox(L("我已核對姓名及電郵，同意為這位風紀設定此地址", "I have checked the name and email and authorise this address for the prefect"),
                             value=False, on_change=lambda _: enabled()).classes("min-h-11").props("data-testid=setup-consent")
                         editor["save"] = ui.button(L("確認儲存", "Confirm and save"), on_click=save).props("data-testid=setup-save")
                 binding = True
                 selected, review, command = current, None, None
-                editor["name"].set_text(f"{current['name']} · {current['form']} · {current['className']}")
+                editor["name"].set_text(current["name"])
+                editor["membership"].set_text(_membership_line(current))
                 if not preserve or current["status"] != "unmapped":
                     editor["email"].set_value(current["email"] or "")
                 editor["preview"].clear()
@@ -230,11 +247,19 @@ async def member_setup():
             nonlocal data, query_generation, page_number
             query_generation += 1
             generation = query_generation
-            query, page, state = search.value or "", page_number, filters.value
+            query, page, state, collection = search.value or "", page_number, filters.value, collection_mode
             try:
-                incoming = await run.io_bound(directory_page, query, page, collection_mode, state)
+                incoming = await run.io_bound(directory_page, query, page, collection, state)
                 if generation != query_generation:
                     return
+                # Saving the last unmapped address can remove the current page.
+                last = max(1, (incoming["total"] + 19) // 20)
+                if page > last:
+                    incoming = (await run.io_bound(directory_page, query, last, collection, state)
+                                if incoming["total"] else {**incoming, "page": 1})
+                    if generation != query_generation:
+                        return
+                page_number = incoming["page"]
                 data = incoming
                 render_results()
             except Exception:
@@ -257,12 +282,13 @@ async def member_setup():
 
         def switch_language():
             if dirty():
-                status.set_text(L("請先保存映射，再切換語言；輸入仍保留。", "Save the mapping before changing language; input retained."))
+                status.set_text(L("已保留輸入的電郵。請先儲存或清空電郵，再切換語言。", "Save or clear the address before switching language. Your entry is still here."))
                 return
             toggle_locale()
             ui.navigate.reload()
 
-        language = ui.button(L("English", "中文"), on_click=switch_language).props("flat data-testid=setup-language")
+        with navigation:
+            language = ui.button(L("English", "中文"), on_click=switch_language).props("flat data-testid=setup-language")
 
         async def choose_collection(event):
             nonlocal collection_mode, selected, review, command, page_number, switching
@@ -320,7 +346,7 @@ async def member_setup():
 
         collection_choice = ui.select(collection_labels(), value='', label=L('設定範圍', 'Setup directory'),
             on_change=choose_collection).classes('w-full').props('data-testid=setup-collection')
-        with ui.row():
+        with ui.row() as collection_pages:
             collection_previous = ui.button(L('上一頁問卷', 'Previous collections'), on_click=lambda: turn_collections(-1)).props('flat')
             collection_next = ui.button(L('下一頁問卷', 'Next collections'), on_click=lambda: turn_collections(1)).props('flat')
         with ui.row().classes("w-full items-end gap-2"):
@@ -334,22 +360,32 @@ async def member_setup():
             scope=lambda: (collection_mode, filters.value))
         summary = ui.label().props("role=status data-testid=setup-list-summary")
         results = ui.column().classes("w-full gap-0")
-        with ui.row().classes("w-full justify-between"):
+        with ui.row().classes("w-full justify-between") as directory_pages:
             previous = ui.button(L("上一頁", "Previous"), on_click=lambda: turn(-1)).props("outline data-testid=setup-previous")
             following = ui.button(L("下一頁", "Next"), on_click=lambda: turn(1)).props("outline data-testid=setup-next")
 
         def render_results():
             results.clear()
             row_buttons.clear()
-            summary.set_text(L(f"第 {data['page']} 頁 · 共 {data['total']} 人", f"Page {data['page']} · {data['total']} people"))
+            total = data["total"]
+            summary.set_visibility(total > 0)
+            if total > 20:
+                summary.set_text(L(f"第 {data['page']} 頁 · 共 {total} 人", f"Page {data['page']} · {total} people"))
+            elif total:
+                summary.set_text(L(f"共 {total} 人", "1 person" if total == 1 else f"{total} people"))
             with results:
                 if not data["items"]:
-                    ui.label(L("沒有符合的人員。可更改搜尋或先整理正式名冊。", "No matching people. Change the search or prepare the official directory."))
+                    if search.value:
+                        ui.label(L("找不到相符的風紀。請核對姓名或班別。", "No matches. Check the name or class."))
+                    elif not collection_mode and filters.value == "unmapped":
+                        ui.label(L("目前沒有待設定電郵的風紀。", "No prefects are waiting for an email address."))
+                    else:
+                        ui.label(L("這份名單暫時未有紀錄。", "No records in this list yet."))
                 for item in data["items"]:
                     with ui.row().classes("w-full items-center justify-between border-b py-3 gap-2").props("data-testid=setup-person"):
                         with ui.column().classes("gap-1 grow min-w-0"):
                             ui.label(item["name"]).classes("font-semibold").style("overflow-wrap:anywhere")
-                            ui.label(f"{item['form']} · {item['className']} · " + (L("已設定", "Mapped") if item["mapped"] else L("待設定", "Unmapped")))
+                            ui.label(_membership_line(item) + " · " + (L("已設定", "Mapped") if item["mapped"] else L("待設定", "Unmapped")))
                         row_buttons.append(ui.button(L("選取", "Select"), on_click=lambda _, identity=item["id"]: choose(identity)).props("outline").classes("min-h-11"))
             enabled()
         render_results()

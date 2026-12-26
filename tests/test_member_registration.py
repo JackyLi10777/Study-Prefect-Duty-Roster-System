@@ -716,3 +716,53 @@ def test_changed_exchange_still_allows_a_decline_or_withdrawal():
     assert request_actions(dict(invitation, role="applicant")) == ["withdraw"]
     assert request_actions(dict(invitation, status="WAITING_HEAD"), head=True) == ["reject"]
     assert request_actions(dict(invitation, status="AWAITING_PUBLICATION", proposal={})) == []
+
+
+@pytest.fixture
+def school_year_boundary(setup, monkeypatch):
+    from roster_core.collaboration_policy import CollaborationPolicy
+
+    workflow, local, add, member = setup
+    clock = [datetime(2027, 8, 31, 15, 59, 59)]
+    monkeypatch.setattr(workflow, "_now", lambda: clock[0])
+    add("合成首席", "term@example.test", "head")
+    monkeypatch.setenv("SING_YIN_INITIAL_HEAD_SUBJECT", member_subject("term@example.test"))
+    head = member("term@example.test")
+    head.activate(command_id="join-term")
+    head.save_head_policy(CollaborationPolicy(timezone="Asia/Hong_Kong"), expected_revision=0, command_id="zone")
+    return clock, admin(workflow), local
+
+
+def test_import_requires_review_again_after_midnight(school_year_boundary):
+    clock, op, _ = school_year_boundary
+    p = PrefectInput(name_zh="合成新隊員", form="F.3", class_name="3B", role_code="study_prefect", available_days=())
+    preview = op.preview_prefect_import([p], identity_choices=["create"])
+    clock[0] = datetime(2027, 8, 31, 16)
+    with pytest.raises(WorkflowConflictError, match="preview changed"):
+        op.import_prefects([p], identity_choices=["create"], identity_fingerprint=preview["fingerprint"], command_id="stale")
+    assert len(op.prefects()) == 1
+    fresh = op.preview_prefect_import([p], identity_choices=["create"])
+    imported = op.import_prefects([p], identity_choices=["create"], identity_fingerprint=fresh["fingerprint"], command_id="fresh")
+    assert imported[0]["yearStart"] == 2027
+
+
+def test_new_person_uses_the_same_year_as_membership(school_year_boundary):
+    clock, op, _ = school_year_boundary
+    clock[0] = datetime(2027, 8, 31, 16)
+    p = PrefectInput(name_zh="合成新隊員", form="F.3", class_name="3B", role_code="study_prefect", available_days=())
+    assert op.create_prefect(p, command_id="new-pupil")["yearStart"] == 2027
+
+
+def test_explicit_appointment_distinguishes_terms(school_year_boundary):
+    clock, op, local = school_year_boundary
+    p = PrefectInput(name_zh="合成接任人", form="F.5", class_name="5A", role_code="head", year_start=2027, available_days=())
+    assert op.directory_school_year() == 2026
+    appoint = op.create_prefect(p, command_id="new-head")
+    with pytest.raises(WorkflowConflictError, match="different work"):
+        op.create_prefect(replace(p, year_start=2026), command_id="new-head")
+    clock[0] = datetime(2027, 8, 31, 16)
+    assert op.directory_school_year() == 2027
+    assert op.create_prefect(p, command_id="new-head") == appoint
+    details = local.setup_person(appoint["id"])
+    email = local.preview_member_email(appoint["id"], "new@example.test", expected_version=appoint["version"])
+    assert all(x["yearStart"] == 2027 and x["roleCode"] == "head" for x in (details, email))

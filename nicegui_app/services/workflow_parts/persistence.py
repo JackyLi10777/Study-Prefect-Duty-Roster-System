@@ -138,11 +138,13 @@ class PersistenceWorkflowMixin:
             for day in raw.get("availableDays", []):
                 session.add(PrefectAvailabilityRecord(prefect_id=record.id, membership_id=record.membership_id, day=day))
 
-    def _new_prefect_record(self, prefect_input: PrefectInput) -> PrefectRecord:
+    def _new_prefect_record(self, session: Session, prefect_input: PrefectInput) -> PrefectRecord:
         from nicegui_app.services.directory_identity import school_year_fields
-        now = self._now()
+        from nicegui_app.services.member_authorization import member_business_time
+        clock = member_business_time(session)
+        now = clock.utc_now
         return PrefectRecord(
-            **school_year_fields(now.date(), prefect_input.year_start),
+            **school_year_fields(clock.membership_date, prefect_input.year_start),
             id=f"prefect-{uuid4().hex[:12]}",
             name_zh=prefect_input.name_zh.strip(),
             name_en=prefect_input.name_en.strip() if prefect_input.name_en else None,

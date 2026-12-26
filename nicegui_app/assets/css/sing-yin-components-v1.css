@@ -183,6 +183,38 @@
   min-width: 0;
 }
 
+.sy-directory-editor .sy-dialog-content,
+.sy-directory-editor .sy-directory-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: .75rem;
+}
+.sy-directory-editor .sy-dialog-content > [role="status"]:empty { display: none; }
+.sy-directory-editor .q-radio__label { padding-inline: .5rem; }
+.sy-directory-editor .q-radio { min-height: 44px; }
+.sy-directory-availability summary {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  color: var(--sy-accent);
+  min-height: 44px;
+  list-style: none;
+}
+.sy-directory-availability summary::-webkit-details-marker { display: none; }
+.sy-directory-availability summary::after {
+  content: "";
+  flex: none;
+  width: .5rem;
+  height: .5rem;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.sy-directory-availability[open] summary::after { transform: rotate(225deg); }
+.sy-directory-editor-actions .q-btn { min-height: 44px; }
+.sy-directory-editor-actions { align-items: center; }
+
+
 @media (max-width: 900px) {
   /* The backdrop still covers the page. Fit the dialog to the visible area
      so a field can scroll above the keyboard, including in a short form. */

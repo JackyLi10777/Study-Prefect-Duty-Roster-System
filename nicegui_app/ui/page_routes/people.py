@@ -14,7 +14,7 @@ from uuid import uuid4
 
 from nicegui import app, events, run, ui
 
-from nicegui_app.access_context import Capability, PageContext
+from nicegui_app.access_context import AccessMode, Capability, PageContext
 from nicegui_app.observability import record_operator_failure
 from nicegui_app.runtime import current_page_context, get_workflow, require_runtime_principal_active
 from nicegui_app.services.roster_workflow import (
@@ -209,62 +209,102 @@ async def _show_prefect_dialog(existing: dict[str, object] | None = None, *, on_
     role_options = {code: role_label(code) for code in ('head', 'assistant_head', 'study_prefect')}
     state = dict(busy=False, confirming=False, closing=False, dirty=False, saved=False,
                  intent=None, result=None, unresolved=False, in_flight=False, notification_task=None)
-    with semantic_dialog(title=t(title_key), description=L('修改只在明確儲存後提交；取消不會儲存其他名冊內容。',
-            'Changes commit only on Save. Cancel never saves other directory edits.'),
+    with semantic_dialog(title=t(title_key), description=L('核對姓名、班別及職務。','Check the name, class and role.'),
             presentation='sheet', persistent=True, test_id='prefect-full-editor') as dialog:
+        dialog.classes("sy-directory-editor")
         dialog._sy_prefect_submission_state = state
-        with ui.row().classes("sy-mobile-field-row w-full gap-3 flex-wrap"):
-            name_zh = ui.input(label=t("name_zh"), value=existing["nameZh"] if existing else "").props(
-                "name=name-zh autocomplete=off"
-            ).classes("grow")
-            name_en = ui.input(label=t("name_en"), value=existing["nameEn"] if existing else "").props(
-                "name=name-en autocomplete=off"
-            ).classes("grow")
-        with ui.row().classes("sy-mobile-field-row w-full gap-3 flex-wrap"):
-            form = ui.select(label=t("form"), options=["F.3", "F.4", "F.5", "F.6"], value=existing["form"] if existing else "F.3").classes("grow")
-            class_name = ui.input(label=t("class_name"), value=existing["className"] if existing else "").props(
-                "name=class-name autocomplete=off"
-            ).classes("grow")
-        ui.label(t("role")).classes("text-sm")
-        role = ui.radio(options=role_options, value=existing["roleCode"] if existing else "study_prefect").classes("w-full").props(f'inline data-testid=prefect-role aria-label="{attr(t("role"))}"')
-        availability = ui.select(
-            label=t("availability"),
-            options=day_options,
-            value=list(existing["availableDays"]) if existing else [],
-            multiple=True,
-        ).classes("w-full")
-        ui.label(t("availability_assignment_help")).classes(
-            "text-xs leading-5 text-[var(--sy-muted)] -mt-2"
-        )
-        fixed_assist_day = ui.select(
-            label=t("fixed_assist_day"),
-            options={"NONE": t("fixed_assist_day_auto"), **day_options},
-            value=(
-                str(existing.get("fixedGeneralDuty", "NONE") or "NONE")
-                if existing
-                else "NONE"
-            ),
-        ).props("aria-describedby=fixed-assist-day-help").classes("w-full")
-        fixed_assist_help = ui.label(t("fixed_assist_day_help")).classes(
-            "text-xs leading-5 text-[var(--sy-muted)] -mt-2"
-        )
-        fixed_assist_help.props("id=fixed-assist-day-help")
+        with ui.element("div").classes("sy-directory-fields w-full") as fields:
+            with ui.row().classes("sy-mobile-field-row w-full gap-3 flex-wrap"):
+                name_zh = ui.input(label=t("name_zh"), value=existing["nameZh"] if existing else "").props(
+                    "name=name-zh autocomplete=off"
+                ).classes("grow")
+                name_en = ui.input(label=t("name_en"), value=existing["nameEn"] if existing else "").props(
+                    "name=name-en autocomplete=off"
+                ).classes("grow")
+            with ui.row().classes("sy-mobile-field-row w-full gap-3 flex-wrap"):
+                form = ui.select(label=t("form"), options=["F.3", "F.4", "F.5", "F.6"], value=existing["form"] if existing else "F.3").classes("grow")
+                class_name = ui.input(label=t("class_name"), value=existing["className"] if existing else "").props(
+                    "name=class-name autocomplete=off"
+                ).classes("grow")
+            ui.label(t("role")).classes("text-sm")
+            role = ui.radio(options=role_options, value=existing["roleCode"] if existing else "study_prefect").classes("w-full").props(f'inline data-testid=prefect-role aria-label="{attr(t("role"))}"')
+            term = None
+            if existing is None and current_page_context().principal.mode is AccessMode.LOCAL_MAINTENANCE:
+                current_year = workflow.directory_school_year()
+                title = L("Head 任期", "Head’s term")
+                with ui.column().classes("w-full gap-0") as head_term:
+                    ui.label(title).classes("text-sm")
+                    term = ui.radio({y: f"{y}/{y + 1}" for y in (current_year, current_year + 1)},
+                                    value=current_year).props(
+                        f'inline role=radiogroup aria-label="{attr(title)}" data-testid=prefect-head-term'
+                    ).classes("w-full")
+                head_term.bind_visibility_from(role, "value", backward=lambda value: value == "head")
+            availability = ui.select(
+                label=t("availability"),
+                options=day_options,
+                value=list(existing["availableDays"]) if existing else [],
+                multiple=True,
+            ).classes("w-full")
+            with ui.element("details").classes("sy-directory-availability"):
+                with ui.element("summary").classes("cursor-pointer text-sm"):
+                    ui.label(L("可當值日未定，怎樣排更？", "What if availability is unknown?")).classes("inline")
+                ui.label(t("availability_assignment_help")).classes("text-sm leading-5 text-[var(--sy-muted)]")
+            fixed_assist_day = ui.select(
+                label=t("fixed_assist_day"),
+                options={"NONE": t("fixed_assist_day_auto"), **day_options},
+                value=(
+                    str(existing.get("fixedGeneralDuty", "NONE") or "NONE")
+                    if existing
+                    else "NONE"
+                ),
+            ).props("aria-describedby=fixed-assist-day-help").classes("w-full")
+            fixed_assist_help = ui.label(t("fixed_assist_day_help")).classes(
+                "text-sm leading-5 text-[var(--sy-muted)]"
+            )
+            fixed_assist_help.props("id=fixed-assist-day-help")
 
-        def refresh_fixed_assist_visibility() -> None:
-            visible = str(role.value) == "assistant_head"
-            fixed_assist_day.set_visibility(visible)
-            fixed_assist_help.set_visibility(visible)
+            def refresh_fixed_assist_visibility() -> None:
+                visible = str(role.value) == "assistant_head"
+                fixed_assist_day.set_visibility(visible)
+                fixed_assist_help.set_visibility(visible)
 
-        role.on_value_change(lambda _event: refresh_fixed_assist_visibility())
-        refresh_fixed_assist_visibility()
-        mentoring = ui.switch(t("needs_mentoring"), value=bool(existing["needsMentoring"]) if existing else False)
-        remarks = ui.textarea(label=t("remarks"), value=existing["remarks"] if existing else "").props(
-            "name=prefect-remarks autocomplete=off"
-        ).classes("w-full")
+            role.on_value_change(lambda _event: refresh_fixed_assist_visibility())
+            refresh_fixed_assist_visibility()
+            mentoring = ui.switch(t("needs_mentoring"), value=bool(existing["needsMentoring"]) if existing else False)
+            remarks = ui.textarea(label=t("remarks"), value=existing["remarks"] if existing else "").props(
+                "name=prefect-remarks autocomplete=off rows=2 autogrow"
+            ).classes("w-full")
         controls = (name_zh, name_en, form, class_name, role, availability, fixed_assist_day, mentoring, remarks)
-        status = ui.label().classes('w-full whitespace-pre-line break-words').props('role=status aria-live=polite data-testid=prefect-full-editor-status')
+        if term is not None:
+            controls += (term,)
+        status = ui.label().classes('w-full whitespace-pre-line break-words').props(
+            'role=status aria-live=polite tabindex=-1 data-testid=prefect-full-editor-status')
         saved_message = L('資料已儲存。返回名冊後，按「重新讀取最新名冊」查看更新。',
                           'Person saved. Return to the directory and select Reload latest directory to see the update.')
+        def show_saved():
+            intent = state['intent']
+            person = state['result']
+            name = person.get('nameZh') or intent.name_zh.strip()
+            school_class = person.get('className') or intent.class_name.strip()
+            dialog._sy_dialog_title.set_text(f"{name} · {school_class}")
+            dialog._sy_dialog_description.set_text(role_label(intent.role_code))
+            fields.set_visibility(False)
+            save_button.set_visibility(False)
+            if term is not None and intent.role_code == 'head':
+                year = person['yearStart']
+                saved = L(f'{year}/{year + 1} 學年 · 已儲存', f'{year}/{year + 1} · Saved')
+                status.set_text(f"{year}/{year + 1} · {saved_message}" if parent['dirty'] else saved)
+                setup_button.set_visibility(not parent['dirty'])
+            else:
+                status.set_text(saved_message)
+            ui.run_javascript(f"""requestAnimationFrame(() => {{
+              const root = document.getElementById('c{dialog.id}');
+              if (!root) return;
+              root.dataset.dirty = 'false';
+              document.body.dataset.syFormDirty = String({str(parent['dirty']).lower()} || window.__syDraftDirty === true);
+              document.getElementById('c{status.id}')?.focus();
+            }})""")
+
         def changed(_=None):
             state['dirty'] = True
         for control in controls:
@@ -349,7 +389,7 @@ async def _show_prefect_dialog(existing: dict[str, object] | None = None, *, on_
                 with dialog:
                     save_button.set_enabled(not state['saved'])
                     if state['saved']:
-                        status.set_text(saved_message)
+                        show_saved()
                     else:
                         save_button.set_text(L('重試原儲存','Retry original save'))
                         status.set_text(L('原儲存結果尚未確認；重試只沿用原指令與原內容。',
@@ -382,6 +422,7 @@ async def _show_prefect_dialog(existing: dict[str, object] | None = None, *, on_
                         form=str(form.value),class_name=captured['className'],role_code=str(role.value),
                         available_days=tuple(availability.value or []),needs_mentoring=bool(mentoring.value),
                         fixed_general_duty=fixed if role.value=='assistant_head' else str(existing.get('fixedGeneralDuty','NONE') or 'NONE')if existing else 'NONE',
+                        year_start=term.value if term is not None and role.value == 'head' else None,
                         remarks=captured['remarks'])
                 for control in controls:control.disable()
                 state['in_flight'] = True
@@ -395,7 +436,7 @@ async def _show_prefect_dialog(existing: dict[str, object] | None = None, *, on_
                     on_conflict=lambda _error:ui.notify(t('prefect_write_conflict'),type='warning',timeout=8000))
                 if result is not _OPERATION_FAILED:retain_result(result)
                 if state['saved']:
-                    status.set_text(saved_message)
+                    show_saved()
                     await asyncio.shield(start_saved_notification())
                 elif state['in_flight']:
                     status.set_text(L('原儲存仍在處理，結果尚未確認；請勿重新提交或更改原內容。',
@@ -425,8 +466,18 @@ async def _show_prefect_dialog(existing: dict[str, object] | None = None, *, on_
                     save_button.set_enabled(not state['saved'] and not state['in_flight'])
                     if state['unresolved']:save_button.set_text(L('重試原儲存','Retry original save'))
 
-        with ui.row().classes('sy-mobile-actions w-full justify-end gap-3 mt-4'):
+        async def open_setup():
+            if not state['saved'] or state['busy'] or state['closing'] or state['in_flight']:
+                return
+            await close_now()
+            ui.navigate.to('/members/setup')
+
+        with ui.row().classes('sy-directory-editor-actions w-full justify-end gap-3'):
             ui.button(L('返回名冊','Return to directory'),icon='close',on_click=request_close).props('flat data-testid=prefect-full-return')
+            if term is not None:
+                setup_button = ui.button(L('設定校內電郵', 'Set up school email'), icon='mail',
+                    on_click=open_setup).props('color=primary data-testid=prefect-setup-email')
+                setup_button.set_visibility(False)
             save_button = ui.button(t('save'),icon='save',on_click=save_prefect).props('color=primary data-testid=prefect-full-save')
     dialog.on('keydown',request_close,js_handler="""event=>{if(event.key==='Escape'&&!event.isComposing&&!event.defaultPrevented){event.preventDefault();event.stopPropagation();emit();}}""")
     dialog.on('hide', restore_parent)
@@ -1117,6 +1168,7 @@ def prefects_page(task: str = "directory") -> None:
                     add_action = ui.button(t("add_prefect"), icon="person_add", on_click=add_prefect).props("color=primary data-testid=people-add-person")
                     add_action.set_visibility(active_task == "directory")
             task_hint = ui.label(task_copy[active_task]).classes("text-sm text-[var(--sy-muted)]").props("data-testid=people-task-hint")
+            task_hint.set_visibility(bool(prefects) or active_task != "directory")
         imported_navigation = [None]
         async def reload_imported_directory():
             if imported_navigation[0] is not None:
@@ -1158,6 +1210,7 @@ def prefects_page(task: str = "directory") -> None:
             if selected not in task_copy:
                 return
             task_hint.set_text(task_copy[selected])
+            task_hint.set_visibility(bool(prefects) or selected != "directory")
             if imported_navigation[0] is not None:
                 import_refresh.set_visibility(selected != "ai_import")
             if add_action is not None:
