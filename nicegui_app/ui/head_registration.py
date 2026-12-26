@@ -16,7 +16,7 @@ from nicegui_app.ui.head_open_seat import open_published_seat_dialog, opening_un
 from nicegui_app.ui.person_labels import class_detail, person_label
 from nicegui_app.ui.reference_search_select import ReferenceSearchSelect
 from nicegui_app.ui.date_display import date_range_text
-from nicegui_app.services.publication_transfer import RegistrationClosed, registration_seat
+from nicegui_app.services.publication_transfer import RegistrationClosed, registration_seat, registration_swap_choices
 
 
 def publication_choice(row):
@@ -161,8 +161,8 @@ async def panel(portal,parent, *, workbench=False, initial_identity=''):
                 selected=ui.label().classes('whitespace-pre-line').props('data-testid=head-registration-selected')
                 with ui.column().classes('w-full gap-3').props('data-testid=head-registration-choices') as choice_fields:
                     mode=ui.radio({'coverage':L('單向代崗','One-way coverage'),'swap':L('同表互調','Swap within this roster')},value='coverage').props('data-testid=head-registration-kind')
-                    person=ReferenceSearchSelect({},label=L('代崗成員','Replacement member')).props('data-testid=head-registration-person').classes('w-full')
-                    target=ui.select({},label=L('互調的另一項當值','Second occupied duty')).props('data-testid=head-registration-target').classes('w-full')
+                    person=ReferenceSearchSelect({},label=L('代崗成員','Replacement member')).props('data-testid=head-registration-person :transition-duration=0').classes('w-full')
+                    target=ReferenceSearchSelect({},reference=None,label=L('互調的另一項當值','Duty to swap with')).props('data-testid=head-registration-target :transition-duration=0').classes('w-full')
                 review_box=ui.column().classes('w-full').props(
                     'data-testid=head-registration-review role=region tabindex=-1 aria-label="'+L('已議定安排預覽','Agreed change preview')+'"')
                 guidance=ui.label().classes('text-sm').props('role=status aria-live=polite data-testid=head-registration-guidance')
@@ -170,6 +170,19 @@ async def panel(portal,parent, *, workbench=False, initial_identity=''):
             def panel_busy():
                 return (state['listing'] or state['reading'] or state['reviewing'] or state['saving']
                         or opening_unsettled(status))
+
+            def choice_hint():
+                if mode.value == 'coverage':
+                    return (L('選擇代崗成員，再預覽。','Choose a replacement, then preview.') if person.options
+                            else L('目前沒有人可代崗。', 'No one is available to cover this duty.'))
+                if target.options:
+                    return L('選擇另一項當值，再預覽。','Choose the second duty, then preview.')
+                if state.get('source_paused'):
+                    return (L('已暫停編更，可選「單向代崗」。',
+                              'Scheduling is paused for this prefect. Choose one-way coverage to arrange cover.')
+                            if person.options else L('這位風紀已暫停編更，目前沒有人可代崗。',
+                                                     'Scheduling is paused for this prefect. No cover is available.'))
+                return L('目前沒有可互調的當值。', 'No other duties are available to swap.')
 
             def update_controls():
                 if not mutation.alive():return
@@ -222,8 +235,7 @@ async def panel(portal,parent, *, workbench=False, initial_identity=''):
                     'result':L('請先處理上方結果，再繼續。','Resolve the result above before continuing.'),
                     'load':L('先載入已發布更表。','Load a published roster first.'),
                     'duty':L('先在更表選擇當值。','Choose a duty in the roster first.'),
-                    'choice':L('選擇代崗成員，再預覽。','Choose a replacement, then preview.') if mode.value=='coverage'
-                        else L('選擇另一項當值，再預覽。','Choose the second duty, then preview.'),
+                    'choice':choice_hint(),
                     'preview':'',
                     'record':'',
                 }[controls['hint']]
@@ -233,7 +245,8 @@ async def panel(portal,parent, *, workbench=False, initial_identity=''):
             def changed():
                 if not mutation.alive():return
                 state['epoch']+=1;state['review']=None;review_box.clear()
-                person.set_visibility(mode.value=='coverage');target.set_visibility(mode.value=='swap')
+                person.set_visibility(mode.value == 'coverage' and bool(person.options))
+                target.set_visibility(mode.value == 'swap' and bool(target.options))
                 update_controls()
 
             def report_started():
@@ -264,7 +277,9 @@ async def panel(portal,parent, *, workbench=False, initial_identity=''):
                         await refresh_started(key)
                         return False
                     if cell.key in publication.plan.locks:return False
-                    state['source']=key;changed()
+                    state['source'] = key
+                    state['source_paused'] = any(row.person.id == cell.prefect_id and 'scheduling_paused' in row.reasons
+                                                 for row in candidates.excluded)
                     frozen = {p.id: p for p in publication.plan.people}
                     frozen_details = candidate_details(frozen.values())
                     names = {p.id: registration_person_label(p, frozen_details[p.id]) for p in frozen.values()}
@@ -278,13 +293,12 @@ async def panel(portal,parent, *, workbench=False, initial_identity=''):
                                         for p in candidates.eligible if p.id != cell.prefect_id}, value=None)
                     if workbench:editor.set_value(True)
                     exchange_targets = {}
-                    for candidate in publication.plan.cells:
-                        if (candidate.state != 'assigned' or candidate.prefect_id == cell.prefect_id
-                                or candidate.key in publication.plan.locks or candidate.key.value in started):
-                            continue
+                    choices = registration_swap_choices(publication, cell, candidates, started)
+                    for candidate in sorted(choices, key=lambda item: item.key.duty_date):
                         context = duty_context(registration_duty(publication.plan, candidate.key))
-                        exchange_targets[candidate.key.value] = " · ".join(filter(None, (*context, names[candidate.prefect_id])))
+                        exchange_targets[candidate.key.value] = " · ".join(filter(None, (names[candidate.prefect_id], *context)))
                     target.set_options(exchange_targets, value=None)
+                    changed()
                     return True
                 except PermissionError:mutation.deny()
                 except Exception:
@@ -356,8 +370,12 @@ async def panel(portal,parent, *, workbench=False, initial_identity=''):
                     if not await choose_source(packet['key']):return
                     if (state['publication'] is not publication or state['source']!=packet['key']
                             or packet['generation']!=state['generation']
-                            or packet['version']!=publication.version or packet['target'] not in target.options):return
+                            or packet['version']!=publication.version):return
                     mode.set_value('swap')
+                    if packet['target'] not in target.options:
+                        guidance.set_text(L('這兩項當值不能互調，請另選一項。', 'These duties cannot be swapped. Choose another duty.')
+                                          if target.options else choice_hint())
+                        return
                     target.set_value(packet['target'])
                     # This only prepares the existing version-bound preview.
                     # The original explicit save action remains the sole writer.
@@ -617,6 +635,11 @@ async def panel(portal,parent, *, workbench=False, initial_identity=''):
                         ui.run_javascript(f"document.getElementById('{preview_button.html_id}')?.focus()")
                         return
                     mutation.note('')
+                    if not choice.options:
+                        mutation.note(L('這次調更未登記。', 'This change was not recorded.'))
+                        guidance.set_text(choice_hint())
+                        ui.run_javascript(f"document.getElementById('{status.html_id}')?.focus()")
+                        return
                     guidance.set_text(L('這次調更未登記。請重新選擇代崗成員。','Change not recorded. Choose another prefect to cover this duty.')
                                   if choice is person else L('這次調更未登記。請另選一更互調。','Change not recorded. Choose another duty to swap.'))
                     ui.run_javascript(f"""document.getElementById('{choice.html_id}')?.querySelector('input,[tabindex="0"]')?.focus()""")
