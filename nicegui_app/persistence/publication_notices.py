@@ -126,7 +126,7 @@ def _validate_event(payload, previous, value, read_policy):
         raise ValueError('Publication-notice recipients do not match the frozen audience and changed owners.')
 
 
-def validate_history(execute, *, include_template_text=False, documents=None):
+def validate_history(execute, *, include_template_text=False, documents=None, schedules=(), notice_ids=()):
     """Validate both directions, including complete event/notice removal.
 
     Membership authority is frozen at commit. Today's mutable membership or
@@ -142,10 +142,23 @@ def validate_history(execute, *, include_template_text=False, documents=None):
         return decoded_policies[revision]
 
     current = {schedule: version for schedule, version in execute('SELECT schedule_id,version FROM publication_current')}
-    publications, previous = {}, {}
+    events = {}
+    wanted = set(schedules)
+    for command, event_id, schedule, version, document, created in execute(EVENT_QUERY):
+        key = schedule, version
+        if key in events:
+            raise ValueError('Duplicate or orphan publication-notice event.')
+        events[key] = command, event_id, document, created
+        if event_id in notice_ids:
+            wanted.add(schedule)
+
+    # PUBLICATION_QUERY groups revisions by schedule in version order. Check every
+    # transition, retaining its predecessor only until the next transition.
+    contexts, latest, expected_notices = {}, {}, set()
+    previous = None
     for schedule, version, document, command, created, operation, status, receipt in execute(PUBLICATION_QUERY):
-        # The projection reads just the current row and its immediate predecessor.
-        if documents is not None and type(version) is int and current.get(schedule) in (version, version + 1):
+        if (documents is not None and schedule in wanted and type(version) is int
+                and current.get(schedule) in (version, version + 1)):
             value, canonical = documents.capture(document)
         else:
             value, canonical = decode_publication_with_canonical(document)
@@ -157,28 +170,26 @@ def validate_history(execute, *, include_template_text=False, documents=None):
                 or result != dict(scheduleId=schedule, version=version,
                     documentDigest=hashlib.sha256(document.encode('utf-8')).hexdigest())):
             raise ValueError('Invalid publication command evidence for a notice.')
-        publications[schedule, version] = (previous.get(schedule), value, created)
-        previous[schedule] = value
-    contexts, events, expected_notices = {}, set(), set()
-    for command, event_id, schedule, version, document, created in execute(EVENT_QUERY):
-        key = schedule, version
-        if key in events or key not in publications:
-            raise ValueError('Duplicate or orphan publication-notice event.')
-        prior, value, published_at = publications[key]
+        event = events.pop((schedule, version), None)
+        if event is None:
+            raise ValueError('Publication-notice history is incomplete.')
+        event_command, event_id, document, published_at = event
         payload = _json(document)
-        if (command != value.command_id or document != encoded(payload) or created != published_at
+        if (event_command != value.command_id or document != encoded(payload) or created != published_at
                 or hashlib.sha256(document.encode('utf-8')).hexdigest() != event_id or event_id in contexts):
             raise ValueError('Publication-notice evidence changed.')
+        prior = previous if previous is not None and previous.identity.value == schedule else None
         _validate_event(payload, prior, value, read_policy)
+        previous = value
+        latest[schedule] = version
         revision = payload['authority']['policyRevision']
         message = next(({'zh-HK': zh, 'en': en} for kind, zh, en in read_policy(revision).roster_notice_templates
                         if kind == payload['kind']), None) if include_template_text and revision else None
         contexts[event_id] = {**payload, 'message': message} if message else payload
-        events.add(key)
         expected_notices.update((event_id, person, payload['kind'], command, created) for person in payload['recipients'])
-    if events != set(publications):
-        raise ValueError('Publication-notice history is incomplete.')
-    if current != {identity: value.version for identity, value in previous.items()}:
+    if events:
+        raise ValueError('Duplicate or orphan publication-notice event.')
+    if current != latest:
         raise ValueError('Publication-notice current reference is inconsistent.')
     actual = set()
     for event_id, person, kind, command, created in execute('SELECT event_id,person_id,kind,command_id,created_at FROM person_notices'):
