@@ -243,12 +243,12 @@ class PublicationDialogAttempt:
             self.feedback.set_text(L("正在重試原操作…", "Retrying the same action…") if recovering
                 else L("正在發布…", "Publishing…"))
         error = [None]
-        committed = False
+        committed = readback = False
         settled = [False]
         self.recovery_controls()
 
         def observed():
-            nonlocal committed
+            nonlocal committed, readback
             try:
                 return self.writer(*deepcopy(self.args), **deepcopy(self.kwargs))
             except Exception as failure:
@@ -257,12 +257,15 @@ class PublicationDialogAttempt:
                     raise
                 from nicegui_app.services.command_outcome import failure_outcome
                 outcome = failure_outcome(failure)
-                if (outcome.evidence != "committed" or not isinstance(outcome.receipt, dict)
-                        or outcome.receipt.get("commandId") != self.command):
+                if outcome.evidence == "committed":
+                    if not isinstance(outcome.receipt, dict) or outcome.receipt.get("commandId") != self.command:
+                        raise
+                    committed = True
+                elif outcome.evidence != "unknown":
                     raise
-                # Read only through the currently authorised workspace. The
-                # transaction marker alone cannot supply a displayable roster.
-                committed = True
+                # A lost reply can leave no transaction marker. Ask the authorised
+                # workspace once. Only a matching result can settle an unknown write.
+                readback = True
                 try:
                     return self.reader(command_id=self.command)
                 except PermissionError as denied:
@@ -292,7 +295,7 @@ class PublicationDialogAttempt:
                 self.state = "unknown"  # A sentinel/error class is not rollback evidence.
             if isinstance(error[0], PermissionError):
                 self.deny()
-            self.present(readback=committed)
+            self.present(readback=readback)
 
         try:
             await self.runner(observed, on_settled=settle)

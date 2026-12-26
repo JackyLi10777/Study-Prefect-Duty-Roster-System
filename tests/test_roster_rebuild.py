@@ -378,7 +378,8 @@ def test_same_week_experience_tracks_only_published_uncorrected_earlier_duties(r
 
 
 @pytest.mark.parametrize('receipt_ready', [True, False])
-def test_reopened_seat_recovers_receipt_without_republishing(roster, head_collection, monkeypatch, receipt_ready):
+@pytest.mark.parametrize('marker', [True, False])
+def test_reopened_seat_recovers_receipt_without_republishing(roster, head_collection, monkeypatch, receipt_ready, marker):
     import asyncio
     from unittest.mock import MagicMock
     from nicegui_app.ui import publication_dialog_attempt as dialog, roster_ui_common as common
@@ -408,7 +409,15 @@ def test_reopened_seat_recovers_receipt_without_republishing(roster, head_collec
     async def read(fn, **kwargs):
         return fn(**kwargs)
 
-    monkeypatch.setattr(workflow, "_settle_command_backup", lose_response)
+    def send(*args, **kwargs):
+        result = workspace.change_published_open_seat(*args, **kwargs)
+        if not marker:
+            writes.append(kwargs["command_id"])
+            raise TimeoutError("Lost response")
+        return result
+
+    if marker:
+        monkeypatch.setattr(workflow, "_settle_command_backup", lose_response)
     monkeypatch.setattr(common.run, "io_bound", read)
     monkeypatch.setattr(dialog, "ui", MagicMock())
     monkeypatch.setattr(dialog, "show_command_reference", lambda *_: None)
@@ -419,17 +428,18 @@ def test_reopened_seat_recovers_receipt_without_republishing(roster, head_collec
     controls = [MagicMock(is_deleted=False), MagicMock(is_deleted=False)]
     dialog.ui.button.side_effect = [MagicMock(**{"props.return_value": control}) for control in controls]
     attempt = dialog.PublicationDialogAttempt(receipt, original, command=command, operation="corrected",
-        writer=workspace.change_published_open_seat, args=(original.identity, seat, None), changes={seat: None},
+        writer=send, args=(original.identity, seat, None), changes={seat: None},
         kwargs=dict(expected_version=1, confirmed=True, reopen=True, reason="Reopen duty post", command_id=command),
         reader=lookup, runner=run, show_receipt=lambda *_: None, after=displayed.append, close=lambda: None)
     asyncio.run(attempt.dispatch())
     assert reads == [command]
-    attempt.retry.set_visibility.assert_called_with(False)
+    attempt.retry.set_visibility.assert_called_with(not marker and not receipt_ready)
     if not receipt_ready:
         assert not displayed
         tools.set_visibility.assert_called_with(False)
         attempt.lookup.set_visibility.assert_called_with(True)
-        asyncio.run(attempt.retry_original())
+        if marker:
+            asyncio.run(attempt.retry_original())
         assert writes == [command]
         asyncio.run(attempt.check_original())
         assert reads == [command, command]
