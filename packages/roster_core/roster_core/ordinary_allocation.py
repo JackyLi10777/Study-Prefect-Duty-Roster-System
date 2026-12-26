@@ -247,7 +247,11 @@ class AllocationContext:
     def remaining_limits(self, key, person_id, assigned):
         """Signed room in each applicable window, including saved and staged duties."""
         settings = self.settings(key)
-        if settings is None or key.business is BusinessId.ASSIST_IN_CHARGE or not self.counts(key, person_id):
+        if key.business is BusinessId.ASSIST_IN_CHARGE or not self.counts(key, person_id):
+            return
+        windows = self.published_windows.get(person_id, ())
+        if not windows and (settings is None or
+                (settings.max_duties_per_week is None and settings.max_duties_per_period is None)):
             return
         own = [seat for seat, person in assigned.items() if person.id == person_id and self.counts(seat, person_id)]
 
@@ -255,11 +259,11 @@ class AllocationContext:
             used = len(self.facts(person_id, start, end)) + sum(start <= seat.duty_date <= end for seat in own)
             return limit - used, start, end
 
-        if settings.max_duties_per_week is not None:
+        if settings is not None and settings.max_duties_per_week is not None:
             yield "weekly_limit", *remaining(settings.max_duties_per_week, *_rolling_window(key.duty_date, 1))
-        if settings.max_duties_per_period is not None:
+        if settings is not None and settings.max_duties_per_period is not None:
             yield "period_limit", *remaining(settings.max_duties_per_period, *self.period(key))
-        for limit, start, end in self.published_windows.get(person_id, ()):
+        for limit, start, end in windows:
             if start <= key.duty_date <= end:
                 yield "period_limit", *remaining(limit, start, end)
 
@@ -273,21 +277,40 @@ class AllocationContext:
                              for reason in self.violations(seat, person.id, proposed)}))
 
 
+def uses_dated_history(dates, policy_for_date, history):
+    if any(policy_for_date(day).uses_allocation for day in dates):
+        return True
+    # A later published limit reaches back even into a roster with no ranking rules.
+    if history is not None:
+        for fact in history.facts:
+            if fact.rolling_cap:
+                start, end = _rolling_window(fact.seat.duty_date, fact.rolling_cap[0])
+                if any(start <= day <= end for day in dates):
+                    return True
+    return False
+
+
 def context_for_plan(plan, history=None):
     from .assist_seats import plan_policy
-    if not any(plan_policy(plan, day).uses_allocation for day in plan.schedule.dates):
+    history = plan.ordinary_history if history is None else history
+    def policy_for_date(day):
+        return plan_policy(plan, day)
+    if not uses_dated_history(plan.schedule.dates, policy_for_date, history):
         return None
-    return AllocationContext(plan.ordinary_history if history is None else history,
-                             plan.policy_ref.year_start, lambda day: plan_policy(plan, day), plan.history_multiplier)
+    return AllocationContext(history, plan.policy_ref.year_start, policy_for_date, plan.history_multiplier)
 
 
-def validate_allocation(plan, history=None):
+def validate_allocation(plan, history=None, *, frozen=False):
     context = context_for_plan(plan, history)
     if context is None:
         return
     people = {person.id: person for person in plan.people}
     assigned = {cell.key: people[cell.prefect_id] for cell in plan.cells if cell.state == "assigned"}
     for key, person in assigned.items():
+        # Older rotation-only snapshots could carry facts without applying a cap
+        # here. Preserve their readability, but check every new assignment.
+        if frozen and context.settings(key) is None:
+            continue
         reasons = context.violations(key, person.id, assigned)
         if reasons:
             raise ValueError("Ordinary assignment exceeds configured " + ", ".join(reasons) + ".")

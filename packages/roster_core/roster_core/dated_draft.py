@@ -37,7 +37,7 @@ from .assist_seats import (
     solve_supervisor_rotation, supervisor_thursday_friday, validate_supervisor_history,
 )
 from .ordinary_fairness import ORDINARY_WEIGHTS as _WEIGHTS, ordinary_duty_weight
-from .ordinary_allocation import OrdinaryHistory
+from .ordinary_allocation import OrdinaryHistory, uses_dated_history
 from .daily_assist import AssistChoice, canonical_choices, validate_choices, active_choices, supersede_choices
 from . import occupancy_exception as occupancy_rules
 from . import assignment_exception as assignment_rules
@@ -456,7 +456,7 @@ def validate_custom_unavailability(draft):
         raise DraftError("Custom unavailability cannot be dropped from the reviewed inputs.")
 
 
-def validate_draft(draft: WeeklyDraft) -> None:
+def validate_draft(draft: WeeklyDraft, *, live_limits=False) -> None:
     if not isinstance(draft, WeeklyDraft) or not isinstance(draft.policy_ref, PolicyRevision):
         raise DraftError("An ordinary draft requires an immutable policy reference.")
     if draft.output_style not in (None, "sing_yin_regular_weekly_v1") or (draft.output_style is not None and draft.custom is not None):
@@ -546,7 +546,7 @@ def validate_draft(draft: WeeklyDraft) -> None:
     try:
         occupancy_rules.check_plan(draft)
         from .ordinary_allocation import validate_allocation
-        validate_allocation(draft)
+        validate_allocation(draft, frozen=not live_limits)
     except ValueError as error:
         raise DraftError(str(error)) from error
 
@@ -784,7 +784,7 @@ def generate_draft(
         return policy_for_date(day).supervisor_rotation if custom is None else None
     from .ordinary_allocation import AllocationContext
     allocation = (AllocationContext(ordinary_history, policy_ref.year_start, policy_for_date, history_multiplier)
-                  if any(policy_for_date(day).uses_allocation for day in schedule.dates) else None)
+                  if uses_dated_history(schedule.dates, policy_for_date, ordinary_history) else None)
     if allocation is None:
         ordinary_history = None
     rotation = rotation_for_date(schedule.dates[-1])
@@ -815,7 +815,7 @@ def generate_draft(
                 assist_choices=assist_choices, generation_seed=generation_seed, supervisor_history=supervisor_history,
                 effective_policies=effective_policies, ordinary_history=ordinary_history,
                 operational_events=operational_events, operational_calendar_versions=operational_calendar_versions,
-                **preserved_proofs))
+                **preserved_proofs), live_limits=True)
         except DraftError as error:
             raise DraftLockError("Locked assignments conflict with current eligibility, leave or occupancy. Review them before regenerating.") from error
     by_id = {person.id: person for person in people}
@@ -995,7 +995,7 @@ def generate_draft(
                          ordinary_generation=evidence, supervisor_generation=tuple(supervisor_evidence),
                          operational_events=operational_events, operational_calendar_versions=operational_calendar_versions,
                          **preserved_proofs)
-    validate_draft(result)
+    validate_draft(result, live_limits=True)
     return result
 
 
@@ -1037,9 +1037,11 @@ def edit_draft(draft: WeeklyDraft, changes: Mapping[SeatKey, str | None], *,
         if item.seat in consents and consents[item.seat] != item:
             raise DraftError("Existing consent cannot be silently replaced.")
         consents[item.seat] = item
+    history = draft.ordinary_history if ordinary_history is None else ordinary_history
+    if not uses_dated_history(draft.schedule.dates, lambda day: plan_policy(draft, day), history):
+        history = None
     result = replace(draft, cells=tuple(cells), people=live_people, locks=selected_locks,
-                     ordinary_history=(draft.ordinary_history if ordinary_history is None else ordinary_history)
-                         if any(plan_policy(draft, day).uses_allocation for day in draft.schedule.dates) else None,
+                     ordinary_history=history,
                      assist_choices=supersede_choices(draft.assist_choices, changes),
                      occupancy_exceptions=occupancy_rules.retained(draft, cells, occupancy_exceptions),
                      assignment_exceptions=assignment_rules.retained(draft, cells, assignment_exceptions, people=live_people),
@@ -1048,7 +1050,7 @@ def edit_draft(draft: WeeklyDraft, changes: Mapping[SeatKey, str | None], *,
                          if (item.seat, item.person_id) in assigned),
                      leaves=draft.leaves if leaves is None else _pairs(leaves, live_people, draft.schedule.dates, "Leave"),
                      occupied=draft.occupied if occupied is None else _commitments(occupied, live_people, draft.schedule.dates, adjacent=draft.custom is not None))
-    validate_draft(result)
+    validate_draft(result, live_limits=True)
     return result
 
 

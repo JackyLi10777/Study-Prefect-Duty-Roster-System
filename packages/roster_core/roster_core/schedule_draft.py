@@ -7,8 +7,8 @@ def draft_kind(draft):
     return "custom" if draft.custom is not None else draft.schedule.mode.value
 
 
-def validate_draft(draft):
-    return cp.validate_cp_draft(draft) if isinstance(draft, cp.CpDraft) else weekly.validate_draft(draft)
+def validate_draft(draft, *, live_limits=False):
+    return cp.validate_cp_draft(draft) if isinstance(draft, cp.CpDraft) else weekly.validate_draft(draft, live_limits=live_limits)
 
 
 def edit_draft(draft, changes, **live_inputs):

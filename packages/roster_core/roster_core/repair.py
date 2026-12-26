@@ -97,15 +97,15 @@ def repair_draft(draft, *, people=None, leaves=None, occupied=None, history=None
                    **_retained_evidence(draft, cells, directory))
     from .ordinary_allocation import context_for_plan
     allocation = None if cp else context_for_plan(draft, ordinary_history)
-    if allocation is not None:
-        seed = replace(seed, ordinary_history=allocation.history)
+    if not cp:
+        seed = replace(seed, ordinary_history=allocation.history if allocation is not None else None)
     if friday_history is not None:
         seed = replace(seed, supervisor_history=friday_history)
     if cp:
         selected_history = tuple(row for row in draft.history if row[0] in {p.id for p in directory}) if history is None else _history(history,directory)
         seed = replace(seed, history=selected_history)
     try:
-        validate_draft(seed)
+        validate_draft(seed, live_limits=True)
     except DraftError as error:
         raise DraftLockError("Locked or out-of-scope assignments conflict with current inputs or the simulation. Review locks or widen the repair scope.") from error
     digest = lambda value: hashlib.sha256(encode_draft(value).encode("utf-8")).hexdigest()
@@ -196,7 +196,7 @@ def repair_draft(draft, *, people=None, leaves=None, occupied=None, history=None
                           if cell.key in assigned else cell for cell in seed.cells)
             # Scope preservation is local to this comparison, not a new saved lock.
             value = replace(seed, cells=final, locks=draft.locks, **_retained_evidence(draft, final, directory))
-            validate_draft(value)
+            validate_draft(value, live_limits=True)
             signature = tuple(cell.prefect_id for cell in final)
             if signature in seen:
                 return False

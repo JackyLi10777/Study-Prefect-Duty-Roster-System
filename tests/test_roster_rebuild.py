@@ -27,6 +27,39 @@ def roster(head_collection, monkeypatch):
     return op, head, rule.policy, clock
 
 
+def test_reopening_an_earlier_week_keeps_the_later_duty_limit(roster):
+    op, _, policy, _ = roster
+    rule = replace(policy, businesses=tuple(
+        replace(post, enabled=True, open_weekdays=(0,)) if post.business is BusinessId.STUDY_ROOM
+        else replace(post, enabled=False) for post in policy.businesses))
+    limited = replace(rule, allocation=OrdinaryAllocation(
+        history_window="rolling_weeks", rolling_weeks=2, max_duties_per_period=1))
+
+    def issue(week, revision, settings):
+        op.save_policy(2026, settings, expected_revision=revision - 1, command_id=f"rule-{revision}")
+        draft = op.create_dated_weekly_draft(2026, revision, week, command_id=f"draft-{revision}").snapshot
+        return op.publish_dated_draft(draft.schedule_id, expected_draft_version=1,
+                                      command_id=f"issue-{revision}").snapshot
+
+    later = issue(MONDAY + timedelta(weeks=1), 2, limited)
+    busy = next(c.prefect_id for c in later.plan.cells if c.state == "assigned")
+    earlier = issue(MONDAY, 3, replace(rule, allocation=None))
+    seat = next(c.key for c in earlier.plan.cells if c.key.business is BusinessId.STUDY_ROOM
+                and c.key.duty_date.weekday() == 4)
+    opened = op.change_published_open_seat(earlier.identity, seat, None, reopen=True,
+                                            expected_version=1, command_id="reopen").snapshot
+    review = op.published_open_seat_review(earlier.identity, seat, expected_version=2, reopen=False)
+    assert any(row.person.id == busy and "period_limit" in row.reasons for row in review.excluded)
+    with pytest.raises(ValueError, match="live eligibility"):
+        op.change_published_open_seat(earlier.identity, seat, busy, reopen=False,
+                                      expected_version=2, command_id="over-limit")
+    assert op.publication_snapshot(earlier.identity) == opened
+    assigned = op.change_published_open_seat(earlier.identity, seat, review.eligible[0].id,
+        reopen=False, expected_version=2, command_id="eligible").snapshot
+    assert assigned.version == 3
+    assert op.publication_snapshot(later.identity) == later
+
+
 def test_rebuild_preserves_closure_and_requires_fresh_review(roster):
     op, _, _, _ = roster
     draft = op.create_dated_weekly_draft(2026, 1, MONDAY, command_id="draft").snapshot

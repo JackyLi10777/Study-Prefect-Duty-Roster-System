@@ -4,11 +4,11 @@
 
 新設定預設顯示 **Duty Supervisor**。已保存的名稱、歷史更表及 `assist_in_charge` 識別碼會保留。改名不會重排人選。
 
-星期一至四按已設定的主管及候補次序安排。星期五預設先比較過往星期五的主管次數，再比較主管總次數，然後優先安排最久未在星期五當值的人。條件相同才按組內次序決定。Head 可調整這三項的比較次序，或選擇按名單輪替。當日的可當值設定、獲批的時段及崗位限制仍然適用。
+星期一至四按已設定的主管及候補次序安排。星期五預設先比較過往星期五的主管次數，再比較主管總次數，然後優先安排最久未在星期五當值的人。核對已發布更表的星期五人選時，主管總次數亦包括同一份更表內星期一至四的安排。已更正為「未有當值」的安排不計。條件相同才按組內次序決定。Head 可調整這三項的比較次序，或選擇按名單輪替。當日的可當值設定、獲批的時段及崗位限制仍然適用。
 
 地點、人數、開放日和時段均按該份更表的規則決定。詳見[候補安排](SUPERVISOR_FALLBACK.md)及[公平編排與更正](ORDINARY_ALLOCATION.md)。
 
-For regular rosters, Monday to Thursday follow the configured supervisors and their fallback order. The default Friday rotation favours fewer Fridays, then fewer total Supervisor duties, then the longest interval since the last Friday. Ties follow group order. The Head can reorder those priorities or choose list rotation. Existing duty names stay on their saved rosters.
+For regular rosters, Monday to Thursday follow the configured supervisors and their fallback order. The default Friday rotation favours fewer Fridays, then fewer total Supervisor duties, then the longest interval since the last Friday. When reviewing a published Friday duty, the total includes earlier Supervisor duties on that roster, excluding recorded non-service. Ties follow group order. The Head can reorder those priorities or choose list rotation. Existing duty names stay on their saved rosters.
 
 ## 舊版固定星期及每週靈活模式
 
