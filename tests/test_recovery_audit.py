@@ -42,3 +42,28 @@ def test_restore_keeps_earlier_audits_and_denials(tmp_path: Path):
                     connection.close()
     finally:
         workflow._dispose_database_connections()
+
+
+def test_recovery_point_for_a_new_team(tmp_path: Path):
+    from nicegui_app.services.offsite_recovery import (
+        OffsiteReleaseIdentity, OffsiteTargetEvidence, drill_offsite_recovery, export_offsite_recovery,
+    )
+
+    workflow = RosterWorkflow(database_path=tmp_path / "empty.sqlite3", backup_dir=tmp_path / "backups", seed_path=None)
+    workflow.bootstrap()
+    try:
+        source = workflow.create_verified_maintenance_backup(purpose="offsite_export")
+        # Synthetic media evidence for this disposable directory.
+        exported = export_offsite_recovery(
+            workflow, tmp_path, expected_snapshot=source,
+            target=OffsiteTargetEvidence("bitlocker_external", "a" * 64, "XtsAes256"),
+            release=OffsiteReleaseIdentity("v1.0.0-test", "b" * 40, "c" * 40),
+        )
+    finally:
+        workflow._dispose_database_connections()
+
+    check_time = datetime.now(timezone.utc) + timedelta(days=1)
+    report = drill_offsite_recovery(exported.bundle_dir, now=check_time).to_report()
+    assert datetime.fromisoformat(report["snapshotCreatedAt"]) <= check_time - timedelta(days=1)
+    assert report["committedCommandCount"] == 0
+    assert report["lastCommittedCommandAt"] is None

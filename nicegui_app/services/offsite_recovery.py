@@ -9,6 +9,7 @@ copy, receipt, tamper checks, and isolated restore evidence.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
@@ -18,6 +19,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
+import sqlite3
 import stat
 import tempfile
 from time import perf_counter
@@ -104,6 +106,9 @@ class OffsiteDrillResult:
     operational_content_matched: bool
     fairness_balanced: bool
     restore_audit_appended: bool
+    snapshot_created_at: datetime
+    committed_command_count: int
+    last_committed_command_at: datetime | None
 
     def to_report(self) -> dict[str, object]:
         return {
@@ -113,6 +118,11 @@ class OffsiteDrillResult:
             "snapshotSha256": self.snapshot_sha256,
             "rpoSecondsAtExport": self.rpo_seconds_at_export,
             "snapshotAgeSeconds": self.snapshot_age_seconds,
+            "snapshotCreatedAt": self.snapshot_created_at.isoformat(),
+            "committedCommandCount": self.committed_command_count,
+            "lastCommittedCommandAt": (
+                self.last_committed_command_at.isoformat() if self.last_committed_command_at is not None else None
+            ),
             "rtoSeconds": self.rto_seconds,
             "rowCountsMatched": self.row_counts_matched,
             "recoveryContractVersion": 2,
@@ -285,6 +295,16 @@ def drill_offsite_recovery(
             raise OffsiteRecoveryError("The off-site snapshot schema does not match its receipt.")
 
         source_counts, source_content, source_audits = _operational_snapshot(snapshot_path)
+        # Only the verified copy can describe the recovery point after loss of
+        # the host. A later export need not contain any new business actions.
+        with closing(sqlite3.connect(snapshot_path.as_uri() + "?mode=ro&immutable=1", uri=True)) as source:
+            committed, dated, latest = source.execute(
+                "SELECT COUNT(*), COUNT(completed_at), MAX(completed_at) "
+                "FROM operation_commands WHERE status = 'committed'"
+            ).fetchone()
+        last_commit = None
+        if committed and committed == dated:
+            last_commit = _parse_utc_timestamp(latest, "committed command", allow_legacy_naive_utc=True)
         restored_database = workspace / "restored.sqlite3"
         # The lost-host drill has only the exported snapshot's authority.
         # Seed the private scratch target with those verified bytes so the
@@ -328,6 +348,9 @@ def drill_offsite_recovery(
         snapshot_sha256=str(source_receipt["sha256"]),
         rpo_seconds_at_export=round(exported_rpo, 3),
         snapshot_age_seconds=round(snapshot_age, 3),
+        snapshot_created_at=source_created_at,
+        committed_command_count=committed,
+        last_committed_command_at=last_commit,
         rto_seconds=round(perf_counter() - started, 3),
         row_counts_matched=row_counts_matched,
         operational_content_matched=operational_content_matched,
