@@ -1393,7 +1393,7 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
                 from nicegui_app.ui.roster_repair import open_repair
                 open_repair(workflow, editor, receipt, refresh)
             with ui.column().classes("w-full gap-2") as draft_tools:
-                ui.button(L("修補／比較方案", "Repair / compare proposals"), icon="tune",
+                ui.button(L("比較補位方案", "Compare cover options"), icon="tune",
                           on_click=compare_proposals).props("flat data-testid=dated-repair")
                 if kind == 'weekly' and hasattr(workflow, 'dated_draft_vacancy_shortages'):
                     shortage_button = ui.button(L('核對同日空缺人選', 'Check candidates shared by vacancies'),

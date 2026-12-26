@@ -7,9 +7,62 @@ from roster_core.dated_draft import DraftLockError, WeeklyDraft
 from roster_core.assist_seats import plan_policy
 from roster_policy.configurable import SeatState, row_for_seat
 from nicegui_app.ui.components import dialog
+from nicegui_app.ui.html_safety import attr
+from nicegui_app.ui.person_labels import class_detail, person_options
 from nicegui_app.services.roster_presentation import draft_post_title
 from nicegui_app.ui.roster_ui_common import L
 from nicegui_app.ui.date_display import date_range_text
+
+
+def _people(people):
+    return person_options((p.id, p.name, class_detail(p.class_name, p.form)) for p in people)
+
+
+def _duty(source, key):
+    row = row_for_seat(source.schedule, key)
+    place = draft_post_title(row, weekly=draft_kind(source) == "weekly")
+    if row.room:
+        place += " · " + row.room
+    if sum(other.business == row.business for other in source.schedule.rows) > 1:
+        place += L(f" · 第 {row.seat_index} 席", f" · Seat {row.seat_index}")
+    return f"{date_range_text(key.duty_date, key.duty_date)} · {place}"
+
+
+def _show_options(source, preview, choose):
+    result = preview.result
+    proposals = result.proposals
+    first = proposals[0].changes
+    names = _people(proposals[0].draft.people)
+    if len(first) == 1 and all(len(p.changes) == 1 and p.changes[0].key == first[0].key for p in proposals):
+        change = first[0]
+        saved = next(c for c in preview.snapshot.draft.cells if c.key == change.key)
+        ui.label(_duty(source, change.key)).classes("font-semibold break-words")
+        if change.before.prefect_id:
+            ui.label(L("原安排", "Current") + " · " + _people(source.people)[change.before.prefect_id])
+        for index, proposal in enumerate(proposals, 1):
+            after = proposal.changes[0].after
+            name = names[after.prefect_id]
+            action = L("回復原安排", "Restore") if saved.prefect_id == after.prefect_id else L("選擇", "Choose")
+            with ui.row().classes("w-full items-center justify-between flex-nowrap gap-2"):
+                ui.label(name).classes("break-words min-w-0 flex-1")
+                ui.button(action, on_click=lambda p=proposal: choose(preview, p)).props(
+                    f'outline data-testid=repair-apply-{index} aria-label="{attr(action + " " + name)}"')
+        return
+    before = _people(source.people)
+    for index, proposal in enumerate(proposals, 1):
+        count = len(proposal.changes)
+        if not count:
+            continue
+        with ui.column().classes("w-full border-t pt-3 gap-2"):
+            ui.label(L(f"方案 {index} · {count} 項改動",
+                       f"Option {index} · {count} {'change' if count == 1 else 'changes'}")).classes("font-semibold")
+            with ui.column().classes("w-full overflow-y-auto").style("max-height:280px"):
+                for change in proposal.changes:
+                    ui.label(_duty(source, change.key)).classes("text-sm")
+                    old = before.get(change.before.prefect_id, L("空缺", "Vacant"))
+                    ui.label(f"{old} → {names[change.after.prefect_id]}").classes("break-words")
+            ui.button(L(f"套用方案 {index}", f"Use option {index}"), on_click=lambda p=proposal: choose(preview, p)).props(
+                f"outline data-testid=repair-apply-{index}")
 
 
 def open_repair(workflow, editor, receipt, refresh):
@@ -20,8 +73,8 @@ def open_repair(workflow, editor, receipt, refresh):
     manual = {cell.key for cell in source.cells if cell.state in {"assigned", "vacant"}
               and isinstance(source, WeeklyDraft) and plan_policy(source, cell.key.duty_date).requires_manual_assignment(
                   cell.key.business, cell.key.duty_date.weekday())}
-    with dialog(title=L("修補／比較方案", "Repair / compare proposals"),
-                description=L("保留鎖定的當值安排，比較需要較少改動的補位方案。", "Compare options that fill vacancies with the fewest changes, keeping locked assignments."),
+    with dialog(title=L("比較補位方案", "Compare cover options"),
+                description=L("只調整所選範圍，已鎖定的安排會保留。", "Only unlocked duties in the selected scope can change."),
                 presentation="sheet", test_id="roster-repair") as modal:
         state = {"busy":False,"person":None,"day":None,"simulate":False,"mounted":False,
                  "scope":"vacancies" if any(cell.state == 'vacant' for cell in source.cells) else "all",
@@ -48,18 +101,17 @@ def open_repair(workflow, editor, receipt, refresh):
                        for row in source.schedule.rows}, value=state['target_post'], label=L('崗位', 'Post'),
                 on_change=lambda e:change_simulation(target_post=e.value)).classes('w-full').props(
                     'data-testid=repair-scope-post').bind_visibility_from(state,'scope',backward=lambda value:value=='post')
-            ui.label(L('保留範圍外的安排及原有鎖定。', 'Keep duties outside this scope and existing locks.')).classes('text-sm')
             if manual:
                 ui.label(L('手動選人的當值請在更表處理。', 'Select prefects for manual duties in the roster.')).classes('text-sm')
-        with ui.expansion(L("模擬一位風紀某日未能當值", "What if someone is unavailable? (not a leave record)")).classes("w-full") as simulation:
+        with ui.expansion(L("模擬缺席", "Simulate an absence")).classes("w-full") as simulation:
             form = ui.column().classes("w-full")
         def mount(event):
             if not event.value or state["mounted"]:
                 return
             state["mounted"] = True
             with form:
-                ui.checkbox(L("本次比較加入模擬限制", "Include this simulated restriction"), on_change=lambda e:change_simulation(simulate=bool(e.value)))
-                ui.select({p.id:p.name for p in source.people},with_input=True,label=L("人員", "Person"),
+                ui.checkbox(L("只在本次比較模擬缺席，不會登記請假", "Use for this comparison only. No leave will be recorded."), on_change=lambda e:change_simulation(simulate=bool(e.value)))
+                ui.select(_people(source.people),with_input=True,label=L("人員", "Person"),
                     on_change=lambda e:change_simulation(person=e.value)).classes("sy-choice-wrap w-full").props("data-testid=repair-person", remove="hide-selected fill-input")
                 ui.select({day.isoformat():date_range_text(day,day) for day in source.schedule.dates},label=L("實際日期", "Actual date"),
                     on_change=lambda e:change_simulation(day=e.value)).classes("w-full").props("data-testid=repair-day")
@@ -84,7 +136,13 @@ def open_repair(workflow, editor, receipt, refresh):
             except ValueError:
                 status.set_text(L("方案已不符合本頁安排；修改保留，請重新比較。", "This proposal no longer fits the page. Changes are retained; compare again."))
                 return
-            receipt.set_text(L("方案已帶入本頁，尚未儲存；模擬限制不會新增正式請假。", "Proposal staged, not saved. Simulated restrictions do not create official leave."))
+            if editor.dirty:
+                message = L("已套用方案，請儲存修改。", "Option applied. Save your changes.")
+            else:
+                message = L("已回復至已儲存的安排，毋須再儲存。", "Saved roster restored. No changes to save.")
+            if state["simulate"]:
+                message += L(" 沒有登記請假。", " No leave was recorded.")
+            receipt.set_text(message)
             refresh()
             modal.close()
 
@@ -128,33 +186,22 @@ def open_repair(workflow, editor, receipt, refresh):
                     return
                 result = preview.result
                 if result.proposals:
-                    text = L(f"找到 {len(result.proposals)} 個方案。最少須調整 {result.minimum_changes} 項當值安排。",
-                             f"Found {len(result.proposals)} proposals; minimum {result.minimum_changes} changed seats.")
+                    count = result.minimum_changes
+                    if not count:
+                        text = L("目前安排已符合條件，毋須改動。", "No changes needed.")
+                    elif count == 1:
+                        text = L("只需調整一席", "One duty to change")
+                    else:
+                        text = L(f"最少須調整 {count} 席", f"At least {count} duties to change")
                     if result.status == "search_limit":
-                        text += L(" 可能仍有其他方案。", " Other options may be available.")
+                        text = L("以下是已找到的方案，可能還有其他選擇。", "More options may be available.")
                     status.set_text(text)
                     compare_button.set_visibility(False)
+                    with results:
+                        _show_options(source, preview, apply)
                 else:
-                    status.set_text(L("暫未找到方案。可縮小模擬範圍，或保留適合的鎖定後再試。", "No option found so far. Narrow the scenario or retain suitable locks and try again.")
-                        if result.status == "search_limit" else L("所選範圍內無法排滿。可調整可當值人選，或擴大可調整範圍後再比較。", "This scope cannot be filled. Review available people or widen the scope and compare again."))
-                with results:
-                    for index, proposal in enumerate(result.proposals,1):
-                        with ui.column().classes("w-full border-t pt-3 gap-2"):
-                            ui.label(L(f"方案 {index} · {len(proposal.changes)} 項改動", f"Proposal {index} · {len(proposal.changes)} changes")).classes("font-semibold")
-                            with ui.column().classes("w-full overflow-y-auto").style("max-height:280px"):
-                                for change in proposal.changes:
-                                    row = row_for_seat(source.schedule, change.key)
-                                    place = draft_post_title(row, weekly=draft_kind(source) == "weekly")
-                                    if row.room:
-                                        place += ' · ' + row.room
-                                    if sum(other.business == row.business for other in source.schedule.rows) > 1:
-                                        place += L(f' · 第 {row.seat_index} 席', f' · Seat {row.seat_index}')
-                                    ui.label(f"{date_range_text(change.key.duty_date,change.key.duty_date)} · {place}").classes("text-sm")
-                                    ui.label(f"{change.before.prefect_name or L('空缺','Vacant')} → {change.after.prefect_name}").classes("break-words")
-                            if proposal.changes:
-                                ui.button(L(f"套用方案 {index} 到本頁", f"Stage proposal {index}"),on_click=lambda p=proposal:apply(preview,p)).props(f"outline data-testid=repair-apply-{index}")
-                            else:
-                                ui.label(L("目前安排已符合條件，毋須改動。", "The current roster already meets these constraints."))
+                    status.set_text(L("暫未找到方案，請縮小比較範圍再試。", "No options found yet. Try a smaller scope.")
+                        if result.status == "search_limit" else L("仍有空缺。請核對可當值人選，或擴大調整範圍。", "Some duties remain open. Check availability or widen the scope."))
             except DraftLockError:
                 if not modal.is_deleted:
                     status.set_text(L('原有鎖定或範圍外的安排與目前條件衝突。請核對鎖定，或擴大可調整範圍；尚未改動安排。',
@@ -172,7 +219,7 @@ def open_repair(workflow, editor, receipt, refresh):
                     scope_controls.props(remove='inert')
                 if not receipt.is_deleted:
                     refresh()
-        compare_button = ui.button(L("比較最多三個方案", "Compare up to three proposals"),on_click=compare).props("data-testid=repair-compare")
+        compare_button = ui.button(L("比較方案", "Compare options"),on_click=compare).props("data-testid=repair-compare")
         ui.button(L("關閉，不套用", "Close without applying"),on_click=modal.close).props("flat")
     modal.on("hide",modal.delete)
     modal.open()
