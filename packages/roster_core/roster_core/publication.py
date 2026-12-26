@@ -14,7 +14,7 @@ import re
 from roster_policy.configurable import parse_business_id
 from roster_policy.configurable import BusinessId, ScheduleMode, SeatKey, row_for_seat, rows_by_seat
 from .command_identity import normalize_command_id
-from .dated_draft import DraftError, RetainedWeekday, WeeklyDraft, revise_exceptions
+from .dated_draft import DraftError, RetainedWeekday, WeeklyDraft, exception_layout
 from .ordinary_fairness import ordinary_duty_weight
 from .assist_seats import plan_policy
 from .cp_draft import CpDraft, revise_cp_exceptions
@@ -344,7 +344,9 @@ def _reopen_plan(plan, seats):
         exceptions = replace(plan.exceptions, reopened=(*plan.exceptions.reopened, *seats))
         if isinstance(plan, CpDraft):
             return revise_cp_exceptions(plan, exceptions, people=plan.people, leaves=plan.leaves, occupied=plan.occupied)
-        return revise_exceptions(plan, exceptions)
+        # Reconstruct the reviewed seats without applying today's limits to a
+        # historical intermediate plan. Corrections check the final live plan.
+        return exception_layout(plan, exceptions)
     except ValueError as error:
         raise PublicationError(str(error)) from error
 

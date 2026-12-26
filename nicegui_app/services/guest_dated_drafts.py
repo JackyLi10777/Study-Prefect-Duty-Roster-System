@@ -437,9 +437,8 @@ class GuestDatedDraftMixin(GuestCpWorkflowMixin, GuestCustomWorkflowMixin):
             if exceptions is not None:
                 people, leaves, occupied = self._guest_dated_inputs(state, old)
                 history_args = ordinary_history_arguments(old, self._guest_current_publications(state))
-                draft = revise_exceptions(old, exceptions, people=people, leaves=leaves, occupied=occupied, **history_args)
-                if changes is not None or locks is not None:
-                    draft = edit_draft(draft, changes or {}, people=people, leaves=leaves, occupied=occupied, locks=locks, **history_args)
+                draft = revise_exceptions(old, exceptions, people=people, leaves=leaves, occupied=occupied,
+                                          changes=changes, locks=locks, **history_args)
             elif changes is not None:
                 people, leaves, occupied = self._guest_dated_inputs(state, old)
                 draft = edit_draft(old, changes, people=people, leaves=leaves, occupied=occupied, locks=locks,

@@ -27,6 +27,95 @@ def roster(head_collection, monkeypatch):
     return op, head, rule.policy, clock
 
 
+def test_reopened_seat_history_uses_the_rules_saved_at_the_time(roster):
+    from roster_core.ordinary_allocation import OrdinaryAssignmentFact, OrdinaryHistory
+    from roster_core.publication import (DraftSource, PublicationError, correct_publication,
+                                         publication_candidate_review, validate_transition)
+    from roster_policy.configurable import OrderedAllocation
+
+    op, _, policy, _ = roster
+    initial = op.create_dated_weekly_draft(2026, 1, MONDAY + timedelta(weeks=3), command_id="initial").snapshot
+    people = initial.draft.people
+    order = OrderedAllocation(tuple(p.id for p in people if p.role == PrefectRole.STUDY_PREFECT))
+    rule = replace(policy, businesses=tuple(
+        replace(post, enabled=True, open_weekdays=(0,), allocation_orders=((-1, order),))
+        if post.business is BusinessId.STUDY_ROOM else replace(post, enabled=False)
+        for post in policy.businesses))
+    op.save_policy(2026, rule, expected_revision=1, command_id="rotation")
+    draft = op.create_dated_weekly_draft(2026, 2, MONDAY, command_id="rotated").snapshot
+    first = op.publish_dated_draft(draft.schedule_id, expected_draft_version=1, command_id="issue").snapshot
+    friday = next(c.key for c in first.plan.cells if c.key.business is BusinessId.STUDY_ROOM
+                  and c.key.duty_date.weekday() == 4)
+    args = dict(people=first.plan.people, reason="Open", command_id="vacate", reopen=friday)
+    second = correct_publication(first, {friday: None}, **args)
+
+    # Older rotation rosters could retain a later limit without enforcing it.
+    monday = next(c for c in first.plan.cells if c.state == "assigned")
+    later = replace(monday.key, duty_date=MONDAY + timedelta(weeks=1))
+    history = OrdinaryHistory((OrdinaryAssignmentFact("later", 1, monday.prefect_id, later, 1, (2, 1)),))
+    original = replace(draft.draft, ordinary_history=history)
+    source = DraftSource.capture(draft.schedule_id, 1, original)
+
+    def historical(version):
+        return replace(version, source=source, plan=replace(version.plan, ordinary_history=history))
+
+    validate_transition(historical(first), historical(second), original)
+    with pytest.raises(PublicationError, match="live eligibility"):
+        correct_publication(historical(first), {friday: None}, ordinary_history=history, **args)
+    review = publication_candidate_review(historical(first), friday, people=first.plan.people,
+                                          reopen=True, ordinary_history=OrdinaryHistory(()))
+    assert review.eligible
+
+
+def test_closure_with_replacement_and_withdrawal_use_the_current_limit(roster):
+    from nicegui_app.services.dated_editor import DatedEditor
+
+    op, _, policy, _ = roster
+    rule = replace(policy, businesses=tuple(
+        replace(post, enabled=True, open_weekdays=(0, 4)) if post.business is BusinessId.STUDY_ROOM
+        else replace(post, enabled=False) for post in policy.businesses))
+    op.save_policy(2026, rule, expected_revision=1, command_id="week")
+    early = op.create_dated_weekly_draft(2026, 2, MONDAY, command_id="early").snapshot
+    seat = next(c for c in early.draft.cells if c.state == "assigned")
+    friday = next(c.key for c in early.draft.cells if c.state == "assigned" and c.key.duty_date.weekday() == 4)
+    limited = replace(rule, businesses=tuple(
+        replace(post, open_weekdays=(0,)) if post.business is BusinessId.STUDY_ROOM else post
+        for post in rule.businesses), allocation=OrdinaryAllocation(
+            history_window="rolling_weeks", rolling_weeks=2, max_duties_per_period=1))
+    op.save_policy(2026, limited, expected_revision=2, command_id="limit")
+    later = op.create_dated_weekly_draft(2026, 3, MONDAY + timedelta(weeks=1), command_id="later").snapshot
+    target = next(c for c in later.draft.cells if c.state == "assigned")
+    if target.prefect_id != seat.prefect_id:
+        later = op.edit_dated_draft(later.schedule_id, {target.key: seat.prefect_id}, expected_version=1,
+                                    command_id="assign").snapshot
+    issued = op.publish_dated_draft(later.schedule_id, expected_draft_version=later.version,
+                                    command_id="issue").snapshot
+    review = op.dated_draft_candidate_review(early.schedule_id, seat.key, expected_version=1)
+    closure = ScheduleExceptions(closed_dates=(MONDAY + timedelta(days=2),))
+    with pytest.raises(ValueError, match="period_limit"):
+        op.revise_dated_exceptions(early.schedule_id, closure, expected_version=1, command_id="over-limit")
+    changes = {seat.key: review.eligible[0].id, friday: None}
+    saved = op.edit_dated_draft(early.schedule_id, changes, exceptions=closure, expected_version=1,
+                                command_id="replace-and-close").snapshot
+    assert saved.version == 2 and saved.draft.exceptions == closure
+    op.withdraw_publication(issued.identity, expected_version=1, command_id="withdraw", reason="Rebuild")
+    review = op.dated_draft_candidate_review(saved.schedule_id, seat.key, expected_version=2)
+    person = next(p for p in review.eligible if p.id == seat.prefect_id)
+    editor = DatedEditor(saved)
+    editor.stage(seat.key, person.id, candidate=person)
+    preview = op.dated_repair_preview(saved.schedule_id, expected_version=2, changes=editor.pending,
+                                        locks=editor.locks, editable_keys=(friday,))
+    assert preview.matches_editor(editor)
+    proposal = preview.result.proposals[0]
+    assert [c.key for c in proposal.changes] == [friday]
+    editor.stage_changes({friday: proposal.changes[0].after.prefect_id})
+    assert not preview.matches_editor(editor)
+    restored = op.edit_dated_draft(saved.schedule_id, editor.pending, expected_version=2,
+                                   command_id="restore").snapshot
+    assert restored.version == 3 and seat in restored.draft.cells
+    assert proposal.changes[0].after in restored.draft.cells
+
+
 def test_reopening_an_earlier_week_keeps_the_later_duty_limit(roster):
     op, _, policy, _ = roster
     rule = replace(policy, businesses=tuple(

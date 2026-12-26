@@ -1054,7 +1054,7 @@ def edit_draft(draft: WeeklyDraft, changes: Mapping[SeatKey, str | None], *,
     return result
 
 
-def revise_exceptions(draft: WeeklyDraft, exceptions: ScheduleExceptions, *, people=None, leaves=None, occupied=None, ordinary_history=None) -> WeeklyDraft:
+def exception_layout(draft: WeeklyDraft, exceptions: ScheduleExceptions) -> WeeklyDraft:
     """Change explicit closures without regenerating unrelated assignments.
 
     Reopened seats are vacant: an old assignment must not silently return after
@@ -1071,8 +1071,15 @@ def revise_exceptions(draft: WeeklyDraft, exceptions: ScheduleExceptions, *, peo
             cells.append(DraftCell(seat.key, seat.state.value) if seat.state is not SeatState.REQUIRED
                 else old if old.state in {"assigned", "vacant"}
                 else DraftCell(seat.key, "vacant", reason="operator_vacancy"))
-    revised = replace(draft, schedule=schedule, exceptions=exceptions, cells=tuple(cells))
-    return edit_draft(revised, {}, people=people, leaves=leaves, occupied=occupied, ordinary_history=ordinary_history)
+    return replace(draft, schedule=schedule, exceptions=exceptions, cells=tuple(cells))
+
+
+def revise_exceptions(draft: WeeklyDraft, exceptions: ScheduleExceptions, *, people=None, leaves=None,
+                      occupied=None, ordinary_history=None, changes=None, locks=None) -> WeeklyDraft:
+    """Check the complete edit against live inputs, including any replacement seats."""
+    revised = exception_layout(draft, exceptions)
+    return edit_draft(revised, {} if changes is None else changes, people=people, leaves=leaves,
+                      occupied=occupied, ordinary_history=ordinary_history, locks=locks)
 
 
 def draft_candidates(draft: WeeklyDraft, seat: SeatKey, *, people=None, leaves=None, occupied=None, ordinary_history=None):
