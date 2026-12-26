@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import replace
-from datetime import date
+from datetime import date, timedelta
 from itertools import pairwise
 from types import SimpleNamespace
 
@@ -69,6 +69,36 @@ def _assert_assist_policy(assignments: list, prefects: list[Prefect]) -> None:
         all(right - left > 1 for left, right in pairwise(days))
         for days in (sorted(values) for values in assigned_days.values())
     )
+
+
+@pytest.mark.parametrize("mode", list(AssistAssignmentMode))
+@pytest.mark.parametrize("by_date", [False, True])
+def test_only_the_day_without_any_eligible_supervisor_is_vacant(mode, by_date):
+    from roster_core.dated_draft import generate_draft, validate_draft
+    from roster_core.policy_settings import PolicyRevision
+    from roster_policy.configurable import BusinessId, default_weekly_policy
+
+    monday = date(2026, 9, 7)
+    days = tuple(monday + timedelta(days=i) for i in range(5))
+    names = "甲乙丙丁戊己庚辛壬癸"
+    people = [replace(p, name=f"測{names[i // 10]}{names[i % 10]}")
+              for i, p in enumerate(_directory(assistants=5))]
+    policy = PolicyRevision(2026, 1, default_weekly_policy())
+    dated = tuple((day, policy) for day in days) if by_date else ()
+
+    def supervisors(leaves):
+        draft = generate_draft(policy, monday, people, assist_mode=mode,
+                               leaves=leaves, effective_policies=dated)
+        validate_draft(draft)
+        return [c for c in draft.cells if c.key.business is BusinessId.ASSIST_IN_CHARGE]
+
+    cells = supervisors(tuple((p.id, days[2]) for p in people if p.role is PrefectRole.ASSISTANT_HEAD))
+    assert cells[2].state == "vacant" and cells[2].reason == "no_eligible_person"
+    retained = cells[:2] + cells[3:]
+    assert len({c.prefect_id for c in retained if c.state == "assigned"}) == 4
+    if mode is AssistAssignmentMode.LEGACY_FIXED_WEEKDAY:
+        normal = supervisors(())
+        assert retained == normal[:2] + normal[3:]
 
 
 def test_legacy_mode_preserves_canonical_weekdays_across_weeks_and_history_changes() -> None:

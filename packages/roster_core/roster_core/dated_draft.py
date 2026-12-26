@@ -927,7 +927,7 @@ def generate_draft(
             selected = _assist_schedule(list(people),mode=assist_mode,leave_days=leave_days,
                 history_priority_multiplier=multiplier,rotation_key=week.isoformat(),
                 previous_assist_assignments=prior,scheduled_days=tuple(SchoolDay(key.duty_date.weekday()) for key in keys),
-                locked=fixed_week,
+                locked=fixed_week, allow_unstaffed=not any(key in explicit_fixed for key in keys),
                 override_days=frozenset(SchoolDay(key.duty_date.weekday()) for key in keys if key in selections),
                 choice_seed=generation_seed,
                 candidate_prefects=[replace(person, available_days=frozenset(
