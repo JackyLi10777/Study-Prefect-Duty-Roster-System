@@ -825,10 +825,10 @@ export default {
         p(s.name),
         a('/members/notifications', s.unreadCount ? `${l.notifications} · ${s.unreadCount} ${l.unread}` : l.notifications, {'data-testid': 'member-notifications'}),
       ]),
-      !s.membershipActive ? p(s.joiningMessage || l.departed, {role: 'status'}) : null,
+      !s.membershipActive ? p(s.membershipMessage || l.departed, {role: 'status'}) : null,
       prompt ? replyPrompt(prompt, l, s.referenceTime, s.posts, !s.nextReply) : null,
       h('div', {class: 'member-task-grid'}, [
-      s.joiningMessage && !this.noticeRequested ? null : h('div', {class: 'member-task-main'}, [
+      s.membershipMessage && !this.noticeRequested && !this.retainedNotes.length ? null : h('div', {class: 'member-task-main'}, [
       ...(state === 'ok' ? this.retainedNotes.map(note => this.originalNote(note, true)) : []),
       this.noticeRequested ? h('section', {class: 'trial-notice-context', 'data-testid': 'trial-notice-duty-context'}, [
         h('h2', {tabindex: '-1'}, l.relatedDuty),

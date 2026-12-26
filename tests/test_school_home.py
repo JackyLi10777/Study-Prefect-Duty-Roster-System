@@ -95,6 +95,25 @@ def test_reader_share_selects_one_roster_instead_of_the_latest(enter, value, exp
     portal.home_snapshot.assert_not_called()
 
 
+def test_empty_inactive_home_keeps_notifications_and_restores_outstanding_requests(monkeypatch):
+    from nicegui_app.ui import i18n, member_initial, member_live
+
+    monkeypatch.setattr(i18n, 'preference_get', lambda key, default: 'en')
+    snapshot = dict(name='Synthetic', membershipActive=False, head=False, ownDuties=[],
+                    requests=[], unreadCount=1, referenceTime=None, latestPublishedRoster=None,
+                    blockers=[{'code': 'MEMBERSHIP_INACTIVE'}, {'code': 'EXCHANGE_POLICY_REQUIRED'}])
+    labels = member_live.labels()
+    expired = member_initial.render(member_live.present(snapshot), labels)
+    assert 'no active team membership' in expired and '/members/notifications' in expired
+    assert 'data-b-duty-heading' not in expired and labels['policy'] not in expired
+    waiting = member_live.present(dict(snapshot, joiningOn='2027-09-01'))
+    assert 'You join the team on' in member_initial.render(waiting, labels)
+    request = dict(id='sample', type='exchange', status='WAITING_RECIPIENT', role='recipient',
+                   href='/members/exchanges/sample')
+    history = member_live.present(dict(snapshot, requests=[request]))
+    assert request['href'] in member_initial.render(history, labels)
+
+
 def test_initial_roster_shares_only_identical_service_times(monkeypatch):
     from nicegui_app.ui import i18n, member_initial, member_live
 
