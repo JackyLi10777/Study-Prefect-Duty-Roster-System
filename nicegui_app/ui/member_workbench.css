@@ -82,6 +82,44 @@
 .member-workbench .member-live details {margin:12px 0}
 .member-workbench .member-live summary {border-bottom:1px solid var(--sy-line);padding-inline:0;font-weight:600}
 .member-workbench .member-live-table {padding:4px 0;margin-top:12px}
+.member-roster-days {display:none}
+.member-workbench .member-live .member-roster-time {margin:8px 0;font-size:var(--sy-text-small);font-variant-numeric:tabular-nums}
+.member-workbench :is(.member-roster-preview details,details[data-b-roster]) {container:roster-width / inline-size}
+@container roster-width (max-width:38rem) {
+ .member-workbench .member-roster-days {display:flex;position:relative;gap:4px;overflow-x:auto;padding:4px;scrollbar-width:thin}
+ .member-workbench .member-live .member-roster-days button {
+   display:flex;box-sizing:border-box;flex:1 0 48px;min-width:48px;flex-direction:column;justify-content:center;align-items:center;
+   padding:6px 2px;font-size:13px;line-height:1.4;font-variant-numeric:tabular-nums
+ }
+ .member-workbench .member-roster-days strong {font-size:16px;font-weight:650}
+ .member-workbench .member-live .member-roster-days button[aria-pressed=true] {
+   background:var(--sy-role-action);color:var(--sy-surface);border-color:var(--sy-role-action)
+ }
+ .member-roster-days [aria-current=date] strong {text-decoration:underline;text-underline-offset:3px}
+ .member-workbench .member-live .member-roster-days button:focus-visible {outline:2px solid var(--sy-focus);outline-offset:1px}
+ .member-workbench .member-live-table {
+   --location:min(55cqi,clamp(9.5rem,46cqi,13rem));--day:calc(100cqi - var(--location));
+   scroll-padding-inline-start:var(--location);scroll-snap-type:x mandatory;overscroll-behavior-inline:contain;
+   margin-top:4px
+ }
+ .member-workbench .member-live-table table {width:auto;min-width:0;border-spacing:0}
+ .member-workbench .member-live .member-live-table tr>:is(th,td) {
+   box-sizing:border-box;width:var(--day);min-width:var(--day);max-width:var(--day);
+   padding:12px;overflow-wrap:anywhere
+ }
+ .member-workbench .member-live .member-live-table tr>th:first-child {
+   position:sticky;left:0;z-index:1;width:var(--location);min-width:var(--location);max-width:var(--location);
+   background:var(--sy-surface);box-shadow:1px 0 0 var(--sy-line)
+ }
+ .member-workbench .member-live-table thead th:not(:first-child) {position:relative;scroll-snap-align:start}
+ .member-workbench .member-live .member-roster-days + .member-live-table thead tr>th {height:1px;padding-block:0;border-block:0}
+ .member-workbench .member-roster-days + .member-live-table :is(caption,thead th span) {
+   position:absolute;inset-inline-start:0;clip-path:inset(50%);width:1px;height:1px;overflow:hidden
+ }
+}
+@media(forced-colors:active) {
+ .member-workbench .member-live .member-roster-days button[aria-pressed=true] {border:2px solid Highlight}
+}
 .member-workbench .member-roster-preview {margin-top:16px}
 .member-workbench .availability-frame {
   container:availability / inline-size;display:flex;flex-wrap:wrap;align-items:flex-start;row-gap:24px

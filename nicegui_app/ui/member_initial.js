@@ -44,7 +44,14 @@
       ? '[data-testid="member-request-progress"] > summary'
       : '[data-testid="member-latest-roster"] summary' : null;
     vm.dutiesOpen = initial?.querySelector('[data-b-action="duties"]')?.getAttribute('aria-expanded') !== 'false';
-    vm.rosterOpen = !!initial?.querySelector('[data-b-roster]')?.open;
+    const roster = initial?.querySelector('[data-b-roster]');
+    vm.rosterOpen = !!roster?.open;
+    const grid = vm.rosterOpen && roster.querySelector('.member-live-table');
+    if (grid && grid.scrollWidth > grid.clientWidth) {
+      const edge = grid.querySelector('thead th').getBoundingClientRect().right;
+      const current = [...grid.querySelectorAll('th[data-day]')].find(cell => cell.getBoundingClientRect().right > edge + 1);
+      if (current) vm.rosterDate = current.dataset.day;
+    }
     await vm.$nextTick();
     if (!eligible(vm) || sequence !== vm.sequence) return;
     if (pressed) {pending = {vm, sequence}; return;}

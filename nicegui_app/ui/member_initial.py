@@ -109,29 +109,36 @@ def render(snapshot, wording, *, shell_navigation=False):
         if not s["ownDuties"] or any(d["scheduleId"] != roster.get("scheduleId") or d["version"] != roster["version"]
                                       for d in s["ownDuties"]):
             period += f'\n{l["version"]} v{roster["version"]}'
+        times = {(row['serviceStart'], row['serviceEnd']) for row in roster['rows'] if not row.get('variableContext')}
+        common = len(times) == 1 and not any(row.get('variableContext') for row in roster['rows'])
+        period_time = '–'.join(next(iter(times))) if common else ''
         parts += ['<div data-testid="member-latest-roster">',
                   '<p class="member-live-muted" style="white-space:pre-line" data-testid="member-roster-period">'
                   + text(period) + '</p>',
                   f'<details data-b-roster><summary>{text(l["viewRoster"])}</summary><p class="member-live-muted">{text(l["distribution"])}</p>',
+                  f'<p class="member-roster-time">Service time {text(period_time)}</p>' if common else '',
                   f'<div class="member-live-table" tabindex="0" aria-label="{attr(l["roster"])}"><table>',
-                  f'<caption>{text(l["version"])} v{text(roster["version"])}</caption><thead><tr><th scope="col">{text(l["post"])}</th>',
-                  *[f'<th scope="col">{text(roster_day(value))}</th>' for value in roster["dates"]], '</tr></thead><tbody>']
+                  f'<caption>Version v{text(roster["version"])}</caption><thead><tr><th scope="col">Duty / Location</th>',
+                  *[f'<th scope="col" data-day="{attr(value)}">{text(roster_day(value))}</th>' for value in roster["dates"]], '</tr></thead><tbody>']
         by_seat = {(c["date"], c["post"], c["seatIndex"]): c for c in roster["cells"]}
         for row in roster["rows"]:
-            room = text(row["room"]) + '<br>' if row.get("room") else ''
-            heading = f'{text(row.get("postLabel") or s["posts"][row["post"]])} {text(row["seatIndex"])}'
-            if not row.get('variableContext'):
-                heading += f'<br>{room}{text(row["serviceStart"])}–{text(row["serviceEnd"])}'
+            if row.get('variableContext'):
+                heading = text(row.get("postLabel") or s["posts"][row["post"]])
+            else:
+                heading = text(row["displayLabel"])
+                if not common:
+                    heading += f'<br>{text(row["serviceStart"])}–{text(row["serviceEnd"])}'
             parts.append(f'<tr><th scope="row">{heading}</th>')
             for day_key in roster["dates"]:
                 cell = by_seat.get((day_key, row["post"], row["seatIndex"]))
-                value = (cell["name"] + (' · ' + cell["className"] if cell.get("className") else '') + (' *' if cell.get("exception") else '')) if cell and cell["state"] == "assigned" else l["vacant"] if cell and cell["state"] == "vacant" else l["closed"]
-                if cell and cell['state'] == 'not_applicable':
-                    value = ''
+                state = cell['state'] if cell else None
+                value = (cell['name'] + (' *' if cell.get('exception') else '') if state == 'assigned' else
+                         {'vacant': 'Vacant', 'business_closed': 'Closed', 'unavailable': 'Unavailable'}.get(state, ''))
                 context = cell.get('context') if cell and cell['state'] != 'not_applicable' and row.get('variableContext') else None
                 detail = (f'<small class="member-live-muted" style="display:block">{text(context["displayLabel"])} · '
                           f'{text(context["serviceStart"])}–{text(context["serviceEnd"])}</small>') if context else ''
-                parts.append(f'<td>{text(value)}{detail}</td>')
+                label = ' aria-label="Closed all day"' if state == 'day_closed' else ''
+                parts.append(f'<td{label}>{text(value)}{detail}</td>')
             parts.append('</tr>')
         parts += ['</tbody></table></div>', f'<button type="button" disabled>{text(l["caption"])}</button></details></div>']
     elif s["ownDuties"]:
