@@ -42,10 +42,20 @@ def _matching_limits(scopes, people):
     if not scopes:
         return []
     members = {person.id: person for person in people}
-    return sorted(hashlib.sha256(encoded([scope, rule.request_id]).encode()).hexdigest()
-        for scope in scopes if (person := members.get(scope["personId"])) is not None
-        for rule in matching_restrictions(person, date.fromisoformat(scope["date"]), scope["post"],
-                                          scope["serviceStart"], scope["serviceEnd"]))
+    evidence = []
+    for scope in scopes:
+        person = members.get(scope["personId"])
+        if person is None:
+            continue
+        day = date.fromisoformat(scope["date"])
+        for rule in matching_restrictions(person, day, scope["post"], scope["serviceStart"], scope["serviceEnd"]):
+            evidence.append([scope, rule.request_id])
+        # An approved day change is independent of overlapping intervals. Bind the
+        # effective decision, not every edit to this person's availability.
+        for decision in person.dated_availability or ():
+            if decision.duty_date == day and not decision.allowed and not decision.blocker and decision.command_id:
+                evidence.append([scope, "whole-day", decision.command_id])
+    return sorted(hashlib.sha256(encoded(item).encode()).hexdigest() for item in evidence)
 
 
 def reviewed_exceptions(scopes, people):
