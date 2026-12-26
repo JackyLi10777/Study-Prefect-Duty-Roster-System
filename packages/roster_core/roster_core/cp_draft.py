@@ -10,10 +10,10 @@ from roster_policy.configurable import parse_business_id
 from roster_policy.configurable import (
     ApprovedUnavailable, CompiledSchedule, CpPolicy, ScheduleExceptions, ScheduleMode, SeatKey, SeatState, BusinessId, compile_cp,
 )
-from roster_policy.policy_codec import encode_cp_policy, decode_cp_policy, _unique_object, _reject_nonfinite
+from roster_policy.policy_codec import encode_cp_policy, decode_cp_policy
 from roster_policy.custom import CustomSchedule, compile_custom, custom_payload, decode_custom
 from .dated_draft import DraftCell, DraftError, DutyCommitment, GeneratedSelection, RankedGeneration
-from .dated_draft import _people, _pairs, _commitments, _VACANCY_REASONS
+from .dated_draft import _people, _pairs, _commitments, _VACANCY_REASONS, _draft_fields
 from .dated_draft import DraftLockError, validate_locks, edit_locks, lock_seed
 from .dated_draft import custom_leaves, validate_custom_unavailability
 from .dated_draft import RetainedWeekday, retained_assignments
@@ -348,14 +348,15 @@ def encode_cp_draft(draft):
 
 
 def decode_cp_draft(document):
+    return _decode_cp_fields(_draft_fields(document))[0]
+
+
+def _decode_cp_fields(raw):
     def key(value):
         if type(value) is not list or len(value) != 3:
             raise DraftError("Invalid CP seat key.")
         return SeatKey(date.fromisoformat(value[0]), parse_business_id(value[1]), value[2])
     try:
-        if type(document) is not str:
-            raise DraftError("A CP snapshot must be JSON text.")
-        raw = json.loads(document, object_pairs_hook=_unique_object, parse_constant=_reject_nonfinite)
         reference = CpPolicyRevision(*raw["policyRef"], decode_cp_policy(raw["policy"]))
         start, end = (date.fromisoformat(day) for day in raw["period"])
         exceptions = ScheduleExceptions(tuple(date.fromisoformat(day) for day in raw["closed"]),
@@ -381,8 +382,9 @@ def decode_cp_draft(document):
             operational_events=events, operational_calendar_versions=tuple(tuple(pair) for pair in
                 raw.get("operationalCalendarVersions", ())))
         validate_cp_draft(result)
-        if _json(_payload(result)) != _json(raw):
+        canonical = _json(_payload(result))
+        if canonical != _json(raw):
             raise DraftError("Unknown or noncanonical CP snapshot fields.")
-        return result
+        return result, canonical
     except (ValueError, TypeError, KeyError, IndexError, AttributeError, RecursionError, OverflowError) as error:
         raise DraftError("The saved CP draft is invalid; no default replacement is allowed.") from error

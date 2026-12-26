@@ -1,7 +1,4 @@
 """Two explicit draft models share publication/transaction consumers."""
-import json
-
-from roster_policy.policy_codec import _unique_object, _reject_nonfinite
 from . import dated_draft as weekly
 from . import cp_draft as cp
 
@@ -25,13 +22,18 @@ def encode_draft(draft):
 
 
 def decode_draft(document):
+    return decode_draft_with_canonical(document)[0]
+
+
+def decode_draft_with_canonical(document):
+    """Return the validated snapshot and the canonical text proved by its decoder."""
     try:
-        raw = json.loads(document, object_pairs_hook=_unique_object, parse_constant=_reject_nonfinite)
+        raw = weekly._draft_fields(document)
         if type(raw) is not dict or raw.get("mode") not in ("weekly", "cp", "custom"):
             raise weekly.DraftError("Select a supported schedule document mode.")
         profile = raw.get("ruleProfile") if raw["mode"] == "custom" else raw["mode"]
         if profile not in ("weekly","cp"):
             raise weekly.DraftError("A custom schedule needs an explicit rule profile.")
-        return cp.decode_cp_draft(document) if profile == "cp" else weekly.decode_draft(document)
+        return cp._decode_cp_fields(raw) if profile == "cp" else weekly._decode_weekly_fields(raw)
     except (TypeError, ValueError, RecursionError) as error:
         raise weekly.DraftError("Invalid schedule draft document.") from error

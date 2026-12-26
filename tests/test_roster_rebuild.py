@@ -350,3 +350,43 @@ def test_head_can_cover_two_posts_one_at_a_time_after_one_activity(roster, kind)
         assert [c for c in updated.plan.cells if c.key != cell.key] == [c for c in current.plan.cells if c.key != cell.key]
         current = updated
     assert op.publication_snapshot(original.identity, version=1) == original
+
+
+def test_publication_reuses_only_an_identical_verified_source(roster):
+    import json
+    from roster_core.publication import (
+        PublicationError, correct_publication, decode_publication, decode_publication_and_source,
+        encode_publication, validate_transition,
+    )
+    from roster_core.schedule_draft import encode_draft
+
+    op, _, _, _ = roster
+    draft = op.create_dated_weekly_draft(2026, 1, MONDAY, command_id="draft").snapshot
+    issued = op.publish_dated_draft(draft.schedule_id, expected_draft_version=1, command_id="issue").snapshot
+    document = encode_publication(issued)
+    nested = encode_draft(issued.plan)
+    first, canonical, identical = decode_publication_and_source(document, nested)
+    assert first == issued and canonical == document and identical is first.plan
+
+    # Publication may refresh eligibility and names. Only the reviewed draft proves the source.
+    source = encode_draft(draft.draft)
+    _, _, saved = decode_publication_and_source(document, source)
+    assert saved == draft.draft
+    validate_transition(None, first, saved)
+
+    seat = next(c.key for c in first.plan.cells if c.state == "assigned")
+    changed = correct_publication(first, {seat: None}, reason="Absence", command_id="vacate",
+                                  people=first.plan.people)
+    second, _, saved = decode_publication_and_source(encode_publication(changed), source)
+    assert saved == draft.draft and saved != second.plan
+    validate_transition(first, second, saved)
+    with pytest.raises(ValueError):
+        decode_publication_and_source(document, source[:-1])
+    with pytest.raises(PublicationError, match="source does not match"):
+        _, _, other = decode_publication_and_source(document, encode_draft(changed.plan))
+        validate_transition(None, first, other)
+
+    raw = json.loads(document)
+    for invalid in (" " + nested, '{"mode":"weekly",' + nested[1:], nested[:-1] + ',"extra":NaN}'):
+        with pytest.raises(PublicationError):
+            decode_publication(json.dumps({**raw, "plan": invalid}, ensure_ascii=False))

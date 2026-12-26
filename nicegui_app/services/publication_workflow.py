@@ -8,14 +8,14 @@ from sqlalchemy import delete, select, text, tuple_
 
 from roster_core.command_identity import normalize_command_id
 from roster_core.dated_draft import DutyCommitment
-from roster_core.schedule_draft import decode_draft, draft_kind
+from roster_core.schedule_draft import draft_kind
 from roster_core.cp_draft import CpDraft
 from roster_core.policy_settings import PolicySettings, PolicyVersionConflict
 from roster_core.service_minutes import scheduled_service_minutes
 from roster_policy.policy_codec import encode_weekly_policy
 from roster_core.publication import (
     DraftSource, PublicationError, PublicationId, correct_publication, decode_publication,
-    decode_publication_with_canonical,
+    decode_publication_and_source,
     effective_occupancy, encode_publication, ordinary_contributions, publication_candidate_review, publish_draft,
     RebuildSource, republish_draft, restore_slot, validate_transition, withdraw_publication,
 )
@@ -210,8 +210,7 @@ class PublicationWorkflowMixin:
         for row in session.execute(text(query), params).mappings():
             if row["document"] is None:
                 raise WorkflowError("Publication current pointer or revision is missing.")
-            value, canonical = decode_publication_with_canonical(row["document"])
-            source = decode_draft(row["draft_document"])
+            value, canonical, source = decode_publication_and_source(row["document"], row["draft_document"])
             if (value.identity.value != row["schedule_id"] or value.version != row["version"]
                     or value.command_id != row["command_id"] or value.source.identity != row["source_draft_id"]
                     or value.source.identity != row["revision_draft"] or value.source.version != row["source_draft_version"]
