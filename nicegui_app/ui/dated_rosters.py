@@ -211,17 +211,30 @@ def _calendar_summary(calendars, days, *, include_uniform_dates=True, schedule=N
     return ('\n\n' if include_uniform_dates else '\n').join(lines)
 
 
-def _rotation_days(revision, calendars, days):
+def _policies_by_day(revision, calendars, days):
     if revision is None:
-        return set()
-    result = set()
+        return {}
+    result = {}
     for day in days:
         year = day.year if day.month >= 9 else day.year-1
         calendar = next((item.calendar for item in calendars if item.year_start == year), None)
-        policy = calendar.for_date(day).policy if calendar else revision.policy
-        if policy.supervisor_rotation:
-            result.add(day)
+        result[day] = calendar.for_date(day).policy if calendar else revision.policy
     return result
+
+
+def _rotation_summary(rotations):
+    from nicegui_app.ui.date_display import weekday_selection_text
+    from roster_policy import SchoolDay
+    from roster_policy.configurable import FRIDAY_LIST_ORDER
+    fixed = [SchoolDay(day.weekday()) for day in rotations if day.weekday() != 4]
+    friday = next((rule for day, rule in rotations.items() if day.weekday() == 4), None)
+    parts = []
+    if fixed:
+        parts.append(weekday_selection_text(fixed) + L("固定人選", " · Named prefects"))
+    if friday is not None:
+        parts.append(L("星期五按名單輪值", "Friday · List rotation") if friday.friday_priorities == FRIDAY_LIST_ORDER
+                     else L("星期五公平輪值", "Friday · Fair rotation"))
+    return L("，", " / ").join(parts)
 
 
 def _assist_context(schedule):
@@ -370,13 +383,15 @@ def render_hub(*, history=False, page=1, mode="weekly"):
                                 if event.value == (day in choices["closed"]):
                                     return
                                 choices["closed"].add(day) if event.value else choices["closed"].discard(day)
+                                if receipt.text and receipt.text == choices.pop("missing_owner_notice", None):
+                                    receipt.set_text("")
                                 refresh_planning_context()
                             closed_controls.append(ui.checkbox(name, on_change=changed).props(f'data-testid=dated-closed-{index}'))
                     ui.label(L("主管輪值及分配規則", "Supervisor rotation and allocation rules")).classes("font-semibold")
                     mode_control[0] = ui.radio({AssistAssignmentMode.LEGACY_FIXED_WEEKDAY.value: L("固定星期", "Fixed weekday"),
                               AssistAssignmentMode.FLEXIBLE_WEEKLY.value: L("每週彈性", "Flexible weekly")},
                              value=choices["mode"], on_change=lambda e: (choices.update(mode=e.value), refresh_planning_context())).props('data-testid=dated-assist-mode')
-                    rotation_note[0] = ui.label(L("主管按學年設定：一至四固定，星期五公平輪值。", "Supervisor follows the year settings: fixed Monday–Thursday and fair Friday rotation."))
+                    rotation_note[0] = ui.label()
                     weight_control[0] = ui.number(L("歷史公平權重", "Historical fairness weight"), value=1.0, min=.8, max=2., step=.1).classes('w-full').props('data-testid=dated-history-weight')
                 with rule_actions:
                     settings_button = ui.button(L("崗位與排班規則", "Posts and scheduling rules"), on_click=open_settings).props("outline no-caps data-testid=dated-policy-settings")
@@ -498,10 +513,15 @@ def render_hub(*, history=False, page=1, mode="weekly"):
                     schedule, revision, calendars = _regular_schedule(workflow, selected, choices['closed'])
                     calendar_button.set_visibility(revision is not None)
                     calendar_context[0] = tuple((item.year_start, item.revision) for item in calendars)
-                    rotation_days = _rotation_days(revision, calendars, schedule.dates)
                     if mode_control[0] is not None:
-                        mode_control[0].set_visibility(len(rotation_days) != len(schedule.dates))
-                        rotation_note[0].set_visibility(bool(rotation_days))
+                        from roster_policy.configurable import SeatState
+                        policies = _policies_by_day(revision, calendars, schedule.dates)
+                        open_days = {key.duty_date for key, state in _assist_context(schedule) if state is SeatState.REQUIRED}
+                        rotations = {day: p.supervisor_rotation for day, p in policies.items()
+                                     if day in open_days and p.supervisor_rotation is not None}
+                        mode_control[0].set_visibility(bool(open_days - rotations.keys()))
+                        rotation_note[0].set_text(_rotation_summary(rotations))
+                        rotation_note[0].set_visibility(bool(rotations))
                     stale_choices[0] = bool(daily_choices[0] and daily_context[0] != _assist_context(schedule))
                     closures = date_selection_text(selected + timedelta(days=i) for i in choices['closed'])
                     details = []
@@ -515,8 +535,8 @@ def render_hub(*, history=False, page=1, mode="weekly"):
                             'The week or Duty Supervisor duties changed. Review or clear the retained choices.'))
                     elif daily_choices[0]:
                         count = len(daily_choices[0])
-                        daily_summary.set_text(L(f'已選定 {count} 項 Duty Supervisor 安排，生成草稿時套用。',
-                            f'Selected {count} Duty Supervisor arrangements for the new draft.'))
+                        daily_summary.set_text(L(f'已選 {count} 席主管，生成草稿時儲存。',
+                            f'Supervisor choices for {count} seat{"s" if count != 1 else ""} will be saved with the draft.'))
                     else:
                         daily_summary.set_text('')
                 except (ValueError, TypeError):
@@ -557,12 +577,14 @@ def render_hub(*, history=False, page=1, mode="weekly"):
                         weight_control[0].id if weight_control[0] is not None else None,
                         [control.id for control in closed_controls], mode_control[0].id if mode_control[0] is not None else None)
                     choices.update(closed=set(closed), mode=mode)
-                    schedule, _, _ = _regular_schedule(workflow, selected, closed)
+                    schedule, selected_revision, calendars = _regular_schedule(workflow, selected, closed)
                     def keep(values):
                         daily_choices[0] = values
                         daily_context[0] = _assist_context(schedule)
+                        receipt.set_text("")
                         refresh_planning_context()
-                    await open_generation_choices(workflow, schedule, daily_choices[0], keep)
+                    await open_generation_choices(workflow, schedule, daily_choices[0], keep,
+                        policies=_policies_by_day(selected_revision, calendars, schedule.dates))
                 except PermissionError:
                     deny_generation()
                 except (ValueError, TypeError, TimeoutError, RuntimeError):
@@ -570,7 +592,7 @@ def render_hub(*, history=False, page=1, mode="weekly"):
                 finally:
                     daily_opening[0] = False
             with option_actions:
-                supervisor_button = ui.button(L("選擇每日 Duty Supervisor 人選", "Choose daily Duty Supervisor assignees"), on_click=daily_options).props(
+                supervisor_button = ui.button(L("選擇每日主管", "Choose supervisors"), on_click=daily_options).props(
                     "outline no-caps data-testid=dated-daily-assist")
             def clear_daily_choices():
                 if busy[0] or daily_opening[0] or not daily_choices[0] or unresolved_command[0] is not None:
@@ -645,9 +667,12 @@ def render_hub(*, history=False, page=1, mode="weekly"):
                             receipt.set_text(L('規則生效日期已更新。請核對上方摘要後再生成。',
                                 'The effective dates changed. Review the summary above before generating.'))
                             return
-                        rotation_days = _rotation_days(selected_revision, calendars, schedule.dates)
+                        rotation_days = {day for day, p in _policies_by_day(selected_revision, calendars, schedule.dates).items()
+                                         if p.supervisor_rotation is not None}
                         if any(choice.mode == "random" and choice.seat.duty_date in rotation_days for choice in daily_choices[0]):
-                            receipt.set_text(L("主管已採用固定日與星期五輪值。請清除每日隨機選擇後再生成；其他輸入保留。", "Supervisor uses fixed days and Friday rotation. Clear daily random choices before generating; other inputs are retained."))
+                            receipt.set_text(L("部分日子已採用主管輪值，請在每日人選中改為沿用當值規則或指定人選。",
+                                               "Supervisor rotation applies on some days. Use the duty rules or a named prefect for those days."))
+                            options.set_value(True)
                             return
                         from nicegui_app.services.daily_assist import validate_selection_update
                         validate_selection_update(daily_choices[0], schedule)
@@ -700,7 +725,10 @@ def render_hub(*, history=False, page=1, mode="weekly"):
                         if result.denied:
                             deny_generation()
                             return
-                        receipt.set_text(L("已拒絕，未生成；選擇已保留。請核對固定人員、日期、資格、請假及衝突。", "Rejected; no roster generated. Choices retained. Review Fixed people, dates, eligibility, leave and conflicts.") + "\n" + result.reason)
+                        receipt.set_text(L("草稿尚未生成。", "No draft created. ") + result.guidance())
+                        if result.ownership is not None:
+                            choices["missing_owner_notice"] = receipt.text
+                            options.set_value(True)
                     elif result is _OPERATION_FAILED:
                         unresolved_command[0] = command
                         receipt.set_text(L("尚未確認草稿是否已儲存。", "Draft not yet confirmed."))
@@ -1301,12 +1329,16 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
                 reviewed_people = (*candidates, *(item.person for item in review.excluded))
                 event_state["candidates"] = {packet["key"]: (generation, {person.id: person for person in candidates})}
                 with render_locale(current_locale()):
+                    from nicegui_app.ui.candidate_labels import duty_limit_note
                     details = candidate_details(reviewed_people)
+                    rules = duty_rule_details(current, cell.key, people=reviewed_people)
+                    if not candidates:
+                        rules["limitNote"] = duty_limit_note(review.excluded)
                     workspace.candidates(sequence, generation, packet["key"],
                         candidate_choices(current, cell, candidates, details=details, ranking_evidence=review.ranking_evidence),
                         excluded=[{"id": item.person.id, "name": item.person.name,
                             "detail": details[item.person.id], "reasons": item.reasons} for item in review.excluded],
-                        rules=duty_rule_details(current, cell.key, people=reviewed_people))
+                        rules=rules)
                 return
             try:
                 if kind == "lock":
@@ -1390,7 +1422,7 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
                             receipt.set_text(L("未能開啟每日選擇；請核對連線及草稿版本。", "Could not open daily choices; check the connection and draft version."))
                         finally:
                             daily_opening[0] = False
-                    ui.button(L("選擇每日 Duty Supervisor 人選", "Choose daily Duty Supervisor assignees"),
+                    ui.button(L("選擇每日主管", "Choose supervisors"),
                         on_click=open_daily).props("flat data-testid=dated-daily-assist")
                 with ui.expansion(L("規則與重新生成", "Rules and regeneration")).classes("w-full") as rules:
                     rules_body = ui.column().classes("w-full")
@@ -1791,13 +1823,30 @@ async def render_rebuild(workflow, publication, entry, receipt, *, from_task='',
             return
         policy_revision, calendars = captured
         calendar_versions = tuple((item.year_start, item.revision) for item in calendars)
-    with dialog(title=L("確認重建草稿", "Confirm draft rebuild"),
-                description=(L("使用這場 CP 已儲存的設定重新排人；核對後才能再次發布。", "Regenerate using this CP activity's saved settings; review before republishing.")
-                    if isinstance(publication.plan, CpDraft) else L("使用這份表已儲存的自訂設定重新排人；核對後才能再次發布。", "Regenerate using this roster's saved custom settings; review before republishing.") if publication.plan.custom is not None else L("使用目前學年規則重新生成；核對後才能再次發布。", "Generate with the current year rules; review before republishing.")),
+    plan = publication.plan
+    if plan.custom is not None:
+        description = L("按已儲存的自訂設定重新排更。", "Use the saved custom settings to reschedule duties.")
+    elif isinstance(plan, CpDraft):
+        description = L("按這次 CP 的設定重新排更。", "Use this CP activity’s saved settings to reschedule duties.")
+    else:
+        description = L("按現行學年規則重新排更。", "Use the current school-year rules to reschedule duties.")
+    with dialog(title=L("確認重建草稿", "Confirm draft rebuild"), description=description,
                 presentation="alert", test_id="dated-rebuild-confirm") as modal:
         render_snapshot_identity(publication, test_id='roster-rebuild-source')
-        ui.label(L('明確重建為新草稿', 'Explicitly rebuild as a new draft'))
-        ui.label(L("新草稿會重新編排所有當值，不沿用舊有鎖定。", "The new draft reschedules all duties without keeping the previous locks."))
+        if plan.locks:
+            count = len(plan.locks)
+            ui.label(L(f"重建後會解除 {count} 個席位的鎖定。",
+                       "Rebuilding clears the lock on one seat." if count == 1 else f"Rebuilding clears locks on {count} seats.")).style("margin-top:0.75rem")
+        if plan.exceptions.reopened:
+            from nicegui_app.ui.publication_transfer import adjustment_label
+            ui.label(L("曾重開的席位", "Reopened seats")).classes('font-semibold').style(
+                "margin-top:0.875rem").props("data-testid=dated-rebuild-openings")
+            ui.label(L("新草稿會按原有停開設定及適用規則排更，請再核對以下席位。",
+                       "Check these seats in the new draft. The original closures and scheduling rules will apply."))
+            with ui.element('ul').classes('w-full').style('list-style:disc;padding-inline-start:1.25rem;margin:0.375rem 0 0'):
+                for key in plan.exceptions.reopened:
+                    with ui.element('li'):
+                        ui.label(adjustment_label(plan.schedule, key)).style('overflow-wrap:anywhere')
         summary = _calendar_summary(calendars, publication.plan.schedule.dates)
         if summary:
             ui.label(summary).style('white-space:pre-line').props('data-testid=dated-rebuild-calendar')
@@ -1821,8 +1870,9 @@ async def render_rebuild(workflow, publication, entry, receipt, *, from_task='',
             else:
                 busy[0] = False
                 submit_button.enable()
-        submit_button = ui.button(L("確認重建", "Rebuild"), on_click=submit).props("data-testid=dated-confirm-rebuild")
-        ui.button(L("取消", "Cancel"), on_click=modal.close).props("flat")
+        with ui.row().classes('items-center gap-2').style('margin-top:1rem'):
+            submit_button = ui.button(L("確認重建", "Rebuild"), on_click=submit).props("data-testid=dated-confirm-rebuild")
+            ui.button(L("取消", "Cancel"), on_click=modal.close).props("flat")
     modal.on("hide", modal.delete)
     modal.open()
 
@@ -1877,7 +1927,7 @@ def _render_publish_dialog(workflow, editor, entry, receipt, reviewed, generatio
             return
         receipt.props('data-publish-blocked=vacancy')
         receipt.set_text(L(f"仍有 {vacancies} 個空缺。請補上合資格風紀，或先核准並儲存停開安排，再發布。",
-                          f"{vacancies} duties are unfilled. Assign eligible prefects or approve and save the closures before publishing."))
+                          f"{vacancies} {'duty is' if vacancies == 1 else 'duties are'} unfilled. Assign eligible prefects or approve and save the closures before publishing."))
         return
     exceptional = tuple(cell for cell in reviewed.draft.cells if cell.state == "unavailable")
     closure_reason_optional = getattr(workflow, "closure_reason_optional", False)
@@ -2003,7 +2053,7 @@ def _render_publish_dialog(workflow, editor, entry, receipt, reviewed, generatio
             from roster_core.draft_returns import intended_assignment
             from nicegui_app.ui.member_mutation import MemberMutation
             from nicegui_app.ui.page_routes.member_exchanges import (proposal_view, render_request_actions,
-                render_request_deadlines, status_label)
+                render_request_deadlines, request_actions, request_state_label, status_label)
             before = proposal["before"][0]
             try:
                 source_matches = same_assignment(before,
@@ -2037,7 +2087,11 @@ def _render_publish_dialog(workflow, editor, entry, receipt, reviewed, generatio
                         + f" v{request_data['policyRevision']} · " + L("原同意保留。", "Original consent remains."))
                 consented = tuple(scope for event in request_data["events"] if event["action"] in {"SUBMITTED", "ACCEPTED"}
                     for scope in event["evidence"].get("oneOffConsent", ()))
-                proposal_view(proposal, consented_scopes=consented, status=request_data["status"], compact=True)
+                choices = request_actions(request_data, head=True)
+                if request_data.get("recheck"):
+                    ui.label(request_state_label(request_data, choices)).props("role=status")
+                proposal_view(proposal, consented_scopes=consented, status=request_data["status"], compact=True,
+                              reply_closed=bool(request_data.get("recheck")))
                 ui.label(proposal["reason"]).style("overflow-wrap:anywhere")
                 outcome = ui.label().props("role=status aria-live=polite tabindex=-1 data-testid=inline-return-receipt")
                 owner = InlineDecision(panel, outcome,
@@ -2081,7 +2135,7 @@ def _render_publish_dialog(workflow, editor, entry, receipt, reviewed, generatio
                         refresh_after_decision = owner
                     outcome.run_method("focus")
 
-                render_request_actions(portal, request_data, ("approve", "reject"), actions, owner, outcome,
+                render_request_actions(portal, request_data, choices, actions, owner, outcome,
                     head=True, after=settled, result_path=None, draft_review=(reviewed.schedule_id, reviewed.version),
                     can_submit=lambda: not (source_changed() or checking or refresh_needed or busy[0]),
                     activity_changed=activity_changed, on_idle=decision_idle)
@@ -2676,47 +2730,13 @@ def render_adjustment(workflow, publication, key, receipt, *, on_close=None, on_
             candidates.update({person.id: person_label(person.name, person_details[person.id])
                                for person in review.eligible if person.id != before.prefect_id})
             if excluded:
-                from nicegui_app.ui.candidate_labels import candidate_reason_labels
-                labels = candidate_reason_labels()
+                from nicegui_app.ui.candidate_labels import duty_limit_note, render_excluded_people
                 with explanation_host:
-                    with ui.expansion(L("為何其他人不可選", "Why others cannot be selected")).classes("w-full").props("data-testid=dated-excluded") as explanation:
-                        body = ui.column().classes("w-full gap-2")
-                mounted = [False]
-                def open_reasons(event):
-                    if not event.value or mounted[0]:
-                        return
-                    mounted[0] = True
-                    with body:
-                        search = ui.input(L("搜尋人員", "Search people")).classes("w-full").props("data-testid=dated-excluded-search")
-                        from nicegui_app.ui.search_suggestions import attach_loaded_suggestions
-                        suggest_names, clear_names = attach_loaded_suggestions(search)
-                        @ui.refreshable
-                        def results():
-                            query = str(search.value or "").strip().casefold()
-                            values = [item for item in excluded if query in
-                                f"{person_label(item.person.name, person_details[item.person.id])} {item.person.id}".casefold()]
-                            if query:
-                                suggest_names(search.value, (item.person.name for item in values))
-                            else:
-                                clear_names()
-                            for item in values[:limit[0]]:
-                                with ui.column().classes("gap-0 border-b py-2 w-full"):
-                                    ui.label(person_label(item.person.name, person_details[item.person.id])).classes("font-medium")
-                                    ui.label("；".join(labels[reason] for reason in item.reasons)).classes("text-sm")
-                            if len(values) > limit[0]:
-                                def more():
-                                    limit[0] += 20
-                                    results.refresh()
-                                ui.button(L("顯示更多", "Show more"), on_click=more).props("flat")
-                            if not values:
-                                ui.label(L("沒有符合搜尋的人員", "No matching people"))
-                        limit = [20]
-                        def filtered():
-                            limit[0] = 20
-                            results.refresh()
-                        search.on_value_change(lambda _: filtered())
-                        results()
-                explanation.on_value_change(open_reasons)
+                    if not candidates and (note := duty_limit_note(excluded)):
+                        ui.label(note)
+                    render_excluded_people(excluded, person_details, test_id="dated-excluded",
+                        require_access=lambda: workflow.publication_snapshot(publication.identity),
+                        on_denied=modal.close)
             if before.prefect_id is not None:
                 candidates["__vacant__"] = L("明確設為空缺", "Leave vacant")
             selection.set_options(candidates)

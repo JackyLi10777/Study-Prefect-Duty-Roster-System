@@ -10,8 +10,8 @@ from nicegui_app.ui.page_shared import _OPERATION_FAILED
 
 def template_dialog(workflow, *, source=None, template=None, on_saved=None):
     title = L("保存為獨立範本", "Save as independent template") if source else L("編輯範本設定", "Edit template settings")
-    with dialog(title=title, description=L("只保存設定，不帶入人員、請假、批准依據或服務時數。日期及 Assist. in charge 負責人須重新核對。",
-            "Settings only: no people, leave, approval evidence or service totals. Review dates and Assist. in charge owners on use."),
+    with dialog(title=title, description=L("只儲存設定，不包括人選、請假、批准資料及服務時數。套用時請核對日期和主管人選。",
+            "Only settings are saved. Check dates and supervisor choices when applying the template. People, leave, approvals and hours are excluded."),
             presentation="sheet", test_id="template-dialog") as modal:
         name = ui.input(L("範本名稱", "Template name"), value=source[2] if source else template.settings.name).classes("w-full").props("maxlength=80 data-testid=template-name")
         name.on("compositionstart", js_handler="(event) => {event.target.dataset.templateComposing = 'true'}")

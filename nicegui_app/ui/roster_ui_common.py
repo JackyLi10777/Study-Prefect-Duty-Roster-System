@@ -37,6 +37,14 @@ def install_roster_styles():
     .sy-daily-heading,.sy-daily-line {display:flex;align-items:center;justify-content:space-between;gap:.5rem .75rem;flex-wrap:wrap;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
     .sy-daily-heading,.sy-daily-current {color:var(--sy-muted);font-size:.875rem}
     .sy-daily-heading {padding-bottom:.5rem}
+    .sy-daily-actions {padding-block:.625rem;border-top:1px solid var(--sy-line);background:var(--sy-surface)}
+    .sy-daily-actions .q-btn {min-height:44px}
+    @media(min-height:32rem) {
+        .q-dialog__inner > .sy-dialog--sheet:has(.sy-daily-actions) {
+            padding-bottom:0 !important;scroll-padding-bottom:calc(5rem + env(safe-area-inset-bottom))
+        }
+        .sy-daily-actions {position:sticky;bottom:0;z-index:1;padding-bottom:calc(.625rem + env(safe-area-inset-bottom))}
+    }
     .sy-daily-line {padding-block:.625rem;border-top:1px solid var(--sy-line)}
     .sy-daily-line>div:first-child {flex:1 1 8rem;min-width:0}
     .sy-daily-fields {display:grid;gap:.375rem;flex:1.25 1 9rem;min-width:0;grid-template-columns:minmax(0,1fr)}

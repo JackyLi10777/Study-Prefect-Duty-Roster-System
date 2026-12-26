@@ -5,7 +5,7 @@ from roster_core.schedule_draft import draft_kind
 from roster_policy.configurable import row_for_seat
 
 from nicegui_app.ui.components import dialog
-from nicegui_app.ui.business_labels import display_business_name
+from nicegui_app.services.roster_presentation import draft_post_title
 from nicegui_app.ui.roster_ui_common import L
 
 
@@ -75,7 +75,7 @@ async def review_draft_version(workflow, editor, receipt, refresh):
                 presentation="alert", test_id="dated-rebase-review") as modal:
         for index, key in enumerate(sorted(editor.changed_keys, key=lambda item: item.value)):
             row = row_for_seat(latest.draft.schedule, key)
-            post = display_business_name(key.business, row.business_name, custom_display=row.custom_display)
+            post = draft_post_title(row, weekly=draft_kind(latest.draft) == "weekly")
             day = date_range_text(key.duty_date, key.duty_date)
             seat = L(f"第\u00a0{key.seat_index}\u00a0席", f"Seat\u00a0{key.seat_index}")
             saved, local = label(current[key], latest.draft.locks), label(after[key], proposal.locks)

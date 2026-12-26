@@ -175,12 +175,19 @@ def solve_supervisor_rotation(settings, rotation, history, keys, people, exclude
     return {key: person for key, person in selected.items() if key in keys}, reasons
 
 
+def missing_assist_seats(settings, required):
+    """Open weekday/seat pairs that cannot inherit a fixed owner."""
+    if settings.capacity <= 1 and not settings.assist_owners:
+        return ()
+    known = {(day, seat) for day, seat, _ in settings.assist_owners}
+    return tuple(sorted({(key.duty_date.weekday(), key.seat_index) for key in required} - known))
+
+
 def configured_owners(settings, required):
+    missing = missing_assist_seats(settings, required)
+    if missing:
+        raise AssistOwnershipError(missing)
     owners = {(day, seat): identity for day, seat, identity in settings.assist_owners}
-    if settings.capacity > 1 or owners:
-        missing = sorted({(key.duty_date.weekday(), key.seat_index) for key in required} - owners.keys())
-        if missing:
-            raise AssistOwnershipError(missing)
     return {key: owners[(key.duty_date.weekday(), key.seat_index)] for key in required} if owners else {}
 
 

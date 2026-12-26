@@ -3,12 +3,12 @@ import hashlib
 from datetime import date
 
 from nicegui import run, ui
-from roster_core.schedule_draft import encode_draft
+from roster_core.schedule_draft import draft_kind, encode_draft
 from roster_core.dated_draft import DraftLockError, WeeklyDraft
 from roster_core.assist_seats import plan_policy
 from roster_policy.configurable import SeatState, row_for_seat
 from nicegui_app.ui.components import dialog
-from nicegui_app.ui.business_labels import display_business_name
+from nicegui_app.services.roster_presentation import draft_post_title
 from nicegui_app.ui.roster_ui_common import L
 from nicegui_app.ui.date_display import date_range_text
 
@@ -45,7 +45,7 @@ def open_repair(workflow, editor, receipt, refresh):
                 value=state['target_day'], label=L('日期', 'Date'),
                 on_change=lambda e:change_simulation(target_day=e.value)).classes('w-full').props(
                     'data-testid=repair-scope-day').bind_visibility_from(state,'scope',backward=lambda value:value=='day')
-            ui.select({row.business.value:display_business_name(row.business,row.business_name,custom_display=row.custom_display)
+            ui.select({row.business.value:draft_post_title(row, weekly=draft_kind(source) == "weekly")
                        for row in source.schedule.rows}, value=state['target_post'], label=L('崗位', 'Post'),
                 on_change=lambda e:change_simulation(target_post=e.value)).classes('w-full').props(
                     'data-testid=repair-scope-post').bind_visibility_from(state,'scope',backward=lambda value:value=='post')
@@ -146,11 +146,11 @@ def open_repair(workflow, editor, receipt, refresh):
                             with ui.column().classes("w-full overflow-y-auto").style("max-height:280px"):
                                 for change in proposal.changes:
                                     row = row_for_seat(source.schedule, change.key)
-                                    place = display_business_name(row.business,row.business_name,custom_display=row.custom_display)
+                                    place = draft_post_title(row, weekly=draft_kind(source) == "weekly")
                                     if row.room:
                                         place += ' · ' + row.room
                                     if sum(other.business == row.business for other in source.schedule.rows) > 1:
-                                        place += L(f' · 第 {row.seat_index} 項', f' · Duty {row.seat_index}')
+                                        place += L(f' · 第 {row.seat_index} 席', f' · Seat {row.seat_index}')
                                     ui.label(f"{date_range_text(change.key.duty_date,change.key.duty_date)} · {place}").classes("text-sm")
                                     ui.label(f"{change.before.prefect_name or L('空缺','Vacant')} → {change.after.prefect_name}").classes("break-words")
                             if proposal.changes:

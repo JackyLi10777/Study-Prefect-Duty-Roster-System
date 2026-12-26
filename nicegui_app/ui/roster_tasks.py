@@ -135,6 +135,8 @@ def dates_text(plan):
 
 
 def snapshot_version_text(snapshot):
+    if getattr(snapshot, 'status', None) == 'withdrawn':
+        return L(f'已撤回 v{snapshot.version}', f'Withdrawn v{snapshot.version}')
     return L(f'草稿 v{snapshot.version}', f'Draft v{snapshot.version}') if hasattr(snapshot, 'schedule_id') else L(
         f'發布 v{snapshot.version}', f'Publication v{snapshot.version}')
 
