@@ -3,7 +3,6 @@
 No member receives the administrative workflow. One-off weekday consent binds
 each receiver's exact duty; reciprocal legs are not inferred from this consent.
 """
-from nicegui_app.services.ordinary_history import ordinary_history_arguments
 from datetime import date, datetime, timedelta
 import hashlib
 import json
@@ -203,7 +202,7 @@ class MemberExchanges:
         timing = window(before, policy, self.workflow._now())
         if timing["closed"]:
             raise WorkflowConflictError("The final application cutoff has passed.")
-        people, leaves, occupied = self.workflow._publication_inputs(session, current.plan, exclude=current.identity)
+        people, leaves, occupied, history_args = self.workflow._correction_inputs(session, current)
         scopes = requested_weekdays(before, people)
         # Conditional preview only. These placeholder identities cannot pass
         # persistence's committed request/event proof check.
@@ -211,7 +210,7 @@ class MemberExchanges:
             request_id="00000000-0000-0000-0000-000000000000", proposal_digest="0"*64)
         proposed = correct_publication(current, {source: before[1]["personId"], target: person.id},
             people=people, leaves=leaves, occupied=occupied, retained_weekdays=current_retentions(session, current),
-            weekday_consents=hypothetical, reason="Read-only bilateral exchange proposal", command_id="exchange-preview", **ordinary_history_arguments(current.plan, self.workflow._current_publications(session), exclude=current.identity, session=session))
+            weekday_consents=hypothetical, reason="Read-only bilateral exchange proposal", command_id="exchange-preview", **history_args)
         value = {"scheduleId": identity, "publicationVersion": current.version, "policyRevision": revision,
             "before": before, "after": [assignment(proposed, source), assignment(proposed, target)], **reviewed_exceptions(scopes, people),
             "initialEmergency": timing["emergency"], "review": timing["review"], "applicationMode": policy.application_mode,

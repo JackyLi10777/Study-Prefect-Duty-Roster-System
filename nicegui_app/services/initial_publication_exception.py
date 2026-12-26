@@ -102,4 +102,4 @@ def diagnose(workflow, session, snapshot, *, command_id):
         blockers.append({"rules": ["pending_return"]})
     review = {"source": [source.identity, source.version, source.digest], "mode": draft_kind(draft),
               "warnings": warnings, "blockers": blockers, "authority": authority, "externalOverlaps": external_reviews}
-    return review, (people, leaves, occupied), occupancy_exception.canonical(occupied_rules), assignment_exception.canonical(assignment_rules)
+    return review, (people, leaves, occupied, current), occupancy_exception.canonical(occupied_rules), assignment_exception.canonical(assignment_rules)

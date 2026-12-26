@@ -1,5 +1,4 @@
 """Actual reciprocal return duties; no phantom assignment or second debt."""
-from nicegui_app.services.ordinary_history import ordinary_history_arguments
 from datetime import date
 import json
 from sqlalchemy import false, func, or_, select
@@ -240,7 +239,7 @@ class MemberReturns(MemberReciprocal):
         timing = window([old], policy, self.workflow._now())
         if timing["closed"]:
             raise WorkflowConflictError("The return application cutoff passed.")
-        people, leaves, occupied = self.workflow._publication_inputs(session, current.plan, exclude=current.identity)
+        people, leaves, occupied, history_args = self.workflow._correction_inputs(session, current)
         receiver = next((item for item in people if item.id == recipient.prefect_id), None)
         if receiver is None:
             raise WorkflowConflictError("The other member is no longer on the team for that duty. Choose another date.")
@@ -252,7 +251,7 @@ class MemberReturns(MemberReciprocal):
         grants = from_scopes(scopes, schedule_id=schedule, source_version=current.version,
             request_id="00000000-0000-0000-0000-000000000000", proposal_digest="0"*64)
         proposed = correct_publication(current, {source: receiver.id}, people=people, leaves=leaves, occupied=occupied,
-            weekday_consents=grants, retained_weekdays=current_retentions(session, current), reason="Read-only reciprocal return", command_id="return-preview", **ordinary_history_arguments(current.plan, self.workflow._current_publications(session), exclude=current.identity, session=session))
+            weekday_consents=grants, retained_weekdays=current_retentions(session, current), reason="Read-only reciprocal return", command_id="return-preview", **history_args)
         within = terms_of(original).permits(old)
         value = {"kind": "RECIPROCAL_RETURN", "scheduleId": schedule, "publicationVersion": current.version,
             "policyRevision": revision, "before": [old], "after": [assignment(proposed, source)], "recipientPersonId": receiver.id,

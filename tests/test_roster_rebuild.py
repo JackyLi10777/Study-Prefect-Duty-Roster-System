@@ -94,7 +94,7 @@ def test_missed_duty_follows_its_person_and_seat_through_comparison_and_rebuild(
     assert op.publication_snapshot(issued.identity, version=1) == issued
 
 
-def test_fixed_supervisor_can_reopen_vacant_then_fill(roster, head_collection):
+def test_fixed_supervisor_can_reopen_vacant_then_fill(roster, head_collection, monkeypatch):
     import json
 
     from nicegui_app.persistence.models import PublicationNoticeEventRecord
@@ -117,8 +117,19 @@ def test_fixed_supervisor_can_reopen_vacant_then_fill(roster, head_collection):
     closure = ScheduleExceptions(unavailable=(ApprovedUnavailable(seat, "school"),))
     closed = op.revise_dated_exceptions(draft.schedule_id, closure, expected_version=1, command_id="close").snapshot
     assert closed.draft.assist_choices == (choice,)
+    # Each decision reads the latest version once. A retry must use the receipt.
+    reads = []
+    load = workflow._current_publications
+
+    def observe(session):
+        current = load(session)
+        reads.append(tuple(item.version for item in current))
+        return current
+
+    monkeypatch.setattr(workflow, "_current_publications", observe)
     original = op.publish_dated_draft(draft.schedule_id, expected_draft_version=closed.version, command_id="issue",
         approvals=(ApprovalAttestation(seat, "school", "Activity", "School"),)).snapshot
+    assert reads == [()]
 
     def apply(who, version, reopen, command):
         return op.change_published_open_seat(original.identity, seat, who, reopen=reopen,
@@ -126,15 +137,19 @@ def test_fixed_supervisor_can_reopen_vacant_then_fill(roster, head_collection):
 
     vacant = apply(None, 1, True, "open").snapshot
     assert apply(None, 1, True, "open").replayed
+    assert reads == [(), (1,)]
     assert vacant.version == 2 and vacant.plan.assist_choices[0].status == "superseded"
     assert next(c for c in vacant.plan.cells if c.key == seat).state == "vacant"
     assert len(effective_occupancy((original,))) == len(effective_occupancy((vacant,)))
     assert notified_version("open") == 2
 
     review = op.published_open_seat_review(original.identity, seat, expected_version=2, reopen=False)
+    assert reads[-1] == (2,)
+    reads.clear()
     selected = review.eligible[0].id
     filled = apply(selected, 2, False, "fill").snapshot
     assert apply(selected, 2, False, "fill").replayed
+    assert reads == [(2,)]
     assert filled.version == 3 and filled.approvals == vacant.approvals == original.approvals
     assert len(effective_occupancy((filled,))) == len(effective_occupancy((vacant,))) + 1
     assert sum(r.duty_count for r in ordinary_contributions((filled,))) == sum(
