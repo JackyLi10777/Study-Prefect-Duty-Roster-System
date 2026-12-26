@@ -339,9 +339,9 @@ The recipient must reply on the website. Opening or copying a message does not s
 
 ### 已發布後的同表互調
 
-先與相關成員議定安排，再在「已發布更表」選正確週次。可按來源旁的互調按鈕，再點選要互調的當值。「整週概覽」亦可拖曳來源旁的把手。伺服器核對後才有互調預覽。亦可從「登記已議定調更」選「同表互調」及另一項當值。
+先與雙方議定安排，在「已發布更表」選擇更表及當值。選「單向代崗」及代崗成員，或選「同表互調」及另一項當值。按「預覽已議定調更」。如有互調把手，也可直接拖曳以預覽。
 
-核對雙方的「目前當值」與「互調後」安排，按「確認互調」發布新版本。「返回調整」會保留所選當值；「撤回修改」會清除本次選擇並返回更表。須先與雙方議定才確認。遇到鎖定、衝突或版本過期，請重新核對最新安排。
+核對日期、崗位及雙方姓名，按「確認代崗並發布」或「確認互調並發布」。「返回調整」會保留選擇。「撤回修改」會清除選擇並返回更表。遇到鎖定、衝突或版本過期，請重新核對最新安排。
 
 **按收據接續：**「草稿已儲存」可繼續編輯或核對發布。「已發布」可查看正式更表及版號。「已提交、備份待修復」請保留操作收據，循原入口核對備份，或交由獲授權維護者修復，勿重送。若只儲存了審核路由，修復後仍須回原草稿重新核對並親自發布。
 
@@ -377,9 +377,9 @@ Choose the correct mode in the full workspace, then **Drafts and history → Vie
 
 ### Swap duties after publication
 
-Agree the arrangement with the affected members first, then select the correct published week. Choose a swap source, then select a marked seat. In **Period overview** you can also drag the handle beside the source. The server checks the pair before showing a preview. You can also choose **Swap within this roster** and select the second duty under **Record an agreed change**.
+Agree the change with both members first. Select the published roster and duty. Choose **One-way coverage** and a replacement, or **Swap within this roster** and a second duty. Select **Review agreed change**. Where available, you can also drag the handle beside a name to preview a swap.
 
-Check the **Current** and **After swap** assignees for both duties, then choose **Confirm swap** to publish a new version. **Back to edit** keeps the selected duties. **Discard changes** clears the selection and returns to the roster. Confirm only once both members have agreed. If a duty is locked, there is a conflict, or the version has changed, review the latest roster.
+Check the dates, posts and names. Choose **Confirm cover and publish** or **Confirm swap and publish**. **Back to edit** keeps your selection. **Discard changes** clears it and returns to the roster. If a duty is locked, there is a conflict, or the version has changed, review the latest roster.
 
 **Follow the receipt:** a saved draft can still be edited or reviewed for publication. A published roster can be opened and checked against its official version. If the action committed and backup repair is pending, keep the receipt and command. Check its backup through the original action or ask an authorised maintainer to repair it. If only the review routing was saved, return to the same draft after repair, review it again and publish yourself.
 

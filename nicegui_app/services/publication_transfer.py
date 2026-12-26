@@ -103,11 +103,10 @@ def require_head_registration_deadline(workflow, session, captured):
 
 
 def head_registration_review(workflow, session, current, *, actor, kind, source, replacement=None, target=None):
-    from roster_policy.configurable import ScheduleMode
     from nicegui_app.persistence.member_retention import current_retentions
     from roster_core.publication import effective_occupancy
-    if current.status!='published' or current.plan.schedule.mode is not ScheduleMode.WEEKLY:
-        raise PublicationError('Select a current published weekly roster.')
+    if current.status != 'published':
+        raise PublicationError('Select a current published roster.')
     if any(item.team_id!='study_prefects' for item in effective_occupancy((current,))):
         raise PermissionError('This publication belongs to another team.')
     cells={c.key:c for c in current.plan.cells}
@@ -124,10 +123,12 @@ def head_registration_review(workflow, session, current, *, actor, kind, source,
     else:raise PublicationError('Choose a replacement or a second occupied duty in the same publication.')
     if any(key in current.plan.locks for key in keys):
         raise PublicationError('An affected duty is explicitly locked; use the existing authorized lock workflow first.')
-    people,leaves,occupied=workflow._publication_inputs(session,current.plan,exclude=current.identity)
+    publications = workflow._current_publications(session)
+    people, leaves, occupied = workflow._publication_inputs(session, current.plan, exclude=current.identity,
+                                                           publications=publications)
     proposed=correct_publication(current,changes,reason=HEAD_REGISTRATION_REASON,command_id='head-registration-preview',
         people=people,leaves=leaves,occupied=occupied,retained_weekdays=current_retentions(session,current),
-        **ordinary_history_arguments(current.plan, workflow._current_publications(session), exclude=current.identity, session=session))
+        **ordinary_history_arguments(current.plan, publications, exclude=current.identity, session=session))
     after={c.key:c for c in proposed.plan.cells}
     document=dict(identity=current.identity.value,version=current.version,kind=kind,source=source.value,
         target=target.value if target is not None else None,replacement=replacement,actor=actor,basis=HEAD_REGISTRATION_BASIS,

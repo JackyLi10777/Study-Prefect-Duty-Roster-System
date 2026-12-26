@@ -373,8 +373,8 @@ class HeadRosterWorkspace:
             target=self._publication_target(draft_id), **options)
 
     def require_current_dates(self, dates):
-        """Recheck Head access before handing back delayed roster data."""
-        self._call(lambda: None, target=self._target(dates=dates))
+        """Recheck Head access and return the workflow's UTC time for the authorised view."""
+        return self._call(self._workflow._now, target=self._target(dates=dates))
 
     def cp_people_choices(self, *, only_assist=False, dates=None):
         # The renderer can ask for Assist owners before dates are selected.

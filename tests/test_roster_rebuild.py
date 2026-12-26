@@ -300,3 +300,53 @@ def test_reopened_seat_recovers_receipt_without_republishing(roster, head_collec
     assert displayed == [workspace.publication_command_result(command_id=command)]
     assert displayed[0].snapshot.version == 2
     attempt.lookup.set_visibility.assert_called_with(False)
+
+
+@pytest.mark.parametrize("kind", ["weekly", "cp", "custom"])
+def test_head_can_cover_two_posts_one_at_a_time_after_one_activity(roster, kind):
+    from nicegui_app.services.member_dated_availability import DAY_CODES
+    from roster_core.collaboration_policy import CollaborationPolicy
+    from roster_core.cp_draft import CpPolicyRevision
+    from roster_policy.configurable import default_cp_policy
+    from roster_policy.custom import CustomSchedule
+
+    op, head, _, _ = roster
+    head.save_head_policy(CollaborationPolicy(timezone="Asia/Hong_Kong", ordinary_cutoff_minutes=30),
+                          expected_revision=0, command_id="time")
+    day = MONDAY + timedelta(days=2 if kind == "weekly" else 5)
+    if kind == "weekly":
+        draft = op.create_dated_weekly_draft(2026, 1, MONDAY, command_id="draft").snapshot
+    else:
+        policy = CpPolicyRevision(2026, 1, default_cp_policy(f1_room="501", f2_room="502", f3_room="503"))
+        if kind == "cp":
+            draft = op.create_cp_draft(policy, day, day, (day,), rooms_confirmed=True, command_id="cp").snapshot
+        else:
+            spec = CustomSchedule("Revision", day, day, (day,))
+            draft = op.create_custom_draft(policy, spec, command_id="custom").snapshot
+    original = op.publish_dated_draft(draft.schedule_id, expected_draft_version=1, command_id="publish").snapshot
+    identity = original.identity.value
+    option, = head.head_published_rosters(identity=identity)["items"]
+    assert option["kind"] == kind
+    chosen = [c for c in original.plan.cells if c.key.duty_date == day and c.state == "assigned"][:2]
+    assert len(chosen) == 2
+    people = [c.prefect_id for c in chosen]
+    scope = (people, day, day, [DAY_CODES[day.weekday()]])
+    profile = dict(activity={"start": "09:00", "end": "16:00"}, rule_profile=original.plan.schedule.mode.value)
+    check = head.preview_head_dated_batch(*scope, **profile)
+    assert all(row["affected"] for row in check["people"])
+    head.save_head_dated_batch(*scope, **profile, reason="", preview_fingerprint=check["fingerprint"],
+                               command_id="activity")
+    current = original
+    for index, cell in enumerate(chosen):
+        pool = head.head_registration_candidates(identity, cell.key, expected_version=current.version)
+        assert pool.eligible and not set(people).intersection(person.id for person in pool.eligible)
+        preview = head.head_registration_preview(identity, expected_version=current.version, kind="coverage",
+                                                 source=cell.key, replacement=pool.eligible[0].id)
+        command = f"cover-{index}"
+        updated = head.head_register_agreement(preview, command_id=command).snapshot
+        assert updated.version == current.version + 1
+        assert head.head_register_agreement(preview, command_id=command).replayed
+        assert [r.seat for r in updated.plan.retained_weekdays] == [r.key for r in chosen[index+1:]]
+        assert [c for c in updated.plan.cells if c.key != cell.key] == [c for c in current.plan.cells if c.key != cell.key]
+        current = updated
+    assert op.publication_snapshot(original.identity, version=1) == original

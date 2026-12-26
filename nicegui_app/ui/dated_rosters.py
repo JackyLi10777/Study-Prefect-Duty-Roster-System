@@ -1545,13 +1545,11 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
                                     return_focus_id=event.sender.id)).props(
                                     "flat data-testid=head-publication-compare")
                             correction_button()
-                            if kind == 'weekly':
-                                from urllib.parse import urlencode
-                                ui.button(L('登記已議定代崗／互調', 'Record agreed coverage / swap'),
-                                    on_click=lambda: navigate_to('/members/head?' + urlencode({'publication': identity}))).props(
-                                        'flat data-testid=head-published-registration')
-                            else:
-                                ui.label(L('這份更表可供查閱及下載。', 'This roster is available to view and download.'))
+                            from urllib.parse import urlencode
+                            ui.button(L('登記已議定調更', 'Record an agreed change'),
+                                on_click=lambda: navigate_to('/members/head?' + urlencode({
+                                    'task': 'published', 'publication': publication.identity.value}))).props(
+                                    'flat data-testid=head-published-registration')
                     return
                 if draft_kind(publication.plan) == "weekly":
                     from nicegui_app.ui.lazy_sections import lazy_expansion
