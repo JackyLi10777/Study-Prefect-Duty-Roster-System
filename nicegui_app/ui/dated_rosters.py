@@ -1532,7 +1532,8 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
             if publication.status == "published":
                 download = ui.button(L("下載更表", "Download roster"), icon="download", on_click=download_saved).props("data-testid=dated-download")
                 if export_owner is not None:
-                    with ui.row().classes('head-desk-publication-meta'):
+                    with ui.row().classes('head-desk-publication-meta') as tools:
+                        receipt._sy_published_tools = tools
                         with ui.row().classes('head-published-files') as files:
                             download.move(files)
                             from nicegui_app.ui.head_sharing import published_sharing

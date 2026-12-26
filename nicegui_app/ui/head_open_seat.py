@@ -34,7 +34,7 @@ def report_unavailable(receipt, *, started):
 
 def opening_unsettled(receipt):
     attempt = getattr(receipt, "_sy_publication_dialog_attempt", None)
-    return attempt is not None and attempt.state in {"in_flight", "unknown"}
+    return attempt is not None and attempt.state in {"in_flight", "unknown", "awaiting_receipt"}
 
 
 async def open_published_seat_dialog(workflow, publication, seat, *, reopen, receipt, on_commit, can_submit,

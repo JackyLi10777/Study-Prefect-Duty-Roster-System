@@ -238,3 +238,65 @@ def test_same_week_experience_tracks_only_published_uncorrected_earlier_duties(r
             command_id=f"correction-{revision}")
         assert review() == {"same_service_experience": revision, "duties": revision}
     assert op.publication_snapshot(issued.identity) == issued
+
+
+@pytest.mark.parametrize('receipt_ready', [True, False])
+def test_reopened_seat_recovers_receipt_without_republishing(roster, head_collection, monkeypatch, receipt_ready):
+    import asyncio
+    from unittest.mock import MagicMock
+    from nicegui_app.ui import publication_dialog_attempt as dialog, roster_ui_common as common
+
+    workflow, head, _ = head_collection
+    workspace = head.roster_workspace()
+    draft = workspace.create_dated_weekly_draft(2026, 1, MONDAY, command_id="draft").snapshot
+    original = workspace.publish_dated_draft(draft.schedule_id, expected_draft_version=1, command_id="v1").snapshot
+    seat = next(cell.key for cell in original.plan.cells if cell.state == "business_closed")
+    writes, reads, displayed = [], [], []
+    command = "open-once"
+
+    def lose_response(command_id, *args, **kwargs):
+        assert command_id == command
+        writes.append(command_id)
+        raise OSError("response lost after commit")
+
+    def lookup(*, command_id):
+        reads.append(command_id)
+        if receipt_ready or len(reads) > 1:
+            return workspace.publication_command_result(command_id=command_id)
+        return None
+
+    async def run(write, *, on_settled):
+        on_settled(write())
+
+    async def read(fn, **kwargs):
+        return fn(**kwargs)
+
+    monkeypatch.setattr(workflow, "_settle_command_backup", lose_response)
+    monkeypatch.setattr(common.run, "io_bound", read)
+    monkeypatch.setattr(dialog, "ui", MagicMock())
+    monkeypatch.setattr(dialog, "show_command_reference", lambda *_: None)
+    for module in (dialog, common):
+        monkeypatch.setattr(module, "L", lambda zh, en: en)
+    tools = MagicMock(is_deleted=False)
+    receipt = MagicMock(is_deleted=False, _sy_publication_dialog_attempt=None, _sy_published_tools=tools)
+    controls = [MagicMock(is_deleted=False), MagicMock(is_deleted=False)]
+    dialog.ui.button.side_effect = [MagicMock(**{"props.return_value": control}) for control in controls]
+    attempt = dialog.PublicationDialogAttempt(receipt, original, command=command, operation="corrected",
+        writer=workspace.change_published_open_seat, args=(original.identity, seat, None), changes={seat: None},
+        kwargs=dict(expected_version=1, confirmed=True, reopen=True, reason="Reopen duty post", command_id=command),
+        reader=lookup, runner=run, show_receipt=lambda *_: None, after=displayed.append, close=lambda: None)
+    asyncio.run(attempt.dispatch())
+    assert reads == [command]
+    attempt.retry.set_visibility.assert_called_with(False)
+    if not receipt_ready:
+        assert not displayed
+        tools.set_visibility.assert_called_with(False)
+        attempt.lookup.set_visibility.assert_called_with(True)
+        asyncio.run(attempt.retry_original())
+        assert writes == [command]
+        asyncio.run(attempt.check_original())
+        assert reads == [command, command]
+    assert writes == [command]
+    assert displayed == [workspace.publication_command_result(command_id=command)]
+    assert displayed[0].snapshot.version == 2
+    attempt.lookup.set_visibility.assert_called_with(False)
