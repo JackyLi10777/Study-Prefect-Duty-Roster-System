@@ -4,7 +4,7 @@ export default {
   props: {model: Object, labels: Object, readerToday: String, eligibilityLinks: {type: Array, default: () => []}},
   emits: ["workspace-action"],
   data() {
-    return {compact: window.innerWidth < 1100, view: "auto", day: this.model.days.find(day => day.id === this.readerToday)?.id || this.model.days[0]?.id,
+    return {compact: window.innerWidth < 1100, view: "auto", day: this.model.days.find(day => day.id === (this.model.initialDay || this.readerToday))?.id || this.model.days[0]?.id,
       selected: null, sequence: 0, candidateSequence: 0, activeAction: null,
       people: [], excluded: [], ruleDetails: null, showRanking: false, showExcluded: false, candidateLimit: 20, excludedLimit: 20,
       loading: false, candidateStale: false, error: "", query: "", eligibilityReview: false, moving: null, dragging: null, dropTarget: null,
@@ -105,7 +105,7 @@ export default {
     },
   },
   mounted() {
-    if (this.readerToday) {
+    if (this.readerToday || this.model.initialDay) {
       // A reader panel can mount while another roster is visible.
       this.readerSize = new ResizeObserver(() => this.revealReaderDay());
       this.readerSize.observe(this.$el);
@@ -272,6 +272,7 @@ export default {
     seatStatus(cell) {
       if (!cell || cell.state === 'not_applicable') return '';
       if (cell.locked) return this.model.editable ? this.labels.lockHint : (this.labels.publishedLockHint || this.labels.locked);
+      if (cell.started) return this.labels.dutyStarted;
       const opening = this.model.openSeatActions?.[cell.id];
       if (opening) return opening === "reopen" ? this.labels.openPublishedSeat : this.labels.fillPublishedSeat;
       if (this.model.dragSwap && cell.state === "business_closed") return this.labels.publishedClosedHint || "";
@@ -291,6 +292,7 @@ export default {
       if (!cell || this.model.readOnly) return false;
       if (cell.state === 'not_applicable') return false;
       if (this.model.openSeatActions?.[cell.id]) return true;
+      if (this.model.registration) return cell.state === 'assigned' && !cell.locked && !cell.started;
       return !this.model.openSeatOnly && ["assigned", "vacant", "unavailable"].includes(cell.state);
     },
     seatDisabled(cell) {
@@ -333,7 +335,7 @@ export default {
     chooseView(view) {if (this.selected) this.closePanel(); this.view = view;},
     swapHandle(cell) {
       return this.model.dragSwap === true && !this.model.readOnly && !this.model.editable
-        && cell?.state === 'assigned' && cell.person && !cell.locked;
+        && cell?.state === 'assigned' && cell.person && !cell.locked && !cell.started;
     },
     moveTarget(cell) {
       const source = this.moveSource;

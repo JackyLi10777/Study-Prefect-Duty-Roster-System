@@ -292,7 +292,7 @@ class MemberPortal(StudyWorkAccess):
         return authorize(self,authority)
 
     def head_published_rosters(self, *, page=1, identity=None):
-        """Bounded current weekly index, usable without this page's draft state."""
+        """Current published rosters in the selected Head workspace and academic year."""
         if type(page) is not int or not 1<=page<=1000:
             raise ValueError('Select a valid publication page.')
         if identity is not None:
@@ -302,6 +302,7 @@ class MemberPortal(StudyWorkAccess):
             from sqlalchemy import and_, func
             from nicegui_app.persistence.models import DatedDraftRevisionRecord, PublicationCurrentRecord
             from nicegui_app.services.study_exception_scope import duty_sources_in_year
+            from roster_core.schedule_draft import draft_kind
             from roster_core.publication import PublicationId
             with self._workflow._session() as session:
                 self._workflow._begin_consistent_read(session)
@@ -312,7 +313,7 @@ class MemberPortal(StudyWorkAccess):
                 query = (select(pointer.schedule_id)
                          .join(revision, and_(revision.schedule_id == pointer.schedule_id, revision.version == pointer.version))
                          .join(draft, and_(draft.schedule_id == revision.source_draft_id, draft.version == revision.source_draft_version))
-                         .where(pointer.schedule_id.in_(in_scope), draft.mode == 'weekly',
+                         .where(pointer.schedule_id.in_(in_scope),
                                 func.json_extract(revision.document, '$.status') == 'published'))
                 if identity is not None:
                     query = query.where(pointer.schedule_id == identity)
@@ -320,7 +321,9 @@ class MemberPortal(StudyWorkAccess):
                                       .offset((page-1)*20).limit(21)).all()
                 values=[self._workflow._read_publication(session,PublicationId(value)) for value in ids[:20]]
                 return dict(items=[dict(identity=v.identity.value,version=v.version,
-                    week=v.plan.schedule.dates[0].isoformat()) for v in values],page=page,hasNext=len(ids)>20)
+                    week=v.plan.schedule.dates[0].isoformat(), kind=draft_kind(v.plan), dayCount=len(v.plan.schedule.dates),
+                    title=v.plan.custom.title if v.plan.custom is not None else None)
+                    for v in values],page=page,hasNext=len(ids)>20)
         return self._head_roster_call(read)
 
     def head_registration_candidates(self, identity, source, *, expected_version):

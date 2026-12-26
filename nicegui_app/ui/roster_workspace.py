@@ -366,6 +366,7 @@ class RosterWorkspace(Element, component="roster_workspace.js"):
             "publishedLockHint": L("這項當值已鎖定，暫不能互調或代崗。", "This duty is locked. It cannot be swapped or covered."),
             "openPublishedSeat": L("重新開放崗位", "Reopen duty post"),
             "fillPublishedSeat": L("安排當值", "Assign duty"),
+            "dutyStarted": L("當值已開始，不能再登記調更。", "This duty has started. It is too late to record a change."),
             "publishedClosedHint": L("這個崗位當日停開。", "This post is closed on that day."),
             "viewFilters": L("顯示日期／崗位", "Show dates and posts"),
             "resetFilters": L("恢復全部", "Show all"),

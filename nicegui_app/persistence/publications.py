@@ -3,7 +3,7 @@ import sqlite3
 
 from roster_core.schedule_draft import decode_draft
 from roster_core.publication import RebuildSource, decode_publication, effective_occupancy, encode_publication, validate_transition
-from .member_retention import PROOF_QUERY, proofs_from_rows, validate_retention_proofs
+from .member_retention import BATCH_ORDER, BATCH_QUERY, PROOF_QUERY, batch_proofs, proofs_from_rows, validate_retention_proofs
 from . import member_weekday_consent
 from . import draft_return_proofs
 from . import occupancy_proofs
@@ -49,6 +49,7 @@ def publications_are_valid(connection: sqlite3.Connection) -> bool:
             if getattr(value.plan, "retained_weekdays", ()):
                 if retention_proofs is None:
                     retention_proofs = proofs_from_rows(connection.execute(PROOF_QUERY + " WHERE r.status='approved'"))
+                    retention_proofs.update(batch_proofs(connection.execute(BATCH_QUERY + BATCH_ORDER)))
                 validate_retention_proofs((value,), retention_proofs)
             if getattr(value.plan, "weekday_consents", ()):
                 if weekday_proofs is None:
