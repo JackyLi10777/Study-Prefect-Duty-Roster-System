@@ -30,9 +30,21 @@ Report the commit, local folder, Python version and observed results without per
 
 ## Before the first school login
 
-1. Ask the school to confirm the trusted sign-in route, who will look after backups and when your term begins. Confirm the school time zone too. If no time zone is set, terms change at midnight UTC (08:00 in Hong Kong).
-2. At first setup, the authorised operator selects Head and chooses the current or next school year in the directory. After saving, choose **Set up school email** and check your name, class and term before confirming the address. The operator also matches the site's initial Head authorisation to your verified school sign-in. The address and team list alone cannot grant access.
-3. Open `/members` with your own school account. Check your name, class and Head term before confirming activation. If the appointment is missing or incorrect, stop and ask the operator to check your school sign-in and appointment. The questionnaire link is for prefect registration. When your term starts, check that you can open the Head workbench and account management. Signing in again will not promote an existing member account.
+`LOCAL_EMPTY` leaves the server stopped. The school confirms the sign-in route, backup custodian, time zone and term dates. With the default UTC setting, the term changes at 08:00 in Hong Kong.
+
+1. Ask the school's authorised operator to [set up the first Head](#first-head-setup-for-the-operator). Use the same school sign-in for your duties and Head workbench.
+2. Open `/members` with your school account. Under **Check your Head appointment**, check your name, class and term. If the appointment is missing or incorrect, ask the operator to check the details before you confirm. Signing in again cannot promote an existing member account.
+3. Choose **Confirm activation**. For an upcoming term, the receipt shows when Head access begins. From that date, open **Head workbench** and **Accounts and access → Account sign-in and permissions**.
+
+### First Head setup for the operator
+
+Use the school's approved maintenance session on the new PC, accessible only on loopback. The installer does not start this session. Only one process may own the database. Keep sign-in checks enabled on the school gateway.
+
+1. In `/prefects`, add the designated Head. Choose the current or next school year and save. Check the name, class and term.
+2. Select **Set up school email**. In `/members/setup`, select the same person, enter the school address and choose **Check email**. Review the person and term, then **Confirm and save**. Check the saved address and backup status. If the result is unclear, check **Mapped** before trying again. A wrong first link needs a controlled correction. The account still awaits activation.
+3. End the maintenance session. Before the first activation, match the appointment to the verified school sign-in as described below. Then start the approved, protected service for the Head's check. Record the version, operator, time and result. School approval for live use is separate.
+
+The school identity administrator checks the designated person's [Member Access identity](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/). Match the verified address to the one you saved. Use the [Access issuer and user ID](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/application-token/) with the site's `federated_subject` function to set `SING_YIN_INITIAL_HEAD_SUBJECT` in protected configuration. If the school cannot verify the identity, leave activation pending. Keep these values out of Git, chats and agent prompts.
 
 ## Set up the team
 

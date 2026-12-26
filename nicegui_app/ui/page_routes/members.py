@@ -439,10 +439,10 @@ def render_member_activation(surface, portal, status, heading, *, initial=False,
         if registration:
             ui.label(L('上任時的班別', 'Class at the start of your term') + ' · ' + appointment['className']).props(
                 'data-testid=member-head-class')
-        ui.label(date_range_text(appointment['start'], appointment['end'])).classes(
+        period = ui.label(date_range_text(appointment['start'], appointment['end'])).classes(
             'tabular-nums').props('data-testid=member-head-term')
         if not appointment['active']:
-            ui.label(L('任期開始當日才可進入 Head 工作台。', 'Your Head workbench opens when your term starts.'))
+            upcoming = ui.label(L('任期開始當日才可進入 Head 工作台。', 'Your Head workbench opens when your term starts.'))
         hint = L('資料有誤，請先聯絡負責老師。', 'If any details are incorrect, check with your teacher first.')
     elif registration:
         hint = L('資料有誤，請先聯絡 Head 核對。', 'If any details are incorrect, check with the Head before continuing.')
@@ -456,8 +456,15 @@ def render_member_activation(surface, portal, status, heading, *, initial=False,
                  'Your school email is verified. Activate your account to see your duties and complete the questionnaire.')
     prompt = ui.label(hint)
     receipt = ui.label().props("role=status aria-live=polite data-testid=member-activation-status")
+    def activation_message(_result):
+        if appointment and not appointment['active']:
+            start = date_range_text(appointment['start'], appointment['start'])
+            return L(f'帳戶已啟用。你可由{start}起使用 Head 工作台。',
+                     f'Account activated. Your Head workbench opens on {start}.')
+        return L("帳戶已啟用。", "Account activated.")
+
     mutation = MemberMutation(surface, receipt,
-        describe=lambda _: L("帳戶已啟用。", "Account activated."),
+        describe=activation_message,
         validator=_activation_receipt_matches, test_id="member-activation", concise=True)
     selected = '/members?' + urlencode({'publication': publication}) if publication is not None else None
     if questionnaire:
@@ -486,8 +493,12 @@ def render_member_activation(surface, portal, status, heading, *, initial=False,
     def presented(_result):
         if mutation.alive() and not destination.is_deleted:
             if appointment:
-                heading.set_text(L('Head 帳戶', 'Head account') if appointment['active'] else
-                                 L('我的帳戶', 'My account'))
+                if appointment['active']:
+                    heading.set_text(L('Head 帳戶', 'Head account'))
+                else:
+                    heading.set_text(L('我的帳戶', 'My account'))
+                    period.set_visibility(False)
+                    upcoming.set_visibility(False)
             destination.set_visibility(True)
     async def activate():
         if mutation.blocked():
