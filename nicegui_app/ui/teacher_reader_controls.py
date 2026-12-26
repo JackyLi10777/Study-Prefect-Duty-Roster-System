@@ -120,7 +120,7 @@ async def reader_controls(service, security, protected, *, section=None):
         try:
             accounts = await run.io_bound(lambda: security.accounts(query=term))
             if mutation.alive() and generation == state['generation'] and term == (search.value or ''):
-                options = person_options((row['id'], row['name'], '') for row in accounts)
+                options = person_options((row['id'], row['name'], row['className']) for row in accounts)
                 existing.set_options(options, value=None)
                 mutation.note('' if options else L('找不到相符的帳戶。請核對姓名。', 'No accounts found. Check the name.'))
         except PermissionError:
@@ -214,6 +214,7 @@ async def reader_controls(service, security, protected, *, section=None):
                 state['account'] = None
             finally:
                 state['loading'] = False
+            ui.run_javascript("document.body.dataset.syFormDirty = 'false'")
         mutation.projection_loaded()
         state['needs_refresh'] = False
         mutation.note('')
@@ -259,10 +260,10 @@ async def reader_controls(service, security, protected, *, section=None):
             state['busy'] = False
             sync()
     selected = ui.select({'new': L('準備新的唯讀授權', 'Prepare new reader access')}, value='new',
-        label=L('授權記錄', 'Reader record'), on_change=selected_changed).classes('sy-choice-wrap w-full').props('data-testid=reader-record')
+        label=L('授權記錄', 'Reader record'), on_change=selected_changed).classes('sy-choice-wrap w-full').props('data-testid=reader-record data-sy-browse-only')
     mailbox = ui.label().classes('w-full text-sm').style('overflow-wrap:anywhere').props('data-testid=reader-mailbox')
     with ui.row().classes('sy-person-search w-full items-center gap-3') as lookup:
-        search = ui.input(L('搜尋姓名', 'Search names')).classes('w-full')
+        search = ui.input(L('搜尋姓名', 'Search names')).classes('w-full').props('data-sy-browse-only')
         search_button = ui.button(L('搜尋帳戶', 'Search accounts'), on_click=search_accounts).props('outline data-testid=reader-search')
     existing = ui.select({}, label=L('現有帳戶（新帳戶留空）', 'Existing account (blank for new accounts)'),
         on_change=account_changed).classes('sy-choice-wrap w-full').props('label-slot data-testid=reader-account')

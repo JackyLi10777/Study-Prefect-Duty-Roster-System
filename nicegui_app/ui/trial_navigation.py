@@ -210,7 +210,8 @@ def guarded_navigation_link(link):
       if(event.button!==0||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
       event.preventDefault();
       const href=event.currentTarget.getAttribute('href');
-      if(href===location.pathname+location.search+location.hash)return;
+      if(href===location.pathname+location.search+location.hash &&
+         !event.currentTarget.hasAttribute('data-sy-reload-current'))return;
       emit({href});
     }''')
     return link

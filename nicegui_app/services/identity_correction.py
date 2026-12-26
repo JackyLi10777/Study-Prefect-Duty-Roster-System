@@ -14,7 +14,7 @@ from nicegui_app.persistence.models import (
     FairnessLedgerRecord, LeaveDeclarationRecord, PersonNoticeRecord, ExchangeEventRecord,
     AvailabilityChangeRecord, LoginTransferRecord)
 from nicegui_app.services.member_authorization import member_business_time, resolve_actor
-from nicegui_app.services.member_security import digest
+from nicegui_app.services.member_security import current_study_class, digest
 from nicegui_app.services.workflow_types import WorkflowConflictError
 
 
@@ -96,16 +96,33 @@ class IdentityCorrection:
     def __init__(self, portal):
         self.portal, self.workflow = portal, portal._workflow
 
-    def people(self, *, query="", page=1, with_page=False):
+    def _people_rows(self, statement):
         principal = self.portal._guard()
+        with self.workflow._session() as session:
+            self.workflow._begin_consistent_read(session)
+            resolve_actor(session, principal, system_admin=True, require_team=False)
+            current = current_study_class(member_business_time(session).membership_date)
+            # Look outside this page too, including after a rename.
+            from sqlalchemy.orm import aliased
+            peer = aliased(PersonRecord)
+            namesake = select(peer.id).where(peer.name_zh == PersonRecord.name_zh, peer.id != PersonRecord.id).exists()
+            rows = session.execute(statement.add_columns(current, namesake))
+            return [{"id": row.id, "name": row.name_zh, "nameEn": row.name_en, "version": row.version,
+                     "className": (class_name or "").strip(), "namesake": has_peer} for row, class_name, has_peer in rows]
+
+    def people(self, *, query="", page=1, with_page=False):
         if type(query) is not str or len(query) > 120 or type(page) is not int or page < 1:
             raise ValueError("Invalid identity search.")
-        with self.workflow._session() as session:
-            resolve_actor(session, principal, system_admin=True, require_team=False)
-            rows = session.scalars(select(PersonRecord).where(PersonRecord.name_zh.contains(query.strip(), autoescape=True))
-                .order_by(PersonRecord.name_zh, PersonRecord.id).offset((page-1)*20).limit(21 if with_page else 20)).all()
-            items = [{"id": row.id, "name": row.name_zh, "nameEn": row.name_en, "version": row.version} for row in rows[:20]]
-            return {"items": items, "hasNext": len(rows) > 20} if with_page else items
+        statement = select(PersonRecord).where(
+            PersonRecord.name_zh.contains(query.strip(), autoescape=True)).order_by(PersonRecord.name_zh, PersonRecord.id)
+        rows = self._people_rows(statement.offset((page-1)*20).limit(21 if with_page else 20))
+        return {"items": rows[:20], "hasNext": len(rows) > 20} if with_page else rows
+
+    def corrected_people(self, person_id, target_id):
+        # A rename can move a person outside the current search or page.
+        ids = [person_id, target_id] if target_id else [person_id]
+        rows = self._people_rows(select(PersonRecord).where(PersonRecord.id.in_(ids)))
+        return {row["id"]: row for row in rows}
 
     def attribution_inventory(self, person_id, action, *, expected_version, target_id=None):
         """First review stage: discover facts, never infer their disposition."""

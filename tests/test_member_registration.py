@@ -41,8 +41,8 @@ def setup(tmp_path, monkeypatch):
 
     local = portal(Principal(AccessMode.LOCAL_MAINTENANCE, 'synthetic-setup'))
 
-    def add(name, email, role='study_prefect'):
-        profile = PrefectInput(name_zh=name, form='F.4', class_name='4A', role_code=role,
+    def add(name, email, role='study_prefect', *, class_name='4A'):
+        profile = PrefectInput(name_zh=name, form='F.4', class_name=class_name, role_code=role,
                                available_days=('MONDAY', 'TUESDAY', 'WEDNESDAY'))
         person = admin(workflow).create_prefect(profile, command_id='add-' + uuid4().hex)
         local.provision_email(person['id'], email, expected_version=person['version'], command_id='mail-' + uuid4().hex)
@@ -67,6 +67,27 @@ def head_collection(setup, monkeypatch):
     head = member(address)
     head.activate(command_id='activate-head')
     return workflow, head, head.availability_collections()
+
+
+def test_account_choices_show_current_classes_and_protect_the_only_head(head_collection, setup):
+    _, head, _ = head_collection
+    _, _, add, member = setup
+    peers = {}
+    for group in ("4A", "4B"):
+        address = f"peer-{group.lower()}@example.test"
+        add("同名隊員", address, class_name=group)
+        peers[member(address).activate(command_id="join-" + group)["accountId"]] = group
+
+    access = head.security()
+    choices = access.accounts(query="同名", with_page=True)["items"]
+    assert {row["id"]: row["className"] for row in choices} == peers
+    assert all("email" not in row and "logins" not in row for row in choices)
+    assert all(not access.account(peer)["requiresHandover"] for peer in peers)
+
+    own = access.account(access.page()["accountId"])
+    assert own["requiresHandover"] and not own["logins"][0]["canDisable"]
+    with pytest.raises(WorkflowConflictError, match="last usable Head"):
+        access.preview(own["id"], "suspend", expected_version=own["version"])
 
 
 def capture(service, identifier, *, days, revision=0):

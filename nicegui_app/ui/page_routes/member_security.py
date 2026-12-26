@@ -129,8 +129,6 @@ async def member_security_manage(task: str = ""):
                 guarded_navigation_link(ui.link(L("系統管理", "System administration"), "/members/security/manage").classes("min-h-11"))
             guarded_navigation_link(ui.link(L("管理操作說明", "Administration guide"), "/members/help#system-admin").classes("min-h-11"))
             if selected == "accounts":
-                ui.label(L("停用登入不會解除信箱綁定；暫停帳戶不會取消隊籍或當值。",
-                    "Disabling login retains its email binding. Suspending an account does not cancel memberships or duties.")).classes("text-sm")
                 with ui.expansion(L('選擇帳戶及操作', 'Choose an account and action'), value=True).classes('w-full').props('data-testid=trial-admin-account-panel') as account_panel:
                     owner = await account_controls(security, protected=protected, section=account_panel)
             else:
@@ -291,7 +289,8 @@ def _session_impact(value, *, committed=False):
             return L(f"請通知對方於 {when} 起重新登入。", f"Ask them to sign in again from {when}.")
         return L("對方需要重新登入。", "They will need to sign in again.")
     if action == "disable_login":
-        return L("只有所選電郵會停用，其他登入仍可使用。", "Other sign-ins will still work.")
+        return L("已停用所選電郵的登入。" if committed else "以此電郵登入的裝置會登出。",
+                 "Sign-in with this email is disabled." if committed else "Sessions using this email will end.")
     return L("帳戶已暫停，所有登入已失效。" if committed else "此帳戶的所有登入都會失效。",
              "All sign-ins have ended." if committed else "All sign-ins for this account will end.")
 
@@ -301,23 +300,6 @@ async def account_controls(security, *, protected, section=None):
     state = {"target": None, "review": None, "reviewArgs": None, "command": None,
         "busy": False, "loading": True, "generation": 0, "searchGeneration": 0,
         "searching": False, "searchFailed": False, "page": 1, "historyGeneration": 0}
-    status = ui.label().props("role=status aria-live=polite tabindex=-1 data-testid=security-status").style("overflow-wrap:anywhere")
-    def terminal():
-        state["generation"] += 1
-        state["searchGeneration"] += 1
-        state["historyGeneration"] += 1
-    mutation = AccountMutation(protected, status, test_id="security", concise=True, retry_backup=True,
-        describe=lambda result: (L("已核實 Head 身份，管理權只在任內生效。", "Head identity verified. Access applies during the term.")
-            if result["action"] == "confirm_head" else L("帳戶變更已提交，通知已記錄。", "Account change saved and notification recorded."))
-            + (" " + impact if (impact := _session_impact(result, committed=True)) else ""),
-        describe_details=lambda result: f"v{result['version']} · "
-            + backup_label(result, L("備份已核對", "Backup verified"), L("備份待修復", "Backup repair pending"))
-            + " · " + L("指令編號 ", "Command ID ") + result["commandId"],
-        validator=security_receipt_matches, on_terminal=terminal, on_idle=lambda: sync())
-    if section is not None:
-        from nicegui_app.ui.head_workbench import keep_recovery_visible
-        keep_recovery_visible(section, mutation)
-
     def sync():
         if not mutation.alive() or state["loading"]:
             return
@@ -331,6 +313,7 @@ async def account_controls(security, *, protected, section=None):
             results.props("inert")
         else:
             results.props(remove="inert")
+        targets.set_visibility(bool(targets.options))
         targets.set_enabled(not locked and results_ready)
         history.set_visibility(active_target)
         history.set_enabled(active_target)
@@ -347,7 +330,7 @@ async def account_controls(security, *, protected, section=None):
         reviewable = bool(action.value and (not picking_login or logins.value)
                           and (not adding_email or (email.value or "").strip()))
         reviewed = state["review"] is not None
-        preview_button.set_visibility(selected and not reviewed)
+        preview_button.set_visibility(selected and bool(action.value) and not reviewed)
         preview_button.set_enabled(active_target and reviewable and not mutation.blocked())
         ui_summary.set_visibility(reviewed)
         sharing.set_visibility(bool(reviewed and state["review"].get("headOverlaps")))
@@ -377,11 +360,16 @@ async def account_controls(security, *, protected, section=None):
         history.set_visibility(False)
 
     def clear_target():
+        if mutation.settled_receipt and not mutation.blocked():
+            mutation.settled_receipt = None
+            status.props(remove="data-receipt-state")
         changed()
         clear_history()
         account_details.set_value(False)
         account_details.set_visibility(False)
         account_identifiers.set_text("")
+        handover.set_visibility(False)
+        state["loginsByAction"] = {}
         state["target"] = None
         state["loading"] = True
         try:
@@ -403,6 +391,8 @@ async def account_controls(security, *, protected, section=None):
         if not mutation.alive() or state["busy"] or mutation.navigation_locked():
             return
         state["searchGeneration"] += 1
+        search_button.set_text(L("搜尋帳戶", "Search accounts") if (search.value or "").strip()
+                               else L("列出帳戶", "List accounts"))
         state.update(page=1, searching=False, searchFailed=False)
         results.clear()
         clear_target()
@@ -427,7 +417,7 @@ async def account_controls(security, *, protected, section=None):
             data = await run.io_bound(lambda: security.accounts(query=term, page=requested, with_page=True))
             if not current() or mutation.navigation_locked():
                 return
-            options = person_options((row["id"], row["name"], "") for row in data["items"])
+            options = person_options((row["id"], row["name"], row["className"]) for row in data["items"])
             selected = targets.value if targets.value in options else None
             if selected is None:
                 clear_target()
@@ -436,8 +426,6 @@ async def account_controls(security, *, protected, section=None):
             results.clear()
             with results:
                 if data["total"]:
-                    ui.label(L(f"顯示第 {data['first']} 至 {data['last']} 個帳戶",
-                               f"Showing accounts {data['first']}–{data['last']}"))
                     _pager(data, search_accounts, prefix="security-accounts",
                            alive=lambda: current() and not mutation.navigation_locked())
                 else:
@@ -470,6 +458,49 @@ async def account_controls(security, *, protected, section=None):
                 state["searching"] = False
                 sync()
 
+    def show_target(target):
+        state.update(target=target, loading=True)
+        try:
+            logins_by_action = {
+                key: {row["id"]: row["email"] for row in target["logins"] if row[allowed]}
+                for key, allowed in (("enable_login", "canEnable"), ("disable_login", "canDisable"))
+            }
+            state["loginsByAction"] = logins_by_action
+            choices = {}
+            if target["pendingHead"]:
+                choices["confirm_head"] = L("核實 Head 身份", "Verify Head identity")
+            if target["status"] == "suspended":
+                choices["resume"] = actions["resume"]
+            choices["add_login"] = actions["add_login"]
+            for key, available in logins_by_action.items():
+                if available:
+                    choices[key] = actions[key]
+            if target["status"] == "active" and not target["requiresHandover"]:
+                choices["suspend"] = actions["suspend"]
+            action.set_options(choices, value=None)
+            logins.set_options({}, value=None)
+            email.set_value("")
+            reason.set_value("")
+            consent.set_value(False)
+            handover.set_visibility(target["requiresHandover"])
+        finally:
+            state["loading"] = False
+
+    def action_changed():
+        if state["loading"] or not mutation.alive():
+            return
+        if mutation.settled_receipt and not mutation.blocked():
+            mutation.settled_receipt = None
+            status.props(remove="data-receipt-state")
+            mutation.note("")
+        available = state["loginsByAction"].get(action.value, {})
+        state["loading"] = True
+        try:
+            logins.set_options(available, value=next(iter(available)) if len(available) == 1 else None)
+        finally:
+            state["loading"] = False
+        changed()
+
     async def select_target():
         if not mutation.alive() or state["loading"] or state.get("searchFailed"):
             return
@@ -486,15 +517,7 @@ async def account_controls(security, *, protected, section=None):
                 return
             if target["id"] != selected or type(target["version"]) is not int:
                 raise ValueError("Account projection did not match the selected identity")
-            state["target"], state["loading"] = target, True
-            try:
-                choices = dict(actions)
-                if target.get("pendingHead"):
-                    choices["confirm_head"] = L("核實 Head 身份", "Verify Head identity")
-                action.set_options(choices, value=None)
-                logins.set_options({row["id"]: row["email"] for row in target["logins"] if row["bound"]}, value=None)
-            finally:
-                state["loading"] = False
+            show_target(target)
             account_details.set_visibility(True)
             status_label = {"active": L("使用中", "Active"), "suspended": L("已暫停", "Suspended")}
             status_text = status_label.get(target["status"], L("請核對狀態", "Check status"))
@@ -632,7 +655,11 @@ async def account_controls(security, *, protected, section=None):
                     or result["membershipAndDutiesUnchanged"] is not True):
                 raise ValueError("Security review does not match the captured intent")
             address = kwargs["email"] or logins.options.get(kwargs["login_id"])
-            summary = f"{state['target']['name']} · {action.options[selected_action]}"
+            label = targets.options.get(target_id, state["target"]["name"])
+            summary = f"{label} · {action.options[selected_action]}"
+            if selected_action in {"suspend", "resume"}:
+                address = ", ".join(row["email"] for row in state["target"]["logins"]
+                                    if row["bound"] and row["verified"])
             if selected_action == "confirm_head":
                 from datetime import date, timedelta
                 period = "\n".join(date_range_text(term["start"], date.fromisoformat(term["end"]) - timedelta(days=1))
@@ -643,6 +670,14 @@ async def account_controls(security, *, protected, section=None):
                              f"\nAccess to all accounts and data\n{period}")
             if address:
                 summary += f"\n{address}"
+            if selected_action == "disable_login":
+                summary += L("\n停用後，此電郵仍屬於原有帳戶。", "\nThis email will stay linked to the account.")
+                if not any(row["id"] != kwargs["login_id"] and row["bound"] and row["enabled"] and row["verified"]
+                           for row in state["target"]["logins"]):
+                    summary += L("\n此帳戶將沒有可用的已核實登入電郵。",
+                                 "\nThis account will have no verified email available for sign-in.")
+            if selected_action == "suspend":
+                summary += L("\n隊籍及已編排的當值維持不變。", "\nMemberships and scheduled duties will stay in place.")
             impact = _session_impact(result)
             ui_summary.set_text(summary + ("\n" + impact if impact else ""))
             sharing.set_text(head_overlap_notice(result["headOverlaps"]) if result.get("headOverlaps") else "")
@@ -700,22 +735,17 @@ async def account_controls(security, *, protected, section=None):
                 # A delayed original result cannot replace later unsent input.
                 mutation.projection_loaded()
                 return
-            state.update(target=target, review=None, reviewArgs=None, command=None)
-            state["loading"] = True
-            try:
-                choices = dict(actions)
-                if target.get("pendingHead"):
-                    choices["confirm_head"] = L("核實 Head 身份", "Verify Head identity")
-                action.set_options(choices, value=None)
-                logins.set_options({row["id"]: row["email"] for row in target["logins"] if row["bound"]}, value=None)
-                consent.set_value(False)
-            finally:
-                state["loading"] = False
+            state.update(review=None, reviewArgs=None, command=None)
+            show_target(target)
             mutation.projection_loaded()
-            with status.parent_slot:
+            # This task owns the page. Only a matching, refreshed submission clears its edits.
+            ui.run_javascript("document.body.dataset.syFormDirty = 'false'")
+            if "reloadLink" not in state:
                 from nicegui_app.ui.trial_navigation import guarded_navigation_link
-                guarded_navigation_link(ui.link(L("重新載入帳戶狀態", "Reload account status"),
-                    "/members/security/manage?task=accounts"))
+                with mutation.details if mutation.details is not None else status.parent_slot:
+                    state["reloadLink"] = guarded_navigation_link(ui.link(
+                        L("重新載入帳戶狀態", "Reload account status"),
+                        "/members/security/manage?task=accounts").props("data-sy-reload-current"))
         try:
             await mutation.submit(security.apply, (captured["accountId"], captured["action"]),
                 dict(**kwargs, fingerprint=captured["fingerprint"], confirmed=True,
@@ -730,14 +760,49 @@ async def account_controls(security, *, protected, section=None):
             sync()
 
     with ui.row().classes("sy-person-search w-full items-center gap-3"):
-        search = ui.input(L("搜尋姓名", "Search names"), placeholder=L("留空可列出帳戶", "Leave blank to list accounts")).classes("w-full").props("maxlength=120 input-style=font-size:16px")
-        search_button = ui.button(L("搜尋帳戶", "Search accounts"), on_click=lambda: search_accounts()).props("outline data-testid=security-search")
-        attach_suggestions(search, lambda term: [row["name"] for row in security.accounts(query=term)],
-            submit=search_accounts, active=lambda: mutation.alive() and not state["busy"] and not mutation.navigation_locked())
-        search.on_value_change(lambda _: query_changed())
+        search = ui.input(L("搜尋姓名", "Search names")).classes("w-full").props("maxlength=120 input-style=font-size:16px data-sy-browse-only")
+        search_button = ui.button(L("列出帳戶", "List accounts"), on_click=lambda: search_accounts()).props("outline data-testid=security-search")
     results = ui.column().classes("w-full gap-1").props("aria-live=polite")
     targets = ui.select({}, label=L("選擇帳戶", "Select account"), with_input=True,
-                        on_change=lambda _: None if state["loading"] else select_target()).classes("sy-choice-wrap w-full").props("data-testid=security-account", remove="hide-selected fill-input")
+                        on_change=lambda _: None if state["loading"] else select_target()).classes("sy-choice-wrap w-full").props("data-testid=security-account data-sy-browse-only", remove="hide-selected fill-input")
+
+    status = ui.label().props("role=status aria-live=polite tabindex=-1 data-testid=security-status").style("overflow-wrap:anywhere")
+    def terminal():
+        state["generation"] += 1
+        state["searchGeneration"] += 1
+        state["historyGeneration"] += 1
+    mutation = AccountMutation(protected, status, test_id="security", concise=True, retry_backup=True, receipt_feedback=True,
+        describe=lambda result: (L("已核實 Head 身份，管理權只在任內生效。", "Head identity verified. Access applies during the term.")
+            if result["action"] == "confirm_head" else L("帳戶變更已提交，通知已記錄。", "Account change saved and notification recorded."))
+            + (" " + impact if (impact := _session_impact(result, committed=True)) else ""),
+        describe_details=lambda result: f"v{result['version']} · "
+            + backup_label(result, L("備份已核對", "Backup verified"), L("備份待修復", "Backup repair pending"))
+            + " · " + L("指令編號 ", "Command ID ") + result["commandId"],
+        validator=security_receipt_matches, on_terminal=terminal, on_idle=lambda: sync())
+    if section is not None:
+        from nicegui_app.ui.head_workbench import keep_recovery_visible
+        keep_recovery_visible(section, mutation)
+
+    attach_suggestions(search, lambda term: [row["name"] for row in security.accounts(query=term)],
+        submit=search_accounts, active=lambda: mutation.alive() and not state["busy"] and not mutation.navigation_locked())
+    search.on_value_change(lambda _: query_changed())
+
+    actions = {"suspend": L("暫停帳戶", "Suspend account"), "resume": L("恢復帳戶", "Resume account"),
+        "disable_login": L("停用單一登入", "Disable one login"), "enable_login": L("啟用單一登入", "Enable one login"),
+        "add_login": L("加入待驗證信箱", "Add email for verification")}
+    handover = ui.label(L("請先完成 Head 交接，才可暫停此帳戶或停用最後一個已核實的登入電郵。",
+        "Complete the Head handover before suspending this account or disabling its last verified login.")
+        ).classes("text-sm").props("data-testid=security-handover")
+    handover.set_visibility(False)
+    action = ui.radio({}, on_change=action_changed).props("data-testid=security-action")
+    logins = ui.select({}, label=L("選擇登入信箱", "Select login email"), with_input=True, on_change=changed).classes("sy-choice-wrap w-full").props(remove="hide-selected fill-input")
+    email = ui.input(L("待驗證的新信箱", "New email to verify"), on_change=changed).classes("w-full").props("type=email data-testid=security-email")
+    reason = ui.textarea(L("原因（選填）", "Reason (optional)"), on_change=changed).classes("w-full").props("autogrow rows=2")
+    preview_button = ui.button(L("核對變更", "Review change"), on_click=preview).props("outline data-testid=security-preview")
+    ui_summary = ui.label().props("role=status tabindex=-1 data-testid=security-review-change").style("white-space:pre-line;overflow-wrap:anywhere")
+    sharing = ui.label().classes("sy-head-term-note").props("role=status data-testid=security-head-overlap")
+    consent = ui.checkbox(L("我確認這項存取權變更", "I confirm this access change"), on_change=lambda: sync()).props("data-testid=security-confirm")
+    submit = ui.button(L("確認提交", "Confirm change"), on_click=apply).props("data-testid=security-submit")
 
     def show_identifier():
         person = state["target"]
@@ -754,9 +819,9 @@ async def account_controls(security, *, protected, section=None):
         with ui.row().classes("w-full flex-wrap items-end"):
             history_kind = ui.select({"all": L("全部種類", "All types"),
                                       **{key: _security_event_label(key) for key in _SECURITY_EVENTS}},
-                                     value="all", label=L("事件種類", "Event type"))
+                                     value="all", label=L("事件種類", "Event type")).props("data-sy-browse-only")
             history_ref = ui.input(L("事件編號或可顯示的指令編號", "Event number or visible command ID"),
-                                   placeholder=L("例如 #123，或完整指令編號", "e.g. #123 or a full command ID")).props("maxlength=64").classes("grow")
+                                   placeholder=L("例如 #123，或完整指令編號", "e.g. #123 or a full command ID")).props("maxlength=64 data-sy-browse-only").classes("grow")
             ui.button(L("搜尋紀錄", "Search history"), on_click=lambda: read_history(1)).props("outline")
             history_ref.on("keydown.enter", lambda: read_history(1))
         history_body = ui.column().classes("w-full").props("aria-live=polite")
@@ -764,19 +829,7 @@ async def account_controls(security, *, protected, section=None):
         history_ref.on_value_change(lambda _: history_filters_changed())
     access_timer = ui.timer(15, recheck_open_history, active=False)
     history.on_value_change(history_toggle)
-    actions = {"suspend": L("暫停帳戶", "Suspend account"), "resume": L("恢復帳戶", "Resume account"),
-        "disable_login": L("停用單一登入", "Disable one login"), "enable_login": L("啟用單一登入", "Enable one login"),
-        "add_login": L("加入待驗證信箱", "Add email for verification")}
-    action = ui.radio(dict(actions), on_change=changed).props("data-testid=security-action")
-    logins = ui.select({}, label=L("選擇登入信箱", "Select login email"), with_input=True, on_change=changed).classes("sy-choice-wrap w-full").props(remove="hide-selected fill-input")
-    email = ui.input(L("待驗證的新信箱", "New email to verify"), on_change=changed).classes("w-full").props("type=email data-testid=security-email")
-    reason = ui.textarea(L("原因（選填）", "Reason (optional)"), on_change=changed).classes("w-full").props("autogrow rows=2")
-    preview_button = ui.button(L("核對變更", "Review change"), on_click=preview).props("outline data-testid=security-preview")
-    ui_summary = ui.label().props("role=status tabindex=-1 data-testid=security-review-change").style("white-space:pre-line;overflow-wrap:anywhere")
-    sharing = ui.label().classes("sy-head-term-note").props("role=status data-testid=security-head-overlap")
-    consent = ui.checkbox(L("我確認這項存取權變更", "I confirm this access change"), on_change=lambda: sync()).props("data-testid=security-confirm")
-    submit = ui.button(L("確認提交", "Confirm change"), on_click=apply).props("data-testid=security-submit")
     controls = (search, search_button, targets, action, logins, email, reason, consent, preview_button, submit)
-    state["loading"] = False
+    state.update(loading=False, loginsByAction={})
     sync()
     return mutation

@@ -31,6 +31,11 @@ def _trusted_terms(session, since):
 
 
 def preserve_last_head(session, prefect_id=None, *, on=None, activity=None, suspended=()):
+    if would_leave_head_gap(session, prefect_id, on=on, activity=activity, suspended=suspended):
+        raise WorkflowConflictError("This change would remove the last usable Head. Complete controlled Head succession first.")
+
+
+def would_leave_head_gap(session, prefect_id=None, *, on=None, activity=None, suspended=()):
     """Do not remove existing coverage. A term may end naturally or hand over the same day."""
     day = on or member_business_time(session).membership_date
     # The legacy no-argument call archives every selected directory profile.
@@ -52,7 +57,8 @@ def preserve_last_head(session, prefect_id=None, *, on=None, activity=None, susp
     for boundary in boundaries:
         if (any(start <= boundary < end for start, end in before)
                 and not any(start <= boundary < end for start, end in after)):
-            raise WorkflowConflictError("This change would remove the last usable Head. Complete controlled Head succession first.")
+            return True
+    return False
 
 
 def preserve_head_timezone(session, utc_now, current_day, zone):
