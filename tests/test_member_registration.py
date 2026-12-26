@@ -587,3 +587,44 @@ def test_head_can_pause_scheduling_without_disabling_an_account(setup, head_coll
     assert can_receive_duty()
     assert prefect.my_availability() == original
     assert availability('weekly').allowed and availability('cp').allowed
+
+
+@pytest.mark.parametrize("resume", [False, True], ids=["pause", "resume"])
+def test_restoring_an_older_backup_keeps_the_latest_scheduling_choice(setup, head_collection, resume):
+    from nicegui_app.persistence.models import AuditEventRecord
+    from nicegui_app.services.effective_availability import SCHEDULING_CHANGE
+
+    workflow, head, _ = head_collection
+    person = setup[2]("測試復原", "restore@example.test")["id"]
+    prefect = setup[3]("restore@example.test")
+    prefect.activate(command_id="activate")
+    membership = head.head_person_availability(person)["scheduling"]["membershipId"]
+    if resume:
+        head.set_head_scheduling_paused(person, membership_id=membership, expected_revision=0,
+                                        paused=True, command_id="initial-pause")
+    backup = workflow.create_verified_maintenance_backup(purpose="release_update")
+    checksum = workflow.verify_backup(backup)["sha256"]
+    change = dict(membership_id=membership, expected_revision=int(resume), paused=not resume,
+                  command_id="latest-choice")
+    saved = head.set_head_scheduling_paused(person, **change)
+
+    workflow.restore_backup(backup, expected_sha256=checksum)
+
+    assert head.head_person_availability(person)["scheduling"] == saved["scheduling"]
+    assert bool(prefect.my_availability().get("schedulingPaused")) is not resume
+    assert prefect.status()["status"] == "active"
+    assert head.set_head_scheduling_paused(person, **change)["replayed"]
+    with workflow._session() as session:
+        commands = session.scalars(select(AuditEventRecord.command_id).where(
+            AuditEventRecord.event_type == SCHEDULING_CHANGE)).all()
+        assert commands.count("latest-choice") == 1 and len(commands) == 1 + int(resume)
+
+
+def test_changed_exchange_still_allows_a_decline_or_withdrawal():
+    from nicegui_app.services.member_request_actions import request_actions
+
+    invitation = dict(status="WAITING_RECIPIENT", role="recipient", recheck="changed")
+    assert request_actions(invitation) == ["decline"]
+    assert request_actions(dict(invitation, role="applicant")) == ["withdraw"]
+    assert request_actions(dict(invitation, status="WAITING_HEAD"), head=True) == ["reject"]
+    assert request_actions(dict(invitation, status="AWAITING_PUBLICATION", proposal={})) == []

@@ -212,6 +212,14 @@ class MemberReciprocal(MemberExchanges):
         from nicegui_app.services.reciprocal_waiver import verified_waiver
         from nicegui_app.services.member_reversals import restoration_state
         returning = session.get(MemberExchangeRecord, obligation.return_request_id) if obligation.return_request_id else None
+        responsibility = disposition and disposition["currentResponsibility"]
+        can_reconfirm = closed = False
+        if (responsibility and not same_assignment(return_value["assignment"], responsibility["assignment"])
+                and (not obligation.return_request_id or obligation.return_request_id == return_value["requestId"])):
+            _, policy = self.portal._policy(session)
+            if not policy.missing_for("reciprocal"):
+                closed = window([responsibility["assignment"]], policy, self.workflow._now())["closed"]
+                can_reconfirm = not closed
         return {**outcome_values(session, obligation), "id": obligation.id, "version": obligation.version, "status": obligation.status,
             "role": "obligor" if account.id == ownership["accounts"][0] else "entitled" if account.id == ownership["accounts"][1] else "head",
             "ownership": ownership,
@@ -229,10 +237,7 @@ class MemberReciprocal(MemberExchanges):
             "returnDisposition": disposition,
             "canReproposeReturn": bool(disposition and disposition["state"] == "RETIRED" and
                 (not obligation.return_request_id or obligation.return_request_id == return_value["requestId"])),
-            "canReconfirmReturn": bool(disposition and disposition["state"] == "STILL_ASSIGNED" and
-                disposition["currentResponsibility"] is not None and
-                not same_assignment(return_value["assignment"], disposition["currentResponsibility"]["assignment"]) and
-                (not obligation.return_request_id or obligation.return_request_id == return_value["requestId"])),
+            "canReconfirmReturn": can_reconfirm, "returnConfirmationClosed": closed,
             "createdAt": utc(obligation.created_at), "updatedAt": utc(obligation.updated_at)}
 
     def _obligation_request(self, session, identity, *, head=False):

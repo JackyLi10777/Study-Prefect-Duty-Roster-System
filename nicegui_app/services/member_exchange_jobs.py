@@ -25,7 +25,8 @@ def _due(now, *, membership_date):
             MemberExchangeRecord.recipient_id.not_in(active_accounts))))
 
 
-def _recheck(workflow, session, request):
+def recheck_pending(workflow, session, request):
+    """Read-only assessment for a changed request, shared by the detail page and the worker."""
     document, current, policy, timing = live_exchange(workflow, session, request)
     if timing["closed"]:
         raise WorkflowConflictError("The final cutoff passed.")
@@ -75,7 +76,7 @@ def reconcile_exchanges(workflow, *, draft_id=None, check_caller=None):
                     cause = "unanswered_reply_expired" if reply else "application_cutoff_passed"
                 else:
                     try:
-                        document, policy, timing = _recheck(workflow, session, request)
+                        document, policy, timing = recheck_pending(workflow, session, request)
                     except (ValueError, WorkflowConflictError, PublicationError):
                         basis, cause = "live_revalidation", "account_eligibility_or_reservation_changed"
                     else:

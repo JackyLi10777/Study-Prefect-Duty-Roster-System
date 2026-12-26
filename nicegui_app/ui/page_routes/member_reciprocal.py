@@ -419,7 +419,12 @@ async def obligations(*, head=False, identity=None):
                                 ui.label(L("當時的更表版本", "Roster version at the time") + f" v{evidence['effectiveVersion']}")
                         elif item["status"] == "RETURN_EFFECTIVE" and item["dueAt"] and not item["exception"]:
                             ui.label(L("補當值時段結束後，系統會按更表更新完成狀態。", "The system updates fulfilment automatically after the return duty ends."))
-                        if item["returnDisposition"]:
+                        if item.get("returnConfirmationClosed"):
+                            ui.label(L("已過重新確認期限。如需跟進這項補當值安排，請聯絡 Head。" if not head else "已過重新確認期限，請與雙方核對補當值安排。",
+                                       "The confirmation deadline has passed. Contact the Head for help." if not head else
+                                       "The confirmation deadline has passed. Check the return duty with both members.")).props(
+                                "data-testid=return-disposition")
+                        elif item["returnDisposition"]:
                             ui.label(L("原先負責補當值的成員已毋須負責該更。原有發布及同意紀錄會保留。", "The previous return is no longer assigned to its provider; original publication and consent history remain.")
                                 if item["returnDisposition"]["state"] == "RETIRED" else
                                 L("原先負責補當值的成員當日仍有當值。請先核對原安排，避免重複安排。", "The provider still has a duty on that date. Review that arrangement instead of adding another return.")).props("data-testid=return-disposition")

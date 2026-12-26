@@ -121,13 +121,17 @@ def request_actions(request, *, head=False):
 
 
 def request_state_label(request, actions):
+    if request.get("recheck") == "pending":
+        return L("請核對最新安排", "Review the latest arrangements")
+    if request.get("recheck") == "changed":
+        return L("安排有變，這項申請未能生效", "Arrangements have changed. This request cannot take effect.")
     if request.get("displayTime", {}).get("replyClosed"):
         return L("回覆期限已過，當值維持原安排", "Reply deadline passed. Duties are unchanged.")
     return status_label(request["status"], request["proposal"].get("kind"), awaiting_your_reply="accept" in actions)
 
 
 def next_actor_text(request, actions):
-    if request.get("displayTime", {}).get("replyClosed"):
+    if request.get("recheck") or request.get("displayTime", {}).get("replyClosed"):
         return ""
     kind = request["proposal"].get("kind")
     if request["status"] == "AWAITING_PUBLICATION":
@@ -312,17 +316,26 @@ def proposal_view(proposal, *, consented_scopes=(), status=None, effective_at=No
         return_terms()
     if proposal.get("kind") == "RECIPROCAL_RETURN":
         return_terms()
-        ui.label(L("這次只更新原有的補當值安排，毋須多補一更。", "This return proposal belongs to the original obligation, not a second debt."))
+        if not ended and not applied:
+            ui.label(L("這次只更改原有的補當值安排，毋須多補一更。",
+                       "This changes the existing return duty. No extra duty is due."))
         if proposal.get("supersedesReturn"):
-            ui.label(L("這次會取代已失效的補當值安排。原有同意及發布紀錄會保留，雙方須另行確認新安排。",
-                "This replaces a no-longer-effective return; original consent and publication history remain. Old bounded consent alone cannot apply it.")).props("data-testid=return-supersedes")
+            if waiting_for_consent:
+                ui.label(L("雙方須重新確認，才可取代上次的補當值安排。原有紀錄會保留。",
+                           "Both parties must agree to replace the previous return duty. Its record will be kept.")).props("data-testid=return-supersedes")
             ui.label(L("上次補當值安排：", "Previous return (history): ")+duty_label(proposal["supersedesReturn"]["assignment"])).style("overflow-wrap:anywhere")
         if not proposal["withinBounds"]:
             ui.label(L("這一更超出原先同意的可補當值的範圍。", "This duty falls outside the original return terms."))
     for scope in proposal.get("oneOffRequested", ()):
         role = L("申請人", "Applicant") if scope["party"] == "applicant" else L("對方", "Counterpart")
-        state = (L("已另行同意的單次例外", " agreed to this exception")
-            if scope in consented_scopes else L("需親自同意的單次例外", " must agree to this exception"))
+        if scope in consented_scopes:
+            state = L("已另行同意的單次例外", " agreed to this exception")
+        elif waiting_for_consent:
+            state = L("需親自同意的單次例外", " must agree to this exception")
+        else:
+            if scope["party"] != "applicant":
+                role = L("獲邀風紀", "Invited prefect")
+            state = L("的單次例外（未確認）", "'s exception (unconfirmed)")
         day, hours, post, room = duty_context(scope)
         with ui.element("div").classes("exchange-exception"):
             ui.label(role + state).classes("font-semibold")
@@ -853,6 +866,7 @@ async def request_detail(identity, *, head=False, phase="", group=""):
             body.clear()
             destination = None
             with body:
+                unavailable = bool(request.get("recheck") or request["displayTime"].get("replyClosed"))
                 with ui.column().classes("exchange-state-block"):
                     actions = request_actions(request, head=head)
                     state = ui.label(request_state_label(request, actions)).classes(
@@ -867,11 +881,11 @@ async def request_detail(identity, *, head=False, phase="", group=""):
                     next_actor = next_actor_text(request, actions)
                     if next_actor:
                         ui.label(next_actor).props("data-testid=exchange-next-actor")
-                    if request["status"] == "APPLIED":
+                    if request["status"] == "APPLIED" or request.get("recheck") == "changed":
                         label, destination = current_duty_link(request["proposal"], head=head)
                         with ui.element("div").classes("sy-page-shortcuts"):
                             guarded_navigation_link(ui.link(label, destination).props("data-testid=exchange-current-duties"))
-                    if not head and request["role"] == "applicant" and not request["displayTime"].get("replyClosed"):
+                    if not head and request["role"] == "applicant" and not unavailable:
                         from nicegui_app.ui.member_message import show_request_reminder
                         show_request_reminder(portal, request, mutation)
                 consented_scopes = tuple(scope for item in request["events"] if item["action"] in {"SUBMITTED", "ACCEPTED"}
@@ -886,8 +900,8 @@ async def request_detail(identity, *, head=False, phase="", group=""):
                         local = school_deadlines(zone, reply=None, final=instant)["final"]
                         effective_at = readable_deadline(local or instant, english=L(False, True), zone=zone or "UTC")
                 proposal_view(request["proposal"], consented_scopes=consented_scopes, status=request["status"],
-                              effective_at=effective_at, compact=True, reply_closed=bool(request["displayTime"].get("replyClosed")))
-                active = request["status"] in {"WAITING_RECIPIENT", "WAITING_HEAD", "AWAITING_PUBLICATION"}
+                              effective_at=effective_at, compact=True, reply_closed=unavailable)
+                active = not request.get("recheck") and request["status"] in {"WAITING_RECIPIENT", "WAITING_HEAD", "AWAITING_PUBLICATION"}
                 if active:
                     render_request_deadlines(request)
                 if head and active and not request["displayTime"].get("replyClosed") and request["role"] in {"applicant", "recipient"}:
