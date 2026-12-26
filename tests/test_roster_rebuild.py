@@ -92,3 +92,75 @@ def test_missed_duty_follows_its_person_and_seat_through_comparison_and_rebuild(
         changes={monday.key: monday.prefect_id}, expected_version=rebuilt.version)
     assert dict(review.ranking_evidence)[monday.prefect_id] == (("duties", 0), ("workload", 0))
     assert op.publication_snapshot(issued.identity, version=1) == issued
+
+
+def test_fixed_supervisor_can_reopen_vacant_then_fill(roster, head_collection):
+    import json
+
+    from nicegui_app.persistence.models import PublicationNoticeEventRecord
+    from roster_core.daily_assist import AssistChoice
+    from roster_core.publication import effective_occupancy, ordinary_contributions
+    from roster_policy.configurable import SeatKey
+
+    op, _, _, _ = roster
+    workflow, _, _ = head_collection
+
+    def notified_version(command):
+        with workflow._session() as session:
+            event = session.get(PublicationNoticeEventRecord, command)
+            return json.loads(event.document)["publicationVersion"]
+
+    seat = SeatKey(MONDAY, BusinessId.ASSIST_IN_CHARGE, 1)
+    person = op.cp_people_choices(only_assist=True)[0].person_id
+    choice = AssistChoice(seat, "fixed", person)
+    draft = op.create_dated_weekly_draft(2026, 1, MONDAY, command_id="draft", assist_choices=(choice,)).snapshot
+    closure = ScheduleExceptions(unavailable=(ApprovedUnavailable(seat, "school"),))
+    closed = op.revise_dated_exceptions(draft.schedule_id, closure, expected_version=1, command_id="close").snapshot
+    assert closed.draft.assist_choices == (choice,)
+    original = op.publish_dated_draft(draft.schedule_id, expected_draft_version=closed.version, command_id="issue",
+        approvals=(ApprovalAttestation(seat, "school", "Activity", "School"),)).snapshot
+
+    def apply(who, version, reopen, command):
+        return op.change_published_open_seat(original.identity, seat, who, reopen=reopen,
+            expected_version=version, command_id=command)
+
+    vacant = apply(None, 1, True, "open").snapshot
+    assert apply(None, 1, True, "open").replayed
+    assert vacant.version == 2 and vacant.plan.assist_choices[0].status == "superseded"
+    assert next(c for c in vacant.plan.cells if c.key == seat).state == "vacant"
+    assert len(effective_occupancy((original,))) == len(effective_occupancy((vacant,)))
+    assert notified_version("open") == 2
+
+    review = op.published_open_seat_review(original.identity, seat, expected_version=2, reopen=False)
+    selected = review.eligible[0].id
+    filled = apply(selected, 2, False, "fill").snapshot
+    assert apply(selected, 2, False, "fill").replayed
+    assert filled.version == 3 and filled.approvals == vacant.approvals == original.approvals
+    assert len(effective_occupancy((filled,))) == len(effective_occupancy((vacant,))) + 1
+    assert sum(r.duty_count for r in ordinary_contributions((filled,))) == sum(
+        r.duty_count for r in ordinary_contributions((original,))) + 1
+    assert notified_version("fill") == 3
+    for snapshot in (original, vacant, filled):
+        assert op.publication_snapshot(original.identity, version=snapshot.version) == snapshot
+
+
+def test_reopening_another_duty_preserves_the_name_used_on_this_roster(roster):
+    from roster_core.publication import correct_publication, publication_candidate_review, validate_transition
+    from roster_policy.configurable import SeatKey
+
+    op, _, _, _ = roster
+    seat = SeatKey(MONDAY, BusinessId.STUDY_ROOM, 1)
+    draft = op.create_dated_weekly_draft(2026, 1, MONDAY, command_id="draft").snapshot
+    closure = ScheduleExceptions(unavailable=(ApprovedUnavailable(seat, "school"),))
+    closed = op.revise_dated_exceptions(draft.schedule_id, closure, expected_version=1, command_id="close").snapshot
+    first = op.publish_dated_draft(draft.schedule_id, expected_draft_version=closed.version, command_id="issue",
+        approvals=(ApprovalAttestation(seat, "school", "Activity", "School"),)).snapshot
+    assigned = {c.prefect_id for c in first.plan.cells if c.state == "assigned"}
+    review = publication_candidate_review(first, seat, people=first.plan.people, reopen=True)
+    selected = next(p for p in review.eligible if p.id in assigned)
+    directory = tuple(replace(p, name="新姓名", class_name="4C") if p.id == selected.id else p for p in first.plan.people)
+    second = correct_publication(first, {seat: selected.id}, reason="Open", command_id="open",
+                                 people=directory, reopen=seat)
+    validate_transition(first, second, closed.draft)
+    assert [c for c in second.plan.cells if c.key != seat] == [c for c in first.plan.cells if c.key != seat]
+    assert next(c for c in second.plan.cells if c.key == seat).prefect_id == selected.id

@@ -21,3 +21,90 @@ def candidate_reason_labels():
         "unchanged": L("已是目前安排，無需替換", "Already assigned here; no change needed"),
         "plan_conflict": L("整份表另有資格或安排衝突，請先重新核對", "Other eligibility or assignment conflicts require a roster review"),
     }
+
+
+def duty_limit_note(excluded):
+    """Only count prefects for whom no other obstacle was reported."""
+    count = sum(1 for item in excluded if item.reasons and set(item.reasons) <= {"weekly_limit", "period_limit"})
+    if not count:
+        return ""
+    return L(f"{count} 人只因已達當值上限而未能入選。",
+             "One prefect is unavailable solely due to the duty limit." if count == 1 else
+             f"{count} prefects are unavailable solely due to duty limits.")
+
+
+def render_excluded_people(excluded, details, *, test_id, require_access, on_denied):
+    """Only send matching people after a fresh access check, including on search and paging."""
+    from nicegui import run, ui
+    from nicegui_app.ui.person_labels import person_label
+    from nicegui_app.ui.search_suggestions import attach_loaded_suggestions
+
+    if not excluded:
+        return
+    title = L("未能入選", "Unavailable")
+    total = f"{title} · {len(excluded)}"
+    with ui.expansion(total).classes("w-full").props(f"data-testid={test_id}") as explanation:
+        search = ui.input(L("搜尋姓名、班別或原因", "Name, class or reason")).classes("w-full").props(
+            f"clearable data-testid={test_id}-search")
+        suggest_names, clear_names = attach_loaded_suggestions(search)
+        body = ui.column().classes("w-full gap-2")
+
+    labels = candidate_reason_labels()
+    separator = L("；", "; ")
+    rows = [(item.person.name, person_label(item.person.name, details[item.person.id]),
+             separator.join(labels[reason] for reason in item.reasons)) for item in excluded]
+    generation = 0
+    limit = 20
+
+    def authorised():
+        require_access()
+        return True
+
+    async def refresh():
+        nonlocal generation
+        generation += 1
+        current = generation
+        if explanation.is_deleted:
+            return
+        body.clear()
+        clear_names()
+        if not explanation.value:
+            explanation.set_text(total)
+            return
+        try:
+            allowed = await run.io_bound(authorised)
+        except PermissionError:
+            if not explanation.is_deleted:
+                on_denied()
+            return
+        if not allowed or explanation.is_deleted or generation != current or not explanation.value:
+            return
+        query = str(search.value or "").strip().casefold()
+        matches = [(name, label, reasons) for name, label, reasons in rows
+                   if query in label.casefold() or query in reasons.casefold()]
+        explanation.set_text(f"{title} · {len(matches)} / {len(rows)}" if query else total)
+        if query and len(matches) > 1:
+            suggest_names(search.value, (name for name, _, _ in matches
+                                         if query in name.casefold() and query != name.casefold()))
+        with body:
+            if not matches:
+                ui.label(L("找不到相符的風紀。", "No matching prefects.")).props("role=status")
+            for _, label, reasons in matches[:limit]:
+                with ui.column().classes("gap-0 border-b py-2 w-full"):
+                    ui.label(label).classes("font-medium")
+                    ui.label(reasons).classes("text-sm")
+            if len(matches) > limit:
+                ui.button(L("顯示更多", "Show more"), on_click=more).props("flat")
+
+    async def more():
+        nonlocal limit
+        limit += 20
+        await refresh()
+
+    async def filtered():
+        nonlocal limit
+        limit = 20
+        await refresh()
+
+    search.on_value_change(filtered)
+    explanation.on_value_change(refresh)

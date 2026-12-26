@@ -190,3 +190,17 @@
   .sy-roster-links ~ .sy-workspace-heading [role=heading] {grid-column:1 / -1;overflow-wrap:anywhere}
   .sy-dated-work .weave-edit-tools .weave-view-filters:not([open]) {flex:1 1 9rem;min-width:0}
 }
+
+.head-desk-publication-meta {display:flex;align-items:center;flex-wrap:wrap;gap:8px;width:100%}
+.head-published-files,.head-published-review {display:flex;gap:6px;flex-wrap:wrap;min-width:0}
+.head-published-review {margin-inline-start:auto}
+@media(max-width:600px) {
+    .head-desk-publication-meta {gap:4px}
+    .head-published-files,.head-published-review {width:100%}
+    .head-published-files {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,5.35rem),1fr));align-items:stretch}
+    .head-published-files .q-btn__content span {text-wrap:balance}
+    :is(.workbench-controls.member-surface, .sy-dated-work) .head-desk-publication-meta .q-btn {padding-inline:4px;font-size:var(--sy-text-small)}
+    .head-published-files .q-btn__content {flex-direction:column;gap:4px}
+    .head-published-files .q-btn__content .q-icon {margin:0}
+    .head-published-review .q-btn {flex:auto}
+}

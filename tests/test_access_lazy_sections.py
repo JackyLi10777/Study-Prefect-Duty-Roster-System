@@ -103,3 +103,47 @@ def test_revocation_progress_binds_the_service_on_the_page(monkeypatch):
     monkeypatch.setattr(console, "_run_with_progress", run_worker)
     assert asyncio.run(console.revoke_roster_shares(object(), ("obsolete",))) == (1, 0)
     assert len(sent) == 1 and sent[0][0] == "obsolete" and sent[0][1] != page_thread
+
+
+@pytest.mark.parametrize("revoke_before", ["expand", "search", "more"])
+def test_excluded_prefects_require_current_access(monkeypatch, revoke_before):
+    from nicegui import run
+    from nicegui_app.ui.candidate_labels import render_excluded_people
+
+    async def exercise():
+        monkeypatch.setattr(core, "loop", asyncio.get_running_loop())
+        checked, denied = asyncio.Event(), asyncio.Event()
+        active = revoke_before != "expand"
+
+        def require_access():
+            if not active:
+                raise PermissionError
+            checked.set()
+
+        async def inline(call):
+            return call()
+
+        monkeypatch.setattr(run, "io_bound", inline)
+        people = [SimpleNamespace(id=str(i), name=f"Prefect {i}") for i in range(21)]
+        excluded = [SimpleNamespace(person=p, reasons=("weekday",)) for p in people]
+        with Client(ui.page("/test-review-access")) as client:
+            try:
+                render_excluded_people(excluded, {p.id: "4A" for p in people}, test_id="unavailable",
+                                       require_access=require_access, on_denied=denied.set)
+                panel = next(e for e in client.elements.values() if isinstance(e, ui.expansion))
+                panel.set_value(True)
+                if active:
+                    await asyncio.wait_for(checked.wait(), 2)
+                    assert any("Prefect 0" in e.text for e in client.elements.values() if isinstance(e, ui.label))
+                    active = False
+                    if revoke_before == "search":
+                        next(e for e in client.elements.values() if isinstance(e, ui.input)).set_value("Prefect 20")
+                    else:
+                        more = next(e for e in client.elements.values() if isinstance(e, ui.button))
+                        next(h for h in more._event_listeners.values() if h.type == "click").handler(None)
+                await asyncio.wait_for(denied.wait(), 2)
+                assert all("Prefect 20" not in e.text for e in client.elements.values() if isinstance(e, ui.label))
+            finally:
+                client.delete()
+
+    asyncio.run(exercise())

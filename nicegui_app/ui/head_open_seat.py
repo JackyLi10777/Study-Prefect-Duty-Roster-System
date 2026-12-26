@@ -8,15 +8,28 @@ from nicegui_app.ui.date_display import date_range_text, weekday_text
 from nicegui import run, ui
 
 from nicegui_app.services.head_roster_workspace import HeadRosterWorkspace
+from nicegui_app.services.publication_transfer import RegistrationClosed
 from nicegui_app.services.roster_presentation import roster_location_label
-from nicegui_app.ui.candidate_labels import candidate_reason_labels
+from nicegui_app.ui.candidate_labels import candidate_reason_labels, duty_limit_note, render_excluded_people
 from nicegui_app.ui.components import action, bind_dialog_keyboard, dialog
 from nicegui_app.ui.person_labels import person_label
 from nicegui_app.ui.publication_dialog_attempt import PublicationDialogAttempt
 from nicegui_app.ui.reference_search_select import ReferenceSearchSelect
 from nicegui_app.ui.roster_rule_details import candidate_metric_text, render_duty_rule_details
 from nicegui_app.ui.roster_ui_common import L, run_roster_action, show_receipt
-from nicegui_app.ui.roster_workspace import candidate_details, published_open_seat_actions
+from nicegui_app.ui.roster_workspace import candidate_details, published_open_seat_actions, published_started_seats
+
+
+def started_notice():
+    return L("當值已開始，這次修改未有發布。", "This duty has started. Your change was not published.")
+
+
+def report_unavailable(receipt, *, started):
+    receipt.set_text(started_notice() if started else L(
+        "這個崗位現時不能修改，請核對最新更表。",
+        "This duty is no longer available to change. Check the latest roster."))
+    receipt.props("tabindex=-1")
+    ui.run_javascript(f"document.getElementById('{receipt.html_id}')?.focus()")
 
 
 def opening_unsettled(receipt):
@@ -47,6 +60,7 @@ async def open_published_seat_dialog(workflow, publication, seat, *, reopen, rec
         update.set_visibility(False)
         person = ReferenceSearchSelect({}, label=L("安排人選", "Choose a prefect")).classes("w-full").props("data-testid=head-open-seat-person")
         rule_box = ui.column().classes("w-full gap-0")
+        excluded_box = ui.column().classes("w-full gap-0")
         reason = ui.input(L("原因（選填）", "Reason (optional)")).classes("w-full").props("maxlength=350")
         notice = ui.label(L("正在核對合資格人選…", "Checking eligible prefects…")).props(
             "role=status aria-live=polite data-testid=head-open-seat-notice")
@@ -96,6 +110,7 @@ async def open_published_seat_dialog(workflow, publication, seat, *, reopen, rec
         def request_review():
             nonlocal review
             review = None
+            excluded_box.clear()
             person.disable()
             confirm.set_visibility(False)
             reason.enable()
@@ -140,12 +155,58 @@ async def open_published_seat_dialog(workflow, publication, seat, *, reopen, rec
         place.set_text(name)
         hours.set_text(row.service.start + "–" + row.service.end)
 
+    def show_unavailable(latest, *, started):
+        confirm.set_visibility(False)
+        cancel.enable()
+        reason.enable()
+        update.set_visibility(True)
+        action_label.set_text(L(f"最新更表 v{latest.version}", f"Latest roster v{latest.version}"))
+        person.set_visibility(False)
+        rule_box.clear()
+        retry.set_visibility(False)
+        cancel.set_text(L("查看更表", "View roster"))
+        reason.props("readonly")
+        reason.set_visibility(bool((reason.value or "").strip()))
+        current = next((c for c in latest.plan.cells if c.key == seat), None)
+        if latest.status == "published" and current:
+            show_location()
+        else:
+            place.set_visibility(False)
+            hours.set_visibility(False)
+        if backup_pending and backup_pending():
+            action_label.set_text(L("備份待修復", "Backup needs repair"))
+            update.set_text(L("這次修改未發布。請先處理備份，修復後再開啟更表。",
+                              "Your change was not published. Reopen the roster after the backup is repaired."))
+            cancel.set_text(L("關閉", "Close"))
+        elif latest.status == "withdrawn":
+            action_label.set_text(L("更表已撤回", "Roster withdrawn"))
+            update.set_text(L("這次修改未發布。請另選一份更表。",
+                              "Your change was not published. Choose another roster."))
+            cancel.set_text(L("返回清單", "Back to list") if on_return else L("關閉", "Close"))
+        elif current and current.state == "assigned" and latest.status == "published":
+            who = person_label(current.prefect_name, candidate_details(latest.plan.people).get(current.prefect_id, ""))
+            update.set_text(L(f"這一更已安排由{who}當值，這次修改未發布。",
+                              f"{who} is already assigned to this duty. Your change was not published."))
+        elif started:
+            update.set_text(started_notice())
+        else:
+            update.set_text(L("這次修改未發布。請查看最新更表，另選當值。",
+                              "Change not published. Check the latest roster and choose another duty."))
+        ui.run_javascript(f"document.getElementById('{update.html_id}')?.focus()")
+
+    def deny_access():
+        if not modal.is_deleted:
+            modal.close()
+        if on_denied is not None:
+            on_denied()
+
     async def check_choices(*, refresh=False):
         nonlocal publication, reopen, review, checking, metric
         if checking or modal.is_deleted:
             return
         checking = True
         review = None
+        excluded_box.clear()
         retry.disable()
         previous = person.value
         try:
@@ -160,39 +221,11 @@ async def open_published_seat_dialog(workflow, publication, seat, *, reopen, rec
                                       "Could not reload the roster. Your reason is still here. Check again."))
                     return
                 publication = latest
-                opening = published_open_seat_actions(latest.plan).get(seat.value) if latest.status == "published" else None
+                started = published_started_seats(latest.plan)
+                opening = (published_open_seat_actions(latest.plan, started=started).get(seat.value)
+                           if latest.status == "published" else None)
                 if not opening or not can_submit():
-                    action_label.set_text(L(f"最新更表 v{latest.version}", f"Latest roster v{latest.version}"))
-                    person.set_visibility(False)
-                    rule_box.clear()
-                    retry.set_visibility(False)
-                    cancel.set_text(L("查看更表", "View roster"))
-                    reason.props("readonly")
-                    reason.set_visibility(bool((reason.value or "").strip()))
-                    current = next((c for c in latest.plan.cells if c.key == seat), None)
-                    if latest.status == "published" and current:
-                        show_location()
-                    else:
-                        place.set_visibility(False)
-                        hours.set_visibility(False)
-                    if backup_pending and backup_pending():
-                        action_label.set_text(L("備份待修復", "Backup needs repair"))
-                        update.set_text(L("這次修改未發布。請先處理備份，修復後再開啟更表。",
-                                          "Your change was not published. Reopen the roster after the backup is repaired."))
-                        cancel.set_text(L("關閉", "Close"))
-                    elif latest.status == "withdrawn":
-                        action_label.set_text(L("更表已撤回", "Roster withdrawn"))
-                        update.set_text(L("這次修改未發布。請另選一份更表。",
-                                          "Your change was not published. Choose another roster."))
-                        cancel.set_text(L("返回清單", "Back to list") if on_return else L("關閉", "Close"))
-                    elif current and current.state == "assigned" and latest.status == "published":
-                        who = person_label(current.prefect_name, candidate_details(latest.plan.people).get(current.prefect_id, ""))
-                        update.set_text(L(f"這一更已安排由{who}當值，這次修改未發布。",
-                                          f"{who} is already assigned to this duty. Your change was not published."))
-                    else:
-                        update.set_text(L("這次修改未發布。請查看最新更表，另選當值。",
-                                          "Change not published. Check the latest roster and choose another duty."))
-                    ui.run_javascript(f"document.getElementById('{update.html_id}')?.focus()")
+                    show_unavailable(latest, started=seat.value in started)
                     return
                 reopen = opening == "reopen"
             show_location()
@@ -204,15 +237,26 @@ async def open_published_seat_dialog(workflow, publication, seat, *, reopen, rec
                 with panel:
                     metric = ui.label().classes("text-sm").props("data-testid=head-open-seat-ranking")
                     metric.set_visibility(False)
-            value = await run.io_bound(lambda: workflow.published_open_seat_review(
-                publication.identity, seat, expected_version=publication.version, reopen=reopen))
+            try:
+                value = await run.io_bound(lambda: workflow.published_open_seat_review(
+                    publication.identity, seat, expected_version=publication.version, reopen=reopen))
+            except RegistrationClosed:
+                # The clock can cross the start between the two server reads.
+                latest = await reload_publication()
+                if modal.is_deleted:
+                    return
+                if refresh or (reason.value or "").strip():
+                    if latest is not None:
+                        publication = latest
+                    show_unavailable(publication, started=True)
+                else:
+                    modal.close()
+                    report_unavailable(receipt, started=True)
+                return
             if not modal.is_deleted and isinstance(workflow, HeadRosterWorkspace):
                 await run.io_bound(workflow.require_current_dates, publication.plan.schedule.dates)
         except PermissionError:
-            if not modal.is_deleted:
-                modal.close()
-            if on_denied is not None:
-                on_denied()
+            deny_access()
             return
         except Exception:
             if not modal.is_deleted:
@@ -226,7 +270,13 @@ async def open_published_seat_dialog(workflow, publication, seat, *, reopen, rec
                 retry.enable()
         if modal.is_deleted:
             return
-        details = candidate_details(value.eligible)
+        details = candidate_details((*value.eligible, *(item.person for item in value.excluded)))
+        with excluded_box:
+            if not value.eligible and (note := duty_limit_note(value.excluded)):
+                ui.label(note)
+            render_excluded_people(value.excluded, details, test_id="head-open-seat-excluded",
+                require_access=lambda: workflow.require_current_dates(publication.plan.schedule.dates),
+                on_denied=deny_access)
         options.clear()
         if reopen:
             options[empty] = L("先保留空缺", "Leave open for later")
