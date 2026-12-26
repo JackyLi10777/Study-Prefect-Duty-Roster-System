@@ -8,6 +8,7 @@ from nicegui_app.ui.backup_presentation import backup_label
 from nicegui_app.ui.member_surface import L
 from nicegui_app.services.dated_document import service_display_fields
 from nicegui_app.services.roster_presentation import draft_post_title
+from roster_core.publication import PublicationError
 from roster_core.schedule_draft import draft_kind
 from nicegui_app.ui.member_exchange_workbench import duty_change, duty_context
 from nicegui_app.ui.member_mutation import MemberMutation
@@ -165,7 +166,7 @@ async def panel(portal,parent, *, workbench=False, initial_identity=''):
                     target=ReferenceSearchSelect({},reference=None,label=L('互調的另一項當值','Duty to swap with')).props('data-testid=head-registration-target :transition-duration=0').classes('w-full')
                 review_box=ui.column().classes('w-full').props(
                     'data-testid=head-registration-review role=region tabindex=-1 aria-label="'+L('已議定安排預覽','Agreed change preview')+'"')
-                guidance=ui.label().classes('text-sm').props('role=status aria-live=polite data-testid=head-registration-guidance')
+                guidance=ui.label().classes('text-sm').props('role=status aria-live=polite tabindex=-1 data-testid=head-registration-guidance')
 
             def panel_busy():
                 return (state['listing'] or state['reading'] or state['reviewing'] or state['saving']
@@ -536,6 +537,7 @@ async def panel(portal,parent, *, workbench=False, initial_identity=''):
             async def preview():
                 if mutation.blocked() or panel_busy() or state['needs_reload'] or state['publication'] is None or state['source'] is None:return
                 publication=state['publication'];epoch=state['epoch']
+                refresh = None
                 state['reviewing']=True;update_controls()
                 try:
                     value=await run.io_bound(lambda:portal.head_registration_preview(publication.identity.value,
@@ -562,6 +564,10 @@ async def panel(portal,parent, *, workbench=False, initial_identity=''):
                 except RegistrationClosed:
                     if mutation.alive() and epoch==state['epoch']:
                         await refresh_started(state['source'])
+                except PublicationError:
+                    if mutation.alive() and epoch == state['epoch']:
+                        choice = person if mode.value == 'coverage' else target
+                        refresh = (choice, choice.value)
                 except PermissionError:mutation.deny()
                 except Exception as error:
                     from nicegui_app.observability import record_operator_failure
@@ -573,6 +579,20 @@ async def panel(portal,parent, *, workbench=False, initial_identity=''):
                 finally:
                     state['reviewing']=False
                     update_controls()
+                if refresh and mutation.alive() and epoch == state['epoch']:
+                    choice, prior = refresh
+                    if not await choose_source(state['source']):
+                        return
+                    if prior in choice.options:
+                        choice.set_value(prior)
+                        guidance.set_text(L('這項安排未能通過核對，請核對雙方的當值或另選安排。',
+                                            'Check the duties involved or choose a different arrangement.'))
+                    elif choice.options:
+                        guidance.set_text(L('人選已更新，請另選代崗成員。', 'The list has changed. Choose another prefect to cover.')
+                                          if choice is person else
+                                          L('人選已更新，請另選一項當值互調。', 'The list has changed. Choose another duty to swap.'))
+                    ui.run_javascript(f"document.getElementById('{guidance.html_id}')?.focus()")
+                    return
                 reveal_review()
 
             async def save():
