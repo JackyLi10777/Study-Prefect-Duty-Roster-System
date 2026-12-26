@@ -661,9 +661,33 @@ def decode_publication_with_canonical(document):
 
 def decode_publication_and_source(document, source_document):
     """Decode both sides of a joined row, sharing only an identical verified plan."""
-    value, canonical, plan_document = _decode_publication(document)
+    return _with_source(_decode_publication(document), source_document)
+
+
+def _with_source(parsed, source_document):
+    value, canonical, plan_document = parsed
     source = value.plan if plan_document == source_document else decode_draft(source_document)
     return value, canonical, source
+
+
+class PublicationRead:
+    """Share exact revision text within one consistent inbox read, never access decisions."""
+
+    def __init__(self):
+        self._parsed = {}
+
+    def capture(self, document):
+        parsed = _decode_publication(document)
+        self._parsed[document] = parsed
+        return parsed[:2]
+
+    def publication(self, document, source_document):
+        parsed = self._parsed.get(document)
+        return _with_source(parsed or _decode_publication(document), source_document)
+
+    def previous(self, document):
+        parsed = self._parsed.get(document)
+        return parsed[0] if parsed else decode_publication(document)
 
 
 def _decode_publication(document):
