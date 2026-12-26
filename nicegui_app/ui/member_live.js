@@ -214,7 +214,7 @@ export default {
     dutyView: "list", calendarMonth: null, calendarDate: null, calendarSnapshot: null, calendarState: "idle", calendarSequence: 0, calendarPending: false, calendarQueued: false,
     notice: this.initialNotice, noticeSeat: null, noticeReading: false, focusCalendar: false, revealOnLoad: null,
     concern: null, concernSequence: 0, concernReason: 'correction', concernDetail: '', concernFeedback: '', retainedNotes: [],
-    queued: false, rosterOpen: false, dutiesOpen: !this.trialNavigation && (!this.shellNavigation || !!this.presentation || this.initial.ownDuties?.length <= 2), caption: '', captionNotice: '', checkedAt: new Date().toISOString(), disposed: false, presentationDiscarded: false};},
+    queued: false, rosterOpen: false, rosterDate: null, dutiesOpen: !this.trialNavigation && (!this.shellNavigation || !!this.presentation || this.initial.ownDuties?.length <= 2), caption: '', captionNotice: '', checkedAt: new Date().toISOString(), disposed: false, presentationDiscarded: false};},
   mounted() {
     if (this.presentation && !window.__syMemberPresentation?.attach(this)) {this.discardPresentation(); return;}
     this.onFocus = () => this.refresh("focus");
@@ -675,6 +675,39 @@ export default {
         publication: duty.scheduleId, date: duty.date, post: duty.post, index: duty.seatIndex, version: duty.version});
     },
     cell(row, date) {return displayedRoster(this)?.cells.find(c => c.date === date && c.post === row.post && c.seatIndex === row.seatIndex);},
+    trackRosterWidth(grid, dates, initialDay) {
+      if (dates.length < 2) return;
+      // Preserve the date across the compact / full-week transition. Resizing
+      // can reset scrollLeft to zero before the browser delivers the resize.
+      this.rosterObserver = new ResizeObserver(() => {
+        if (grid.clientWidth === this.rosterWidth) return;
+        this.rosterWidth = grid.clientWidth;
+        this.showRosterDay(grid, dates, dates.includes(this.rosterDate) ? this.rosterDate : initialDay);
+      });
+      this.rosterWidth = null;
+      this.rosterObserver.observe(grid);
+    },
+    showRosterDay(grid, dates, day) {
+      if (!this.$refs.rosterDays?.offsetWidth) return;
+      const index = dates.indexOf(day);
+      this.selectRosterDay(day, index);
+      grid.scrollLeft = (grid.scrollWidth - grid.clientWidth) * index / (dates.length - 1);
+    },
+    selectRosterDay(day, index) {
+      this.rosterDate = day;
+      const strip = this.$refs.rosterDays;
+      const item = strip.children[index];
+      const start = item.offsetLeft - 4;
+      const end = item.offsetLeft + item.offsetWidth + 4;
+      if (start < strip.scrollLeft) strip.scrollLeft = start;
+      else if (end > strip.scrollLeft + strip.clientWidth) strip.scrollLeft = end - strip.clientWidth;
+    },
+    readRosterDay(grid, dates) {
+      const range = grid.scrollWidth - grid.clientWidth;
+      if (range <= 0 || grid.clientWidth !== this.rosterWidth || !this.$refs.rosterDays?.offsetWidth) return;
+      const index = Math.round(grid.scrollLeft * (dates.length - 1) / range);
+      if (dates[index] && dates[index] !== this.rosterDate) this.selectRosterDay(dates[index], index);
+    },
     prepareCaption() {
       if (this.state !== 'ok' || !this.snapshot.referenceTime) return;
       const roster = displayedRoster(this);
@@ -733,6 +766,13 @@ export default {
     const a = (href, text, props = {}) => h('a', {href, ...props}, text);
     const button = (text, onClick, props = {}) => h('button', {type: 'button', onClick, ...props}, text);
     const roster = displayedRoster(this);
+    const today = s?.referenceTime?.slice(0, 10);
+    const dates = roster?.dates || [];
+    const selectedDay = dates.includes(this.rosterDate) ? this.rosterDate : dates.includes(today) ? today : dates[0];
+    const firstRow = this.rosterOpen && roster?.rows[0];
+    const commonTime = firstRow?.serviceStart && firstRow.serviceEnd && roster.rows.every(row =>
+      !row.variableContext && row.serviceStart === firstRow.serviceStart && row.serviceEnd === firstRow.serviceEnd)
+      ? `${firstRow.serviceStart}–${firstRow.serviceEnd}` : null;
     const sameRoster = (d, r) => r && d.scheduleId === r.scheduleId && d.version === r.version;
     const noticeRoster = this.noticeRequested && state === 'ok' ? this.notice : null;
     const dutiesIdentifyRoster = roster && this.visibleDuties.length && this.visibleDuties.every(d => sameRoster(d, roster));
@@ -820,7 +860,7 @@ export default {
               h('span', {class: 'member-duty-hours'}, d.serviceStart + '–' + d.serviceEnd)]),
           ]),
           h('span', {class: 'member-duty-place'}, [
-            h('span', `${serviceLabel(d, s.posts, this.labels.locale)} · ${d.room || '—'}${this.noticeRequested ? ' · ' + l.calendarSeat + ' ' + d.seatIndex : ''}`),
+            h('span', `${serviceLabel(d, s.posts, this.labels.locale)} · ${d.room || '—'}${this.noticeRequested ? ' · ' + l.calendarSeat + '\u00a0' + d.seatIndex : ''}`),
             sameRoster(d, noticeRoster) ? null : h('span', {class: 'member-live-muted'}, `${l.version} v${d.version}`),
           ]),
         ]);
@@ -854,12 +894,29 @@ export default {
         h('details', {onToggle: event => {this.rosterOpen = event.target.open;}}, [
           h('summary', this.noticeRequested ? l.viewNoticeRoster : l.viewRoster),
           p(l.distribution, {class: 'member-live-muted', 'data-testid': 'regular-distribution-policy'}),
-          this.rosterOpen ? h('div', {class: 'member-live-table', tabindex: '0', 'aria-label': l.roster}, [
+          commonTime ? h('p', {class: 'member-roster-time'}, `Service time ${commonTime}`) : null,
+          this.rosterOpen && dates.length > 1 ? h('div', {ref: 'rosterDays', class: 'member-roster-days', role: 'group', 'aria-label': l.date},
+            dates.map(date => {
+              const label = rosterDay(date);
+              return button([h('span', label.slice(0, 3)), h('strong', label.split(' ')[1])],
+                () => this.showRosterDay(this.$refs.rosterGrid, dates, date), {
+                  key: date, 'aria-label': label, 'aria-pressed': selectedDay === date,
+                  'aria-current': date === today ? 'date' : null, 'data-roster-date': date});
+            })) : null,
+          this.rosterOpen ? h('div', {
+            class: 'member-live-table', ref: 'rosterGrid', key: roster.scheduleId + dates.join(), tabindex: '0',
+            'aria-label': this.noticeRequested ? l.noticeRoster : l.roster,
+            onVnodeMounted: ({el}) => this.trackRosterWidth(el, dates, selectedDay),
+            onVnodeBeforeUnmount: () => this.rosterObserver?.disconnect(),
+            onScroll: event => this.readRosterDay(event.currentTarget, dates),
+          }, [
             h('table', [
               h('caption', `Version v${roster.version}`),
-              h('thead', [h('tr', [h('th', {scope: 'col'}, 'Duty / Location'), ...roster.dates.map(date => h('th', {key: date, scope: 'col', style: 'white-space: pre-line'}, rosterDay(date).replace(' ', '\n')))])]),
+              h('thead', [h('tr', [h('th', {scope: 'col'}, [h('span', 'Duty / Location')]), ...dates.map(date =>
+                h('th', {key: date, scope: 'col', style: 'white-space: pre-line'}, [h('span', rosterDay(date).replace(' ', '\n'))]))])]),
               h('tbody', roster.rows.map(row => h('tr', {key: row.post + row.seatIndex}, [
-                h('th', {scope: 'row'}, row.variableContext ? (row.postLabel || s.posts[row.post]) : [row.displayLabel, h('br'), `${row.serviceStart}–${row.serviceEnd}`]),
+                h('th', {scope: 'row'}, row.variableContext ? (row.postLabel || s.posts[row.post]) :
+                  commonTime ? [row.displayLabel] : [row.displayLabel, h('br'), `${row.serviceStart}–${row.serviceEnd}`]),
                 ...roster.dates.map(date => h('td', {key: date, 'aria-label': this.cell(row, date)?.state === 'day_closed' ? 'Closed all day' : null}, [
                   this.cellText(row, date), this.cellContext(row, date) ? h('small', {class: 'member-live-muted', style: 'display:block'}, this.cellContext(row, date)) : null,
                 ])),

@@ -95,6 +95,24 @@ def test_reader_share_selects_one_roster_instead_of_the_latest(enter, value, exp
     portal.home_snapshot.assert_not_called()
 
 
+def test_initial_roster_shares_only_identical_service_times(monkeypatch):
+    from nicegui_app.ui import i18n, member_initial, member_live
+
+    monkeypatch.setattr(i18n, 'preference_get', lambda key, default: 'en')
+    row = dict(post='custom', displayLabel='Hall & Chapel', seatIndex=1, serviceStart='15:40', serviceEnd='17:00')
+    roster = dict(dates=['2026-12-31'], version=1, rows=[row, dict(row, seatIndex=2)], cells=[])
+    snapshot = dict(name='Synthetic', membershipActive=True, head=False, ownDuties=[], blockers=[], posts={},
+                    referenceTime='2026-12-31T13:30:00+08:00', latestPublishedRoster=roster,
+                    requests=[], unreadCount=0, requestLabels={})
+    initial = member_initial.render(snapshot, member_live.labels())
+    assert 'data-day="2026-12-31"' in initial
+    assert 'Hall &amp; Chapel' in initial and initial.count('15:40–17:00') == 1
+    roster['rows'][1]['serviceStart'] = '16:00'
+    changed = member_initial.render(snapshot, member_live.labels())
+    assert 'member-roster-time' not in changed
+    assert '15:40–17:00' in changed and '16:00–17:00' in changed
+
+
 def test_member_stays_on_duties(enter):
     ui, portal = enter('start=1', status='active', head=False)
     ui.run_javascript.assert_called_once_with("history.replaceState(history.state, '', '/members')")
