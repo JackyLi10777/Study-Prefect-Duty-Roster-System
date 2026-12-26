@@ -32,11 +32,13 @@ from nicegui_app.services.maintenance import MaintenanceModeError
 from nicegui_app.services.operation_context import current_operation_actor, head_roster_scope
 from nicegui_app.services.transaction_policy_repository import TransactionPolicyRepository
 from nicegui_app.services.publication_types import (
-    OpenSeatReview, PublicationCommandResult, approval_payload, people_with_publication_fairness,
+    OpenSeatReview, PublicationCommandResult, approval_payload, people_with_totals,
     publication_identity, record_approvals,
 )
 from nicegui_app.services.workflow_types import WorkflowConflictError, WorkflowError, WorkflowMaintenanceError
-from nicegui_app.services.ordinary_history import ordinary_history_arguments, ranking_history_arguments
+from nicegui_app.services.ordinary_history import (
+    PublishedDuties, ordinary_history_arguments, ordinary_totals, ranking_history_arguments,
+)
 
 _LOGGER = logging.getLogger(__name__)
 _OPERATIONS = {"publication_published", "publication_corrected", "publication_restored", "publication_withdrawn", "publication_republished"}
@@ -87,10 +89,11 @@ class PublicationWorkflowMixin:
             if expected_version is not None and current.version != expected_version:
                 raise WorkflowConflictError("Publication changed; reload before choosing a replacement.")
             publications = self._current_publications(session)
-            people, leaves, occupied = self._publication_inputs(
+            people, leaves, occupied, duties = self._publication_context(
                 session, current.plan, exclude=identity, publications=publications)
             retained = current_retentions(session, current)
-            history_args = ranking_history_arguments(current.plan, publications, exclude=identity, seat=seat, session=session)
+            history_args = ranking_history_arguments(current.plan, publications, exclude=identity, seat=seat,
+                                                     session=session, duties=duties)
         return publication_candidate_review(current, seat, people=people, leaves=leaves, occupied=occupied, retained_weekdays=retained, **history_args)
 
     def _published_open_seat(self, current, seat, *, reopen):
@@ -131,10 +134,11 @@ class PublicationWorkflowMixin:
             notify_team = _vacancy_announced(session, current.plan)
             notify_head = session.info.get("study_work_admin_year") is not None
             publications = self._current_publications(session)
-            people, leaves, occupied = self._publication_inputs(
+            people, leaves, occupied, duties = self._publication_context(
                 session, current.plan, exclude=identity, publications=publications)
             retained = current_retentions(session, current)
-            history_args = ranking_history_arguments(current.plan, publications, exclude=identity, seat=seat, session=session)
+            history_args = ranking_history_arguments(current.plan, publications, exclude=identity, seat=seat,
+                                                     session=session, duties=duties)
         review = publication_candidate_review(current, seat, people=people, leaves=leaves,
             occupied=occupied, retained_weekdays=retained, reopen=reopen, **history_args)
         return OpenSeatReview(review.eligible, review.excluded, review.ranking_evidence,
@@ -166,16 +170,16 @@ class PublicationWorkflowMixin:
             self._require_policy_actor(session=session)
             return self._read_publication(session, identity, version)
 
-    def _read_publication(self, session, identity, version=None):
+    def _read_publication(self, session, identity, version=None, *, documents=None):
         publication_identity(identity)
         if version is not None:
             draft_version(version)
-        values = self._read_publication_rows(session, identity=identity, version=version)
+        values = self._read_publication_rows(session, identity=identity, version=version, documents=documents)
         if len(values) != 1:
             raise WorkflowError("Publication series or revision was not found.")
         return values[0]
 
-    def _read_publication_rows(self, session, *, identity=None, version=None):
+    def _read_publication_rows(self, session, *, identity=None, version=None, documents=None):
         """One bounded join over requested/current versions, not an N+1 history walk.
 
         Full historical integrity belongs to startup, backup and restore. Normal
@@ -208,12 +212,14 @@ class PublicationWorkflowMixin:
             query += " WHERE s.schedule_id=:identity"
             params["identity"] = identity.value
         query += " ORDER BY s.schedule_id"
+        decode_pair = documents.publication if documents is not None else decode_publication_and_source
+        decode_previous = documents.previous if documents is not None else decode_publication
         values = []
         frozen_policy_refs = {}
         for row in session.execute(text(query), params).mappings():
             if row["document"] is None:
                 raise WorkflowError("Publication current pointer or revision is missing.")
-            value, canonical, source = decode_publication_and_source(row["document"], row["draft_document"])
+            value, canonical, source = decode_pair(row["document"], row["draft_document"])
             if (value.identity.value != row["schedule_id"] or value.version != row["version"]
                     or value.command_id != row["command_id"] or value.source.identity != row["source_draft_id"]
                     or value.source.identity != row["revision_draft"] or value.source.version != row["source_draft_version"]
@@ -233,7 +239,7 @@ class PublicationWorkflowMixin:
                     frozen_policy_refs[key] = PolicySettings(TransactionPolicyRepository(session, self)).revision(*key)
                 if frozen_policy_refs[key] != reference:
                     raise WorkflowError("A publication's frozen duty-date policy differs from its stored revision.")
-            previous = decode_publication(row["previous_document"]) if row["previous_document"] else None
+            previous = decode_previous(row["previous_document"]) if row["previous_document"] else None
             if value.version > 1 and previous is None:
                 raise WorkflowError("Publication history is incomplete.")
             validate_transition(previous, value, source)
@@ -276,32 +282,39 @@ class PublicationWorkflowMixin:
         return scheduled_service_minutes(current, start=start, end=end, mode=mode)
 
     def _publication_inputs(self, session, monday, *, exclude=None, publications=None):
+        return self._publication_context(session, monday, exclude=exclude, publications=publications)[:3]
+
+    def _publication_context(self, session, monday, *, exclude=None, publications=None):
         if isinstance(monday, CpDraft):
-            return self._cp_inputs(session, monday.schedule.dates, monday.leaves,
-                                   year_start=monday.policy_ref.year_start, exclude=exclude, publications=publications)[:3]
+            people, leaves, occupied, _ = self._cp_inputs(session, monday.schedule.dates, monday.leaves,
+                year_start=monday.policy_ref.year_start, exclude=exclude, publications=publications)
+            return people, leaves, occupied, None
         if getattr(monday, "custom", None) is not None:
-            return self._custom_weekly_inputs(session, monday.custom, leaves=monday.custom.unavailability,
+            people, leaves, occupied = self._custom_weekly_inputs(session, monday.custom, leaves=monday.custom.unavailability,
                 exclude=exclude, publications=publications)
+            return people, leaves, occupied, None
         if hasattr(monday, "schedule"):
             monday = monday.schedule.dates[0]
         people, leaves = self._dated_directory_inputs(session, monday)
         current = self._current_publications(session) if publications is None else publications
         active = {person.id for person in people}
         dates = {monday + timedelta(days=day) for day in range(5)}
+        duties = PublishedDuties(current, session)
         occupied = []
-        for item in effective_occupancy(current):
+        for item in duties.occupied:
             if item.schedule_id != exclude and item.person_id in active and item.duty_date in dates:
                 occupied.append(DutyCommitment.from_occupied(item))
         # The new publication contribution is derived once, never fed back into
         # the legacy/manual stored counters from which `people` was read.
-        return people_with_publication_fairness(people, current, session=session), leaves, tuple(occupied)
+        return people_with_totals(people, ordinary_totals(duties.history)), leaves, tuple(occupied), duties
 
     def _correction_inputs(self, session, current):
         """Use one verified ledger for occupancy and allocation within this operation."""
         publications = self._current_publications(session)
-        people, leaves, occupied = self._publication_inputs(
+        people, leaves, occupied, duties = self._publication_context(
             session, current.plan, exclude=current.identity, publications=publications)
-        history = ordinary_history_arguments(current.plan, publications, exclude=current.identity, session=session)
+        history = ordinary_history_arguments(current.plan, publications, exclude=current.identity,
+                                             session=session, duties=duties)
         return people, leaves, occupied, history
 
     def dated_fairness_snapshot(self):
@@ -452,13 +465,14 @@ class PublicationWorkflowMixin:
                 if (review["blockers"] or not review["warnings"] or initial_publication_fingerprint(review) != declaration["fingerprint"]):
                     raise WorkflowConflictError("The reviewed administrative exception changed; review the draft again.")
                 people, leaves, occupied, publications = inputs
+                duties = None
                 grants = {"occupancy_exceptions": occupancy, "assignment_exceptions": assignment}
                 exception_audit[INITIAL_PUBLICATION_AUDIT_KEY] = {**declaration, "review": review, "counterpartConsent": False,
                     "exceptions": [item.payload() for item in occupancy],
                     "assignmentExceptions": [item.payload() for item in assignment]}
             else:
                 publications = self._current_publications(session)
-                people, leaves, occupied = self._publication_inputs(session, source.draft, publications=publications)
+                people, leaves, occupied, duties = self._publication_context(session, source.draft, publications=publications)
             prepared = returns.prepare(self, session, source, selected, people=people)
             # The write transaction has verified the current Head for this draft.
             # Keep their member identity on the command and the scoped role on its attestation.
@@ -471,7 +485,7 @@ class PublicationWorkflowMixin:
             value = publish_draft(DraftSource.capture(draft_id, source.version, source.draft), source.draft,
                                    command_id=actor.command_id, people=people, leaves=leaves, occupied=occupied, approvals=evidence,
                                    draft_returns=tuple(sorted((row[3] for row in prepared), key=lambda item: item.seat.value)),
-                                   **grants, **ordinary_history_arguments(source.draft, publications, session=session))
+                                   **grants, **ordinary_history_arguments(source.draft, publications, session=session, duties=duties))
             if administrative_exception is not None:
                 effective_occupancy((*publications, value))
             returns.record_applications(self, session, prepared, value)
@@ -583,7 +597,7 @@ class PublicationWorkflowMixin:
             if current.version != expected_version or proof is None or source.version != expected_draft_version:
                 raise WorkflowConflictError("Review the latest explicit rebuild before republication.")
             publications = self._current_publications(session)
-            people, leaves, occupied = self._publication_inputs(session, source.draft, publications=publications)
+            people, leaves, occupied, duties = self._publication_context(session, source.draft, publications=publications)
             prepared = returns.prepare(self, session, source, selected, people=people)
             actor = current_operation_actor()
             evidence = record_approvals(approvals, actor_mode=actor.mode, actor_subject=actor.subject, command_id=actor.command_id)
@@ -591,7 +605,7 @@ class PublicationWorkflowMixin:
                 source.draft, RebuildSource(proof.withdrawn_version, proof.first_draft_version, proof.command_id),
                 command_id=actor.command_id, people=people, leaves=leaves, occupied=occupied, approvals=evidence,
                 draft_returns=tuple(sorted((row[3] for row in prepared), key=lambda item: item.seat.value)),
-                **ordinary_history_arguments(source.draft, publications, exclude=identity, session=session))
+                **ordinary_history_arguments(source.draft, publications, exclude=identity, session=session, duties=duties))
             returns.record_applications(self, session, prepared, value)
             return value
 

@@ -59,7 +59,10 @@ def record_approvals(values, *, actor_mode, actor_subject, command_id):
 def people_with_publication_fairness(people, current, *, session=None):
     """Keep existing legacy/manual anchors separate; add derived facts once."""
     from nicegui_app.services.ordinary_history import ordinary_publication_totals
-    contributions = ordinary_publication_totals(current, session=session)
+    return people_with_totals(people, ordinary_publication_totals(current, session=session))
+
+
+def people_with_totals(people, contributions):
     return tuple(replace(person, history_weight=person.history_weight + contributions[person.id][0],
                           history_duties=person.history_duties + contributions[person.id][1])
                  if person.id in contributions else person for person in people)

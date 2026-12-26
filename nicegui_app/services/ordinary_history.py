@@ -10,8 +10,11 @@ from roster_policy.configurable import BusinessId, ScheduleMode, WeeklyPolicy
 
 def fairness_occupancy(publications, *, session=None):
     """Use effective assignments for fairness, applying recorded non-service."""
-    exclusions = _nonservice(session)
-    return tuple(item for item in effective_occupancy(publications)
+    return _counted(effective_occupancy(publications), _nonservice(session))
+
+
+def _counted(occupied, exclusions):
+    return tuple(item for item in occupied
         if (item.schedule_id.value, item.person_id, item.seat.value) not in exclusions)
 
 
@@ -30,11 +33,18 @@ def series_for_source(publications, source_id):
 
 def capture_ordinary_history(publications, *, exclude=None, session=None):
     exclude = getattr(exclude, "value", exclude)
-    # The plan being revised is counted from its proposed cells, not its old
-    # occupancy. Carry its own corrections across this boundary as well.
-    exclusions = _nonservice(session)
-    own = tuple((person, cell) for series, person, cell in exclusions if series == exclude)
     current = tuple(item for item in publications if item.identity.value != exclude)
+    exclusions = _nonservice(session)
+    counted = _counted(effective_occupancy(current), exclusions)
+    return _history(current, counted, _own_corrections(exclusions, exclude))
+
+
+def _own_corrections(exclusions, exclude):
+    # Revisions count proposed cells instead of old occupancy, with the same corrections.
+    return tuple((person, cell) for series, person, cell in exclusions if series == exclude)
+
+
+def _history(current, counted, own=()):
     plans = {item.identity: item.plan for item in current}
     def fact(item):
         policy = plan_policy(plans[item.schedule_id], item.duty_date)
@@ -46,8 +56,30 @@ def capture_ordinary_history(publications, *, exclude=None, session=None):
         return OrdinaryAssignmentFact(item.schedule_id.value, item.version, item.person_id, item.seat,
                                       ordinary_duty_weight(item.seat.business, policy), cap)
 
-    return OrdinaryHistory(tuple(fact(item) for item in effective_occupancy(current) if item.mode is ScheduleMode.WEEKLY
-        and (item.schedule_id.value, item.person_id, item.seat.value) not in exclusions), current_nonservice=own)
+    return OrdinaryHistory(tuple(fact(item) for item in counted if item.mode is ScheduleMode.WEEKLY),
+                           current_nonservice=own)
+
+
+class PublishedDuties:
+    """One read of occupancy and corrections for a single weekly roster operation."""
+
+    def __init__(self, publications, session):
+        self.occupied = effective_occupancy(publications)
+        self.exclusions = _nonservice(session)
+        self.counted = _counted(self.occupied, self.exclusions)
+        self.history = _history(publications, self.counted)
+
+    def excluding(self, publications, exclude):
+        if exclude is None:
+            return self.history
+        key = getattr(exclude, "value", exclude)
+        own = _own_corrections(self.exclusions, key)
+        if any(item.identity.value == key and item.plan.occupancy_exceptions for item in publications):
+            # Removing a grant requires verifying the remaining publications on their own.
+            others = tuple(item for item in publications if item.identity.value != key)
+            return _history(others, _counted(effective_occupancy(others), self.exclusions), own)
+        return OrdinaryHistory(tuple(fact for fact in self.history.facts if fact.publication_id != key),
+                               current_nonservice=own)
 
 
 def has_published_limits(publications):
@@ -62,7 +94,7 @@ def has_published_limits(publications):
     return False
 
 
-def ordinary_history_arguments(plan, publications, *, exclude=None, effective_policies=(), session=None):
+def ordinary_history_arguments(plan, publications, *, exclude=None, effective_policies=(), session=None, duties=None):
     """Recheck other published limits even if the local policy no longer sets one."""
     reference = getattr(plan, "policy_ref", plan)
     if not isinstance(reference.policy, WeeklyPolicy):
@@ -72,26 +104,32 @@ def ordinary_history_arguments(plan, publications, *, exclude=None, effective_po
     if (not any(policy.uses_allocation for policy in policies)
             and getattr(plan, "ordinary_history", None) is None and not has_published_limits(publications)):
         return {}
-    return {"ordinary_history": capture_ordinary_history(publications, exclude=exclude, session=session)}
+    history = (duties.excluding(publications, exclude) if duties is not None
+               else capture_ordinary_history(publications, exclude=exclude, session=session))
+    return {"ordinary_history": history}
 
 
-def ranking_history_arguments(plan, publications, *, seat=None, exclude=None, session=None):
+def ranking_history_arguments(plan, publications, *, seat=None, exclude=None, session=None, duties=None):
     """Keep generation evidence frozen and rank new choices against the current ledger."""
-    args = ordinary_history_arguments(plan, publications, exclude=exclude, session=session)
+    args = ordinary_history_arguments(plan, publications, exclude=exclude, session=session, duties=duties)
     if seat is not None and (seat.business is not BusinessId.ASSIST_IN_CHARGE or seat.duty_date.weekday() != 4):
         return args
     rotation = plan_rotation(plan)
     if rotation is not None:
         # Friday counts earlier published days, including this roster's Monday
         # to Thursday. supervisor_history excludes Friday itself and later duties.
-        args["friday_history"] = supervisor_history(
-            rotation, fairness_occupancy(publications, session=session), plan.schedule.dates[-1])
+        counted = duties.counted if duties is not None else fairness_occupancy(publications, session=session)
+        args["friday_history"] = supervisor_history(rotation, counted, plan.schedule.dates[-1])
     return args
 
 
 def ordinary_publication_totals(publications, *, session=None):
+    return ordinary_totals(capture_ordinary_history(publications, session=session))
+
+
+def ordinary_totals(history):
     totals = defaultdict(lambda: [0.0, 0])
-    for fact in capture_ordinary_history(publications, session=session).facts:
+    for fact in history.facts:
         totals[fact.person_id][0] += fact.workload_weight
         totals[fact.person_id][1] += 1
     return totals
@@ -100,12 +138,9 @@ def ordinary_publication_totals(publications, *, session=None):
 def fairness_contributions(publications, *, session=None):
     """Keep published sources inspectable while applying explicit nonservice corrections."""
     publications = tuple(publications)
-    facts = capture_ordinary_history(publications, session=session).facts
-    retained = {(item.publication_id, item.person_id, item.seat) for item in facts}
-    totals = defaultdict(lambda: [0.0, 0])
-    for item in facts:
-        totals[item.person_id][0] += item.workload_weight
-        totals[item.person_id][1] += 1
+    history = capture_ordinary_history(publications, session=session)
+    retained = {(item.publication_id, item.person_id, item.seat) for item in history.facts}
+    totals = ordinary_totals(history)
     return tuple(replace(item, points=totals[item.person_id][0], duty_count=totals[item.person_id][1],
         sources=tuple(source for source in item.sources
             if (source.schedule_id.value, source.person_id, source.seat) in retained))
