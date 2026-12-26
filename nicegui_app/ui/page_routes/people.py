@@ -76,7 +76,7 @@ from nicegui_app.utils.prefect_import import (
     parse_prefect_import_text,
     prefect_import_template_csv,
 )
-from roster_policy import SchoolDay
+from roster_policy import SchoolDay, is_chinese_display_name
 
 
 _INLINE_FIELD_LABEL_KEYS = {
@@ -195,7 +195,7 @@ def _prefect_upload_read_failure_text(error: BaseException) -> str:
     return t("prefect_file_read_failed", reference=reference)
 
 
-async def _show_prefect_dialog(existing: dict[str, object] | None = None, *, on_saved=None) -> None:
+async def _show_prefect_dialog(existing: dict[str, object] | None = None, *, on_saved=None, on_first_return=None) -> None:
     workflow = get_workflow()
     parent_client = ui.context.client
     parent = await ui.run_javascript("""(() => ({dirty:document.body.dataset.syFormDirty==='true',
@@ -281,6 +281,8 @@ async def _show_prefect_dialog(existing: dict[str, object] | None = None, *, on_
             'role=status aria-live=polite tabindex=-1 data-testid=prefect-full-editor-status')
         saved_message = L('資料已儲存。返回名冊後，按「重新讀取最新名冊」查看更新。',
                           'Person saved. Return to the directory and select Reload latest directory to see the update.')
+        refresh_first = on_first_return is not None and not parent['dirty']
+
         def show_saved():
             intent = state['intent']
             person = state['result']
@@ -296,7 +298,7 @@ async def _show_prefect_dialog(existing: dict[str, object] | None = None, *, on_
                 status.set_text(f"{year}/{year + 1} · {saved_message}" if parent['dirty'] else saved)
                 setup_button.set_visibility(not parent['dirty'])
             else:
-                status.set_text(saved_message)
+                status.set_text(L('已儲存。', 'Saved.') if refresh_first else saved_message)
             ui.run_javascript(f"""requestAnimationFrame(() => {{
               const root = document.getElementById('c{dialog.id}');
               if (!root) return;
@@ -337,6 +339,8 @@ async def _show_prefect_dialog(existing: dict[str, object] | None = None, *, on_
                 return
             if state['saved'] or not (state['dirty'] or flags.get('dirty')):
                 await close_now()
+                if state['saved'] and refresh_first:
+                    await on_first_return()
                 return
             state['confirming'] = True
             with semantic_dialog(title=L('放棄本次人員修改？','Discard these person edits?'),
@@ -395,6 +399,13 @@ async def _show_prefect_dialog(existing: dict[str, object] | None = None, *, on_
                         status.set_text(L('原儲存結果尚未確認；重試只沿用原指令與原內容。',
                             'Original save is unresolved. Retry uses only the original command and input.'))
 
+        def focus_error(field, message):
+            field.error = message
+            field.run_method('focus')
+            # Mobile browsers can reveal the input while clipping its label and hint.
+            ui.run_javascript(f"requestAnimationFrame(() => document.getElementById('c{field.id}')"
+                              "?.scrollIntoView({block:'center',behavior:'instant'}))")
+
         async def save_prefect():
             if state['busy'] or state['in_flight'] or state['saved'] or state['confirming'] or state['closing']:
                 return
@@ -411,10 +422,13 @@ async def _show_prefect_dialog(existing: dict[str, object] | None = None, *, on_
                     if not isinstance(captured,dict) or set(captured) != {'name','english','className','remarks'} or not all(isinstance(v,str)for v in captured.values()):
                         status.set_text(L('請先完成輸入法文字，再儲存。','Finish composing text before saving.'))
                         return
-                    if not captured['name'].strip():
-                        ui.notify(t('prefect_name_required'),type='warning');name_zh.run_method('focus');return
+                    if not is_chinese_display_name(captured['name']):
+                        focus_error(name_zh, L('請輸入 2 至 8 個中文字。', 'Enter 2 to 8 Chinese characters.')
+                                    if captured['name'].strip() else t('prefect_name_required'))
+                        return
                     if not captured['className'].strip():
-                        ui.notify(t('prefect_class_required'),type='warning');class_name.run_method('focus');return
+                        focus_error(class_name, t('prefect_class_required'))
+                        return
                     fixed = str(fixed_assist_day.value or 'NONE')
                     if role.value=='assistant_head' and fixed!='NONE' and fixed not in set(availability.value or []):
                         ui.notify(t('fixed_assist_day_unavailable'),type='warning');fixed_assist_day.run_method('focus');return
@@ -1109,7 +1123,8 @@ def prefects_page(task: str = "directory") -> None:
             return
         editor_opening[0] = True
         try:
-            await _show_prefect_dialog(existing, on_saved=directory_changed)
+            await _show_prefect_dialog(existing, on_saved=directory_changed,
+                                       on_first_return=reload_imported_directory if not prefects else None)
         finally:
             editor_opening[0] = False
 
@@ -1190,7 +1205,11 @@ def prefects_page(task: str = "directory") -> None:
             ui.button(L("重新讀取最新名冊", "Reload latest directory"), on_click=reload_imported_directory).props(
                 "outline data-testid=people-import-refresh-directory")
         import_refresh.set_visibility(False)
+        empty_directory = None
+
         def directory_changed():
+            if empty_directory is not None:
+                empty_directory.set_visibility(False)
             import_refresh.set_visibility(imported_navigation[0] is None or tabs.value != "ai_import")
         def import_completed(navigate):
             imported_navigation[0] = navigate
@@ -1225,7 +1244,7 @@ def prefects_page(task: str = "directory") -> None:
                 if not prefects:
                     with ui.element("section").classes("sy-empty-state sy-empty-state--illustrated w-full mb-5").props(
                         "data-testid=empty-prefect-directory role=status"
-                    ):
+                    ) as empty_directory:
                         ui.icon("group_add").classes("sy-empty-state-icon").props("aria-hidden=true")
                         ui.label(t("empty_prefect_title")).classes("text-xl font-semibold")
                         ui.label(t("empty_prefect_detail")).classes(
