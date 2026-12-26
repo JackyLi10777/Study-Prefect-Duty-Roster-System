@@ -95,7 +95,8 @@ def operational_tables_for_revision(revision: str) -> tuple[str, ...]:
     return tuple(name for name in CURRENT_TABLES if name not in excluded)
 
 
-def operational_snapshot(path: Path, *, profile: str = "current", revision: str | None = None) -> tuple[dict[str, int], dict[str, str], int]:
+def operational_snapshot(path: Path, *, profile: str = "current", revision: str | None = None,
+                         immutable: bool = False) -> tuple[dict[str, int], dict[str, str], int]:
     """Compare current business facts in one read transaction, including WAL.
 
     Backup obligations, backup runs, member session denials and share/notification delivery state have separate
@@ -111,6 +112,7 @@ def operational_snapshot(path: Path, *, profile: str = "current", revision: str 
     revision verification belongs to the caller; using the old projection on a
     migrated copy allows retention comparison without ignoring a missing table.
     Omitting revision preserves the current/legacy caller contracts.
+    Use immutable only for a stopped, self-contained file with sidecars excluded.
     """
     if profile not in {"current", "legacy"}:
         raise RecoveryEvidenceError("Unsupported recovery evidence profile.")
@@ -120,7 +122,7 @@ def operational_snapshot(path: Path, *, profile: str = "current", revision: str 
         tables = operational_tables_for_revision(revision)
         if (profile == "legacy") != (revision in LEGACY_REVISIONS):
             raise RecoveryEvidenceError("Unsupported recovery evidence profile for the selected revision.")
-    return _table_snapshot(path, tables)
+    return _table_snapshot(path, tables, immutable=immutable)
 
 
 # An isolated drill of a fresh copy has stricter equality semantics than a
@@ -152,12 +154,27 @@ def isolated_restore_check(source: Path, target: Path, *, expected_sha256: str):
         raise RecoveryEvidenceError("The isolated restore changed protected records.")
 
 
-def _table_snapshot(path: Path, tables: tuple[str, ...], *, restore_sha256: str | None = None):
+def checkpoint_history_matches(source: Path, target: Path, *, restore_sha256: str | None = None,
+                               immutable: bool = False) -> bool:
+    """Compare audit and share history while the installed writer is stopped.
+
+    A restore may append one audit identifying the checkpoint. This equality
+    check does not apply to live recovery of an older business snapshot.
+    """
+    tables = ("audit_events", "external_share_outbox")
+    _, before, _ = _table_snapshot(source, tables, immutable=immutable)
+    _, after, _ = _table_snapshot(target, tables, restore_sha256=restore_sha256, immutable=immutable)
+    return before == after
+
+
+def _table_snapshot(path: Path, tables: tuple[str, ...], *, restore_sha256: str | None = None,
+                    immutable: bool = False):
     from sqlalchemy import column, select, table as sql_table
     from sqlalchemy.dialects.sqlite import dialect
     from sqlalchemy.sql.elements import quoted_name
 
-    connection = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+    mode = "?mode=ro&immutable=1" if immutable else "?mode=ro"
+    connection = sqlite3.connect(path.resolve().as_uri() + mode, uri=True)
     try:
         connection.execute("BEGIN")
         # The only extra audit must actually refer to this snapshot. Stream
