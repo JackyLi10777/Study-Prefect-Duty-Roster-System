@@ -187,7 +187,7 @@ class RecoveryWorkflowMixin:
 
         try:
             connection = sqlite3.connect(
-                f"file:{backup_path.resolve().as_posix()}?mode=ro&immutable=1",
+                f"{backup_path.resolve().as_uri()}?mode=ro&immutable=1",
                 uri=True,
             )
             try:
