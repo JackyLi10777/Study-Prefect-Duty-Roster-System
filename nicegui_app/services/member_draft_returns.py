@@ -53,7 +53,7 @@ def prepare_live_intent(workflow, session, request, current, document):
     requested = document.get("oneOffRequested", [])
     if requested not in ([], allowed):
         raise WorkflowConflictError("The draft request contains an unrelated one-off exception.")
-    check_reviewed_exceptions(document, people)
+    check_reviewed_exceptions(document, people, session=session, request_id=request.id)
     source = DraftSource.capture(request.draft_id, current.version, current.draft)
     intent = DraftReturnIntent(document["obligationId"], document["obligationVersion"], source,
         seat(seat_value(before)), before["personId"], after["personId"], bool(requested))

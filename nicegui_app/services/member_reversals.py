@@ -199,7 +199,7 @@ def prepare_reversal(workflow, session, current, document, *, request_id, comman
             (item["personId"] not in available or not available_for_transfer(available[item["personId"]], item))]
         if any(item not in document["oneOffRequested"] for item in needed):
             raise WorkflowConflictError("A new weekday exception needs fresh restoration consent.")
-        check_reviewed_exceptions(document, people, schedule_id=identity)
+        check_reviewed_exceptions(document, people, session=session, request_id=request_id, schedule_id=identity)
         grants = from_scopes(consent_scopes_for_schedule(document, identity), schedule_id=identity,
             source_version=value.version, request_id=request_id, proposal_digest=digest(document))
         proposed = correct_publication(value, {key: item["personId"] for key, item in changes[identity].items()},

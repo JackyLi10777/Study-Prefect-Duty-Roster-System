@@ -105,3 +105,19 @@ def test_a_new_whole_day_limit_needs_fresh_consent_only_on_that_date():
         check_reviewed_exceptions(consent, members(absence))
     current = members(absence)
     check_reviewed_exceptions(reviewed_exceptions([scope], current), current)
+
+    # The legacy submission stored the lesson, but no hash for an existing day restriction.
+    from datetime import datetime, timedelta
+    from types import SimpleNamespace
+    from nicegui_app.persistence.models import AvailabilityChangeRecord, MemberExchangeRecord
+
+    then = datetime(2026, 9, 10, 13)
+    day_change = SimpleNamespace(committed_at=then - timedelta(minutes=1))
+    records = {(MemberExchangeRecord, "request"): SimpleNamespace(created_at=then),
+               (AvailabilityChangeRecord, 2): day_change}
+    session = SimpleNamespace(get=lambda model, key: records.get((model, key)))
+    check_reviewed_exceptions(consent, current, session=session, request_id="request")
+    for instant in (then, then + timedelta(minutes=1)):
+        day_change.committed_at = instant
+        with pytest.raises(WorkflowConflictError):
+            check_reviewed_exceptions(consent, current, session=session, request_id="request")
