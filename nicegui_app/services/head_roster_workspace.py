@@ -5,6 +5,7 @@ does not forward arbitrary attributes or grant persistent-write/ADMIN access.
 Each read and write rechecks the actor and captured target in its own session.
 """
 from datetime import date, timedelta
+from functools import lru_cache
 
 from sqlalchemy import select
 from roster_policy import SchoolDay
@@ -13,6 +14,18 @@ from nicegui_app.access_context import AccessMode
 from nicegui_app.persistence.models import AuditEventRecord, OperationCommandRecord
 from nicegui_app.services.study_exception_scope import plan_in_year
 from roster_core.command_identity import normalize_command_id
+
+
+class _TargetDocuments:
+    """Reuse parsed text only within one Head action. No session or decisions are kept."""
+
+    def __init__(self):
+        from roster_core.publication import decode_publication, decode_publication_and_source
+        from roster_core.schedule_draft import decode_draft
+
+        self.draft = lru_cache(maxsize=1, typed=True)(decode_draft)
+        self.publication = lru_cache(maxsize=1, typed=True)(decode_publication_and_source)
+        self.previous = lru_cache(maxsize=1, typed=True)(decode_publication)
 
 
 class HeadRosterWorkspace:
@@ -25,6 +38,7 @@ class HeadRosterWorkspace:
 
     def _target(self, *, year=None, draft=None, publication=None, template=None, version=None, dates=(), command=None, person=None, leave=None):
         command = normalize_command_id(command) if command is not None else None
+        documents = _TargetDocuments() if draft is not None or publication is not None or command is not None else None
         def check(session, current_year):
             if year is not None and (type(year) is not int or year != current_year):
                 raise PermissionError('Select the current Head school year.')
@@ -35,9 +49,9 @@ class HeadRosterWorkspace:
             if any(type(day) is not date or not lower <= day < upper for day in dates):
                 raise PermissionError('Keep the roster dates in the current Head school year.')
             if draft is not None:
-                plan(self._workflow._read_dated_draft(session, draft, version).draft)
+                plan(self._workflow._read_dated_draft(session, draft, version, documents=documents).draft)
             if publication is not None:
-                plan(self._workflow._read_publication(session, publication, version).plan)
+                plan(self._workflow._read_publication(session, publication, version, documents=documents).plan)
             if template is not None and self._workflow._template_snapshot(session, template, version=version).settings.year_start != current_year:
                 raise PermissionError('This template belongs to another Head school year.')
             stored_command = session.get(OperationCommandRecord, command) if command is not None else None
@@ -61,10 +75,10 @@ class HeadRosterWorkspace:
                 if 'documentDigest' in receipt and 'scheduleId' in receipt:
                     identity = receipt['scheduleId']
                     if identity.startswith('DRAFT-'):
-                        plan(self._workflow._read_dated_draft(session, identity, receipt['version']).draft)
+                        plan(self._workflow._read_dated_draft(session, identity, receipt['version'], documents=documents).draft)
                     elif identity.startswith('ROSTER-'):
                         from roster_core.publication import PublicationId
-                        plan(self._workflow._read_publication(session, PublicationId(identity), receipt['version']).plan)
+                        plan(self._workflow._read_publication(session, PublicationId(identity), receipt['version'], documents=documents).plan)
             selected_person = person
             if leave is not None:
                 from nicegui_app.persistence.models import LeaveDeclarationRecord

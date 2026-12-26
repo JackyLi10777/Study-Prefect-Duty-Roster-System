@@ -570,3 +570,28 @@ def test_weekly_print_keeps_the_title_separate_from_the_sheet_font(roster):
     assert split.print_title_cols == "$A:$A" and split.print_title_rows == "$1:$4"
     assert split.col_breaks.count == 1
     assert list(split.values) == list(fitted.values)
+
+
+def test_head_rechecks_version_contents_and_year_on_each_target_read(roster, head_collection):
+    from sqlalchemy.orm.attributes import set_committed_value
+    from nicegui_app.persistence.models import DatedDraftRevisionRecord
+    from roster_core.dated_draft import DraftError
+
+    workflow, head, _ = head_collection
+    workspace = head.roster_workspace()
+    draft = workspace.create_dated_weekly_draft(2026, 1, MONDAY, command_id="read-target").snapshot
+    check = workspace._target(draft=draft.schedule_id)
+    with workflow._session() as session:
+        workflow._begin_consistent_read(session)
+        row = session.get(DatedDraftRevisionRecord, (draft.schedule_id, draft.version))
+        check(session, 2026)
+        with pytest.raises(PermissionError):
+            check(session, 2027)
+        # Simulate fresh reads without writing corrupt records to the database.
+        set_committed_value(row, "week_start", MONDAY + timedelta(days=7))
+        with pytest.raises(WorkflowError, match="policy reference"):
+            check(session, 2026)
+        set_committed_value(row, "week_start", MONDAY)
+        set_committed_value(row, "document", "{}")
+        with pytest.raises(DraftError):
+            check(session, 2026)
