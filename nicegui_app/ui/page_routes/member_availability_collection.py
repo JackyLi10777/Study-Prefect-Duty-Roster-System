@@ -20,7 +20,7 @@ from nicegui_app.ui.page_routes.member_availability import _pager
 from nicegui_app.ui.member_mutation import MemberMutation
 from nicegui_app.ui.trial_navigation import guarded_navigation_link
 from nicegui_app.ui.availability_tasks import render_head_availability_tasks
-from nicegui_app.ui.page_routes.members import _activation_receipt_matches
+from nicegui_app.ui.page_routes.members import _activation_receipt_matches, render_member_activation
 
 INDEX = '/members/availability-collections'
 
@@ -237,6 +237,12 @@ async def availability_collection_page(identifier: str):
         if view['state'] == 'activation_required':
             if not shared_controls:
                 guarded_navigation_link(back)
+            if view.get('activationReview'):
+                heading = ui.label().classes('text-2xl font-semibold').props(
+                    'role=heading aria-level=1 data-testid=collection-activation')
+                render_member_activation(protected, service.portal, view['activationReview'], heading,
+                                         questionnaire=INDEX + '/' + identifier)
+                return
             ui.label(L('確認風紀資料', 'Check your details')).classes('text-2xl font-semibold').props(
                 'role=heading aria-level=1 data-testid=collection-activation')
             ui.label(f"{view['identity']['displayName']}　{view['identity']['className']}　{view['collection']['yearStart']}/{view['collection']['yearStart']+1}")

@@ -38,18 +38,22 @@ def activation_review(offer):
         return 'transfer'
     if offer.get('readerPreparation'):
         return 'reader'
-    review = offer.get('registration') or offer.get('headAppointment')
+    registration, appointment = offer.get('registration'), offer.get('headAppointment')
+    if registration and appointment:
+        from nicegui_app.services.directory_import import digest
+        return digest([registration['fingerprint'], appointment['fingerprint']])
+    review = registration or appointment
     return review['fingerprint'] if review else 'member'
 
 
-def _activation_offer(session, principal, mailbox):
+def activation_offer(session, principal, mailbox, *, year=None):
     """Use the same appointment for the initial account review and its commit."""
     from nicegui_app.services.member_registration import registration_offer
     from nicegui_app.services.directory_import import digest
 
-    offer = registration_offer(session, mailbox)
+    offer = registration_offer(session, mailbox, year=year)
     if not offer or principal.subject != os.getenv('SING_YIN_INITIAL_HEAD_SUBJECT', ''):
-        return offer, False
+        return offer
     today = member_business_time(session).membership_date
     appointment = session.execute(select(TeamMembershipRecord, PersonRecord.name_zh)
         .join(PersonRecord, PersonRecord.id == TeamMembershipRecord.person_id)
@@ -59,18 +63,15 @@ def _activation_offer(session, principal, mailbox):
                TeamMembershipRecord.ends_before > today)
         .order_by(TeamMembershipRecord.starts_on).limit(1)).first()
     if appointment is None:
-        return offer, False
-    # An ordinary prefect with a future appointment still checks the current year's registration.
-    if 'registration' not in offer:
-        term, name = appointment
-        active = term.starts_on <= today
-        start, end = term.starts_on.isoformat(), (term.ends_before - timedelta(days=1)).isoformat()
-        offer['headAppointment'] = dict(name=name, className=term.class_name, active=active, start=start, end=end,
-            fingerprint=digest(['initial-head', principal.subject, mailbox.subject, mailbox.command_id,
-                                term.person_id, term.membership_id, term.membership_version,
-                                name, term.class_name, active, start, end]))
-    # resolve_actor still requires a currently effective Head term for operational access.
-    return offer, True
+        return offer
+    term, name = appointment
+    active = term.starts_on <= today
+    start, end = term.starts_on.isoformat(), (term.ends_before - timedelta(days=1)).isoformat()
+    offer['headAppointment'] = dict(name=name, className=term.class_name, active=active, start=start, end=end,
+        fingerprint=digest(['initial-head', principal.subject, mailbox.subject, mailbox.command_id,
+                            term.person_id, term.membership_id, term.membership_version,
+                            name, term.class_name, active, start, end]))
+    return offer
 
 
 
@@ -172,7 +173,7 @@ class MemberPortal(StudyWorkAccess):
                     return {"status": "unavailable", "loginNeedsVerification": True}
                 return {"status": "eligible"}
             mailbox = session.scalar(select(MemberEmailRecord).where(MemberEmailRecord.subject == (principal.verified_mailbox or principal.subject)))
-            offer, _ = _activation_offer(session, principal, mailbox)
+            offer = activation_offer(session, principal, mailbox)
             if offer and 'registration' in offer:
                 from nicegui_app.persistence.models import (
                     AvailabilityCollectionCurrentRecord as Current, AvailabilityCollectionRevisionRecord as Revision,
@@ -524,11 +525,11 @@ class MemberPortal(StudyWorkAccess):
                 pending.version += 1
                 return {"status": "active", "accountId": account.id}
             mailbox = session.scalar(select(MemberEmailRecord).where(MemberEmailRecord.subject == (principal.verified_mailbox or principal.subject)))
-            offer, prepared_head = _activation_offer(session, principal, mailbox)
+            offer = activation_offer(session, principal, mailbox)
             if offer is None:
                 raise PermissionError("This verified identity cannot activate membership.")
             require_review(activation_review(offer))
-            authority = "head" if prepared_head else "member"
+            authority = "head" if "headAppointment" in offer else "member"
             identity = str(uuid4())
             session.add(MemberAccountRecord(id=identity, prefect_id=mailbox.prefect_id, subject=principal.subject,
                 status="active", authority=authority, version=1, verified_at=self._workflow._now(), command_id=command_id))

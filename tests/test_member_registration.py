@@ -103,6 +103,52 @@ def activate(student, identifier):
     return form
 
 
+def test_registration_and_incoming_head_share_a_single_review(setup, head_collection, monkeypatch):
+    from nicegui_app.services.member_portal import activation_review
+
+    workflow, head, service = head_collection
+    registry = prepare(head_collection)
+    save(registry, ALPHA)
+    service.set_collection_open(registry.identifier, expected_version=1, is_open=True, command_id="term-questionnaire")
+    portal = setup[3](ALPHA.email)
+    original = portal.status()["registration"]
+    with workflow._session() as session:
+        mailbox = session.scalar(select(MemberEmailRecord).where(MemberEmailRecord.email == ALPHA.email))
+        person = session.get(PersonRecord, mailbox.prefect_id)
+        student = dict(id=person.id, version=person.version)
+    directory = head.memberships()
+    year = original["yearStart"] + 1
+    term = dict(yearStart=year, startsOn=f"{year}-09-01", endsBefore=f"{year+1}-09-01",
+                form="F.5", className="5B", roleCode="head", availableDays=["WEDNESDAY"],
+                needsMentoring=False, fixedGeneralDuty="NONE", selectDirectory=False)
+    check = directory.preview(student["id"], expected_version=student["version"], values=term)
+    assert not check["blockers"]
+    directory.enrol(student["id"], expected_version=student["version"], values=term,
+                    fingerprint=check["fingerprint"], confirmed=True, reason="", command_id="incoming-head")
+    monkeypatch.setenv("SING_YIN_INITIAL_HEAD_SUBJECT", portal._context.principal.subject)
+    offer = portal.status()
+    form = portal.availability_collections()
+    view = form.entry(registry.identifier)
+    assert offer["registration"]["openForm"] == registry.identifier
+    assert view["activationReview"]["headAppointment"] == offer["headAppointment"]
+    assert activation_review(view["activationReview"]) == activation_review(offer)
+    assert offer["registration"]["className"] == "4A" and offer["headAppointment"]["className"] == "5B"
+    assert not offer["headAppointment"]["active"]
+    with pytest.raises(WorkflowConflictError):
+        activate(portal, registry.identifier)
+    with pytest.raises(WorkflowConflictError):
+        portal.activate(command_id="stale-registration", expected_registration=offer["registration"]["fingerprint"])
+    with workflow._session() as session:
+        assert not session.scalar(select(MemberAccountRecord).where(MemberAccountRecord.prefect_id == student["id"]))
+    args = dict(command_id="reviewed-activation", expected_registration=activation_review(offer))
+    result = portal.activate(**args)
+    assert portal.activate(**args) == {**result, "replayed": True}
+    assert portal.status()["head"] is False
+    assert form.entry(registry.identifier)["state"] == "ready"
+    with workflow._session() as session:
+        assert session.get(MemberAccountRecord, result["accountId"]).authority == "head"
+
+
 def test_initial_head_reviews_current_appointment_before_first_sign_in(setup, monkeypatch):
     from nicegui_app.access_context import PageContext
     from nicegui_app.member_identity import federated_subject

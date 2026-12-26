@@ -20,6 +20,8 @@ def enter(monkeypatch):
     route = next(node for node in tree.body if isinstance(node, ast.AsyncFunctionDef)
                  and node.name == 'member_home')
     route.decorator_list = []
+    activation = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
+                      and node.name == 'render_member_activation')
     ui, portal = Mock(), Mock()
     ui.links = {}
 
@@ -46,7 +48,7 @@ def enter(monkeypatch):
                current_page_context=lambda: context, AccessMode=SimpleNamespace(MEMBER='member'),
                get_member_portal=lambda: portal, run=Mock(io_bound=AsyncMock(side_effect=lambda fn: fn())),
                MemberMutation=Mock(), _activation_receipt_matches=Mock(), uuid4=uuid4, toggle_locale=Mock())
-    exec(compile(ast.Module(body=[route], type_ignores=[]), str(path), 'exec'), env)
+    exec(compile(ast.Module(body=[activation, route], type_ignores=[]), str(path), 'exec'), env)
 
     def visit(query, **status):
         pairs = parse_qsl(query, keep_blank_values=True)
