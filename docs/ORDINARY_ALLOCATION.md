@@ -94,10 +94,11 @@ never treated as proof of completion.
 
 From a published ordinary roster, **未當值更正** opens a same-page editor. Head
 selects the duty/person, optionally records a reason, and records non-service.
-That assignment is excluded from fairness counts and workload points. Withdrawing
-the correction restores counting. The issued roster, download and publication
-version remain unchanged; the correction is a separate, append-only revision in
-the existing serialized command ledger.
+That assignment is excluded from fairness counts and workload points. A Head
+can withdraw the correction even after a replacement or roster withdrawal.
+The duty counts again only if the assignment still applies. Each action has
+its own optional reason and leaves the issued roster, download and publication
+version unchanged. Corrections remain in the append-only command history.
 
 Corrections bind publication + dated duty + person. An unrelated roster version
 does not erase a correction, and a replacement person never inherits it. Active

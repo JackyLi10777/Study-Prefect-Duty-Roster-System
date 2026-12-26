@@ -83,7 +83,9 @@ class HeadNonserviceCorrections:
                 policy = plan_policy(source.plan, cell.key.duty_date)
                 post = next(post for post in policy.businesses if post.business == cell.key.business)
                 display = row_for_seat(source.plan.schedule, cell.key)
-                return dict(name=person.name, business=cell.key.business.value, room=display.room,
+                return dict(name=person.name, className=person.class_name,
+                    business=cell.key.business.value, room=display.room, customDisplay=display.custom_display,
+                    multipleSeats=sum(row.business == display.business for row in source.plan.schedule.rows) > 1,
                     seatIndex=cell.key.seat_index, postLabel=display.business_name,
                     postLabelZh=post.display_name_zh)
 
