@@ -275,7 +275,7 @@ class StudyRegistration:
             if (preview.fingerprint != fingerprint or preview.blocked or not preview.count
                     or preview.corrections and confirm_corrections is not True):
                 raise WorkflowConflictError('Review the current school list again.')
-            now = self.workflow._now()
+            clock = member_business_time(session)
             renewals, changes = [], []
             for row, decision in zip(rows, plan, strict=True):
                 if decision.effect in UNCHANGED:
@@ -285,7 +285,7 @@ class StudyRegistration:
                                         role_code='study_prefect', available_days=(), year_start=year)
                     self.workflow._validate_prefect_input(item)
                     if decision.effect == 'new':
-                        person = self.workflow._new_prefect_record(item)
+                        person = self.workflow._new_prefect_record(session, item)
                         session.add(person)
                         person_id = person.id
                     else:
@@ -295,7 +295,7 @@ class StudyRegistration:
                         previous.is_current = False
                         previous.membership_version += 1
                         person.version += 1
-                        person.updated_at = now
+                        person.updated_at = clock.utc_now
                         renewals.append((person, item))
                 else:
                     person_id = decision.person
@@ -303,7 +303,7 @@ class StudyRegistration:
             session.flush()
             for person, item in renewals:
                 session.add(TeamMembershipRecord(membership_id=str(uuid4()), person_id=person.id,
-                    team_id='study_prefects', **school_year_fields(now.date(), year), is_current=True,
+                    team_id='study_prefects', **school_year_fields(clock.membership_date, year), is_current=True,
                     role_code='study_prefect', form=item.form, class_name=item.class_name))
             session.flush()
             # An imported name is not a questionnaire answer. Do not record five

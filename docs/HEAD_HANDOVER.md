@@ -31,7 +31,7 @@ Report the commit, local folder, Python version and observed results without per
 ## Before the first school login
 
 1. Ask the school to confirm the trusted sign-in route, who will look after backups and when your term begins.
-2. Before you activate your account, the authorised operator must link your prefect record to your school email, set your Head term and match the site's initial Head authorisation to your verified school sign-in. Importing a team list cannot grant this access.
+2. At first setup, the authorised operator selects Head and chooses the current or next school year in the directory. After saving, choose **Set up school email** and check your name, class and term before confirming the address. The operator also matches the site's initial Head authorisation to your verified school sign-in. The address and team list alone cannot grant access.
 3. Open `/members` with your own school account. Check your name, class and Head term before confirming activation. If the appointment is missing or incorrect, stop and ask the operator to check your school sign-in and appointment. The questionnaire link is for prefect registration. When your term starts, check that you can open the Head workbench and account management. Signing in again will not promote an existing member account.
 
 ## Set up the team

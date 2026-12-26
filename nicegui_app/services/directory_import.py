@@ -119,6 +119,10 @@ def review(session, workflow, inputs, choices):
             "existingName": person.name_zh if person else None,
             "effect": "create" if choice == "create" else "reuse_unchanged" if person else "choose_identity"})
     payload = {"input": [asdict(item) for item in inputs], "rows": rows}
+    if any(row["effect"] == "create" and item.year_start is None
+           for item, row in zip(inputs, rows, strict=True)):
+        from nicegui_app.services.directory_identity import directory_year
+        payload["defaultYear"] = directory_year(session)
     return {"rows": rows, "ready": all(row["effect"] != "choose_identity" for row in rows),
             "fingerprint": digest(payload)}
 
@@ -153,7 +157,7 @@ def commit(workflow, inputs, *, command_id, choices=None, fingerprint=None):
                 PrefectRecord.role_code == "assistant_head", PrefectRecord.fixed_general_duty.in_(fixed))) if fixed else None
             if len(fixed) != len(set(fixed)) or occupied is not None:
                 raise WorkflowConflictError("Another active Assistant Head Study Prefect already owns this fixed weekday.")
-            created = [workflow._new_prefect_record(item) for item in new_inputs]
+            created = [workflow._new_prefect_record(session, item) for item in new_inputs]
             session.add_all(created)
             session.flush()
             from nicegui_app.services.effective_availability import initialize_baselines

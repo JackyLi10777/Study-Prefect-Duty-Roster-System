@@ -34,7 +34,8 @@ def inspect_mapping(session, prefect_id, email, *, expected_version):
             LoginIdentityRecord.email == email, LoginIdentityRecord.bound.is_(True))) is not None:
         raise MemberMappingError("mailbox_in_use")
     review = {"id": person.id, "version": person.version, "name": person.name_zh, "form": person.form,
-        "className": person.class_name, "email": email, "effect": "mailbox_only_not_verified"}
+        "className": person.class_name, "yearStart": person.year_start, "roleCode": person.role_code,
+        "email": email, "effect": "mailbox_only_not_verified"}
     review["fingerprint"] = hashlib.sha256(json.dumps(review, sort_keys=True, ensure_ascii=False,
         separators=(",", ":")).encode("utf-8")).hexdigest()
     return review
@@ -167,11 +168,13 @@ class MemberSetup:
             self.portal._workflow._begin_consistent_read(session)
             total = session.scalar(select(func.count()).select_from(PrefectRecord).where(*filters))
             rows = session.execute(select(PrefectRecord.id, PrefectRecord.name_zh, PrefectRecord.version,
-                PrefectRecord.form, PrefectRecord.class_name, MemberEmailRecord.prefect_id.label("mapped"))
+                PrefectRecord.form, PrefectRecord.class_name, PrefectRecord.year_start,
+                PrefectRecord.role_code, MemberEmailRecord.prefect_id.label("mapped"))
                 .outerjoin(MemberEmailRecord, MemberEmailRecord.prefect_id == PrefectRecord.id)
                 .where(*filters).order_by(PrefectRecord.name_zh, PrefectRecord.id).offset((page-1)*20).limit(20)).all()
             return {"page": page, "total": total, "items": [{"id": p.id, "name": p.name_zh, "version": p.version,
-                "form": p.form, "className": p.class_name, "mapped": p.mapped is not None} for p in rows]}
+                "form": p.form, "className": p.class_name, "yearStart": p.year_start,
+                "roleCode": p.role_code, "mapped": p.mapped is not None} for p in rows]}
 
     def person(self, prefect_id):
         self.portal._guard(setup=True)
@@ -184,7 +187,8 @@ class MemberSetup:
             account = session.scalar(select(MemberAccountRecord).where(MemberAccountRecord.prefect_id == prefect_id))
             status = "unmapped" if mailbox is None else "mailbox_saved" if account is None else "active" if account.status == "active" else "unavailable"
             return {"id": person.id, "version": person.version, "name": person.name_zh, "form": person.form,
-                "className": person.class_name, "email": mailbox.email if mailbox else None, "status": status}
+                "className": person.class_name, "yearStart": person.year_start, "roleCode": person.role_code,
+                "email": mailbox.email if mailbox else None, "status": status}
 
     def preview(self, prefect_id, email, *, expected_version):
         self.portal._guard(setup=True)

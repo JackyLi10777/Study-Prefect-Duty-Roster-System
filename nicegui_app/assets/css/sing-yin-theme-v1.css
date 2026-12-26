@@ -297,7 +297,11 @@ body .q-btn:is(.sy-button-attention, .sy-action--attention)::before { border-col
 .q-radio__inner--truthy .q-radio__bg { color: var(--sy-role-action) !important; filter: drop-shadow(0 2px 3px color-mix(in srgb, var(--sy-role-action) 20%, transparent)); }
 .q-checkbox:focus-within .q-checkbox__inner,
 .q-toggle:focus-within .q-toggle__inner,
-.q-radio:focus-within .q-radio__inner { outline: 3px solid var(--sy-focus); outline-offset: 3px; border-radius: 9px; }
+.q-radio:focus-within .q-radio__inner { outline: 3px solid var(--sy-focus); outline-offset: -5px; border-radius: 12px; }
+/* Compact controls have a smaller inner box and separate space before the label. */
+.q-checkbox--dense:focus-within .q-checkbox__inner,
+.q-toggle--dense:focus-within .q-toggle__inner,
+.q-radio--dense:focus-within .q-radio__inner { outline-offset: 2px; }
 .q-uploader { width: 100%; max-width: 100%; overflow: hidden; border: 1px solid var(--sy-line); border-radius: 16px; background: var(--sy-surface); box-shadow: var(--sy-control-outline-shadow); }
 .q-uploader__header { min-height: 54px; border-bottom: 1px solid var(--sy-line); color: var(--sy-ink) !important; background: var(--sy-surface-subtle) !important; box-shadow: none !important; }
 .q-uploader__title { color: var(--sy-ink) !important; font-weight: 700; }

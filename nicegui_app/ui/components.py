@@ -238,10 +238,10 @@ def dialog(
     with ui.dialog().props(props.strip()) as element, ui.card().classes(
         f"sy-dialog sy-dialog--{presentation} w-full max-w-lg p-6"
     ):
-        ui.label(title).classes("sy-dialog-title").props(
+        element._sy_dialog_title = ui.label(title).classes("sy-dialog-title").props(
             f'id="{attr(title_id)}" role=heading aria-level=2'
         )
-        ui.label(description).classes("sy-dialog-description").props(
+        element._sy_dialog_description = ui.label(description).classes("sy-dialog-description").props(
             f'id="{attr(description_id)}"'
         )
         if consequence:

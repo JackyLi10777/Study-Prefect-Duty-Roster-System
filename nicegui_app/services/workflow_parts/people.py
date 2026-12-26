@@ -35,6 +35,11 @@ from nicegui_app.persistence.models import TeamMembershipRecord, PersonRecord
 class PeopleWorkflowMixin:
     _PREFECT_PATCH_FIELDS = PREFECT_PATCH_FIELDS
 
+    def directory_school_year(self) -> int:
+        from nicegui_app.services.directory_identity import directory_year
+        with self._session() as session:
+            return directory_year(session)
+
     def prefect_loads(self) -> dict[str, float]:
         with self._session() as session:
             rows = self._active_prefect_records(session)
@@ -98,6 +103,8 @@ class PeopleWorkflowMixin:
             "historyWeight": prefect_input.history_weight,
             "historyDuties": prefect_input.history_duties,
         }
+        if prefect_input.year_start is not None:
+            operation_payload["yearStart"] = prefect_input.year_start
         receipt: dict[str, object] | None = None
         with self._session() as session:
             self._begin_serialized_write(session)
@@ -111,7 +118,7 @@ class PeopleWorkflowMixin:
                 session.rollback()
             else:
                 self._assert_assist_fixed_day_available(session, prefect_input)
-                record = self._new_prefect_record(prefect_input)
+                record = self._new_prefect_record(session, prefect_input)
                 session.add(record)
                 session.flush()
                 from nicegui_app.services.questionnaire_availability import managed_collection

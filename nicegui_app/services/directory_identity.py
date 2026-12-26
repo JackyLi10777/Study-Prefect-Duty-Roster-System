@@ -12,6 +12,11 @@ def school_year_fields(today, year_start=None):
     return {"year_start": year, "starts_on": date(year, 9, 1), "ends_before": date(year + 1, 9, 1)}
 
 
+def directory_year(session):
+    from nicegui_app.services.member_authorization import member_business_time
+    return school_year_fields(member_business_time(session).membership_date)["year_start"]
+
+
 def membership_on(session, person_id, *, on=None, team_id="study_prefects"):
     """The same actual-date boundary for login authority and member commands."""
     on = on or session.info.get("business_date") or date.today()
