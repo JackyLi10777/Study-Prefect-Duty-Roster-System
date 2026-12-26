@@ -51,7 +51,7 @@ async def submit_adjustment(workflow, publication, receipt, modal, request, *, a
         show_receipt=show_receipt, after=finish, close=close, on_not_committed=declined,
         reader=getattr(workflow, "publication_command_result", None), **request)
     await attempt.dispatch()
-    if attempt.state == "unknown":
+    if attempt.state in {"unknown", "awaiting_receipt"}:
         close()  # The original receipt and its recovery actions belong to the page.
 
 

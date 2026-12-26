@@ -17,7 +17,7 @@ class PublicationDialogAttempt:
         previous = getattr(receipt, "_sy_publication_dialog_attempt", None)
         if previous is None:
             return False
-        blocked = (previous.denied or previous.disposed or previous.state in {"in_flight", "unknown"}
+        blocked = (previous.denied or previous.disposed or previous.state in {"in_flight", "unknown", "awaiting_receipt"}
             or previous.result is not None and previous.result.snapshot.identity == publication.identity
             and previous.result.snapshot.version > publication.version)
         if blocked:
@@ -28,6 +28,7 @@ class PublicationDialogAttempt:
                  runner, show_receipt, after, close, changes=None, retry_slot=None, feedback=None,
                  on_not_committed=None, reader=None, on_denied=None):
         self.receipt, self.publication = receipt, publication
+        self.source_tools = getattr(receipt, "_sy_published_tools", None)
         self.command, self.operation, self.writer = command, operation, writer
         self.args, self.kwargs = deepcopy(args), deepcopy(kwargs)
         self.changes = deepcopy(changes)
@@ -77,6 +78,12 @@ class PublicationDialogAttempt:
             prefix = f"{state} · v{self.result.snapshot.version}"
             if self.reader is None:
                 prefix += f"\n{L('收據', 'Receipt')}: {self.command}"
+        elif self.state == "awaiting_receipt":
+            prefix = L("已儲存。暫時未能顯示收據，請再核對原操作結果。",
+                       "Saved. The receipt is temporarily unavailable. Check the original outcome again.")
+            if self.source_tools is not None:
+                prefix = L("已儲存。更表仍顯示舊版，請核對後再分享。",
+                           "Saved. You are still viewing the previous roster. Check the result before sharing.")
         else:
             prefix = L("尚未確認結果。請留在本頁。重試可完成原操作或取回收據。",
                 "Original outcome unknown. Stay here. Retrying can complete the original action or retrieve its receipt.")
@@ -85,7 +92,7 @@ class PublicationDialogAttempt:
                     "Original outcome unknown. Stay here and check the result first. Retry uses your original choices.")
         try:
             text = prefix
-            if message:
+            if message and self.state != "awaiting_receipt":
                 text = prefix + "\n" + message if self.result is not None else message
             self.receipt.set_text(text)
             if self.feedback is not None and not self.feedback.is_deleted:
@@ -160,26 +167,37 @@ class PublicationDialogAttempt:
         return before == after
 
     def recovery_controls(self):
+        # The download, sharing and email controls refer to the source version.
+        # A confirmed receipt rebuilds them together with the updated roster.
+        if self.source_tools is not None and not self.source_tools.is_deleted:
+            self.source_tools.set_visibility(self.alive() and self.state in {"ready", "not_committed"})
         for control in (self.retry, self.lookup):
             if control is not None and not control.is_deleted:
-                control.set_visibility(self.alive() and self.state == "unknown")
-                control.set_enabled(self.alive() and self.state == "unknown" and not self.busy)
+                visible = self.alive() and (self.state == "unknown" or (
+                    self.state == "awaiting_receipt" and control is self.lookup))
+                control.set_visibility(visible)
+                control.set_enabled(visible and not self.busy)
 
     def present(self, *, readback=False, extra=""):
         if not self.alive():
             return
         self.recovery_controls()
         if self.state == "committed":
-            try:
+            def display():
                 self.show_receipt(self.receipt, self.result)
                 if readback:
                     show_readback_backup_status(self.receipt, self.result)
-                self.after(self.result)
-            except PermissionError:
-                self.deny()
-            except Exception:
-                self.note(L("畫面未能更新；請重新載入核對，勿重複提交。",
-                    "The view could not update; reload to review it. Do not submit again."))
+
+            # A failed label must not leave the saved draft locked in the dialog.
+            for effect in (display, lambda: self.after(self.result)):
+                try:
+                    effect()
+                except PermissionError:
+                    self.deny()
+                    return
+                except Exception:
+                    self.note(L("畫面未能更新，請重新載入核對。",
+                                "Reload to review the saved changes."))
         elif self.state == "not_committed":
             if self.on_not_committed is not None:
                 self.on_not_committed()
@@ -191,7 +209,7 @@ class PublicationDialogAttempt:
             self.note(extra)
 
     async def check_original(self):
-        if self.reader is None or not self.alive() or self.busy or self.state != "unknown":
+        if self.reader is None or not self.alive() or self.busy or self.state not in {"unknown", "awaiting_receipt"}:
             return
         self.busy = True
         try:
@@ -225,15 +243,31 @@ class PublicationDialogAttempt:
             self.feedback.set_text(L("正在重試原操作…", "Retrying the same action…") if recovering
                 else L("正在發布…", "Publishing…"))
         error = [None]
+        committed = False
         settled = [False]
         self.recovery_controls()
 
         def observed():
+            nonlocal committed
             try:
                 return self.writer(*deepcopy(self.args), **deepcopy(self.kwargs))
             except Exception as failure:
                 error[0] = failure
-                raise
+                if self.reader is None or isinstance(failure, PermissionError):
+                    raise
+                from nicegui_app.services.command_outcome import failure_outcome
+                outcome = failure_outcome(failure)
+                if (outcome.evidence != "committed" or not isinstance(outcome.receipt, dict)
+                        or outcome.receipt.get("commandId") != self.command):
+                    raise
+                # Read only through the currently authorised workspace. The
+                # transaction marker alone cannot supply a displayable roster.
+                committed = True
+                try:
+                    return self.reader(command_id=self.command)
+                except PermissionError as denied:
+                    error[0] = denied
+                    raise
 
         def settle(result):
             if settled[0]:
@@ -247,6 +281,8 @@ class PublicationDialogAttempt:
             if valid:
                 # Preserve the typed service result before every presentation effect.
                 self.result, self.state = result, "committed"
+            elif committed:
+                self.state = "awaiting_receipt"
             elif error[0] is not None and (self.operation == "published" or self.on_not_committed is not None):
                 from nicegui_app.services.command_outcome import failure_outcome
                 evidence = failure_outcome(error[0]).evidence
@@ -256,7 +292,7 @@ class PublicationDialogAttempt:
                 self.state = "unknown"  # A sentinel/error class is not rollback evidence.
             if isinstance(error[0], PermissionError):
                 self.deny()
-            self.present()
+            self.present(readback=committed)
 
         try:
             await self.runner(observed, on_settled=settle)
