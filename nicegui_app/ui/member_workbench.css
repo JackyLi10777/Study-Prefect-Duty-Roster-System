@@ -92,6 +92,8 @@
    padding:6px 2px;font-size:13px;line-height:1.4;font-variant-numeric:tabular-nums
  }
  .member-workbench .member-roster-days strong {font-size:16px;font-weight:650}
+ .member-workbench .member-live .member-roster-days:has(small) button {justify-content:flex-start}
+ .member-workbench .member-roster-days small {font-size:12px}
  .member-workbench .member-live .member-roster-days button[aria-pressed=true] {
    background:var(--sy-role-action);color:var(--sy-surface);border-color:var(--sy-role-action)
  }

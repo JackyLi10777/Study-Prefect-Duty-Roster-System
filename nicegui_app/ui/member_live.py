@@ -99,6 +99,7 @@ def labels():
         ("noticeOffline", "連線中斷。恢復連線後會自動更新當值安排。", "You’re offline. Your duties will update when you reconnect."),
         ("backToDuties", "返回我的當值", "Back to my duties"),
         ("relatedEmpty", "已核對，你在這份更表沒有當值。", "Checked. You have no duties on this roster."),
+        ("relatedClosed", "所列日期均已停開，毋須當值。", "All dates on this roster are closed."),
         ("relatedWithdrawn", "這份更表已撤回。", "This roster has been withdrawn."),
         ("relatedUnavailable", "無法查閱這份更表。", "This roster is unavailable to you."),
         ("relatedFailed", "暫時未能讀取這份更表的當值安排。", "Your duties on this roster could not be loaded."),

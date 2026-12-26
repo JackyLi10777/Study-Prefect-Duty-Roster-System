@@ -112,6 +112,11 @@ def test_initial_roster_shares_only_identical_service_times(monkeypatch):
     assert 'member-roster-time' not in changed
     assert '15:40–17:00' in changed and '16:00–17:00' in changed
 
+    roster['cells'] = [dict(date='2026-12-31', post='custom', seatIndex=i, state='day_closed') for i in (1, 2)]
+    closed = member_initial.render(snapshot, member_live.labels())
+    assert 'Thursday 31/12<br>Closed all day</th>' in closed
+    assert '15:40–17:00' not in closed and '16:00–17:00' not in closed
+
 
 def test_member_stays_on_duties(enter):
     ui, portal = enter('start=1', status='active', head=False)
