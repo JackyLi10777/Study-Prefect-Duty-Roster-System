@@ -405,3 +405,36 @@ def test_publication_reuses_only_an_identical_verified_source(roster):
     for invalid in (" " + nested, '{"mode":"weekly",' + nested[1:], nested[:-1] + ',"extra":NaN}'):
         with pytest.raises(PublicationError):
             decode_publication(json.dumps({**raw, "plan": invalid}, ensure_ascii=False))
+
+
+def test_weekly_print_keeps_the_title_separate_from_the_sheet_font(roster):
+    from io import BytesIO
+
+    from openpyxl import load_workbook
+
+    from nicegui_app.services.dated_document import dated_document
+    from nicegui_app.services.roster_export_profile import built_in_profile
+    from nicegui_app.services.weekly_output import render_weekly_xlsx
+
+    op, _, _, _ = roster
+    draft = op.create_dated_weekly_draft(2026, 1, MONDAY, command_id="week").snapshot
+    issued = op.publish_dated_draft(draft.schedule_id, expected_draft_version=draft.version,
+                                    command_id="publish").snapshot
+    document = dated_document(issued)
+    profile = built_in_profile()
+
+    def sheet_for(settings):
+        _, _, workbook = render_weekly_xlsx(document, profile=settings)
+        return load_workbook(BytesIO(workbook)).active
+
+    fitted = sheet_for(profile)
+    assert fitted["A1"].font.bold and fitted["A1"].font.sz > 11
+    assert fitted["A3"].font.sz == 11 and not fitted["A3"].font.bold
+    assert fitted.sheet_view.zoomScale == fitted.sheet_view.zoomScaleNormal == 100
+    assert fitted.print_options.horizontalCentered
+    assert fitted.print_title_rows == "$1:$4" and fitted.print_title_cols is None
+
+    split = sheet_for(replace(profile, fit_width=False, dates_per_page=3))
+    assert split.print_title_cols == "$A:$A" and split.print_title_rows == "$1:$4"
+    assert split.col_breaks.count == 1
+    assert list(split.values) == list(fitted.values)
