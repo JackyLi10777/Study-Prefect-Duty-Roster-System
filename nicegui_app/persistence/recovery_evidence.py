@@ -1,4 +1,5 @@
 """Read-only, payload-private recovery comparison shared by runtime and release tools."""
+from contextlib import contextmanager
 from pathlib import Path
 import hashlib
 import json
@@ -111,10 +112,6 @@ def operational_snapshot(path: Path, *, profile: str = "current", revision: str 
     migrated copy allows retention comparison without ignoring a missing table.
     Omitting revision preserves the current/legacy caller contracts.
     """
-    from sqlalchemy import column, select, table as sql_table
-    from sqlalchemy.dialects.sqlite import dialect
-    from sqlalchemy.sql.elements import quoted_name
-
     if profile not in {"current", "legacy"}:
         raise RecoveryEvidenceError("Unsupported recovery evidence profile.")
     if revision is None:
@@ -123,9 +120,56 @@ def operational_snapshot(path: Path, *, profile: str = "current", revision: str 
         tables = operational_tables_for_revision(revision)
         if (profile == "legacy") != (revision in LEGACY_REVISIONS):
             raise RecoveryEvidenceError("Unsupported recovery evidence profile for the selected revision.")
-    connection = sqlite3.connect(f"file:{path.resolve().as_posix()}?mode=ro", uri=True)
+    return _table_snapshot(path, tables)
+
+
+# An isolated drill of a fresh copy has stricter equality semantics than a
+# live restore, where newer authority must survive an older business snapshot.
+_DRILL_TABLES = (
+    "attendance_policy_current", "attendance_policy_revisions",
+    "attendance_exception_current", "attendance_exception_revisions",
+    "data_lifecycle_policy_current", "data_lifecycle_policy_revisions",
+    "data_lifecycle_hold_current", "data_lifecycle_hold_revisions",
+    "data_lifecycle_disposals", "questionnaire_content_tombstones",
+    "member_session_revocations", "external_share_outbox",
+    "notification_delivery_policy", "notification_delivery_policy_history",
+    "audit_events",
+)
+_DELIVERY_TABLES = ("notification_outbox", "notification_attempts")
+
+
+@contextmanager
+def isolated_restore_check(source: Path, target: Path, *, expected_sha256: str):
+    """Compare a verified export with its isolated, same-schema replacement."""
+    _, protected, _ = _table_snapshot(source, _DRILL_TABLES)
+    # Startup holds any in-flight SMTP claims as unknown. Compare those
+    # settled receipts across restore, never replay them or expect a new lease.
+    _, delivery, _ = _table_snapshot(target, _DELIVERY_TABLES)
+    yield
+    _, restored, _ = _table_snapshot(
+        target, _DRILL_TABLES + _DELIVERY_TABLES, restore_sha256=expected_sha256)
+    if restored != {**protected, **delivery}:
+        raise RecoveryEvidenceError("The isolated restore changed protected records.")
+
+
+def _table_snapshot(path: Path, tables: tuple[str, ...], *, restore_sha256: str | None = None):
+    from sqlalchemy import column, select, table as sql_table
+    from sqlalchemy.dialects.sqlite import dialect
+    from sqlalchemy.sql.elements import quoted_name
+
+    connection = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
     try:
         connection.execute("BEGIN")
+        # The only extra audit must actually refer to this snapshot. Stream
+        # the original audit history into the same comparison as other rows.
+        appended_id = None
+        if restore_sha256 is not None:
+            latest = connection.execute(
+                "SELECT id, event_type, metadata_json FROM audit_events ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+            if not latest or latest[1] != "backup_restored" or not _matches_restore(latest[2], restore_sha256):
+                raise RecoveryEvidenceError("The isolated restore audit does not identify this snapshot.")
+            appended_id = latest[0]
         counts, digests = {}, {}
         for table in tables:  # closed, application-owned table names
             columns = connection.execute("SELECT * FROM pragma_table_info(?)", (table,)).fetchall()
@@ -135,9 +179,12 @@ def operational_snapshot(path: Path, *, profile: str = "current", revision: str 
             relation = sql_table(quoted_name(table, True),
                 *(column(quoted_name(row[1], True)) for row in columns))
             query = select(relation).order_by(*(relation.c[row[1]] for row in primary or columns))
+            if table == "audit_events" and appended_id is not None:
+                query = query.where(relation.c.id != appended_id)
             digest = hashlib.sha256()
             count = 0
-            for row in connection.execute(str(query.compile(dialect=dialect()))):
+            compiled = query.compile(dialect=dialect(paramstyle="named"))
+            for row in connection.execute(str(compiled), compiled.params):
                 encoded = json.dumps(row, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
                 digest.update(len(encoded).to_bytes(8, "big"))
                 digest.update(encoded)
@@ -151,6 +198,14 @@ def operational_snapshot(path: Path, *, profile: str = "current", revision: str 
         connection.close()
 
 
+def _matches_restore(metadata: str, expected_sha256: str) -> bool:
+    try:
+        fields = json.loads(metadata)
+    except (TypeError, ValueError):
+        return False
+    return isinstance(fields, dict) and fields.get("sha256") == expected_sha256
+
+
 def is_empty_business_baseline(path: Path, counts: dict[str, int]) -> bool:
     """Admit only the exact application-owned team seeded by the fresh schema.
 
@@ -160,7 +215,7 @@ def is_empty_business_baseline(path: Path, counts: dict[str, int]) -> bool:
     """
     if counts.get("teams") != 1 or any(value for name, value in counts.items() if name != "teams"):
         return False
-    connection = sqlite3.connect(f"file:{path.resolve().as_posix()}?mode=ro", uri=True)
+    connection = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
     try:
         return connection.execute('SELECT id, name FROM teams').fetchall() == [("study_prefects", "Study Prefects")]
     finally:

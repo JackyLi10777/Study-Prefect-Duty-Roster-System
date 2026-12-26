@@ -81,9 +81,10 @@ def _fairness_is_reconciled(connection: sqlite3.Connection) -> bool:
 
 def _alembic_config(database_path: Path | None = None) -> Config:
     config = Config(str(PROJECT_ROOT / "alembic.ini"))
-    config.set_main_option("script_location", str(PROJECT_ROOT / "migrations"))
+    # ConfigParser interprets percent signs before Alembic reads either path.
+    config.set_main_option("script_location", str(PROJECT_ROOT / "migrations").replace("%", "%%"))
     configured_path = DEFAULT_DATABASE_PATH if database_path is None else database_path
-    config.set_main_option("sqlalchemy.url", database_url(configured_path.resolve()))
+    config.set_main_option("sqlalchemy.url", database_url(configured_path.resolve()).replace("%", "%%"))
     return config
 
 
@@ -148,7 +149,7 @@ def database_readiness(database_path: Path) -> str:
         return "missing"
     try:
         connection = sqlite3.connect(
-            f"file:{database_path.resolve().as_posix()}?mode=ro",
+            f"{database_path.resolve().as_uri()}?mode=ro",
             uri=True,
             timeout=SQLITE_BUSY_TIMEOUT_MS / 1_000,
         )

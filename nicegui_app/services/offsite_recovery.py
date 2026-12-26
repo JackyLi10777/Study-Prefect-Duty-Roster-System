@@ -26,7 +26,7 @@ from uuid import uuid4
 from zipfile import BadZipFile, ZipFile
 
 from nicegui_app.services.roster_workflow import RosterWorkflow
-from nicegui_app.persistence.recovery_evidence import operational_snapshot, RecoveryEvidenceError
+from nicegui_app.persistence.recovery_evidence import isolated_restore_check, operational_snapshot, RecoveryEvidenceError
 
 
 _RECEIPT_NAME = "OFFSITE_RECEIPT.json"
@@ -298,7 +298,11 @@ def drill_offsite_recovery(
         )
         try:
             restored.bootstrap()
-            restored.restore_backup(snapshot_path)
+            try:
+                with isolated_restore_check(snapshot_path, restored_database, expected_sha256=verification["sha256"]):
+                    restored.restore_backup(snapshot_path, expected_sha256=verification["sha256"])
+            except RecoveryEvidenceError as error:
+                raise OffsiteRecoveryError(str(error)) from error
             fairness = restored.reconcile_fairness()
             restored_counts, restored_content, restored_audits = _operational_snapshot(restored_database)
         finally:
