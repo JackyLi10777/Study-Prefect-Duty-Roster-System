@@ -21,7 +21,7 @@ from roster_policy.configurable import (
     ApprovedUnavailable, BusinessId, CompiledSchedule, ScheduleExceptions,
     ScheduleMode, SeatKey, SeatState, compile_weekly,
 )
-from roster_policy.policy_codec import decode_weekly_policy, encode_weekly_policy
+from roster_policy.policy_codec import decode_weekly_policy, encode_weekly_policy, _unique_object, _reject_nonfinite
 from roster_policy.custom import CustomSchedule, compile_custom, custom_payload, decode_custom
 from .generator import (
     RosterGenerationError, _assist_schedule, _candidate_score,
@@ -1178,18 +1178,22 @@ def encode_draft(draft: WeeklyDraft) -> str:
     return _json(_payload(draft))
 
 
-def decode_draft(document: str) -> WeeklyDraft:
-    from .effective_availability import frozen_fields
-    def unique(pairs):
-        value = {}
-        for key, item in pairs:
-            if key in value:
-                raise DraftError("Duplicate snapshot JSON field.")
-            value[key] = item
-        return value
+def _draft_fields(document):
+    """Parse the weekly, CP or custom snapshot once, preserving strict JSON checks."""
+    if type(document) is not str:
+        raise DraftError("A saved draft must be JSON text.")
+    try:
+        return json.loads(document, object_pairs_hook=_unique_object, parse_constant=_reject_nonfinite)
+    except (ValueError, RecursionError) as error:
+        raise DraftError("Invalid schedule draft document.") from error
 
-    def reject(_):
-        raise DraftError("Non-finite snapshot JSON value.")
+
+def decode_draft(document: str) -> WeeklyDraft:
+    return _decode_weekly_fields(_draft_fields(document))[0]
+
+
+def _decode_weekly_fields(raw):
+    from .effective_availability import frozen_fields
 
     def key(raw):
         if type(raw) is not list or len(raw) != 3:
@@ -1197,9 +1201,6 @@ def decode_draft(document: str) -> WeeklyDraft:
         return SeatKey(date.fromisoformat(raw[0]), parse_business_id(raw[1]), raw[2])
 
     try:
-        if type(document) is not str:
-            raise DraftError("A saved draft must be JSON text.")
-        raw = json.loads(document, object_pairs_hook=unique, parse_constant=reject)
         reference = PolicyRevision(*raw["policyRef"], decode_weekly_policy(raw["policy"]))
         exceptions = ScheduleExceptions(tuple(date.fromisoformat(value) for value in raw["closed"]),
                                         tuple(ApprovedUnavailable(key(value[0]), value[1]) for value in raw["unavailable"]),
@@ -1237,8 +1238,9 @@ def decode_draft(document: str) -> WeeklyDraft:
                              operational_events=events, operational_calendar_versions=tuple(tuple(pair) for pair in
                                  raw.get("operationalCalendarVersions", ())))
         validate_draft(result)
-        if _json(_payload(result)) != _json(raw):
+        canonical = _json(_payload(result))
+        if canonical != _json(raw):
             raise DraftError("Snapshot fields, rows or canonical types differ from their frozen rules.")
-        return result
+        return result, canonical
     except (ValueError, TypeError, KeyError, IndexError, OverflowError, RecursionError, AttributeError) as error:
         raise DraftError("The saved ordinary draft is invalid; it cannot be replaced with defaults.") from error

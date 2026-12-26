@@ -214,6 +214,13 @@
  .member-workbench .member-live>.member-live-links {border-top:1px solid var(--sy-line)}
  .member-workbench .member-live .member-task-rail h2 {margin-bottom:8px}
 }
+.member-workbench .trial-notice-context {scroll-margin-block-start:calc(var(--sy-header-height,72px) + 12px)}
+.member-workbench .trial-notice-context h2 {width:fit-content}
+.member-workbench .member-notice-period {
+    display:flex;flex-wrap:wrap;gap:2px 16px;color:var(--sy-muted);font-variant-numeric:tabular-nums
+}
+.member-workbench .member-notice-links {display:flex;align-items:center;flex-wrap:wrap;gap:0 20px}
+
 /* The whole duty opens its own choices. Keep help, exceptions and reservations outside the control. */
 .member-workbench .member-live .member-duty-info {display:block;min-width:0;overflow-wrap:anywhere}
 .member-workbench .member-live .member-duty-info .member-duty-place {margin-top:4px}

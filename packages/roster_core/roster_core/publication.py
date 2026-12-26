@@ -23,7 +23,7 @@ from . import occupancy_exception as occupancy_rules
 from .publication_draft_returns import (
     DraftReturnTransfer, validate_transfers, transfer_grants, preserves_initial_cells, matches_draft_grant,
 )
-from .schedule_draft import decode_draft, edit_draft, encode_draft, validate_draft
+from .schedule_draft import decode_draft, decode_draft_with_canonical, edit_draft, encode_draft, validate_draft
 
 
 class PublicationError(ValueError):
@@ -622,14 +622,14 @@ def _key(seat):
     return [seat.duty_date.isoformat(), seat.business.value, seat.seat_index]
 
 
-def _payload(value):
+def _payload(value, plan_document):
     return {"schemaVersion": 2 if value.draft_returns else 1,
             **({"draftReturns": [[[item.reviewed_source.identity, item.reviewed_source.version, item.reviewed_source.digest],
                 item.request_id, item.request_version, item.proposal_digest, item.obligation_id, _key(item.seat),
                 item.from_person, item.to_person, item.one_off] for item in value.draft_returns]} if value.draft_returns else {}),
             "identity": value.identity.value, "version": value.version,
             "source": [value.source.identity, value.source.version, value.source.digest],
-            "plan": encode_draft(value.plan), "status": value.status, "operation": value.operation,
+            "plan": plan_document, "status": value.status, "operation": value.operation,
             "command": value.command_id, "reason": value.reason,
             "approvals": [[_key(item.seat), item.reference, item.reason, item.source, item.actor_mode, item.actor_subject, item.command_id]
                           for item in value.approvals],
@@ -644,15 +644,27 @@ def _json(value):
 
 def encode_publication(value):
     validate_publication(value)
-    return _json(_payload(value))
+    return _json(_payload(value, encode_draft(value.plan)))
 
 
 def decode_publication(document):
-    return decode_publication_with_canonical(document)[0]
+    return _decode_publication(document)[0]
 
 
 def decode_publication_with_canonical(document):
     """Return the verified revision and its canonical JSON for exact storage checks."""
+    value, canonical, _ = _decode_publication(document)
+    return value, canonical
+
+
+def decode_publication_and_source(document, source_document):
+    """Decode both sides of a joined row, sharing only an identical verified plan."""
+    value, canonical, plan_document = _decode_publication(document)
+    source = value.plan if plan_document == source_document else decode_draft(source_document)
+    return value, canonical, source
+
+
+def _decode_publication(document):
     def unique(pairs):
         result = {}
         for key, value in pairs:
@@ -673,17 +685,18 @@ def decode_publication_with_canonical(document):
         if type(document) is not str:
             raise PublicationError("A publication document must be JSON text.")
         raw = json.loads(document, object_pairs_hook=unique, parse_constant=reject)
+        plan, plan_document = decode_draft_with_canonical(raw["plan"])
         value = PublicationRevision(PublicationId(raw["identity"]), raw["version"], DraftSource(*raw["source"]),
-                                     decode_draft(raw["plan"]), raw["status"], raw["operation"], raw["command"], raw["reason"],
+                                     plan, raw["status"], raw["operation"], raw["command"], raw["reason"],
                                      tuple(ApprovalEvidence(key(item[0]), *item[1:]) for item in raw["approvals"]),
                                      None if raw["restoredFrom"] is None else (raw["restoredFrom"][0], key(raw["restoredFrom"][1])),
                                      None if raw["rebuiltFrom"] is None else RebuildSource(*raw["rebuiltFrom"]),
                                      tuple(DraftReturnTransfer(DraftSource(*item[0]), *item[1:5], key(item[5]), *item[6:])
                                            for item in raw.get("draftReturns", [])))
         validate_publication(value)
-        canonical = _json(_payload(value))
+        canonical = _json(_payload(value, plan_document))
         if canonical != _json(raw):
             raise PublicationError("Publication contains noncanonical or unknown fields.")
-        return value, canonical
+        return value, canonical, plan_document
     except (ValueError, TypeError, KeyError, IndexError, AttributeError, OverflowError, RecursionError) as error:
         raise PublicationError("The saved publication is invalid; it cannot be replaced with defaults.") from error

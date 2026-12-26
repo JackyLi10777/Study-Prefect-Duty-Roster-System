@@ -245,8 +245,8 @@ export default {
     this.bindSocket();
     if (this.noticeRequested) this.$nextTick(() => {
       const context = this.$el.querySelector('[data-testid="trial-notice-duty-context"]');
-      context?.scrollIntoView({block: 'start'});
-      context?.focus({preventScroll: true});
+      context?.scrollIntoView({block: 'nearest'});
+      context?.querySelector('h2')?.focus({preventScroll: true});
     });
   },
   beforeUnmount() {this.dispose(); this.invalidatePresentation('DISPOSED');},
@@ -428,7 +428,7 @@ export default {
       this.selectDutyView('list');
       this.$nextTick(() => {
         const origin = Array.from(this.$el.querySelectorAll('[data-testid="notice-duty-calendar"]')).find(button => button.dataset.seat === this.noticeSeat);
-        (origin || this.$el.querySelector('[data-testid="trial-notice-duty-context"]'))?.focus();
+        (origin || this.$el.querySelector('[data-testid="trial-notice-duty-context"] h2'))?.focus();
       });
     },
     moveMonth(delta) {
@@ -753,9 +753,12 @@ export default {
       h('div', {class: 'member-task-grid'}, [
       s.joiningMessage && !this.noticeRequested ? null : h('div', {class: 'member-task-main'}, [
       ...(state === 'ok' ? this.retainedNotes.map(note => this.originalNote(note, true)) : []),
-      this.noticeRequested ? h('section', {class: 'trial-notice-context', tabindex: '-1', 'data-testid': 'trial-notice-duty-context'}, [
-        h('h2', l.relatedDuty),
-        state === 'ok' && this.notice?.version ? p(`${dutyPeriodText(this.notice.dates, this.labels.locale).replaceAll(' · ', '\n')}\n${l.version} v${this.notice.version}`, {'data-testid': 'notice-duty-version', style: 'white-space: pre-line'}) : null,
+      this.noticeRequested ? h('section', {class: 'trial-notice-context', 'data-testid': 'trial-notice-duty-context'}, [
+        h('h2', {tabindex: '-1'}, l.relatedDuty),
+        state === 'ok' && this.notice?.version ? p([
+          ...dutyPeriodText(this.notice.dates, l.locale).split(' · ').map(part => h('span', part)),
+          h('span', `${l.version} v${this.notice.version}`),
+        ], {class: 'member-notice-period', 'data-testid': 'notice-duty-version'}) : null,
         state === 'ok' && this.notice?.status === 'assigned' ? null : p(noticeChecking ? l.checking
           : state !== 'ok' ? l.relatedFailed : ({empty: l.relatedEmpty, withdrawn: l.relatedWithdrawn,
           unavailable: l.relatedUnavailable})[this.notice?.status] || l.relatedFailed, {role: 'status', 'data-testid': 'notice-duty-status'}),
@@ -783,19 +786,23 @@ export default {
               h('span', {class: 'member-duty-hours'}, d.serviceStart + '–' + d.serviceEnd)]),
           ]),
           h('span', {class: 'member-duty-place'}, [
-            h('span', `${serviceLabel(d, s.posts, this.labels.locale)}${this.noticeRequested ? ' · ' + l.calendarSeat + ' ' + d.seatIndex : ''} · ${d.room || '—'}`),
+            h('span', `${serviceLabel(d, s.posts, this.labels.locale)} · ${d.room || '—'}${this.noticeRequested ? ' · ' + l.calendarSeat + ' ' + d.seatIndex : ''}`),
             sameRoster(d, noticeRoster) ? null : h('span', {class: 'member-live-muted'}, `${l.version} v${d.version}`),
           ]),
         ]);
-        const offerChange = state === 'ok' && d.canSwap && !d.reservation && !this.noticeRequested && !this.presentation;
+        const offerChange = state === 'ok' && d.canSwap && !d.reservation && !this.presentation;
         const actions = this.dutyActions(d);
         return h('article', {key: d.scheduleId + d.seat, 'data-testid': 'member-duty', class: 'member-live-duty',
           'data-seat': d.seat, 'data-publication': d.scheduleId, 'data-notice-match': d.scheduleId === this.noticePublication ? 'true' : null}, [
           offerChange ? h('details', {class: 'member-change-options', 'data-testid': 'member-change-options'}, [
             h('summary', [whenAndWhere, h('span', {class: 'member-change-label'}, l.changeDuty)]), actions,
           ]) : whenAndWhere,
-          this.noticeRequested ? button(l.viewCalendarDay, () => this.viewDutyDate(d), {'data-testid': 'notice-duty-calendar', 'data-seat': d.seat, 'aria-label': `${l.viewCalendarDay} · ${dutyDateText(d.date, this.labels.locale)} · ${d.serviceStart}`}) : null,
-          this.concernButton(d),
+          this.noticeRequested ? h('div', {class: 'member-notice-links'}, [
+            button(l.viewCalendarDay, () => this.viewDutyDate(d), {class: 'member-duty-help-link',
+              'data-testid': 'notice-duty-calendar', 'data-seat': d.seat,
+              'aria-label': `${l.viewCalendarDay} · ${dutyDateText(d.date, l.locale)} · ${d.serviceStart}`}),
+            this.concernButton(d),
+          ]) : this.concernButton(d),
           dutyException(d, l),
           ...externalDutyMessages(d, l, p),
           offerChange ? null : actions,
