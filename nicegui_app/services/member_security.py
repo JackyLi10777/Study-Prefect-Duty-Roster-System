@@ -6,7 +6,7 @@ import json
 import re
 from sqlalchemy import select, func, false
 from nicegui_app.member_identity import new_login_email, member_subject
-from nicegui_app.persistence.models import (MemberAccountRecord, LoginIdentityRecord, TeamMembershipRecord,
+from nicegui_app.persistence.models import (MemberAccountRecord, LoginIdentityRecord, LoginTransferRecord, TeamMembershipRecord,
     IdentitySecurityEventRecord, PersonNoticeRecord, PersonRecord, MemberEmailRecord, PersonMergeRecord, TeacherReaderRecord)
 from nicegui_app.services.member_authorization import fresh_login_not_before, resolve_actor, member_business_time
 from nicegui_app.services.workflow_types import WorkflowConflictError
@@ -25,6 +25,14 @@ def record_event(session, workflow, *, command_id, actor, target, kind, evidence
 
 
 _PAGE_SIZE = 20
+
+
+def current_study_class(day):
+    """Class for this person today. A gap or overlapping memberships have no single answer."""
+    term = TeamMembershipRecord
+    return select(func.max(term.class_name)).where(
+        term.person_id == PersonRecord.id, term.team_id == "study_prefects", term.active.is_(True),
+        term.starts_on <= day, term.ends_before > day).having(func.count() == 1).scalar_subquery()
 
 
 def _page_window(session, statement, requested):
@@ -94,8 +102,10 @@ class MemberSecurity:
         if type(page) is not int or page < 1 or type(query) is not str or len(query) > 120 or type(with_page) is not bool:
             raise ValueError("Invalid account search.")
         with self._admin_read() as session:
+            current_class = current_study_class(member_business_time(session).membership_date)
             stmt = select(MemberAccountRecord.id, MemberAccountRecord.prefect_id, PersonRecord.name_zh,
-                MemberAccountRecord.status, MemberAccountRecord.version).join(PersonRecord, PersonRecord.id == MemberAccountRecord.prefect_id)
+                MemberAccountRecord.status, MemberAccountRecord.version, current_class).join(
+                PersonRecord, PersonRecord.id == MemberAccountRecord.prefect_id)
             if query.strip():
                 stmt = stmt.where(PersonRecord.name_zh.contains(query.strip(), autoescape=True))
             stmt = stmt.order_by(PersonRecord.name_zh, PersonRecord.id, MemberAccountRecord.id)
@@ -105,8 +115,9 @@ class MemberSecurity:
                 if page > 2**31 - 1:
                     return []
                 stmt = stmt.offset((page - 1) * _PAGE_SIZE).limit(_PAGE_SIZE)
-            items = [dict(id=account, personId=person, name=name, status=status, version=version)
-                     for account, person, name, status, version in session.execute(stmt)]
+            items = [dict(id=account, personId=person, name=name, status=status, version=version,
+                          className=(current or "").strip())
+                     for account, person, name, status, version, current in session.execute(stmt)]
             return {**window, "items": items} if with_page else items
 
     def account_events(self, target_id, *, page=1, kind=None, reference=None, through_sequence=None):
@@ -164,13 +175,26 @@ class MemberSecurity:
             if account is None:
                 raise WorkflowConflictError("Select an existing account.")
             person = session.get(PersonRecord, account.prefect_id)
-            rows = session.scalars(select(LoginIdentityRecord).where(LoginIdentityRecord.account_id == account.id)
-                .order_by(LoginIdentityRecord.id)).all()
+            from nicegui_app.services.member_directory_guard import would_leave_head_gap
+            logins = session.execute(select(LoginIdentityRecord, LoginTransferRecord.status).outerjoin(
+                LoginTransferRecord, LoginTransferRecord.login_id == LoginIdentityRecord.id).where(
+                LoginIdentityRecord.account_id == account.id).order_by(LoginIdentityRecord.id)).all()
+            rows = [row for row, _ in logins]
+            keep_access = (account.authority == "head" and account.status == "active"
+                           and would_leave_head_gap(session, suspended={account.id}))
             return {"id": account.id, "personId": person.id, "name": person.name_zh,
-                "status": account.status, "version": account.version,
+                "status": account.status, "version": account.version, "requiresHandover": keep_access,
                 "pendingHead": next(iter(self._pending_head_terms(session, account, rows)), None),
                 "logins": [{"id": row.id, "email": row.email, "enabled": row.enabled,
-                    "bound": row.bound, "verified": row.verified_at is not None} for row in rows]}
+                    "bound": row.bound, "verified": row.verified_at is not None,
+                    "canEnable": row.bound and not row.enabled and transfer != "pending",
+                    "canDisable": row.bound and row.enabled and (
+                        not keep_access or self._another_verified_login(rows, row.id))}
+                    for row, transfer in logins]}
+
+    @staticmethod
+    def _another_verified_login(logins, login_id):
+        return any(row.id != login_id and row.enabled and row.bound and row.verified_at for row in logins)
 
     def _preview(self, session, principal, target_id, action, *, expected_version, login_id=None, email=None):
         actor = resolve_actor(session, principal, system_admin=True, require_team=False)
@@ -198,8 +222,7 @@ class MemberSecurity:
         if normalized is not None and session.scalar(select(TeacherReaderRecord.id).where(
                 TeacherReaderRecord.email == normalized, TeacherReaderRecord.person_id != target.prefect_id)) is not None:
             raise WorkflowConflictError('This email is reserved for another prepared reader identity.')
-        if action == "suspend" or (action == "disable_login" and not any(
-                row.id != login_id and row.enabled and row.bound and row.verified_at for row in logins)):
+        if action == "suspend" or (action == "disable_login" and not self._another_verified_login(logins, login_id)):
             from nicegui_app.services.member_directory_guard import preserve_last_head
             preserve_last_head(session, suspended={target.id})
         session_logins = []

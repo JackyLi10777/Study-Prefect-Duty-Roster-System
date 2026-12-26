@@ -101,7 +101,12 @@ async def identity_correction_page():
         def people_labels(extra=()):
             names = {key: row['name'] for key, row in state['people'].items()}
             names.update({side['person']['id']: side['person']['name_zh'] for side in extra if side})
-            return person_options((identity, name, '') for identity, name in names.items())
+            def detail(identity):
+                row = state["people"].get(identity, {})
+                if not row.get("namesake"):
+                    return ""
+                return " · ".join(filter(None, (row["className"], row["nameEn"])))
+            return person_options((identity, name, detail(identity)) for identity, name in names.items())
         status = ui.label().props("role=status aria-live=polite tabindex=-1 data-testid=correction-status").style("overflow-wrap:anywhere")
 
         def terminal():
@@ -113,21 +118,27 @@ async def identity_correction_page():
         def sync():
             if not mutation.alive():
                 return
-            locked = state["busy"] or mutation.busy or mutation.unresolved()
+            locked = state["busy"] or mutation.navigation_locked()
             for control in page_controls():
                 if not control.is_deleted:
                     control.set_enabled(not locked)
             pager.set_enabled(not locked)
             submit.set_enabled(bool(not locked and not mutation.blocked() and state["review"] and not state["review"]["blockers"] and confirm.value))
 
-        mutation = AccountMutation(protected, status, test_id="correction",
-            describe=lambda result: L("更正已生效，通知已記錄。", "Correction applied; notification recorded.")+f" v{result['version']} · "+backup_label(result,L("備份已核對","Backup verified"),L("備份待修復","Backup repair pending")),
+        mutation = AccountMutation(protected, status, test_id="correction", concise=True, retry_backup=True,
+            describe=lambda result: L("更正已生效，通知已記錄。", "Correction applied; notification recorded.")+f" v{result['version']}"
+                + ("" if result["backupStatus"] == "pending" else " · "+backup_label(result,L("備份已核對","Backup verified"),"")),
             validator=correction_receipt_matches, on_terminal=terminal, on_idle=sync)
 
 
         def invalidate_review():
             if not mutation.alive() or mutation.busy or mutation.unresolved():
                 return
+            if mutation.settled_receipt and not mutation.blocked():
+                mutation.settled_receipt = None
+                mutation.note("")
+            elif state["review"]:
+                mutation.note("")
             state.update(review=None, command=None)
             state["generation"] += 1
             confirm.set_value(False)
@@ -226,7 +237,7 @@ async def identity_correction_page():
                 selected = {key: value for key, value in state["people"].items() if key in {person.value, target.value}}
                 state["people"] = {**selected, **{row["id"]: row for row in rows}}
                 previous_row = selected.get(person.value)
-                if previous_row and previous_row != state["people"][person.value]:
+                if previous_row and any(state["people"][key] != row for key, row in selected.items()):
                     current = state["people"][person.value]
                     if name_zh.value == previous_row["name"]:
                         name_zh.set_value(current["name"])
@@ -335,19 +346,30 @@ async def identity_correction_page():
             state["busy"] = True
             sync()
             async def presented(result):
-                if not mutation.alive() or generation != state["generation"]:
+                if not mutation.alive() or generation != state["generation"] or command != state["command"]:
+                    return
+                rows = await run.io_bound(lambda: service.corrected_people(result["personId"], result["targetId"]))
+                if not mutation.alive() or generation != state["generation"] or command != state["command"]:
+                    return
+                row = rows[result["personId"]]
+                if row["version"] < result["version"]:
+                    raise ValueError("Identity correction readback regressed")
+                state["people"].update(rows)
+                options = people_labels()
+                person.set_options(options)
+                target.set_options(options)
+                confirm.set_value(False)
+                if captured["action"] == "correct_name":
+                    name_zh.set_value(row["name"])
+                    name_en.set_value(row["nameEn"] or "")
+                await ui.run_javascript("document.querySelector('[data-testid=correction-status]')?.focus()")
+                if not mutation.alive() or mutation.pending_backup():
                     return
                 state.update(review=None, command=None)
-                confirm.set_value(False)
-                row = state["people"][captured["personId"]]
-                row["version"] = result["version"]
-                if captured["action"] == "correct_name":
-                    names = captured["values"]
-                    row.update(name=names["nameZh"].strip(), nameEn=(names["nameEn"] or "").strip() or None)
-                    options = people_labels()
-                    person.set_options(options)
-                    target.set_options(options)
-                await ui.run_javascript("document.querySelector('[data-testid=correction-status]')?.focus()")
+                reason.set_value("")
+                evidence.clear()
+                mutation.projection_loaded()
+                ui.run_javascript("document.body.dataset.syFormDirty = 'false'")
             try:
                 await mutation.submit(service.apply, (captured["personId"], captured["action"]),
                     dict(expected_version=captured["before"]["person"]["version"], values=captured["values"],

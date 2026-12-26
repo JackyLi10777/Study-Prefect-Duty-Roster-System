@@ -441,14 +441,14 @@ Reasons are optional for team management actions. If you submit your own request
 
 1. 在側欄開啟「系統管理」。帳戶及老師閱表權限可直接管理。其他工作在側欄按用途分組。
 2. **新機交接**　展開「新任 Head 在新機安裝」，將英文指令貼給新機上的 AI Agent。新站從空白開始。請校方安排登入並核實身份。
-3. **在同一網站接任**　在「新學年隊籍」核對接任人的 Head 任期。請接任人用自己的學校電郵登入。在「管理帳戶與登入權限」核對姓名及電郵。如有「核實 Head 身份」，核對任期後確認。交接日請接任人重新登入，開啟「Head 工作台」及「系統管理」。請保留現任 Head 的登入，直至接任人可以接手。
+3. **在同一網站接任**　在「新學年隊籍」核對接任人的 Head 任期。請接任人用自己的學校電郵登入。在「管理帳戶與登入權限」按「列出帳戶」或搜尋姓名，選擇接任人。如有「核實 Head 身份」，按「核對變更」，核對姓名、電郵及任期後確認。交接日請接任人重新登入，開啟「Head 工作台」及「系統管理」。請保留現任 Head 的登入，直至接任人可以接手。
 4. **補當值豁免**　在「當值例外」開啟「補當值豁免審核」，按原代崗日期及姓名選擇安排。按「核對影響」，勾選確認後按「確認行政豁免」。原因可選填，正式更表維持原狀。
 5. 如收據顯示「備份待修復」，操作已提交。請保留收據，交由維護人員處理，毋須再次提交。""",
         """**The current Head can manage accounts and data across the site.** Access ends automatically with the Head term.
 
 1. Open **System administration** from the sidebar. Manage accounts and teacher roster access here. Other tasks are grouped in the sidebar.
 2. **New PC**　Open **Set up a new Head’s PC** and paste the prompt into the AI agent on that computer. Start with an empty site and arrange school sign-in and identity checks.
-3. **On the same site**　Check the incoming Head’s term in **New school-year membership**. Ask them to sign in with their school email. Check their name and email in **Manage accounts and sign-in**. If **Verify Head identity** appears, check the dates and confirm. On handover day, ask the incoming Head to sign in again and open **Head workbench** and **System administration**. Keep the outgoing Head’s login enabled until the successor can take over.
+3. **On the same site**　Check the incoming Head’s term in **New school-year membership**. Ask them to sign in with their school email. In **Manage accounts and sign-in**, choose **List accounts** or search by name. Select the incoming Head. If **Verify Head identity** is available, choose it, then **Review change**. Check their name, email and term before confirming. On handover day, ask the incoming Head to sign in again and open **Head workbench** and **System administration**. Keep the outgoing Head’s login enabled until the successor can take over.
 4. **Return duty waiver**　Open **Obligation exceptions** under **Duty exceptions**. Choose the arrangement by date and name. Select **Review impact**, tick the confirmation box and select **Confirm administrative waiver**. The reason is optional. Published duties stay unchanged.
 5. **Backup repair pending** means the change was saved. Keep the receipt and ask for maintenance support. No further submission is needed.""")),
 )

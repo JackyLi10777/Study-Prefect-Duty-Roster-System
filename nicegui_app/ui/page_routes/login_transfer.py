@@ -40,7 +40,7 @@ async def login_transfer_page():
         choices = {row["id"]: row for row in accounts}
 
         def account_names():
-            return person_options((key, row["name"], "") for key, row in choices.items())
+            return person_options((key, row["name"], row["className"]) for key, row in choices.items())
 
         labels = account_names()
 
@@ -51,7 +51,7 @@ async def login_transfer_page():
         def sync():
             if not mutation.alive() or state["loading"]:
                 return
-            locked = state["busy"] or mutation.busy or mutation.unresolved()
+            locked = state["busy"] or mutation.navigation_locked()
             for control in controls:
                 if not control.is_deleted:
                     control.set_enabled(not locked)
@@ -68,6 +68,9 @@ async def login_transfer_page():
         def changed():
             if state["loading"] or not mutation.alive():
                 return
+            if mutation.settled_receipt and not mutation.blocked():
+                mutation.settled_receipt = None
+                status.props(remove="data-receipt-state")
             state.update(review=None, command=None)
             state["generation"] += 1
             consent.set_value(False)
@@ -80,7 +83,7 @@ async def login_transfer_page():
             sync()
 
         async def search(page=1):
-            if not mutation.alive() or state["busy"] or mutation.busy or mutation.unresolved():
+            if not mutation.alive() or state["busy"] or mutation.navigation_locked():
                 return
             state["searchGeneration"] += 1
             generation, term = state["searchGeneration"], query.value or ""
@@ -88,7 +91,7 @@ async def login_transfer_page():
                 window = await run.io_bound(lambda: security.accounts(query=term, page=page, with_page=True))
                 rows = window["items"]
                 if (not mutation.alive() or generation != state["searchGeneration"]
-                        or (query.value or "") != term or mutation.busy or mutation.unresolved()):
+                        or (query.value or "") != term or mutation.navigation_locked()):
                     return
                 selected = {key: value for key, value in choices.items() if key in (source.value, target.value)}
                 choices.clear()
@@ -113,7 +116,7 @@ async def login_transfer_page():
         async def select_source():
             if state["loading"] or not mutation.alive():
                 return
-            if state["busy"] or mutation.busy or mutation.unresolved():
+            if state["busy"] or mutation.navigation_locked():
                 mutation.note("")
                 return
             changed()
@@ -171,7 +174,7 @@ async def login_transfer_page():
                           if destination["currentHead"] else L("成員", "Member")]
                 if any(grant == "teacher_attendance_exception" and enabled for grant, _, enabled in destination["grants"]):
                     rights.append(L("老師出席例外處理", "Teacher attendance exceptions"))
-                ui_summary.set_text(f"{labels[source_id]} → {labels[target_id]} · " +
+                ui_summary.set_text(f"{labels[source_id]} → {labels[target_id]}\n{logins.options[login_id]}\n" +
                     L("目的帳戶權限", "Destination permissions") + " · " + L("、", ", ").join(rights))
                 account_identifiers.set_text(L("原帳戶 ", "Source ") + choices[source_id]["personId"] + "\n" +
                     L("目的帳戶 ", "Destination ") + choices[target_id]["personId"])
@@ -202,8 +205,10 @@ async def login_transfer_page():
                         result.focus({preventScroll: true});
                         const rect = result.getBoundingClientRect();
                         const top = document.querySelector('.trial-global-bar')?.getBoundingClientRect().bottom || 0;
-                        if (rect.top < top || rect.bottom > innerHeight)
-                            result.scrollIntoView({block: 'center', behavior: 'instant'});
+                        const submit = document.querySelector('[data-testid="transfer-submit"]');
+                        if (rect.top < top || rect.bottom > innerHeight
+                                || (submit?.getClientRects().length && submit.getBoundingClientRect().bottom > innerHeight))
+                            result.scrollIntoView({block: 'start', behavior: 'instant'});
                     })''')
 
         async def apply():
@@ -235,11 +240,18 @@ async def login_transfer_page():
                 state["loading"] = True
                 try:
                     if source.value == data["id"]:
-                        logins.set_options({row["id"]: row["email"] for row in data["logins"] if row["bound"] and row["verified"]}, value=None)
+                        available = {row["id"]: row["email"] for row in data["logins"] if row["bound"] and row["verified"]}
+                        # A matching preparation can be cancelled here after a fresh review.
+                        keep = (result["status"] == "pending" and data["version"] == captured["source"]["version"] + 1
+                                and result["loginId"] in available)
+                        logins.set_options(available, value=result["loginId"] if keep else None)
+                    action.set_value(None)
+                    reason.set_value("")
                     consent.set_value(False)
                 finally:
                     state["loading"] = False
                 mutation.projection_loaded()
+                ui.run_javascript("document.body.dataset.syFormDirty = 'false'")
             try:
                 await mutation.submit(service.apply, (captured["loginId"], captured["destination"]["id"]),
                     dict(fingerprint=captured["fingerprint"], confirmed=True, command_id=command,
@@ -257,21 +269,21 @@ async def login_transfer_page():
         pager = ChoicePager(search, account_page["page"] < account_page["pages"])
         with ui.row().classes("sy-transfer-fields w-full gap-3"):
             source = ui.select(labels, label=L("原帳戶", "Source account"), with_input=True, on_change=select_source).classes("sy-choice-wrap w-full").props("data-testid=transfer-source data-sy-browse-only", remove="hide-selected fill-input")
-            logins = ui.select({}, label=L("已驗證登入", "Verified login"), on_change=changed).classes("w-full").props("data-testid=transfer-login data-sy-browse-only")
+            logins = ui.select({}, label=L("已驗證登入", "Verified login"), on_change=changed).classes("sy-choice-wrap w-full").props("data-testid=transfer-login data-sy-browse-only")
             target = ui.select(labels, label=L("目的帳戶", "Destination account"), with_input=True, on_change=changed).classes("sy-choice-wrap w-full").props("data-testid=transfer-target", remove="hide-selected fill-input")
         action = ui.radio({"prepare": L("準備轉移", "Prepare transfer"), "cancel": L("取消待處理轉移", "Cancel pending transfer")}, on_change=changed)
         reason = ui.textarea(L("原因（選填）", "Reason (optional)"), on_change=changed).classes("w-full").props("autogrow rows=2 maxlength=2000")
         review_button = ui.button(L("核對轉移", "Review transfer"), on_click=preview).props("outline data-testid=transfer-review")
-        status = ui.label().props("role=status aria-live=polite tabindex=-1 data-testid=transfer-status").style("overflow-wrap:anywhere")
-        mutation = AccountMutation(protected, status, test_id="transfer",
+        status = ui.label().props("role=status aria-live=polite tabindex=-1 data-testid=transfer-status").style("white-space:pre-line;overflow-wrap:anywhere")
+        mutation = AccountMutation(protected, status, test_id="transfer", concise=True, retry_backup=True,
             describe=lambda result: (L("已取消；登入仍停用。", "Cancelled; login remains disabled.")
                 if result["status"] == "cancelled" else L("轉移已準備，尚未轉移綁定。持有人可重新驗證的時間為 ",
                 "Transfer prepared, binding not yet moved. The holder can verify again from ")
                 + history_time_text(datetime.fromtimestamp(result["verificationNotBefore"], timezone.utc), seconds=True))
-                + " · " + backup_label(result, L("備份已核對", "Backup verified"), L("備份待修復", "Backup repair pending")),
+                + ("" if result["backupStatus"] == "pending" else "\n" + backup_label(result, L("備份已核對", "Backup verified"), "")),
             describe_details=lambda result: L("指令編號 ", "Command ID ") + result["commandId"],
             validator=transfer_receipt_matches, on_terminal=terminal, receipt_feedback=True, on_idle=lambda: sync())
-        ui_summary = ui.label().style("overflow-wrap:anywhere")
+        ui_summary = ui.label().style("white-space:pre-line;overflow-wrap:anywhere").props("data-testid=transfer-summary")
         with ui.expansion(L("核對兩人的識別碼", "Check both person IDs")).classes("w-full") as account_details:
             account_identifiers = ui.label().classes("whitespace-pre-wrap text-sm").style("overflow-wrap:anywhere")
         account_details.set_visibility(False)
