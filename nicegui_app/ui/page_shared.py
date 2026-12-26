@@ -17,7 +17,8 @@ from nicegui import app, context, events, run, ui
 from roster_core.assist_seats import AssistOwnershipError
 
 from nicegui_app.contact import FEEDBACK_EMAIL, FEEDBACK_MAILTO_URL, GITHUB_REPOSITORY_URL
-from nicegui_app.runtime import get_workflow
+from nicegui_app.access_context import AccessMode
+from nicegui_app.runtime import current_page_context, get_workflow
 from nicegui_app.observability import (
     new_operation_reference,
     record_operator_event,
@@ -201,18 +202,17 @@ def _release_operation_after_task_settles(
         release_durable_operation(operation_state)
 
 
-def _show_committed_without_backup(reference: str, *, recovery_required: bool = False) -> None:
-    """Explain a committed write accurately and give two safe recovery paths."""
-    title = (
-        t("committed_recovery_lock_title")
-        if recovery_required
-        else t("committed_without_backup_title")
-    )
-    body = (
-        t("committed_recovery_lock_body")
-        if recovery_required
-        else t("committed_without_backup_body")
-    )
+def _show_committed_without_backup(reference: str) -> None:
+    """Keep the committed result visible within the user's existing access."""
+    member = current_page_context().principal.mode is AccessMode.MEMBER
+    recovery_required = not member and get_workflow().maintenance_status().recovery_required
+    title = t("committed_recovery_lock_title" if recovery_required else "committed_without_backup_title")
+    if member:
+        body = t("committed_member_backup_body")
+    elif recovery_required:
+        body = t("committed_recovery_lock_body")
+    else:
+        body = t("committed_without_backup_body")
     with semantic_dialog(
         title=title,
         description=body,
@@ -233,7 +233,7 @@ def _show_committed_without_backup(reference: str, *, recovery_required: bool = 
                     icon="menu_book",
                     on_click=lambda: (dialog.close(), navigate_to("/guide")),
                 ).props("data-testid=partial-recovery-guide-action")
-            else:
+            elif not member:
                 ui.button(
                     t("open_backup_settings"),
                     icon="settings_backup_restore",
@@ -375,13 +375,12 @@ async def _run_with_progress(
                                 else:
                                     ui.icon(icon).classes("sy-progress-dialog-icon-work")
                                 ui.icon("task_alt").classes("sy-progress-dialog-icon-success")
-                            status = ui.label(t(working_key)).classes(
+                            status = ui.label(t("progress_keep_open")).classes(
                                 "sy-progress-dialog-status"
                             ).props("aria-live=polite")
                         progress = ui.linear_progress(show_value=False, color="primary").classes("w-full mt-4").props(
                             f'indeterminate aria-label="{attr(t("progress_indeterminate"))}"'
                         )
-                        ui.label(t("progress_keep_open")).classes("sy-progress-dialog-note mt-3")
 
                 _delete_dialog_after_close(dialog, lifetime_owner=progress_owner)
                 dialog.open()
@@ -394,10 +393,7 @@ async def _run_with_progress(
         if feedback is None:
             emit_interface_feedback("attention")
         play_interface_sound("warning", event_id=reference)
-        _show_committed_without_backup(
-            reference,
-            recovery_required=get_workflow().maintenance_status().recovery_required,
-        )
+        _show_committed_without_backup(reference)
         return _OPERATION_FAILED
     except WorkflowConflictError as error:
         if dialog is not None:
