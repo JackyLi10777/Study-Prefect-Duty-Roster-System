@@ -210,9 +210,11 @@ class DemoRegistry:
             if self._halted.is_set():
                 raise DemoUnavailable("Demo is stopped for this application boot.")
             prior = self._contexts.get(self._owners.get(owner))
-            if prior is not None:
-                if prior.stopped:
+            if prior is not None and prior.stopped:
+                self._purge(prior)
+                if not prior.cleanup_complete:
                     raise DemoCleanupPending("Previous context cleanup is incomplete.")
+            elif prior is not None:
                 if prior.client_id != client_id:
                     raise DemoTakeoverRequired(prior.identity, prior.generation)
                 return self._issue(prior)
@@ -585,10 +587,12 @@ class DemoRegistry:
             directory = physical_path(workspace.directory)
             if directory.parent != self.boot_root or directory.name != workspace.identity:
                 raise DemoUnavailable("Demo cleanup target escaped ownership.")
+            original = directory.stat()
             marker = physical_path(directory / _CONTEXT_MARKER)
             if not marker.is_file() or marker.stat().st_size > 1024:
                 raise DemoUnavailable("Demo cleanup marker is unavailable.")
-            value = json.loads(marker.read_text(encoding="utf-8"))
+            marker_bytes = marker.read_bytes()
+            value = json.loads(marker_bytes.decode("utf-8"))
             if value != {"schema": 1, "boot": self.boot_id, "context": workspace.identity,
                     "ownerDigest": hashlib.sha256(workspace.owner.encode()).hexdigest(), "synthetic": True}:
                 raise DemoUnavailable("Demo cleanup ownership evidence changed.")
@@ -606,12 +610,21 @@ class DemoRegistry:
                     directories.append(p)
                     continue
                 raise DemoUnavailable("Unknown Demo artifact retained; cleanup refused.")
+            # A transient sharing violation must leave ownership verifiable on retry.
             for p in entries:
-                if p not in directories:
+                if p != marker and p not in directories:
                     p.unlink()
             for p in directories:
                 p.rmdir()
-            directory.rmdir()
+            marker.unlink()
+            try:
+                directory.rmdir()
+            except OSError:
+                # Restore proof only in the same empty directory, never over another file.
+                if os.path.samestat(original, physical_path(directory).stat()) and not any(directory.iterdir()):
+                    with marker.open("xb") as stream:
+                        stream.write(marker_bytes)
+                raise
             workspace.cleanup_complete = True
             self._contexts.pop(workspace.identity, None)
             if self._owners.get(workspace.owner) == workspace.identity:
