@@ -40,26 +40,48 @@ def available_for_transfer(person, duty):
 def _matching_limits(scopes, people):
     """Bind only overlapping restrictions, without sharing their identifiers or reasons."""
     if not scopes:
-        return []
+        return {}
     members = {person.id: person for person in people}
-    return sorted(hashlib.sha256(encoded([scope, rule.request_id]).encode()).hexdigest()
-        for scope in scopes if (person := members.get(scope["personId"])) is not None
-        for rule in matching_restrictions(person, date.fromisoformat(scope["date"]), scope["post"],
-                                          scope["serviceStart"], scope["serviceEnd"]))
+    evidence = {}
+    for scope in scopes:
+        person = members.get(scope["personId"])
+        if person is None:
+            continue
+        day = date.fromisoformat(scope["date"])
+        for rule in matching_restrictions(person, day, scope["post"], scope["serviceStart"], scope["serviceEnd"]):
+            evidence[hashlib.sha256(encoded([scope, rule.request_id]).encode()).hexdigest()] = None
+        # An approved day change is independent of overlapping intervals. Bind the
+        # effective decision, not every edit to this person's availability.
+        for decision in person.dated_availability or ():
+            if decision.duty_date == day and not decision.allowed and not decision.blocker and decision.command_id:
+                key = encoded([scope, "whole-day", decision.command_id])
+                evidence[hashlib.sha256(key.encode()).hexdigest()] = decision.sequence
+    return evidence
 
 
 def reviewed_exceptions(scopes, people):
-    evidence = _matching_limits(scopes, people)
+    evidence = sorted(_matching_limits(scopes, people))
     return {"oneOffRequested": scopes, **({"oneOffLimits": evidence} if evidence else {})}
 
 
-def check_reviewed_exceptions(document, people, *, schedule_id=None):
+def check_reviewed_exceptions(document, people, *, session=None, request_id=None, schedule_id=None):
     """A new restriction needs new consent. Removing an old one does not widen the duty."""
     scopes = document.get("oneOffRequested", ())
     if schedule_id is not None:
         scopes = [scope for scope in scopes if scope["scheduleId"] == schedule_id]
-    if set(_matching_limits(scopes, people)).difference(document.get("oneOffLimits", ())):
-        raise WorkflowConflictError("A newly approved duty restriction needs fresh consent.")
+    reviewed = set(document.get("oneOffLimits", ()))
+    missing = {sequence for key, sequence in _matching_limits(scopes, people).items() if key not in reviewed}
+    if not missing:
+        return
+    # Older proposals bound the exact duty and intervals, but omitted day hashes.
+    # Only the winning day entries committed before submission can be grandfathered.
+    if None not in missing and session is not None and request_id:
+        from nicegui_app.persistence.models import AvailabilityChangeRecord, MemberExchangeRecord
+        request = session.get(MemberExchangeRecord, request_id)
+        if request and all((row := session.get(AvailabilityChangeRecord, sequence)) is not None
+                           and row.committed_at < request.created_at for sequence in missing):
+            return
+    raise WorkflowConflictError("A newly approved duty restriction needs fresh consent.")
 
 
 def requested_weekdays(before, people):
@@ -180,7 +202,7 @@ def proposed_correction(workflow, session, request, current, document, *, comman
         or not available_for_transfer(available[item["personId"]], item)]
     if any(item not in requested for item in needed):
         raise WorkflowConflictError("A newly needed weekday exception was never included in this proposal.")
-    check_reviewed_exceptions(document, people)
+    check_reviewed_exceptions(document, people, session=session, request_id=request.id)
     granted = from_scopes(requested, schedule_id=request.schedule_id, source_version=current.version,
         request_id=request.id, proposal_digest=hashlib.sha256(encoded(document).encode()).hexdigest())
     changes = {seat(seat_value(item)): item["personId"] for item in document["after"]}

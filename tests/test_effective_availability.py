@@ -82,3 +82,42 @@ def test_whole_day_changes_do_not_revoke_approved_intervals():
     assert available_for_duty(current, NEXT, "study_room", "15:40", "17:00")
     restored = project(blocked, whole_day, resume)
     assert available_for_duty(restored, WED, "study_room", "15:40", "17:00")
+
+
+def test_a_new_whole_day_limit_needs_fresh_consent_only_on_that_date():
+    from nicegui_app.services.member_exchange_validation import check_reviewed_exceptions, reviewed_exceptions
+    from nicegui_app.services.workflow_types import WorkflowConflictError
+    from roster_core.effective_availability import DutyRestriction
+
+    person = Prefect("p", "測試", "F.4", "4A", PrefectRole.STUDY_PREFECT, frozenset({SchoolDay.WEDNESDAY}), 0)
+    lesson = AvailabilityChange("p", 2, False, 1, "lesson", "r", WED, WED,
+                                restriction=DutyRestriction("r", start="15:30", end="16:00"))
+
+    def members(*changes):
+        result = resolve((lesson, *changes))
+        return [replace(person, dated_availability=result.decisions, availability_fingerprint=result.fingerprint)]
+
+    scope = dict(personId="p", date=WED.isoformat(), post="study_room", serviceStart="15:40", serviceEnd="17:00")
+    consent = reviewed_exceptions([scope], members())
+    absence = AvailabilityChange("p", 2, False, 2, "absence", "day", WED, WED)
+    check_reviewed_exceptions(consent, members(replace(absence, start=NEXT, end=NEXT)))
+    with pytest.raises(WorkflowConflictError):
+        check_reviewed_exceptions(consent, members(absence))
+    current = members(absence)
+    check_reviewed_exceptions(reviewed_exceptions([scope], current), current)
+
+    # The legacy submission stored the lesson, but no hash for an existing day restriction.
+    from datetime import datetime, timedelta
+    from types import SimpleNamespace
+    from nicegui_app.persistence.models import AvailabilityChangeRecord, MemberExchangeRecord
+
+    then = datetime(2026, 9, 10, 13)
+    day_change = SimpleNamespace(committed_at=then - timedelta(minutes=1))
+    records = {(MemberExchangeRecord, "request"): SimpleNamespace(created_at=then),
+               (AvailabilityChangeRecord, 2): day_change}
+    session = SimpleNamespace(get=lambda model, key: records.get((model, key)))
+    check_reviewed_exceptions(consent, current, session=session, request_id="request")
+    for instant in (then, then + timedelta(minutes=1)):
+        day_change.committed_at = instant
+        with pytest.raises(WorkflowConflictError):
+            check_reviewed_exceptions(consent, current, session=session, request_id="request")

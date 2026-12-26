@@ -176,6 +176,13 @@ async def confirm_existing_return(identity: str):
         try:
             portal = get_member_portal()
             current = await run.io_bound(lambda: portal.reciprocal_obligation(identity))
+            if not mutation.alive():
+                return
+            if current.get("returnConfirmationClosed"):
+                ui.label(L("已過重新確認期限。請返回補當值詳情核對現有安排。",
+                           "The confirmation deadline has passed. Return to the duty details to check the current arrangement.")).props(
+                    "role=status data-testid=return-confirm-closed")
+                return
             preview, zone = await timed_proposal(portal, lambda: portal.preview_return_confirmation(identity, expected_version=current["version"]))
             if not mutation.alive():
                 return

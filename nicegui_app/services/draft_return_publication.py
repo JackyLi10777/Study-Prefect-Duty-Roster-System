@@ -96,7 +96,7 @@ def prepare(workflow, session, source, selected, *, people=None):
         if document["oneOffRequested"]:
             if people is None:  # Review-only path. Publication passes the inputs from its own transaction.
                 people, _, _ = workflow._publication_inputs(session, source.draft)
-            check_reviewed_exceptions(document, people)
+            check_reviewed_exceptions(document, people, session=session, request_id=request.id)
         transition = pending_transition(session, request, document, policy, timing)
         if timing["closed"] or transition:
             raise DraftReturnBoundaryConflict(source.schedule_id, "FINAL_CUTOFF" if timing["closed"] else transition)

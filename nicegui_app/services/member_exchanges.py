@@ -290,7 +290,7 @@ class MemberExchanges:
             "effectiveFinalDeadline": utc(request.final_deadline),
             "createdAt": utc(request.created_at), "updatedAt": utc(request.updated_at)}
 
-    def _read_output(self, request, account, timezone, session, stop, now):
+    def _read_output(self, request, account, timezone, session, stop, now, *, detail=False):
         result = self._output(request, account)
         result["proposal"] = display_proposal(self.workflow, session, result["proposal"])
         display = result["displayTime"] = exchange_deadlines(timezone, result, stop)
@@ -302,6 +302,16 @@ class MemberExchanges:
             elif ((request.final_deadline is not None and now >= request.final_deadline)
                   or (stop and now >= datetime.fromisoformat(stop.removesuffix("Z")))):
                 display["replyClosed"] = "cutoff"
+        if request.needs_recheck and request.status in ACTIVE and not display.get("replyClosed"):
+            # Avoid planning up to twenty publication changes on a list read.
+            if not detail:
+                result["recheck"] = "pending"
+            else:
+                from nicegui_app.services.member_exchange_jobs import recheck_pending
+                try:
+                    recheck_pending(self.workflow, session, request)
+                except (ValueError, WorkflowConflictError, PublicationError):
+                    result["recheck"] = "changed"
         return result
 
     def _request(self, session, identity, *, head=False, expected_version=None):
@@ -384,7 +394,7 @@ class MemberExchanges:
                         fresh_target = {"draftId": request.draft_id, "scheduleId": request.schedule_id}
             stop = session.scalar(select(recipient_stop_time()).where(
                 MemberExchangeRecord.id == identity)) if request.status == "WAITING_RECIPIENT" else None
-            return {**self._read_output(request, account, policy.timezone, session, stop, self.workflow._now()),
+            return {**self._read_output(request, account, policy.timezone, session, stop, self.workflow._now(), detail=True),
                 "administrativeExceptionAvailable": exception,
                 "administrativeRetirementAvailable": retire, "administrativeFreshTarget": fresh_target,
                 "restoration": restoration, "events": [{"version": item.version, "action": item.action,

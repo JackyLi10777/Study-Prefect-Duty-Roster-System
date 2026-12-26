@@ -3,10 +3,12 @@
 The existing maintenance fence supplies exclusivity. Missing person/command
 provenance is a review blocker; restore must never reconstruct an identity by name.
 """
+import json
 from sqlalchemy import select, text
+from nicegui_app.services.effective_availability import SCHEDULING_CHANGE
 from nicegui_app.persistence.backup_policy import validate_backup_frontier
 from nicegui_app.persistence.models import (MemberAccountRecord, LoginIdentityRecord, GlobalGrantRecord,
-    IdentitySecurityEventRecord, PersonNoticeRecord, OperationCommandRecord, PersonRecord,
+    IdentitySecurityEventRecord, PersonNoticeRecord, OperationCommandRecord, PersonRecord, AuditEventRecord,
     PersonCorrectionRecord, PersonMergeRecord, LoginTransferRecord, MemberEmailRecord,
     TeacherReaderRecord, TeacherReaderRevisionRecord, BackupObligationRecord, TeamMembershipRecord)
 from nicegui_app.services.workflow_types import WorkflowError
@@ -61,7 +63,12 @@ def capture_security(session):
     # A restore cannot unsend mail. Carry the irreversible intent and result
     # together with the existing security frontier, even for an older roster.
     commands = set(session.scalars(select(OperationCommandRecord.command_id).where(
-        OperationCommandRecord.operation_type.in_(('roster_mail_intent', 'roster_mail_result')))))
+        OperationCommandRecord.operation_type.in_(('roster_mail_intent', 'roster_mail_result', SCHEDULING_CHANGE)))))
+    # Keep the original Head authority and the pause/resume receipt together.
+    approvals = [_data(AuditEventRecord, row) for row in session.scalars(select(AuditEventRecord).where(
+        AuditEventRecord.event_type == SCHEDULING_CHANGE).order_by(AuditEventRecord.id))]
+    if approvals:
+        snapshot["scheduling_audits"] = approvals
     for model in SECURITY_MODELS:
         rows = [{column.name: getattr(record, column.name) for column in model.__table__.columns}
                 for record in session.scalars(select(model)).all()]
@@ -90,6 +97,39 @@ def capture_security(session):
     from nicegui_app.services.notification_delivery_recovery import freeze_smtp_restore
     freeze_smtp_restore(snapshot["delivery"], snapshot["delivery_attempts"], session.info["member_utc_clock"]())
     return snapshot
+
+
+def _preserve_scheduling(session, snapshot):
+    """Restore only this membership's Head instructions, never re-run the action."""
+    commands = {row["command_id"]: row for row in snapshot["commands"] if row["operation_type"] == SCHEDULING_CHANGE}
+    previous = set(session.scalars(select(OperationCommandRecord.command_id).where(
+        OperationCommandRecord.operation_type == SCHEDULING_CHANGE)))
+    audits = snapshot.get("scheduling_audits", ())
+    by_command = {row["command_id"]: row for row in audits}
+    if not previous <= commands.keys() or commands.keys() != by_command.keys() or len(audits) != len(commands):
+        raise WorkflowError("Scheduling instructions differ from their Head approvals. Review the backup.")
+    for row in session.scalars(select(AuditEventRecord).where(AuditEventRecord.event_type == SCHEDULING_CHANGE)):
+        if _data(AuditEventRecord, row) != by_command.get(row.command_id):
+            raise WorkflowError("The backup has conflicting scheduling approvals.")
+
+    changed = set()
+    for command, audit in by_command.items():
+        result = json.loads(commands[command]["result_json"])
+        authority = json.loads(audit["metadata_json"])["headAuthority"]
+        member = session.get(TeamMembershipRecord, result["scheduling"]["membershipId"])
+        if (member is None or member.person_id != result["personId"] or member.team_id != authority["teamId"]
+                or member.year_start != authority["yearStart"]):
+            raise WorkflowError("Review the school-year membership before restoring scheduling instructions.")
+        existing = session.get(AuditEventRecord, audit["id"])
+        if existing is None:
+            session.add(AuditEventRecord(**audit))
+        elif _data(AuditEventRecord, existing) != audit:
+            raise WorkflowError("The backup has a conflicting scheduling audit entry.")
+        if command not in previous:
+            changed.add(member.person_id)
+    if changed:
+        from nicegui_app.persistence.member_exchanges import mark_recheck_people
+        mark_recheck_people(session, changed)
 
 
 def preserve_security(session, snapshot):
@@ -131,6 +171,7 @@ def preserve_security(session, snapshot):
                 raise WorkflowError("Equal security versions disagree; recovery review is required.")
             if model in {IdentitySecurityEventRecord, PersonCorrectionRecord, TeacherReaderRevisionRecord} and data != current:
                 raise WorkflowError("Immutable security evidence disagrees; recovery review is required.")
+    _preserve_scheduling(session, snapshot)
     for row in snapshot["commands"]:
         existing = session.get(OperationCommandRecord, row["command_id"])
         if existing is not None and (existing.operation_type != row['operation_type'] or existing.status != row['status'] or
