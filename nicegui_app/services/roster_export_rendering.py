@@ -337,9 +337,16 @@ def render_xlsx(document, profile=None):
     columns=len(projection.dates)+1;last=_column(columns);bottom=4+len(projection.rows)
     styles_root=ET.Element(tag('styleSheet'))
     fonts=ET.SubElement(styles_root,tag('fonts'));fills=ET.SubElement(styles_root,tag('fills'));borders=ET.SubElement(styles_root,tag('borders'))
+    # Excel measures column widths against font 0. A title-sized Normal font
+    # makes the whole sheet shrink when Excel fits the dates onto one page.
+    normal = ET.SubElement(fonts, tag('font'))
+    ET.SubElement(normal, tag('name'), val='Calibri')
+    ET.SubElement(normal, tag('sz'), val='11')
+    ET.SubElement(borders, tag('border'))
     for pattern in ('none','gray125'):ET.SubElement(ET.SubElement(fills,tag('fill')),tag('patternFill'),patternType=pattern)
     base_xfs=ET.SubElement(styles_root,tag('cellStyleXfs'),count='1');ET.SubElement(base_xfs,tag('xf'),numFmtId='0',fontId='0',fillId='0',borderId='0')
     xfs=ET.SubElement(styles_root,tag('cellXfs'));cache={}
+    ET.SubElement(xfs, tag('xf'), numFmtId='0', fontId='0', fillId='0', borderId='0', xfId='0')
     def style_index(style):
         if style in cache:return cache[style]
         number=len(xfs);cache[style]=number
@@ -357,6 +364,8 @@ def render_xlsx(document, profile=None):
     worksheet=ET.Element(tag('worksheet'));props=ET.SubElement(worksheet,tag('sheetPr'))
     ET.SubElement(props,tag('pageSetUpPr'),fitToPage='1' if p.fit_width else '0')
     ET.SubElement(worksheet,tag('dimension'),ref=f'A1:{last}{bottom}')
+    views = ET.SubElement(worksheet, tag('sheetViews'))
+    ET.SubElement(views, tag('sheetView'), workbookViewId='0', zoomScale='100', zoomScaleNormal='100')
     ET.SubElement(worksheet,tag('sheetFormatPr'),baseColWidth='8',defaultRowHeight='15')
     cols=ET.SubElement(worksheet,tag('cols'))
     for col in range(1,columns+1):ET.SubElement(cols,tag('col'),min=str(col),max=str(col),width=str(p.label_width if col==1 else p.date_width),customWidth='1')
@@ -374,6 +383,7 @@ def render_xlsx(document, profile=None):
                 cell.set('t','inlineStr');ET.SubElement(ET.SubElement(cell,tag('is')),tag('t')).text=value
     merges=ET.SubElement(worksheet,tag('mergeCells'),count='2')
     for number in (1,2):ET.SubElement(merges,tag('mergeCell'),ref=f'A{number}:{last}{number}')
+    ET.SubElement(worksheet, tag('printOptions'), horizontalCentered='1')
     ET.SubElement(worksheet,tag('pageMargins'),**dict(zip(('left','right','top','bottom','header','footer'),map(str,p.margins))))
     ET.SubElement(worksheet,tag('pageSetup'),paperSize={'A4':'9','A3':'8','Letter':'1'}[p.paper_size],orientation=p.orientation,fitToWidth='1' if p.fit_width else '0',fitToHeight='0')
     if not p.fit_width and len(projection.dates)>p.dates_per_page:
@@ -386,7 +396,13 @@ def render_xlsx(document, profile=None):
     ET.SubElement(sheets,tag('sheet'),name=p.sheet_name,sheetId='1',attrib={'{'+REL+'}id':'r1'})
     names=ET.SubElement(workbook,tag('definedNames'));quoted=p.sheet_name.replace("'","''")
     ET.SubElement(names,tag('definedName'),name='_xlnm.Print_Area',localSheetId='0').text=f"'{quoted}'!$A$1:${last}${bottom}"
-    if p.repeat_headers:ET.SubElement(names,tag('definedName'),name='_xlnm.Print_Titles',localSheetId='0').text=f"'{quoted}'!$A:$A,'{quoted}'!$1:$4"
+    if p.repeat_headers:
+        titles = f"'{quoted}'!$1:$4"
+        # A fitted weekly sheet has no second panel. Reserving a second copy
+        # of its location column unnecessarily reduces the size of every name.
+        if not p.fit_width or document.presentation.mode != 'weekly':
+            titles = f"'{quoted}'!$A:$A," + titles
+        ET.SubElement(names,tag('definedName'),name='_xlnm.Print_Titles',localSheetId='0').text=titles
     serialize=lambda element:ET.tostring(element,encoding='utf-8',xml_declaration=True)
     parts={
         '[Content_Types].xml':b'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>',
