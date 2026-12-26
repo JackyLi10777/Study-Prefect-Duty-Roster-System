@@ -36,10 +36,17 @@ def capture_ordinary_history(publications, *, exclude=None, session=None):
     own = tuple((person, cell) for series, person, cell in exclusions if series == exclude)
     current = tuple(item for item in publications if item.identity.value != exclude)
     plans = {item.identity: item.plan for item in current}
-    return OrdinaryHistory(tuple(OrdinaryAssignmentFact(
-        item.schedule_id.value, item.version, item.person_id, item.seat,
-        ordinary_duty_weight(item.seat.business, plan_policy(plans[item.schedule_id], item.duty_date)))
-        for item in effective_occupancy(current) if item.mode is ScheduleMode.WEEKLY
+    def fact(item):
+        policy = plan_policy(plans[item.schedule_id], item.duty_date)
+        rule = policy.allocation
+        cap = None
+        if (item.seat.business is not BusinessId.ASSIST_IN_CHARGE and rule is not None
+                and rule.history_window == "rolling_weeks" and rule.max_duties_per_period is not None):
+            cap = (rule.rolling_weeks, rule.max_duties_per_period)
+        return OrdinaryAssignmentFact(item.schedule_id.value, item.version, item.person_id, item.seat,
+                                      ordinary_duty_weight(item.seat.business, policy), cap)
+
+    return OrdinaryHistory(tuple(fact(item) for item in effective_occupancy(current) if item.mode is ScheduleMode.WEEKLY
         and (item.schedule_id.value, item.person_id, item.seat.value) not in exclusions), current_nonservice=own)
 
 

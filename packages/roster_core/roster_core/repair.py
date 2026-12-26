@@ -207,7 +207,8 @@ def repair_draft(draft, *, people=None, leaves=None, occupied=None, history=None
         options = {key:available(key) for key in remaining}
         if any(not choices for choices in options.values()):
             return False
-        forced = sum(not any(p.id == original[key].prefect_id for p in choices) for key,choices in options.items())
+        can_keep = {key for key, choices in options.items() if any(p.id == original[key].prefect_id for p in choices)}
+        forced = len(options) - len(can_keep)
         if changed + forced > limit:
             return False
         # Fix forced vacancies/invalid occupants first, then the tightest pool.
@@ -217,7 +218,15 @@ def repair_draft(draft, *, people=None, leaves=None, occupied=None, history=None
             for key in sorted(remaining, key=lambda k: (k.duty_date, k.seat_index)):
                 first.setdefault(key.business, key)
             ready = (key for key in remaining if key not in ordered_keys or first[key.business] == key)
-        key = min(ready,key=lambda k:(any(p.id == original[k].prefect_id for p in options[k]),len(options[k]),k.value))
+        key = min(ready, key=lambda k: (k in can_keep, len(options[k]), k.value))
+        # When all changes are already needed for gaps, the eligible partners
+        # must stay. Place them first so the same-room preference can see them.
+        if (allocation is not None and key not in can_keep and changed + forced == limit
+                and key not in ordered_keys and key.business is not BusinessId.ASSIST_IN_CHARGE
+                and (settings := allocation.settings(key)) is not None
+                and "mentoring_support" in settings.priorities):
+            key = min((peer for peer in can_keep if peer.business == key.business
+                       and peer.duty_date == key.duty_date), key=lambda peer: peer.value, default=key)
         rest = tuple(k for k in remaining if k != key)
         for person in sorted(options[key],key=lambda p:rank(key,p)):
             cost = int(person.id != original[key].prefect_id)

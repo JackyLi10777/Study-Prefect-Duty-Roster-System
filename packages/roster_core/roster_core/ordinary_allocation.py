@@ -20,6 +20,8 @@ class OrdinaryAssignmentFact:
     person_id: str
     seat: SeatKey
     workload_weight: float
+    # The later assignment's own rule governs a window reaching into an earlier roster.
+    rolling_cap: tuple[int, int] | None = None
 
     def __post_init__(self):
         if any(type(value) is not str or not value or len(value) > 128
@@ -33,6 +35,12 @@ class OrdinaryAssignmentFact:
         if (type(self.workload_weight) not in (int, float) or not math.isfinite(self.workload_weight)
                 or not .25 <= self.workload_weight <= 4):
             raise ValueError("Assignment evidence requires its frozen ordinary workload weight.")
+        if self.rolling_cap is not None:
+            if (type(self.rolling_cap) is not tuple or len(self.rolling_cap) != 2
+                    or any(type(n) is not int for n in self.rolling_cap)
+                    or not 1 <= self.rolling_cap[0] <= 52 or not 1 <= self.rolling_cap[1] <= 2**31 - 1
+                    or self.seat.business is BusinessId.ASSIST_IN_CHARGE):
+                raise ValueError("Invalid rolling assignment limit.")
 
 
 @dataclass(frozen=True)
@@ -70,7 +78,7 @@ class OrdinaryHistory:
     def payload(self):
         result = {"facts": [[item.publication_id, item.publication_version, item.person_id,
                  [item.seat.duty_date.isoformat(), item.seat.business.value, item.seat.seat_index],
-                 item.workload_weight] for item in self.facts],
+                 item.workload_weight, *(item.rolling_cap or ())] for item in self.facts],
                 "completeSince": [[identity, day.isoformat()] for identity, day in self.complete_since]}
 
         # Preserve the canonical bytes of existing drafts and publications.
@@ -83,10 +91,15 @@ class OrdinaryHistory:
         if type(raw) is not dict or set(raw) - {"currentNonservice"} != {"facts", "completeSince"}:
             raise ValueError("Invalid ordinary history fields.")
         return cls(tuple(OrdinaryAssignmentFact(identity, version, person,
-            SeatKey(date.fromisoformat(seat[0]), parse_business_id(seat[1]), seat[2]), weight)
-            for identity, version, person, seat, weight in raw["facts"]),
+            SeatKey(date.fromisoformat(seat[0]), parse_business_id(seat[1]), seat[2]), weight, tuple(cap) or None)
+            for identity, version, person, seat, weight, *cap in raw["facts"]),
             tuple((identity, date.fromisoformat(day)) for identity, day in raw["completeSince"]),
             tuple((person, cell) for person, cell in raw.get("currentNonservice", ())))
+
+
+def _rolling_window(day, weeks):
+    monday = day - timedelta(days=day.weekday())
+    return monday - timedelta(weeks=weeks - 1), monday + timedelta(days=6)
 
 
 class AllocationContext:
@@ -102,8 +115,13 @@ class AllocationContext:
             raise ValueError("History multiplier must be numeric, not boolean.")
         self.history_multiplier = _normalized_history_priority_multiplier(history_multiplier)
         self.by_person = defaultdict(list)
+        self.published_windows = defaultdict(set)
         for fact in history.facts:
             self.by_person[fact.person_id].append(fact)
+            if fact.rolling_cap:
+                weeks, limit = fact.rolling_cap
+                start, end = _rolling_window(fact.seat.duty_date, weeks)
+                self.published_windows[fact.person_id].add((limit, start, end))
         self.coverage = dict(history.complete_since)
         self._periods = {}
         self._historical = {}
@@ -134,9 +152,7 @@ class AllocationContext:
             settings = self.policy_for_date(key.duty_date).allocation
             start, end = date(self.year_start, 9, 1), date(self.year_start + 1, 8, 31)
             if settings is not None and settings.history_window == "rolling_weeks":
-                monday = key.duty_date - timedelta(days=key.duty_date.weekday())
-                start = monday - timedelta(weeks=settings.rolling_weeks - 1)
-                end = monday + timedelta(days=6)
+                start, end = _rolling_window(key.duty_date, settings.rolling_weeks)
             self._periods[key.duty_date] = start, end
         return self._periods[key.duty_date]
 
@@ -171,7 +187,16 @@ class AllocationContext:
         cursor = members.index(previous[2]) + 1 if previous else 0
         return (members.index(person.id) - cursor) % len(members), person.name, person.id
 
-    def _mentoring_match(self, key, person, assigned, start, past):
+    def _experience(self, key, person_id, start, published):
+        # The roster under review is absent from historical facts. Its earlier
+        # published seats count here, without duplicating duties or workload.
+        other = sum(fact.seat.business == key.business
+                    for fact in self.facts(person_id, start, key.duty_date - timedelta(days=1)))
+        return other + sum(owner.id == person_id and seat.business == key.business
+                           and start <= seat.duty_date < key.duty_date and self.counts(seat, person_id)
+                           for seat, owner in published.items())
+
+    def _mentoring_match(self, key, person, assigned, start, published):
         """Prefer a complementary partner at this location, never reserve a person or seat."""
         post = next(p for p in self.policy_for_date(key.duty_date).businesses if p.business == key.business)
         if post.capacity < 2:
@@ -185,14 +210,13 @@ class AllocationContext:
                 continue
             if peer.needs_mentoring:
                 balance += 1
-            elif any(fact.seat.business == key.business
-                     for fact in self.facts(peer.id, start, key.duty_date - timedelta(days=1))):
+            elif self._experience(key, peer.id, start, published):
                 balance -= 1
         if person.needs_mentoring:
             return balance < 0
-        return balance > 0 and any(fact.seat.business == key.business for fact in past)
+        return balance > 0 and self._experience(key, person.id, start, published) > 0
 
-    def rank(self, key, person, assigned):
+    def rank(self, key, person, assigned, *, published=False):
         """assigned maps seats to people; includes locked Supervisor duties."""
         rotation = self.rotation(key)
         if rotation is not None:
@@ -215,25 +239,33 @@ class AllocationContext:
                   "grade_descending": (grade == 99, -grade),
                   "longest_wait": (not known, (last or start).toordinal())}
         if "same_service_experience" in settings.priorities:
-            values["same_service_experience"] = -sum(item.seat.business == key.business for item in past)
+            values["same_service_experience"] = -self._experience(key, person.id, start, assigned if published else {})
         if "mentoring_support" in settings.priorities:
-            values["mentoring_support"] = 0 if self._mentoring_match(key, person, assigned, start, past) else 1
+            values["mentoring_support"] = 0 if self._mentoring_match(key, person, assigned, start, assigned if published else {}) else 1
         return tuple(values[name] for name in settings.priorities) + (person.name, person.id)
 
-    def violations(self, key, person_id, assigned):
+    def remaining_limits(self, key, person_id, assigned):
+        """Signed room in each applicable window, including saved and staged duties."""
         settings = self.settings(key)
         if settings is None or key.business is BusinessId.ASSIST_IN_CHARGE or not self.counts(key, person_id):
-            return ()
+            return
         own = [seat for seat, person in assigned.items() if person.id == person_id and self.counts(seat, person_id)]
-        reasons = []
-        monday = key.duty_date - timedelta(days=key.duty_date.weekday())
-        windows = (("weekly_limit", settings.max_duties_per_week, monday, monday + timedelta(days=6)),
-                   ("period_limit", settings.max_duties_per_period, *self.period(key)))
-        for reason, limit, start, end in windows:
-            if limit is not None and (len(self.facts(person_id, start, end))
-                                     + sum(start <= seat.duty_date <= end for seat in own)) > limit:
-                reasons.append(reason)
-        return tuple(reasons)
+
+        def remaining(limit, start, end):
+            used = len(self.facts(person_id, start, end)) + sum(start <= seat.duty_date <= end for seat in own)
+            return limit - used, start, end
+
+        if settings.max_duties_per_week is not None:
+            yield "weekly_limit", *remaining(settings.max_duties_per_week, *_rolling_window(key.duty_date, 1))
+        if settings.max_duties_per_period is not None:
+            yield "period_limit", *remaining(settings.max_duties_per_period, *self.period(key))
+        for limit, start, end in self.published_windows.get(person_id, ()):
+            if start <= key.duty_date <= end:
+                yield "period_limit", *remaining(limit, start, end)
+
+    def violations(self, key, person_id, assigned):
+        return tuple(dict.fromkeys(reason for reason, left, _, _ in self.remaining_limits(key, person_id, assigned)
+                                   if left < 0))
 
     def adding_violations(self, key, person, assigned):
         proposed = {**assigned, key: person}

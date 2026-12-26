@@ -20,7 +20,8 @@ class CandidateReview:
     ranking_evidence: tuple[tuple[str, tuple[tuple[str, int | float | None], ...]], ...] = ()
 
 
-def review_candidates(draft, seat, *, people=None, leaves=None, occupied=None, ordinary_history=None, friday_history=None):
+def review_candidates(draft, seat, *, people=None, leaves=None, occupied=None, ordinary_history=None, friday_history=None,
+                      published=False):
     from .dated_draft import _people, _pairs, _commitments, validate_draft, DraftError
     from .cp_draft import CpDraft, validate_cp_draft
     cp = isinstance(draft, CpDraft)
@@ -94,7 +95,7 @@ def review_candidates(draft, seat, *, people=None, leaves=None, occupied=None, o
         if person.id in fixed:
             facts.append(("fixed_priority", fixed[person.id]))
         if seat.business is not BusinessId.ASSIST_IN_CHARGE and (ordered is not None or settings is not None):
-            score = allocation.rank(seat, person, assignments)
+            score = allocation.rank(seat, person, assignments, published=published)
             if ordered is not None:
                 facts.append(("rotation_priority", score[0] + 1 if person.id in ordered[1] else None))
             elif not facts:

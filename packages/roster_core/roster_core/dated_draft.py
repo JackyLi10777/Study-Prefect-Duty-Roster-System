@@ -551,29 +551,27 @@ def validate_draft(draft: WeeklyDraft) -> None:
         raise DraftError(str(error)) from error
 
 
-def _minimum_regular_gaps(base, allocation):
+def _minimum_regular_gaps(base, allocation, locked):
     """A lower bound, never a promise that all remaining seats can be filled."""
     possible = defaultdict(set)
     limits = defaultdict(int)
     for key, candidates in base.items():
         day = key.duty_date
         monday = day - timedelta(days=day.weekday())
-        limit = 4  # at most four non-consecutive dates in a week
-        settings = allocation.settings(key) if allocation is not None else None
-        if settings is not None:
-            if settings.max_duties_per_week is not None:
-                limit = min(limit, settings.max_duties_per_week)
-            if settings.max_duties_per_period is not None:
-                start, end = allocation.period(key)
-                if start <= monday and monday + timedelta(days=6) <= end:
-                    limit = min(limit, settings.max_duties_per_period)
+        sunday = monday + timedelta(days=6)
         for person in candidates:
+            limit = 4  # at most four non-consecutive dates in a week
+            if allocation is not None:
+                for _, left, start, end in allocation.remaining_limits(key, person.id, locked):
+                    # A partial window cannot bound the whole week, e.g. 31 Aug / 1 Sep.
+                    if start <= monday and sunday <= end:
+                        limit = min(limit, left)
+            if limit <= 0:
+                continue
             scope = monday, person.id
             possible[scope].add(day.weekday())
-            counted = allocation is None or allocation.counts(key, person.id)
-            # Use the loosest limit if rules change midweek. Non-service
-            # corrections can exempt one exact person and seat from the cap.
-            limits[scope] = max(limits[scope], limit if counted else 4)
+            # A midweek rule change or an exact non-service exemption can loosen the bound.
+            limits[scope] = max(limits[scope], limit)
     capacity = 0
     for scope, weekdays in possible.items():
         previous, count = -2, 0
@@ -743,7 +741,7 @@ def _solve_regular(keys, people, excluded, multiplier, *, locked=None, preferenc
     # Supervisor policy has a separate fallback. For ordinary duties even a
     # fully flexible member cannot work on consecutive days.
     supervisors = any(key.business is BusinessId.ASSIST_IN_CHARGE for key in keys)
-    minimum = 0 if supervisors else _minimum_regular_gaps(base, allocation)
+    minimum = 0 if supervisors else _minimum_regular_gaps(base, allocation, locked)
     improved = False
     try:
         for gaps in range(minimum, 1 if supervisors else vacancies):
