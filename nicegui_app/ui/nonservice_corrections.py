@@ -1,4 +1,5 @@
 """Head records a fairness correction without changing the issued roster."""
+from datetime import date
 from uuid import uuid4
 
 from nicegui import run, ui
@@ -6,8 +7,10 @@ from roster_core.command_backup_policy import receipt_backup_valid
 from roster_policy.configurable import parse_business_id
 
 from nicegui_app.ui.business_labels import business_label
-from nicegui_app.ui.components import field, native_dialog
-from nicegui_app.ui.date_display import date_range_text, history_time_text
+from nicegui_app.services.roster_presentation import roster_location_label
+from nicegui_app.ui.components import bind_dialog_keyboard, dialog, field
+from nicegui_app.ui.person_labels import person_label
+from nicegui_app.ui.date_display import date_range_text, history_time_text, weekday_text
 from nicegui_app.ui.member_mutation import MemberMutation
 from nicegui_app.ui.member_surface import L
 from nicegui_app.ui.reference_search_select import ReferenceSearchSelect
@@ -31,11 +34,35 @@ def correction_receipt_matches(result, attempt):
         and correction.get('effect') == ('EXCLUDE_FROM_FAIRNESS' if values['not_served'] else 'RESTORE_FAIRNESS'))
 
 
-def duty_label(row):
-    post = business_label(parse_business_id(row['business']), row.get('postLabel'), row.get('postLabelZh'))
-    text = ' · '.join(str(value) for value in (row['name'], date_range_text(row['date'], row['date']),
-        post, row.get('room'), L(f"第 {row['seatIndex']} 項", f"Duty {row['seatIndex']}")) if value)
+def duty_label(row, *, history=False):
+    post = parse_business_id(row['business'])
+    title = business_label(post, row.get('postLabel'), row.get('postLabelZh'))
+    location = roster_location_label(post, title, row.get('room'),
+                                     custom_display=row.get('customDisplay', False), weekly=True)
+    if row.get('multipleSeats', True):
+        location += L(f" · 第 {row['seatIndex']} 席", f" · Seat {row['seatIndex']}")
+    day = date.fromisoformat(row['date'])
+    when = date_range_text(day, day)
+    if not history:
+        # All choices belong to one weekly roster. Keep the year in the history.
+        weekday = weekday_text(day)
+        when = L(f'{day.month}月{day.day}日（{weekday[-1]}）',
+                 weekday[:3] + ' ' + when.removesuffix(f' {day.year}'))
+    who = person_label(row['name'], row.get('className'))
+    text = who + ' · ' + when + (' · ' if history else '\n') + location
     return text + (L(' · 原安排（已變更）', ' · Previous assignment (changed)') if row.get('currentAssignment') is False else '')
+
+
+def fairness_status(row):
+    if row.get('currentAssignment') is False:
+        return L('原安排已失效。撤回更正不會增加當值次數。',
+                 'This duty no longer applies. Withdrawing the correction will not add a duty.')
+    points = row['points']
+    weight = L(f"{points:g} 分", f"{points:g} point" if points == 1 else f"{points:g} points")
+    if row['notServed']:
+        return L(f'已扣除 1 次當值（{weight}）', f'Excluded from fairness totals: 1 duty ({weight})')
+    label = L(f'計入 1 次當值（{weight}）', f'Included in fairness totals: 1 duty ({weight})')
+    return label if row['editable'] else label + L('。當值當天起可更正。', '. Corrections open on the duty date.')
 
 
 def duty_key(row):
@@ -47,20 +74,23 @@ async def open_nonservice_corrections(portal, identity, owner, *, return_focus_i
         return
     service = service if service is not None else portal.nonservice_corrections()
     state = dict(snapshot=None, reading=False, disposed=False, updating=False, selected=None)
-    with native_dialog(title=L('未當值更正', 'Non-service corrections'),
-            description=L('記錄未有實際當值的安排，從公平分配統計扣除；已發布更表保持原樣。',
-                'Exclude an assignment that was not served from fairness totals. The published roster stays as issued.'),
+    drafts = {}
+    with dialog(title=L('未當值更正', 'Non-service corrections'), persistent=True,
+            description=L('更正只影響公平編更的統計，原更表保持不變。',
+                'Corrections affect fairness totals only. The roster stays as issued.'),
             test_id='nonservice-dialog') as modal:
-        modal.style('width:min(calc(100vw - 2rem),44rem);max-width:100%')
         protected = ui.column().classes('w-full gap-3').style('min-width:0')
         with protected:
-            chooser = field(label=L('當值安排', 'Duty assignment'), control_factory=lambda:
-                ReferenceSearchSelect({}, reference=None).classes('w-full').props('outlined data-testid=nonservice-duty'))
-            chooser.add_slot('selected-item', '<span style="white-space:normal;overflow-wrap:anywhere">{{ props.opt.display }}</span>')
-            detail = ui.label().classes('text-sm').style('overflow-wrap:anywhere').props('data-testid=nonservice-selected-detail')
-            current = ui.label().props('role=status data-testid=nonservice-current')
-            reason = field(label=L('原因', 'Reason'), optional=True, control_factory=lambda:
-                ui.textarea().classes('w-full').props('outlined autogrow maxlength=1000 data-testid=nonservice-reason'))
+            with ui.column().classes('w-full gap-2') as editor:
+                chooser = field(label=L('當值安排', 'Duty assignment'), control_factory=lambda:
+                    ReferenceSearchSelect({}, reference=None).classes('w-full').props(
+                        'outlined popup-content-style="white-space:pre-line;overflow-wrap:anywhere" data-testid=nonservice-duty'))
+                chooser.add_slot('selected-item', '<span style="white-space:pre-line;overflow-wrap:anywhere">{{ props.opt.display }}</span>')
+                current = ui.label().props('role=status data-testid=nonservice-current')
+                detail = ui.label().classes('text-sm whitespace-pre-wrap').style('overflow-wrap:anywhere').props('data-testid=nonservice-selected-detail')
+                reason = field(label=L('原因', 'Reason'), optional=True, control_factory=lambda:
+                    ui.textarea().classes('w-full').props('outlined autogrow maxlength=1000 data-testid=nonservice-reason'))
+            editor.set_visibility(False)
             status = ui.label().props('role=status aria-live=polite tabindex=-1 data-testid=nonservice-status')
 
             class CorrectionMutation(MemberMutation):
@@ -71,8 +101,8 @@ async def open_nonservice_corrections(portal, identity, owner, *, return_focus_i
                         sync_controls()
 
             mutation = CorrectionMutation(protected, status, parent=owner,
-                describe=lambda receipt: L('已記錄未當值，公平分配統計已扣除。', 'Non-service recorded and excluded from fairness totals.')
-                    if receipt['correction']['notServed'] else L('已撤回更正，恢復計入公平分配統計。', 'Correction withdrawn; the assignment counts towards fairness again.'),
+                describe=lambda receipt: L('已記錄未當值。', 'Non-service recorded.')
+                    if receipt['correction']['notServed'] else L('已撤回更正。', 'Correction withdrawn.'),
                 validator=correction_receipt_matches, test_id='nonservice', concise=True,
                 retry_backup=True, on_terminal=lambda: dispose())
 
@@ -84,7 +114,8 @@ async def open_nonservice_corrections(portal, identity, owner, *, return_focus_i
                     return
                 row = selected_row()
                 unlocked = not state['reading'] and not mutation.navigation_locked()
-                chooser.set_enabled(unlocked)
+                chooser.set_enabled(unlocked and not mutation.blocked())
+                save.set_visibility(row is not None)
                 reason.set_enabled(unlocked and bool(row and row['editable']) and not mutation.blocked())
                 save.set_enabled(unlocked and not mutation.blocked() and bool(row and row['editable']))
                 refresh.set_enabled(unlocked)
@@ -94,14 +125,20 @@ async def open_nonservice_corrections(portal, identity, owner, *, return_focus_i
                 if state['updating'] or not mutation.alive():
                     return
                 row = selected_row()
-                state['selected'] = (row['cell'], row['personId']) if row else None
-                detail.set_text(' · '.join(str(value) for value in (
-                    business_label(parse_business_id(row['business']), row.get('postLabel'), row.get('postLabelZh')),
-                    row.get('room'), L(f"第 {row['seatIndex']} 項", f"Duty {row['seatIndex']}")) if value) if row else '')
-                reason.set_value(row['reason'] if row else '')
-                current.set_text((L('已扣除安排次數及分值', 'Excluded from assignment counts and workload points')
-                    if row['notServed'] else L('目前計入安排次數及分值', 'Currently included in assignment counts and workload points'))
-                    + ('' if row['editable'] else L('；當值日或之後才可記錄', '; available on or after the duty date')) if row else '')
+                previous = state['selected']
+                key = (*duty_key(row), row['revision']) if row else None
+                if previous != key:
+                    if previous and reason.value:
+                        drafts[previous] = reason.value
+                    state['selected'] = key
+                    reason.set_value(drafts.pop(key, ''))
+                    if not state['reading'] and not mutation.blocked() and not mutation.navigation_locked():
+                        mutation.settled_receipt = None
+                        mutation.note('')
+                recorded = row['reason'] if row else ''
+                detail.set_text(L('上次原因：', 'Previous reason: ') + recorded if recorded else '')
+                detail.set_visibility(bool(recorded))
+                current.set_text(fairness_status(row) if row else '')
                 save.set_text(L('撤回更正', 'Withdraw correction') if row and row['notServed'] else L('記錄未當值', 'Record non-service'))
                 sync_controls()
 
@@ -114,7 +151,7 @@ async def open_nonservice_corrections(portal, identity, owner, *, return_focus_i
                     for item in reversed(snapshot['history']):
                         row = item if item.get('name') and item.get('business') else lookup.get((item['cell'], item['personId']))
                         with ui.column().classes('w-full gap-1 border-b pb-3').style('overflow-wrap:anywhere'):
-                            ui.label(duty_label(row) if row else date_range_text(item['date'], item['date']) + ' · ' +
+                            ui.label(duty_label(row, history=True) if row else date_range_text(item['date'], item['date']) + ' · ' +
                                 L('已變更的當值安排', 'Previously changed assignment')).classes('text-sm font-medium')
                             ui.label(L('記錄未當值', 'Non-service recorded') if item['notServed'] else L('撤回更正', 'Correction withdrawn')).classes('text-sm')
                             if item['reason']:
@@ -125,7 +162,6 @@ async def open_nonservice_corrections(portal, identity, owner, *, return_focus_i
                 if not mutation.alive() or state['reading'] or mutation.unresolved():
                     return
                 state['reading'] = True
-                previous_key, previous_reason = state['selected'], reason.value
                 sync_controls()
                 try:
                     snapshot = await run.io_bound(service.snapshot, identity)
@@ -134,14 +170,18 @@ async def open_nonservice_corrections(portal, identity, owner, *, return_focus_i
                     state['snapshot'] = snapshot
                     options = {duty_key(row): duty_label(row) for row in snapshot['rows']}
                     state['updating'] = True
-                    chooser.set_options(options, value=chooser.value if chooser.value in options else next(iter(options), None))
+                    selected = chooser.value if chooser.value in options else None
+                    if state['selected'] is None:
+                        selected = next(iter(options), None)
+                    chooser.set_options(options, value=selected)
+                    editor.set_visibility(bool(options))
                     state['updating'] = False
                     mutation.projection_loaded()
+                    if committed:
+                        reason.set_value('')
                     select_row()
-                    if not committed and previous_key == state['selected'] and previous_key is not None:
-                        reason.set_value(previous_reason)
                     render_history(snapshot)
-                    mutation.note('' if options else L('這份更表沒有已安排的人選。', 'This roster has no assigned duties.'))
+                    mutation.note('' if options else L('這份更表沒有可更正的當值。', 'No duties are available for correction.'))
                 except PermissionError:
                     if mutation.alive():
                         mutation.deny()
@@ -170,6 +210,9 @@ async def open_nonservice_corrections(portal, identity, owner, *, return_focus_i
                     not_served=not row['notServed'], reason=note, command_id='nonservice:' + uuid4().hex)
                 async def accepted(_receipt):
                     await load(committed=True)
+                    # The submit button can disappear when the last correction is withdrawn.
+                    if mutation.alive():
+                        ui.run_javascript(f"document.getElementById('{status.html_id}')?.focus()")
                 try:
                     task = mutation.submit(service.record, (identity, row['cell'], row['personId']), values,
                         expected={}, after=accepted, result_path=None)
@@ -182,7 +225,7 @@ async def open_nonservice_corrections(portal, identity, owner, *, return_focus_i
             def request_close():
                 if mutation.navigation_locked():
                     return
-                modal.run_method('close')
+                modal.close()
 
             with ui.row().classes('w-full flex-wrap gap-2'):
                 save = ui.button(L('記錄未當值', 'Record non-service'), on_click=save_correction).props('data-testid=nonservice-save')
@@ -207,7 +250,7 @@ async def open_nonservice_corrections(portal, identity, owner, *, return_focus_i
             ui.run_javascript(f"document.getElementById('c{return_focus_id}')?.focus({{preventScroll:true}})")
 
     owner._nonservice_active = dispose
-    modal.on('cancel', request_close, js_handler='(event) => { event.preventDefault(); emit(); }')
-    modal.on('close', closed)
-    modal.run_method('showModal')
+    bind_dialog_keyboard(modal, lambda: not mutation.navigation_locked())
+    modal.on('hide', closed)
+    modal.open()
     await load()

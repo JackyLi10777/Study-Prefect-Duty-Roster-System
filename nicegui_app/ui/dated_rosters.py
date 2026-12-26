@@ -1521,6 +1521,14 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
         def publication_actions():
             if editor:
                 return
+
+            def correction_button():
+                if publication.plan.schedule.mode.value == 'weekly':
+                    from nicegui_app.ui.nonservice_corrections import open_nonservice_corrections
+                    ui.button(L('未當值更正', 'Non-service corrections'),
+                        on_click=lambda event: open_nonservice_corrections(workflow.portal, publication.identity.value,
+                            export_owner, return_focus_id=event.sender.id)).props('flat data-testid=head-nonservice-corrections')
+
             if publication.status == "published":
                 download = ui.button(L("下載更表", "Download roster"), icon="download", on_click=download_saved).props("data-testid=dated-download")
                 if export_owner is not None:
@@ -1535,11 +1543,7 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
                                 on_click=lambda event: open_head_comparison(workflow.portal, publication.identity.value, export_owner,
                                     return_focus_id=event.sender.id)).props(
                                     "flat data-testid=head-publication-compare")
-                            if publication.plan.schedule.mode.value == 'weekly':
-                                from nicegui_app.ui.nonservice_corrections import open_nonservice_corrections
-                                ui.button(L('未當值更正', 'Non-service corrections'),
-                                    on_click=lambda event: open_nonservice_corrections(workflow.portal, publication.identity.value,
-                                        export_owner, return_focus_id=event.sender.id)).props('flat data-testid=head-nonservice-corrections')
+                            correction_button()
                             if kind == 'weekly':
                                 from urllib.parse import urlencode
                                 ui.button(L('登記已議定代崗／互調', 'Record agreed coverage / swap'),
@@ -1559,8 +1563,7 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
                 withdraw_button.set_enabled(not publication_recovery_pending)
             else:
                 if export_owner is not None:
-                    ui.label(L('此處只供查閱。如需重新發布，須透過維護程序重建草稿。',
-                               'This roster is read-only here. Use the maintenance workflow to rebuild it before publishing again.'))
+                    correction_button()
                     return
                 ui.label(L("如需重新發布，請先重建草稿。", "Rebuild a draft before publishing again."))
                 rebuild_button = ui.button(L("重建草稿", "Rebuild draft"), on_click=lambda: render_rebuild(workflow, publication, entry, receipt, from_task=from_task, page=page))

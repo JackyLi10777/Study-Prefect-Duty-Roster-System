@@ -184,9 +184,21 @@ body:has(.workbench-controls) .workbench-receipt[data-receipt-state=backup-pendi
 .sy-dialog .sy-choice-wrap .q-field__native > span {
   max-width:100%;white-space:normal;overflow-wrap:anywhere;line-height:1.5
 }
-/* Once selected, the empty search box need not occupy another line. */
-.sy-choice-wrap:not(:focus-within) .q-field__native > span + input[type=search] {
-  position:absolute;inset:0;width:100%;opacity:0
+/* Keep the search caret in the same row. Removing it on blur moves the
+   next action out from under a pointer between press and release. */
+.sy-choice-wrap .q-field__native:has(> span + input[type=search]) {
+  flex-wrap:nowrap
+}
+.sy-choice-wrap .q-field__native > span:has(+ input[type=search]) {
+  min-width:0
+}
+.sy-choice-wrap .q-field__native > span + input[type=search] {
+  width:5ch;min-width:0;flex:1 0 5ch
+}
+/* On touch devices Quasar opens the picker from the field itself.
+   Its passive label must not intercept the tap before the picker opens. */
+.sy-choice-wrap .q-field__native > span:has(+ input[type=search].no-pointer-events) {
+  pointer-events:none
 }
 /* Shortcuts are destinations, distinct from form actions. */
 .workbench-controls .sy-page-shortcuts {

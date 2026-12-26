@@ -7,7 +7,7 @@ from nicegui import run, ui
 from nicegui_app.services.publication_transfer import HEAD_REGISTRATION_REASON
 from nicegui_app.services.roster_presentation import roster_location_label
 from nicegui_app.ui.business_labels import business_label
-from nicegui_app.ui.components import native_dialog
+from nicegui_app.ui.components import bind_dialog_keyboard, dialog
 from nicegui_app.ui.member_surface import L
 from nicegui_app.ui.person_labels import person_label
 from roster_policy.configurable import BusinessId
@@ -40,14 +40,14 @@ async def open_head_comparison(portal, identity, owner, *, before_version=None, 
         return
     state = dict(disposed=False, busy=False, epoch=0, page=1, history_ceiling=None,
                  result=None, setting_options=False, dirty=False)
-    with native_dialog(title=L('比較已發布版本', 'Compare published versions'),
+    with dialog(title=L('比較已發布版本', 'Compare published versions'),
             description=L('選擇兩個版本，查看有變動的當值安排。', 'Select two versions to see what changed.'),
             test_id='head-comparison-dialog') as modal:
         controls = ui.row().classes('w-full items-end gap-3 flex-wrap')
         with controls:
             before = ui.select({}, label=L('較早版本', 'Earlier version')).classes('grow').style('min-width:8rem;flex-basis:8rem').props('data-testid=head-comparison-before')
             after = ui.select({}, label=L('較後版本', 'Later version')).classes('grow').style('min-width:8rem;flex-basis:8rem').props('data-testid=head-comparison-after')
-        status = ui.label().props('role=status aria-live=polite data-testid=head-comparison-status')
+        status = ui.label().classes('mt-3 font-medium').props('role=status aria-live=polite data-testid=head-comparison-status')
         content = ui.column().classes('w-full').props('data-testid=head-comparison-content')
         with ui.expansion(L('修訂歷程', 'Revision history')).classes('w-full').props('data-testid=head-comparison-history') as history:
             history_status = ui.label().props('role=status aria-live=polite tabindex=-1 data-testid=head-comparison-history-status')
@@ -204,7 +204,7 @@ async def open_head_comparison(portal, identity, owner, *, before_version=None, 
         with history_actions:
             newer = ui.button(L('較新紀錄', 'Newer records'), on_click=lambda: load(page=state['page'] - 1)).props('flat')
             older = ui.button(L('較早紀錄', 'Older records'), on_click=lambda: load(page=state['page'] + 1)).props('flat')
-        ui.button(L('關閉', 'Close'), on_click=lambda: modal.run_method('close')).props('flat data-testid=head-comparison-close')
+        ui.button(L('關閉', 'Close'), on_click=modal.close).props('flat data-testid=head-comparison-close')
 
     def dispose():
         state['disposed'] = True
@@ -226,6 +226,7 @@ async def open_head_comparison(portal, identity, owner, *, before_version=None, 
         if return_focus_id is not None and owner.alive():
             ui.run_javascript(f"document.getElementById('c{return_focus_id}')?.focus({{preventScroll:true}})")
 
-    modal.on('close', closed)
-    modal.run_method('showModal')
+    bind_dialog_keyboard(modal)
+    modal.on('hide', closed)
+    modal.open()
     await load()
