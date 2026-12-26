@@ -90,16 +90,22 @@ class MemberSetup:
             context = self.portal.availability_collections()._context(session, collection_id)
             return self._collection_person(session, context, person_id)
 
-    def collection_directory(self, collection_id, *, query='', page=1):
+    def collection_directory(self, collection_id, *, query='', page=1, state='all'):
         self.portal._guard(setup=True)
         self._collection_page(page, query)
+        if state not in ('all', 'unmapped', 'mapped'):
+            raise ValueError('Invalid directory selection.')
         with self.portal._workflow._session() as session:
             self.portal._workflow._begin_consistent_read(session)
             context = self.portal.availability_collections()._context(session, collection_id)
             filters = [TeamMembershipRecord.team_id == 'study_prefects', TeamMembershipRecord.year_start == context.year_start,
                 TeamMembershipRecord.active.is_(True)]
-            if query:
-                filters.append(or_(*(c.contains(query, autoescape=True) for c in
+            if state != 'all':
+                linked = or_(*(select(model.prefect_id).where(model.prefect_id == PersonRecord.id).exists()
+                               for model in (MemberEmailRecord, MemberAccountRecord)))
+                filters.append(linked if state == 'mapped' else ~linked)
+            if query.strip():
+                filters.append(or_(*(c.contains(query.strip(), autoescape=True) for c in
                     (PersonRecord.name_zh, PersonRecord.name_en, TeamMembershipRecord.class_name))))
             query_rows = select(PersonRecord.id).join(TeamMembershipRecord, TeamMembershipRecord.person_id == PersonRecord.id).where(*filters)
             # Only authorized, well-formed appointments enter the count as well as the page.

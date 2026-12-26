@@ -42,6 +42,8 @@ async def member_setup():
             "Each prefect signs in to activate their account. Saving an address sends no email and leaves access unchanged."))
         editor_slot = ui.column().classes("w-full gap-3")
         status = ui.label().props("role=status aria-live=polite tabindex=-1 data-testid=setup-status").style("overflow-wrap:anywhere")
+        action_slot = ui.column().classes("w-full gap-3")
+        action_slot.set_visibility(False)
         selected, review, command = None, None, None
         busy, binding, switching = False, False, False
         editor = {}
@@ -69,7 +71,6 @@ async def member_setup():
             for control in (search, search_button, filters, previous, following, language,
                             collection_choice, collection_previous, collection_next, *row_buttons):
                 control.set_enabled(not busy)
-            filters.set_enabled(not busy and not collection_mode)
             collection_choice.set_visibility(bool(collection_options["total"] or collection_mode))
             collection_pages.set_visibility(collection_page > 1 or collection_options["total"] > 20)
             collection_previous.set_enabled(not busy and collection_page > 1)
@@ -200,7 +201,8 @@ async def member_setup():
                         editor["state"] = ui.label().props("role=status data-testid=setup-mapping-state").style("overflow-wrap:anywhere")
                         editor["email"] = ui.input(L("電郵地址（必填）", "Email address (required)"), on_change=lambda _: changed()).classes("w-full").props(
                             "type=email autocomplete=off autocapitalize=off spellcheck=false maxlength=254 data-testid=setup-email").style("font-size:16px")
-                        status.move(editor_slot)
+                    action_slot.set_visibility(True)
+                    with action_slot:
                         with ui.row().classes("w-full items-center gap-2"):
                             editor["review_button"] = ui.button(L("核對電郵", "Check email"), on_click=prepare).props("outline data-testid=setup-review")
                             editor["refresh"] = ui.button(L("重新載入名冊", "Reload directory"),
@@ -257,7 +259,7 @@ async def member_setup():
 
         def directory_page(term, page, collection, state):
             if collection:
-                return portal._setup_actions().collection_directory(collection, query=term, page=page)
+                return portal._setup_actions().collection_directory(collection, query=term, page=page, state=state)
             return portal.setup_directory(query=term, page=page, state=state)
 
         async def load_results(*, keep_receipt=False):
@@ -333,6 +335,9 @@ async def member_setup():
                 collection_mode = proposed
                 selected = review = command = None
                 editor_slot.clear()
+                action_slot.clear()
+                action_slot.set_visibility(False)
+                status.set_text('')
                 editor.clear()
                 page_number = 1
                 search.set_value('')
@@ -394,7 +399,7 @@ async def member_setup():
                 if not data["items"]:
                     if search.value:
                         ui.label(L("找不到相符的風紀。請核對姓名或班別。", "No matches. Check the name or class."))
-                    elif not collection_mode and filters.value == "unmapped":
+                    elif filters.value == "unmapped":
                         ui.label(L("目前沒有待設定電郵的風紀。", "No prefects are waiting for an email address."))
                     else:
                         ui.label(L("這份名單暫時未有紀錄。", "No records in this list yet."))
