@@ -17,7 +17,7 @@ from roster_core.collaboration_policy import CollaborationPolicy, encode_policy
 from roster_core.publication import decode_publication
 from roster_core.member_availability import ordered_weekdays
 from nicegui_app.access_context import AccessMode
-from nicegui_app.member_identity import member_subject, normalize_member_email, valid_member_subject
+from nicegui_app.member_identity import member_subject, valid_member_subject
 from nicegui_app.persistence.models import (
     CollaborationPolicyCurrentRecord, CollaborationPolicyRecord, MemberAccountRecord,
     MemberEmailRecord, PrefectAvailabilityRecord, PublicationOccupancyRecord,
@@ -52,7 +52,8 @@ def activation_offer(session, principal, mailbox, *, year=None):
     from nicegui_app.services.directory_import import digest
 
     offer = registration_offer(session, mailbox, year=year)
-    if not offer or principal.subject != os.getenv('SING_YIN_INITIAL_HEAD_SUBJECT', ''):
+    designated = principal.subject == os.getenv('SING_YIN_INITIAL_HEAD_SUBJECT', '')
+    if not offer or (not designated and principal.identity_issuer in (None, 'synthetic')):
         return offer
     today = member_business_time(session).membership_date
     appointment = session.execute(select(TeamMembershipRecord, PersonRecord.name_zh)
@@ -63,6 +64,12 @@ def activation_offer(session, principal, mailbox, *, year=None):
                TeamMembershipRecord.ends_before > today)
         .order_by(TeamMembershipRecord.starts_on).limit(1)).first()
     if appointment is None:
+        return offer
+    if not designated:
+        from nicegui_app.services.member_directory_guard import has_current_head
+        # A first school sign-in cannot be promoted later without an incumbent.
+        if not has_current_head(session, today):
+            return {'status': 'unavailable', 'setupRequired': True}
         return offer
     term, name = appointment
     active = term.starts_on <= today
@@ -469,12 +476,11 @@ class MemberPortal(StudyWorkAccess):
             preview_fingerprint=preview_fingerprint, confirmed=confirmed, command_id=command_id)
 
     def provision_email(self, prefect_id, email, *, expected_version, command_id, preview_fingerprint=None):
-        self._guard(setup=True)
+        from nicegui_app.services.member_setup import inspect_mapping, setup_email
+        email = setup_email(self._guard(setup=True), email)
         command_id = normalize_command_id(command_id)
-        email = normalize_member_email(email)
         subject = member_subject(email)
         def action(session):
-            from nicegui_app.services.member_setup import inspect_mapping
             review = inspect_mapping(session, prefect_id, email, expected_version=expected_version)
             if preview_fingerprint is not None and preview_fingerprint != review["fingerprint"]:
                 raise WorkflowConflictError("The reviewed mapping changed. Review it again before saving.")
@@ -529,6 +535,8 @@ class MemberPortal(StudyWorkAccess):
             offer = activation_offer(session, principal, mailbox)
             if offer is None:
                 raise PermissionError("This verified identity cannot activate membership.")
+            if offer.get('setupRequired'):
+                raise WorkflowConflictError('Check the initial appointment and school sign-in before activation.')
             require_review(activation_review(offer))
             authority = "head" if "headAppointment" in offer else "member"
             identity = str(uuid4())

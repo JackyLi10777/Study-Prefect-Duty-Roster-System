@@ -1,13 +1,23 @@
 """Trusted local first-binding preparation; not account-role administration."""
 import hashlib
 import json
+import os
 
 from sqlalchemy import func, or_, select
 
-from nicegui_app.member_identity import member_subject, normalize_member_email
+from nicegui_app.member_identity import member_subject, new_login_email, normalize_member_email
 from nicegui_app.persistence.models import (MemberAccountRecord, MemberEmailRecord, PrefectRecord, LoginIdentityRecord,
     PersonRecord, TeamMembershipRecord, AvailabilityCollectionCurrentRecord, TeacherReaderRecord)
 from nicegui_app.services.workflow_types import WorkflowConflictError
+
+
+def setup_email(operator, value):
+    email = normalize_member_email(value)
+    # Reserved test addresses support isolated exercises, never school sign-in.
+    isolated = os.getenv('SING_YIN_E2E_ISOLATED') == '1' and os.getenv('SING_YIN_E2E_RUN_ID')
+    if email.endswith('.test') and (operator.subject != 'local-console' or isolated):
+        return email
+    return new_login_email(email, issuer='school')
 
 
 class MemberMappingError(WorkflowConflictError):
@@ -18,7 +28,6 @@ class MemberMappingError(WorkflowConflictError):
 
 def inspect_mapping(session, prefect_id, email, *, expected_version):
     """Used for both read-only review and inside the existing atomic writer."""
-    email = normalize_member_email(email)
     person = session.get(PrefectRecord, prefect_id)
     if person is None or not person.active or type(expected_version) is not int or person.version != expected_version:
         raise WorkflowConflictError("Review the active directory record before provisioning.")
@@ -112,7 +121,7 @@ class MemberSetup:
         row = self._collection_person(session, context, person_id)
         if (row['personVersion'], row['membershipVersion']) != (expected_person_version, expected_membership_version):
             raise WorkflowConflictError('The selected appointment changed.')
-        email = normalize_member_email(email)
+        email = setup_email(self.portal._context.principal, email)
         if row['mapped']:
             raise WorkflowConflictError('Use the controlled existing-binding workflow.')
         if (session.scalar(select(MemberEmailRecord.prefect_id).where(MemberEmailRecord.subject == member_subject(email)))
@@ -191,7 +200,7 @@ class MemberSetup:
                 "email": mailbox.email if mailbox else None, "status": status}
 
     def preview(self, prefect_id, email, *, expected_version):
-        self.portal._guard(setup=True)
+        email = setup_email(self.portal._guard(setup=True), email)
         with self.portal._workflow._session() as session:
             self.portal._workflow._begin_consistent_read(session)
             return inspect_mapping(session, prefect_id, email, expected_version=expected_version)

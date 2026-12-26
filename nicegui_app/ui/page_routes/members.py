@@ -560,6 +560,16 @@ async def member_home():
                 ui.run_javascript("window.location.replace('/members/head')")
                 return
             ui.run_javascript("history.replaceState(history.state, '', '/members')")
+        if status.get('setupRequired'):
+            from nicegui_app.contact import public_operator_contact
+            from nicegui_app.ui.handover_contacts import contact_fields
+            heading.set_text(L('帳戶尚未啟用', 'Account not yet active'))
+            ui.label(L('請聯絡網站負責人核對校內帳戶及任期，再重新登入。',
+                'Ask the site operator to check your school sign-in and term, then sign in again.')).props('role=alert')
+            operator = public_operator_contact()
+            if operator['configured']:
+                contact_fields(operator, 'operator')
+            return
         if status["status"] != "active":
             appointment = status.get('headAppointment')
             if not status.get('registration') and not appointment:

@@ -235,7 +235,7 @@ class MemberAvailabilityCollections:
         if year is not None:
             from nicegui_app.services.member_portal import activation_offer
             offer = activation_offer(session, principal, mailbox, year=year)
-            if not offer:
+            if not offer or offer.get('setupRequired'):
                 raise PermissionError('No registration for this school year.')
             if 'headAppointment' in offer:
                 return person, 'head_review', offer

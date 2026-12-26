@@ -3,6 +3,7 @@ from uuid import uuid4
 
 from nicegui import run, ui
 
+from nicegui_app.member_identity import SchoolLoginEmailError
 from nicegui_app.runtime import get_member_portal
 from nicegui_app.services.member_setup import MemberMappingError
 from nicegui_app.services.workflow_types import WorkflowConflictError
@@ -92,6 +93,9 @@ async def member_setup():
             return selected is not None and selected["status"] == "unmapped" and bool((editor["email"].value or "").strip())
 
         def explain(error):
+            if isinstance(error, SchoolLoginEmailError):
+                return L("請核對校內電郵地址，結尾應為 @syss.edu.hk 或 @singyin.edu.hk。",
+                         "Check the school email address. It should end in @syss.edu.hk or @singyin.edu.hk.")
             if isinstance(error, MemberMappingError):
                 return L("此電郵已用於其他帳戶，請核對風紀及電郵地址。", "This email address is already in use. Check the prefect and address.")
             if isinstance(error, WorkflowConflictError):
@@ -105,6 +109,7 @@ async def member_setup():
             if busy or selected is None:
                 return
             busy = True
+            fix_address = False
             enabled()
             try:
                 if collection_mode:
@@ -124,11 +129,22 @@ async def member_setup():
                     ui.label(result["email"]).style("overflow-wrap:anywhere").props("data-testid=setup-reviewed-email")
                 status.set_text(L("尚未儲存。", "Not saved."))
             except Exception as error:
+                fix_address = isinstance(error, (ValueError, MemberMappingError))
                 status.set_text(explain(error))
             finally:
                 busy = False
                 enabled()
-            await focus_status()
+            if fix_address:
+                with client:
+                    await ui.run_javascript("""(() => {
+                        const input = document.querySelector('[data-testid=setup-email]');
+                        if (input) {
+                            input.focus();
+                            input.scrollLeft = input.scrollWidth;
+                        }
+                    })()""")
+            else:
+                await focus_status()
 
         async def save():
             nonlocal busy, selected, review, command
@@ -184,6 +200,7 @@ async def member_setup():
                         editor["state"] = ui.label().props("role=status data-testid=setup-mapping-state").style("overflow-wrap:anywhere")
                         editor["email"] = ui.input(L("電郵地址（必填）", "Email address (required)"), on_change=lambda _: changed()).classes("w-full").props(
                             "type=email autocomplete=off autocapitalize=off spellcheck=false maxlength=254 data-testid=setup-email").style("font-size:16px")
+                        status.move(editor_slot)
                         with ui.row().classes("w-full items-center gap-2"):
                             editor["review_button"] = ui.button(L("核對電郵", "Check email"), on_click=prepare).props("outline data-testid=setup-review")
                             editor["refresh"] = ui.button(L("重新載入名冊", "Reload directory"),
