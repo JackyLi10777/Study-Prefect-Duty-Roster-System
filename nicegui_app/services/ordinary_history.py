@@ -22,6 +22,12 @@ def _nonservice(session):
     return current_exclusions(session)
 
 
+def series_for_source(publications, source_id):
+    """Match the exact draft or publication, including a withdrawn series under rebuild."""
+    return next((item.identity.value for item in publications
+                 if source_id == item.source.identity or source_id == item.identity.value), None)
+
+
 def capture_ordinary_history(publications, *, exclude=None, session=None):
     exclude = getattr(exclude, "value", exclude)
     # The plan being revised is counted from its proposed cells, not its old

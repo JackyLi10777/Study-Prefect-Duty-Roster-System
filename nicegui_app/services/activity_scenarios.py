@@ -86,10 +86,10 @@ def _capture(people, publications, dates, baseline, proposed, source, declared=(
         people, stored_leaves, occupied = weekly_inputs(people, remaining, dates, declared, session=session)
         saved = saved_custom_policy(storage, proposed.reference.year_start, guest=guest)
         history = ()
-        if any(spec.reference.policy.uses_allocation for spec in requested):
-            from nicegui_app.services.ordinary_history import capture_ordinary_history
-            ordinary_history = capture_ordinary_history(publications, exclude=source.publication_id if source else None,
-                                                        session=session)
+        if source is not None or any(spec.reference.policy.uses_allocation for spec in requested):
+            from nicegui_app.services.ordinary_history import capture_ordinary_history, series_for_source
+            ordinary_history = capture_ordinary_history(publications, session=session,
+                exclude=series_for_source(publications, source.identity) if source else None)
         def with_declared(spec):
             leaves = tuple(sorted(set(spec.leaves) | {pair for pair in stored_leaves if pair[1] in spec.dates}))
             # Custom.unavailability remains the user's explicit selection;

@@ -276,7 +276,7 @@ class PublicationWorkflowMixin:
     def _publication_inputs(self, session, monday, *, exclude=None, publications=None):
         if isinstance(monday, CpDraft):
             return self._cp_inputs(session, monday.schedule.dates, monday.leaves,
-                                   year_start=monday.policy_ref.year_start, exclude=exclude)[:3]
+                                   year_start=monday.policy_ref.year_start, exclude=exclude, publications=publications)[:3]
         if getattr(monday, "custom", None) is not None:
             return self._custom_weekly_inputs(session, monday.custom, leaves=monday.custom.unavailability,
                 exclude=exclude, publications=publications)
@@ -523,6 +523,8 @@ class PublicationWorkflowMixin:
                     or source.version != expected_draft_version
                     or session.get(PublicationRebuildRecord, (identity.value, expected_version)) is not None):
                 raise WorkflowConflictError("Review the withdrawn version, or reopen its existing rebuild.")
+            # A reopening is a versioned publication correction. Rebuild from
+            # the reviewed draft's closures, preserving its approval references.
             if current.plan.custom is not None:
                 from roster_policy import AssistAssignmentMode
                 from nicegui_app.services.custom_workflow import prepare_custom
@@ -530,19 +532,19 @@ class PublicationWorkflowMixin:
                 if plan.policy_ref.revision != policy_revision:
                     raise PolicyVersionConflict("Review the frozen custom policy before rebuilding.")
                 return prepare_custom(self, session, draft_id, expected_draft_version, plan.policy_ref, plan.custom,
-                    plan.custom.unavailability, plan.exceptions, getattr(plan, "assist_mode", AssistAssignmentMode.LEGACY_FIXED_WEEKDAY),
+                    plan.custom.unavailability, source.draft.exceptions, getattr(plan, "assist_mode", AssistAssignmentMode.LEGACY_FIXED_WEEKDAY),
                     getattr(plan, "history_multiplier", 1.0), old=plan, rebuild=(identity.value, expected_version))
             if isinstance(current.plan, CpDraft):
                 if current.plan.policy_ref.revision != policy_revision:
                     raise PolicyVersionConflict("Review the frozen CP activity policy before rebuilding.")
-                return self._capture_cp(session, draft_id, expected_draft_version, current.plan,
+                return self._capture_cp(session, draft_id, expected_draft_version, source.draft,
                                         rebuild=(identity.value, expected_version))
             reference = PolicySettings(TransactionPolicyRepository(session, self)).current(current.plan.policy_ref.year_start)
             if reference.revision != policy_revision:
                 raise PolicyVersionConflict("Review the current policy before rebuilding.")
             reference, effective, events = self._calendar_week(session, reference, current.plan.schedule.dates[0], calendar_revisions)
             return self._capture_dated_calculation(session, draft_id, expected_draft_version, reference, current.plan.schedule.dates[0],
-                exceptions=current.plan.exceptions, assist_mode=current.plan.assist_mode,
+                exceptions=source.draft.exceptions, assist_mode=current.plan.assist_mode,
                 history_multiplier=current.plan.history_multiplier, rebuild=(identity.value, expected_version),
                 assist_choices=current.plan.assist_choices, generation_seed=current.plan.generation_seed,
                 effective_policies=effective, operational_events=events)

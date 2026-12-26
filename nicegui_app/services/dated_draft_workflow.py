@@ -36,7 +36,9 @@ from nicegui_app.services.transaction_policy_repository import TransactionPolicy
 from nicegui_app.services.workflow_types import WorkflowConflictError, WorkflowError, WorkflowMaintenanceError
 from nicegui_app.services.cp_workflow import CpWorkflowMixin
 from nicegui_app.services.custom_workflow import CustomWorkflowMixin, prepare_custom
-from nicegui_app.services.ordinary_history import fairness_occupancy, ordinary_history_arguments, ranking_history_arguments
+from nicegui_app.services.ordinary_history import (
+    fairness_occupancy, ordinary_history_arguments, ranking_history_arguments, series_for_source,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -173,8 +175,10 @@ class DatedDraftWorkflowMixin(CpWorkflowMixin, CustomWorkflowMixin):
             snapshot = self._read_dated_draft(session, schedule_id)
             if snapshot.version != expected_version:
                 raise WorkflowConflictError("This draft changed; reload before choosing a person.")
-            people, leaves, occupied = self._publication_inputs(session, snapshot.draft)
-            history_args = ranking_history_arguments(snapshot.draft, self._current_publications(session), session=session, seat=seat)
+            publications = self._current_publications(session)
+            people, leaves, occupied = self._publication_inputs(session, snapshot.draft, publications=publications)
+            history_args = ranking_history_arguments(snapshot.draft, publications, session=session, seat=seat,
+                exclude=series_for_source(publications, schedule_id))
             stat = self.database_path.stat()
             source = (str(self.database_path.resolve()), stat.st_dev, stat.st_ino, stat.st_ctime_ns)
         return cached_candidate_review(source, snapshot, seat, people, leaves, occupied, changes, locks, cache, **history_args)
@@ -195,9 +199,11 @@ class DatedDraftWorkflowMixin(CpWorkflowMixin, CustomWorkflowMixin):
             if snapshot.version != expected_version:
                 raise WorkflowConflictError("The draft changed; review the new version before applying edits.")
             draft = snapshot.draft
-            people, leaves, occupied = self._dated_inputs(session, draft)
+            publications = self._current_publications(session)
+            people, leaves, occupied = self._publication_inputs(session, draft, publications=publications)
             return edit_draft(draft, changes, people=people, leaves=leaves, occupied=occupied, locks=locks,
-                **ordinary_history_arguments(draft, self._current_publications(session), session=session))
+                **ordinary_history_arguments(draft, publications, session=session,
+                    exclude=series_for_source(publications, schedule_id)))
 
     def dated_draft_vacancy_shortages(self, schedule_id, *, expected_version, changes, locks):
         from nicegui_app.services.dated_candidates import vacancy_shortages
@@ -212,8 +218,10 @@ class DatedDraftWorkflowMixin(CpWorkflowMixin, CustomWorkflowMixin):
             snapshot = self._read_dated_draft(session, schedule_id)
             if snapshot.version != expected_version or draft_kind(snapshot.draft) != "weekly":
                 raise WorkflowConflictError("Review the current regular draft before checking vacancies.")
-            people, leaves, occupied = self._publication_inputs(session, snapshot.draft)
-            history_args = ordinary_history_arguments(snapshot.draft, self._current_publications(session), session=session)
+            publications = self._current_publications(session)
+            people, leaves, occupied = self._publication_inputs(session, snapshot.draft, publications=publications)
+            history_args = ordinary_history_arguments(snapshot.draft, publications, session=session,
+                exclude=series_for_source(publications, schedule_id))
         return vacancy_shortages(snapshot, people, leaves, occupied, changes, locks, **history_args)
 
     def dated_repair_preview(self, schedule_id, *, expected_version, changes=None, locks=None, exclusions=(), editable_keys=None):
@@ -231,13 +239,15 @@ class DatedDraftWorkflowMixin(CpWorkflowMixin, CustomWorkflowMixin):
                     snapshot = self._read_dated_draft(session,schedule_id)
                     if snapshot.version != expected_version:
                         raise WorkflowConflictError("The draft changed; reload before comparing proposals.")
+                    publications = self._current_publications(session)
                     history = None
                     if isinstance(snapshot.draft,CpDraft):
                         people, leaves, occupied, history = self._cp_inputs(session,snapshot.draft.schedule.dates,
-                            snapshot.draft.leaves,year_start=snapshot.draft.policy_ref.year_start)
+                            snapshot.draft.leaves, year_start=snapshot.draft.policy_ref.year_start, publications=publications)
                     else:
-                        people, leaves, occupied = self._publication_inputs(session,snapshot.draft)
-                    history_args = ranking_history_arguments(snapshot.draft, self._current_publications(session), session=session)
+                        people, leaves, occupied = self._publication_inputs(session, snapshot.draft, publications=publications)
+                    history_args = ranking_history_arguments(snapshot.draft, publications, session=session,
+                        exclude=series_for_source(publications, schedule_id))
                     stamp = self._dated_input_stamp(session)
                 preview = preview_repair(snapshot,people=people,leaves=leaves,occupied=occupied,
                     changes=changes,locks=locks,exclusions=exclusions,history=history,editable_keys=editable_keys, **history_args)
@@ -325,9 +335,6 @@ class DatedDraftWorkflowMixin(CpWorkflowMixin, CustomWorkflowMixin):
                 raise WorkflowError("A frozen duty-date policy differs from its stored revision.")
         return DatedDraftSnapshot(identity, version, draft)
 
-    def _dated_inputs(self, session, monday):
-        return self._publication_inputs(session, monday)
-
     def _dated_directory_inputs(self, session, monday):
         from nicegui_app.services.effective_availability import project_people
         dates = tuple(monday + timedelta(days=day) for day in range(5))
@@ -374,7 +381,8 @@ class DatedDraftWorkflowMixin(CpWorkflowMixin, CustomWorkflowMixin):
             tuple(sorted(previous.items())), exceptions, assist_mode, history_multiplier, rebuild=rebuild, fixed_cells=fixed_cells,
             assist_choices=assist_choices, generation_seed=generation_seed, output_style=output_style, supervisor_history=history,
             effective_policies=effective_policies, operational_events=operational_events,
-            **ordinary_history_arguments(reference, publications, effective_policies=effective_policies, session=session))
+            **ordinary_history_arguments(reference, publications, effective_policies=effective_policies, session=session,
+                exclude=series_for_source(publications, identity)))
 
     def _dated_input_stamp(self, session):
         """Version-only reads; no history replay or ranking in the write transaction.
@@ -530,13 +538,15 @@ class DatedDraftWorkflowMixin(CpWorkflowMixin, CustomWorkflowMixin):
                     raise PolicyVersionConflict("Review the current policy before explicit adoption.")
                 reference, effective, events = self._calendar_week(session, reference, old.schedule.dates[0], calendar_revisions)
             if changes is not None or exceptions is not None:
-                people, leaves, occupied = self._dated_inputs(session, old)
+                publications = self._current_publications(session)
+                people, leaves, occupied = self._publication_inputs(session, old, publications=publications)
                 # Verify the proposed complete result against live eligibility;
                 # the previous immutable revision retains its original inputs.
                 return DatedCalculation(identity, expected, reference, old.schedule.dates[0], people,
                     leaves, occupied, old.previous_assist, old.exceptions, old.assist_mode, old.history_multiplier,
                     original=old, changes=tuple((changes or {}).items()), revised_exceptions=exceptions, locks=locks,
-                    **ordinary_history_arguments(old, self._current_publications(session), session=session))
+                    **ordinary_history_arguments(old, publications, session=session,
+                        exclude=series_for_source(publications, identity)))
             else:
                 return self._capture_dated_calculation(session, identity, expected, reference, old.schedule.dates[0],
                     exceptions=old.exceptions, assist_mode=old.assist_mode, history_multiplier=old.history_multiplier, fixed_cells=locked_cells(old), output_style=old.output_style,
