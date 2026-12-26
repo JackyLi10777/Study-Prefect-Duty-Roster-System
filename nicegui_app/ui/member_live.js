@@ -716,7 +716,13 @@ export default {
     const prompt = currentHome && (s.nextReply || s.checkingReply);
     const hasOtherDuties = this.dutyView === 'list' && !this.noticeRequested
       && s?.ownDuties?.length > (this.next ? 1 : 0);
-    const noticeChecking = this.noticeReading && (state !== 'ok' || this.notice?.status === 'failed');
+    const noticeProblem = this.noticeRequested && (state === 'stale' || this.notice?.status === 'failed');
+    const offline = noticeProblem && (!navigator.onLine || this.socket?.disconnected);
+    const noticeEnded = ['withdrawn', 'unavailable'].includes(noticeRoster?.status);
+    const showDutyViews = !noticeProblem && !noticeEnded;
+    const noticeMessage = noticeProblem
+      ? (offline ? l.noticeOffline : this.noticeReading ? l.homeChecking : l.relatedFailed)
+      : ({empty: l.relatedEmpty, unavailable: l.relatedUnavailable})[noticeRoster?.status];
     const checkingLabel = this.home ? l.homeChecking : l.checking;
     const checkedLabel = this.home ? l.homeChecked : l.checked;
     const compact = this.shellNavigation && !this.presentation && !!s && state === 'ok';
@@ -724,7 +730,7 @@ export default {
     const checkedAt = displayTime ? referenceTimeText(displayTime, l.locale)
       : this.presentation ? l.unknownTime : clientCheckTime(this.checkedAt);
     const children = [
-      h('div', {class: ['member-live-toolbar', {'member-quick-refresh': compact}]}, [
+      noticeProblem ? null : h('div', {class: ['member-live-toolbar', {'member-quick-refresh': compact}]}, [
         button(compact ? h('svg', {width: 19, height: 19, viewBox: '0 0 24 24', 'aria-hidden': 'true',
           fill: 'none', stroke: 'currentColor', 'stroke-width': 1.8, 'stroke-linecap': 'round', 'stroke-linejoin': 'round'},
           [h('path', {d: 'M20 11a8 8 0 1 0-2 6M20 5v6h-6'})]) : this.home ? l.homeRefresh : l.refresh,
@@ -734,7 +740,7 @@ export default {
         h('span', {class: 'member-live-muted member-read-status', role: 'status', title: compact ? checkedAt : null}, this.inFlight ? checkingLabel
           : state === 'ok' ? `${checkedLabel} · ${compact ? checkedAt.split(' · ').at(-1) : checkedAt}` : ''),
       ]),
-      state === 'stale' ? p(this.home ? l.homeStale : l.stale, {role: 'status', 'data-testid': 'member-stale'}) : null,
+      state === 'stale' && !noticeProblem ? p(this.home ? l.homeStale : l.stale, {role: 'status', 'data-testid': 'member-stale'}) : null,
       state === 'denied' ? h('div', {role: 'alert', 'data-testid': 'member-denied'}, [l.denied, ' ', a('/auth/member', l.signIn)]) : null,
     ];
     if (this.presentation && this.home && s && state === 'ok') children.push(
@@ -755,16 +761,19 @@ export default {
       ...(state === 'ok' ? this.retainedNotes.map(note => this.originalNote(note, true)) : []),
       this.noticeRequested ? h('section', {class: 'trial-notice-context', 'data-testid': 'trial-notice-duty-context'}, [
         h('h2', {tabindex: '-1'}, l.relatedDuty),
-        state === 'ok' && this.notice?.version ? p([
-          ...dutyPeriodText(this.notice.dates, l.locale).split(' · ').map(part => h('span', part)),
-          h('span', `${l.version} v${this.notice.version}`),
+        !noticeProblem && noticeRoster?.version && noticeRoster.status !== 'unavailable' ? p([
+          ...dutyPeriodText(noticeRoster.dates, l.locale).split(' · ').map(part => h('span', part)),
+          noticeEnded ? h('span', {class: 'member-notice-withdrawn', role: 'status', 'data-testid': 'notice-duty-status'},
+            [l.relatedWithdrawn, h('span', `v${noticeRoster.version}`)])
+            : h('span', `${l.version} v${noticeRoster.version}`),
         ], {class: 'member-notice-period', 'data-testid': 'notice-duty-version'}) : null,
-        state === 'ok' && this.notice?.status === 'assigned' ? null : p(noticeChecking ? l.checking
-          : state !== 'ok' ? l.relatedFailed : ({empty: l.relatedEmpty, withdrawn: l.relatedWithdrawn,
-          unavailable: l.relatedUnavailable})[this.notice?.status] || l.relatedFailed, {role: 'status', 'data-testid': 'notice-duty-status'}),
-        state !== 'ok' || this.notice?.status === 'failed' ? button(l.noticeRetry, () => this.refresh('notice'), {disabled: this.inFlight, 'data-testid':'notice-duty-retry'}) : null,
+        noticeMessage ? p(noticeMessage, {role: 'status',
+          'data-testid': state === 'stale' ? 'member-stale' : 'notice-duty-status'}) : null,
+        noticeProblem && !offline ? button(l.noticeRetry, () => this.refresh('notice'),
+          {disabled: this.inFlight, 'data-testid': 'notice-duty-retry'}) : null,
+        noticeEnded ? a('/members', l.backToDuties, {class: 'member-notice-home', 'data-testid': 'notice-duty-home'}) : null,
       ]) : null,
-      h('div', {class: 'member-duty-views'}, [
+      !showDutyViews ? null : h('div', {class: 'member-duty-views'}, [
         this.noticeRequested || this.dutyView === 'calendar' ? null : h('h2', {'data-testid': 'member-next-duty'},
           hasOtherDuties && this.dutiesOpen ? (compact && this.next && s.ownDuties.every(
             d => d.date + 'T' + d.serviceEnd > s.referenceTime.slice(0, 16)) ? l.upcoming : l.allDutyHeading)
@@ -809,8 +818,8 @@ export default {
         ]);
       }),
       hasOtherDuties ? button(this.dutiesOpen ? l.nextOnly : l.allDuties, () => {this.dutiesOpen = !this.dutiesOpen;}, {'aria-expanded': this.dutiesOpen, 'data-testid': 'member-all-duties'}) : null,
-      this.dutyView === 'calendar' ? this.renderCalendar() : null,
-      s.blockers.some(b => b.code === 'EXCHANGE_POLICY_REQUIRED') ? p(l.policy, {role: 'status'}) : null,
+      showDutyViews && this.dutyView === 'calendar' ? this.renderCalendar() : null,
+      showDutyViews && s.blockers.some(b => b.code === 'EXCHANGE_POLICY_REQUIRED') ? p(l.policy, {role: 'status'}) : null,
       ]),
       team ? teamDistribution(team, l) : null,
       roster ? h('div', {class: 'member-roster-preview', 'data-testid': 'member-latest-roster'}, [

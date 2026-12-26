@@ -219,6 +219,9 @@
 .member-workbench .member-notice-period {
     display:flex;flex-wrap:wrap;gap:2px 16px;color:var(--sy-muted);font-variant-numeric:tabular-nums
 }
+.member-workbench .member-notice-withdrawn {display:flex;align-items:baseline;gap:12px;flex-basis:100%;color:var(--sy-ink)}
+.member-workbench .member-notice-withdrawn span {color:var(--sy-muted)}
+.member-workbench .member-notice-home {display:inline-flex;align-items:center;min-height:44px;font-weight:550}
 .member-workbench .member-notice-links {display:flex;align-items:center;flex-wrap:wrap;gap:0 20px}
 
 /* The whole duty opens its own choices. Keep help, exceptions and reservations outside the control. */
