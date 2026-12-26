@@ -107,6 +107,7 @@
 .basis-48{flex-basis:12rem;}
 .flex-col{flex-direction:column;}
 .flex-wrap{flex-wrap:wrap;}
+.flex-nowrap{flex-wrap:nowrap;}
 .table{display:table;}
 .cursor-pointer{cursor:pointer;}
 .resize{resize:both;}
