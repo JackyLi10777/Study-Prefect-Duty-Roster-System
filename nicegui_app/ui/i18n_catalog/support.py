@@ -1,7 +1,7 @@
 """Bilingual local-first support and incident-report messages."""
 
 MESSAGES = {
-    "progress_policy_working": {"zh-HK": "正在核對學年規則與版本；請等候實際結果…", "en": "Checking school-year rules and revision; waiting for the actual result…"},
+    "progress_policy_working": {"zh-HK": "正在核對學年規則…", "en": "Checking the rules for this school year…"},
     "report_problem": {"zh-HK": "報告問題", "en": "Report a problem"},
     "support_hero_title": {"zh-HK": "遇到甚麼問題？", "en": "What went wrong?"},
     "support_hero_step_one": {"zh-HK": "寫下預期及實際結果", "en": "Compare expected and actual results"},

@@ -15,6 +15,7 @@ from nicegui_app.ui.components import dialog
 from nicegui_app.ui.html_safety import attr
 from nicegui_app.ui.i18n import current_locale
 from nicegui_app.ui.roster_context import navigate_to
+from nicegui_app.ui.roster_ui_common import clear_command_reference, show_command_reference
 from nicegui_app.ui.page_shared import _OPERATION_FAILED, _run_with_progress, set_settings_dirty
 from nicegui_app.ui.business_labels import business_label
 
@@ -498,6 +499,7 @@ def _render_editor(workflow, year, *, on_return=None, on_saved=None, parent_dirt
                 changing_archive = False
 
         def show(base, *, staged=None):
+            clear_command_reference(receipt)
             displayed=staged if staged is not None else base.policy
             state.update(base=base, values=policy_form_values(displayed), controls={}, intent=None, new_services=set(),
                          panels={}, locations=displayed.locations, location_pickers={}, allocation_seed=displayed.allocation)
@@ -517,8 +519,26 @@ def _render_editor(workflow, year, *, on_return=None, on_saved=None, parent_dirt
             rule_actions.set_visibility(True)
             save_button.set_visibility(True)
             reset_dirty()
-        async def run_action(call):
-            return await _run_with_progress(call, title_key="settings", working_key="progress_policy_working", icon="settings", success_feedback=False)
+        async def run_action(call, *, on_failure=None):
+            return await _run_with_progress(
+                call, title_key="settings", working_key="progress_policy_working", icon="settings",
+                success_feedback=False, on_failure=on_failure,
+            )
+        async def write_and_review(command, action):
+            def checking(_):
+                if not receipt.is_deleted:
+                    receipt.set_text(L("正在核對儲存結果…", "Checking whether the changes were saved…"))
+
+            result = await run_action(action, on_failure=checking)
+            if result is _OPERATION_FAILED:
+                # Read the original command, without repeating the write or guessing from the latest revision.
+                result = await run_action(lambda: workflow.policy_command_result(command_id=command), on_failure=checking)
+            if result is None or result is _OPERATION_FAILED:
+                if not receipt.is_deleted:
+                    receipt.set_text(L("未能確認儲存。輸入仍保留，請先核對連線及規則版本。",
+                                       "Save could not be confirmed. Your input is retained. Check the connection and rules version first."))
+                return _OPERATION_FAILED
+            return result
         async def load():
             if state["dirty"] or state["busy"]:
                 return
@@ -579,7 +599,7 @@ def _render_editor(workflow, year, *, on_return=None, on_saved=None, parent_dirt
                         initialize_button.disable()
                         year_input.disable()
                         load_button.disable()
-                        result = await run_action(lambda: workflow.initialize_policy(selected, command_id=command))
+                        result = await write_and_review(command, lambda: workflow.initialize_policy(selected, command_id=command))
                         state["busy"] = False
                         if root.is_deleted:
                             return
@@ -616,10 +636,11 @@ def _render_editor(workflow, year, *, on_return=None, on_saved=None, parent_dirt
             text = L("規則已儲存", "Rules saved") + f" · v{result.policy_revision.revision}"
             if state["blocked"]:
                 text += L("\n備份待修復，暫時不能再儲存。", "\nRepair the backup before saving further changes.")
-                text += L(f"\n操作參考編號 {result.command_id}", f"\nOperation reference {result.command_id}")
             try:
                 show(result.policy_revision)
                 receipt.set_text(text)
+                if state["blocked"]:
+                    show_command_reference(receipt, result.command_id)
                 if on_saved is not None:
                     notification = on_saved(result)
                     if inspect.isawaitable(notification):
@@ -777,12 +798,11 @@ def _render_editor(workflow, year, *, on_return=None, on_saved=None, parent_dirt
                 payload = (base.year_start, base.revision, policy)
                 if state["intent"] is None or state["intent"][0] != payload:
                     state["intent"] = payload, f"policy-save:{uuid4().hex}"
-                result = await run_action(lambda: workflow.save_policy(base.year_start, policy,
-                    expected_revision=base.revision, command_id=state["intent"][1]))
+                command = state["intent"][1]
+                result = await write_and_review(command, lambda: workflow.save_policy(
+                    base.year_start, policy, expected_revision=base.revision, command_id=command))
                 if result is not _OPERATION_FAILED:
                     await saved(result)
-                else:
-                    receipt.set_text(L("未能確認儲存。輸入仍保留，請先核對連線及規則版本。", "Save could not be confirmed. Your input is retained. Check the connection and rules version first."))
             except (ValueError, TimeoutError):
                 receipt.set_text(L("未儲存；請核對人數、房間及時段，並確保所有崗位所需人數合計不超過 20。輸入仍保留。", "Not saved. Check rooms, whole numbers for staffing, increasing times and the total of 20 prefects. Input is retained."))
             finally:
