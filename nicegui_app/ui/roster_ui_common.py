@@ -143,4 +143,6 @@ def show_readback_backup_status(label, result):
     if result.backup_status == "verified":
         label.set_text(label.text + " · " + L("備份已核實", "Backup verified"))
     elif result.backup_status == "not_required":
-        label.set_text(label.text + " · " + L("毋須另行備份", "No separate backup required"))
+        reference = getattr(label, "_sy_receipt_reference", None)
+        if reference is not None and not reference.is_deleted:
+            reference.set_text(reference.text + " · " + L("毋須另行備份", "No separate backup required"))

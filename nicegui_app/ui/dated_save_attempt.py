@@ -184,14 +184,25 @@ class DatedSaveAttempt:
         presented_generation = None
         self.recovery_controls()
 
+        readback = False
+
         def observed():
+            nonlocal readback
             command, version, changes, locks = deepcopy(self.intent)
             try:
                 return self.workflow.edit_dated_draft(self.original.schedule_id, changes,
                     expected_version=version, command_id=command, locks=locks)
             except Exception as failure:
                 error[0] = failure
-                raise
+                if (self.reader is None or isinstance(failure, PermissionError)
+                        or failure_outcome(failure).evidence != "unknown"):
+                    raise
+                readback = True
+                try:
+                    return self.reader(command_id=command)
+                except PermissionError as denied:
+                    error[0] = denied
+                    raise
 
         def settle(value):
             nonlocal presented_generation
@@ -217,7 +228,7 @@ class DatedSaveAttempt:
                 self.editor.saving = True
             if isinstance(error[0], PermissionError):
                 self.deny()
-            presented_generation = self.present()
+            presented_generation = self.present(readback=readback)
 
         try:
             observed_result = await self.runner(observed, on_settled=settle)
@@ -227,7 +238,8 @@ class DatedSaveAttempt:
             if settled[0] and self.result is not None:
                 self.note(presentation_failed=True)
             raise
-        if (self.alive() and presented_generation is not None and observed_result is self.result
+        # Receipt recovery only reconciles the save. The Head starts any later review.
+        if (not readback and self.alive() and presented_generation is not None and observed_result is self.result
                 and self.result.backup_status != "pending"):
             saved = self.result.snapshot, presented_generation
             if self.review_saved is not None:
