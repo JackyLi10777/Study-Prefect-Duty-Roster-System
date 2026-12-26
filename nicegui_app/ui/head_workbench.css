@@ -37,7 +37,7 @@
 @media(max-width:600px) {
     .head-desk-publication-meta .head-desk-period {flex-basis:100%;padding-bottom:6px}
 }
-@media(max-width:375px) {
+@media(max-width:520px) {
     .workbench-controls.member-surface .head-desk-week-picker {gap:6px}
     .workbench-controls.member-surface .head-desk-week-picker .q-btn {padding-inline:8px;font-size:14px}
     .head-desk-week-picker .q-field__native span {white-space:normal;overflow-wrap:anywhere;text-wrap:balance}

@@ -1,8 +1,17 @@
 /* Shared families; callbacks, authority and native controls remain with their callers. */
-.workbench-controls [data-testid=cp-calendar] {max-width:26rem;border:1px solid var(--sy-line);border-radius:var(--sy-radius-panel);box-shadow:none}
+.workbench-controls [data-testid=cp-calendar] {container:cp-calendar / inline-size;max-width:26rem;border:1px solid var(--sy-line);border-radius:var(--sy-radius-panel);box-shadow:none}
 .workbench-controls [data-testid=cp-calendar] .q-date__content {min-width:0;max-width:100%}
 .workbench-controls.member-surface [data-testid=cp-calendar] .q-btn {padding:0}
 .workbench-controls [data-testid=cp-calendar] .q-date__arrow {flex:0 0 var(--sy-control-height);min-width:var(--sy-control-height)}
+@container cp-calendar (max-width:23rem) {
+  .workbench-controls [data-testid=cp-calendar] .q-date__navigation {
+    display:grid;grid-template-columns:var(--sy-control-height) minmax(0,1fr) var(--sy-control-height);height:auto
+  }
+  .workbench-controls [data-testid=cp-calendar] .q-date__navigation > .q-date__arrow {
+    width:var(--sy-control-height);justify-content:center
+  }
+  .workbench-controls [data-testid=cp-calendar] .q-date__view {padding-inline:4px}
+}
 /* NiceGUI places Quasar !important utilities in quasar_importants. Keep
    component-owned fills in its existing components layer so they can win. */
 @layer components {

@@ -12,7 +12,7 @@ from nicegui_app.ui.components import dialog
 from nicegui_app.ui.date_display import date_selection_text
 from nicegui_app.ui.page_shared import _OPERATION_FAILED
 from nicegui_app.ui.policy_scenarios import (
-    _table, install_scenario_styles, roster_table, table_html,
+    _table, difference_text, install_scenario_styles, render_workload, roster_table, table_html,
 )
 from nicegui_app.ui.roster_ui_common import L
 
@@ -72,25 +72,14 @@ def render_activity_comparison(result):
     _table(table_html([L('比較項目', 'Measure'), 'A', 'B'],
                      [(label, getattr(result.baseline_summary, field), getattr(result.proposed_summary, field))
                       for label, field in measures], L('方案比較', 'Scenario comparison')), 'policy-scenario-summary')
-    ui.label(L(f'A、B 共有 {result.changed_between_scenarios} 項安排不同。',
-               f'A and B differ in {result.changed_between_scenarios} duties.')).props('data-testid=activity-scenario-difference')
+    ui.label(difference_text(result.changed_between_scenarios)).props('data-testid=activity-scenario-difference')
     if source is not None:
-        ui.label(L('既有負擔已扣除原更表，避免重複計算。',
-                   'Existing workload excludes the original roster to avoid counting it twice.'))
+        ui.label(L('以往統計不包括原更表。', 'Prior totals exclude the original roster.'))
         if any(getattr(source.plan, key, ()) for key in (
                 'weekday_consents', 'retained_weekdays', 'occupancy_exceptions', 'assignment_exceptions')):
             ui.label(L('已獲個別批准的當值安排會保留；其餘按方案重新編排。',
                        'Individually approved duties are kept; other duties are rescheduled under each scenario.'))
-    headers = [L('姓名', 'Name'), L('班別', 'Class'), L('既有次數', 'Existing duties')]
-    if result.rule_mode == 'cp':
-        headers += [L('既有分鐘', 'Existing minutes'), L('A 次數', 'A duties'), L('A 分鐘', 'A minutes'),
-                    L('B 次數', 'B duties'), L('B 分鐘', 'B minutes')]
-    else:
-        headers += [L('既有加權負擔', 'Existing weighted load'),
-                    L('A 次數', 'A duties'), L('A 分鐘', 'A minutes'), L('A 加權負擔', 'A weighted load'),
-                    L('B 次數', 'B duties'), L('B 分鐘', 'B minutes'), L('B 加權負擔', 'B weighted load')]
-    _table(table_html(headers, person_rows(result),
-                     L('各方案的人員安排', 'Individual workload by scenario')), 'policy-scenario-people')
+    render_workload(result, person_rows(result), cp=result.rule_mode == 'cp')
     for key, plan in (('A', result.baseline), ('B', result.proposed)):
         with ui.expansion(L(f'查看 {key} 方案更表', f'View scenario {key} roster')).classes('w-full').style('min-width:0;max-width:100%').props(f'data-testid=activity-scenario-roster-open-{key.lower()}'):
             ui.label(date_selection_text(plan.schedule.dates, language='en')).style('white-space:pre-line').props(
@@ -109,7 +98,7 @@ async def open_activity_scenarios(workflow, baseline, proposed, *, run_action,
                 presentation='sheet', test_id='activity-scenarios-dialog') as modal:
         install_scenario_styles()
         with ui.column().classes('w-full').style('min-width:0;max-width:100%'):
-            with ui.row().classes('w-full flex-wrap').style('position:sticky;top:0;z-index:4;background:var(--sy-surface,#fff);padding:8px 0;gap:8px'):
+            with ui.row().classes('w-full flex-wrap sy-scenario-actions'):
                 retry = ui.button(L('重新比較', 'Compare again'), on_click=lambda: compare()).props('data-testid=activity-scenario-compare')
                 ui.button(L('返回設定', 'Back to settings'), on_click=modal.close).props('outline data-testid=activity-scenario-close')
             if default_rooms and not source_id:

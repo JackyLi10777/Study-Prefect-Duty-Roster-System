@@ -90,6 +90,65 @@ def _table(content, test_id):
         ui.html(content, sanitize=False).classes('w-full')
 
 
+def workload_table(rows, *, separate=False, cp=False):
+    """Pair A and B per measure. A single frozen row label keeps the class with the name."""
+    measures = [L('次數', 'Duties'), L('分鐘', 'Minutes')]
+    if not cp:
+        measures.append(L('加權分值', 'Points'))
+    history = [L('既有次數', 'Prior duties'), L('既有分鐘', 'Prior minutes') if cp else L('既有分值', 'Prior points')]
+    n = len(measures)
+    def groups(row):
+        return row[-2*n:-n], row[-n:]
+    def order(row):
+        a, b = groups(row)
+        # Two scenarios may have equal counts and different minutes or points.
+        return 0 if a != b else 1 if a[1] else 2
+    paired = measures + (history if separate else [])
+    heading = f'<th scope="col" rowspan="2">{L("風紀", "Prefect")}</th>'
+    heading += ''.join(f'<th scope="colgroup" colspan="2">{label}</th>' for label in paired)
+    if not separate:
+        heading += ''.join(f'<th scope="col" rowspan="2">{label}</th>' for label in history)
+    subheads = '<th scope="col">A</th><th scope="col">B</th>' * len(paired)
+    body = []
+    for row in sorted(rows, key=order):
+        name, form, *past = row[:-2*n]
+        a, b = groups(row)
+        pairs = list(zip(a, b))
+        if separate:
+            pairs.extend(zip(past[:2], past[2:]))
+        details = [f'<th scope="row">{escape(name or '')} <span>{escape(form or '')}</span></th>']
+        for first, second in pairs:
+            value = escape(str(second))
+            if first != second:
+                value = f'<strong>{value}</strong>'
+            details.append(f'<td>{escape(str(first))}</td><td>{value}</td>')
+        if not separate:
+            details.extend(f'<td>{escape(str(value))}</td>' for value in past)
+        body.append('<tr>' + ''.join(details) + '</tr>')
+    columns = '<colgroup span="1"></colgroup>' + '<colgroup span="2"></colgroup>' * len(paired)
+    if not separate:
+        columns += '<colgroup span="2"></colgroup>'
+    caption = L('每人當值比較', 'Individual workload')
+    return (f'<table><caption>{caption}</caption>{columns}<thead><tr>{heading}</tr><tr>{subheads}</tr></thead>'
+            '<tbody>' + ''.join(body) + '</tbody></table>')
+
+
+def render_workload(result, rows, *, separate=False, cp=False):
+    if not cp and any(sum(row.added_duties for row in summary.people) < summary.assigned
+                      for summary in (result.baseline_summary, result.proposed_summary)):
+        ui.label(L('未當值的安排只計入原定分鐘，不計次數和分值。',
+                   'Missed duties are excluded from counts and points. Minutes show scheduled time.')).props(
+                       'data-testid=scenario-corrected-minutes')
+    _table(workload_table(rows, separate=separate, cp=cp), 'policy-scenario-people')
+
+
+def difference_text(count):
+    if count == 0:
+        return L('兩個方案的當值安排相同。', 'Both scenarios have the same duties.')
+    return L(f'A、B 有 {count} 個席位不同，停開席位也計算在內。',
+             'One seat differs, including closures.' if count == 1 else f'{count} seats differ, including closures.')
+
+
 def render_comparison(result):
     summaries = result.baseline_summary, result.proposed_summary
     ui.label(date_range_text(result.week_start, result.week_start + timedelta(days=4))).classes('font-semibold')
@@ -100,47 +159,37 @@ def render_comparison(result):
         (L('安排分鐘', 'Scheduled minutes'), 'total_minutes'),
     ]
     if result.source is not None:
-        metrics.append((L('較原更表改動的安排項目', 'Changed duties versus original roster'), 'changed'))
+        metrics.append((L('與原表不同的席位', 'Seats changed from original'), 'changed'))
     _table(table_html([L('比較項目', 'Measure'), 'A', 'B'],
                      [(label, *[getattr(summary, field) if getattr(summary, field) is not None else '—'
                                 for summary in summaries]) for label, field in metrics],
                      L('方案比較', 'Scenario comparison')), 'policy-scenario-summary')
-    ui.label(L(f'A、B 共有 {result.changed_between_scenarios} 項安排不同。',
-               f'A and B differ in {result.changed_between_scenarios} duties.')).props('data-testid=policy-scenario-difference')
+    ui.label(difference_text(result.changed_between_scenarios)).props('data-testid=policy-scenario-difference')
     if result.source is not None:
         kind = L('已發布更表', 'Published roster') if result.source.kind == 'published' else L('草稿', 'Draft')
-        ui.label(L(f'與原{kind} v{result.source.version} 比較。既有負擔已扣除這份更表，避免重複計算。',
-                   f'Compared with {kind.lower()} v{result.source.version}. Existing workload excludes this roster to avoid counting it twice.'))
+        ui.label(L(f'以往統計不包括這份{kind} v{result.source.version}。',
+                   f'Prior totals exclude this {kind.lower()} v{result.source.version}.'))
         original = result.source.plan
         if any((original.weekday_consents, original.retained_weekdays,
                 original.occupancy_exceptions, original.assignment_exceptions)):
             ui.label(L('已獲個別批准的當值安排會保留；其餘按方案重新編排。',
                        'Individually approved duties are kept; other duties are rescheduled under each scenario.')).props(
                            'data-testid=policy-scenario-retained-arrangements')
-    ui.label(L('每人安排', 'Individual workload')).classes('font-semibold')
     separate = separate_history_columns(result)
+    render_workload(result, person_rows(result), separate=separate)
     if separate:
-        for name, summary in zip(('A', 'B'), summaries):
+        def period(summary):
             if summary.history_before is None:
-                text = L(f'{name} 既有安排：沿用原有累積統計。', f'{name} existing assignments: existing cumulative totals.')
-            else:
-                period = (date_range_text(summary.history_start, summary.history_before-timedelta(days=1))
-                          if summary.history_start < summary.history_before else
-                          L('本期尚無過往日期', 'No earlier dates in this period'))
-                text = L(f'{name} 既有安排統計：{period}', f'{name} existing assignment window: {period}')
-            ui.label(text).props(f'data-testid=policy-scenario-history-{name.lower()}')
-        ui.label(L('既有分值未乘歷史倍率；排表會按每個當值日的生效規則更新比較。',
-                   'Existing points are shown before the history multiplier; scheduling compares each duty date using its effective rules.'))
-    history_headers = ([L('A 既有次數', 'A existing duties'), L('A 既有分值', 'A existing points'),
-                        L('B 既有次數', 'B existing duties'), L('B 既有分值', 'B existing points')]
-                       if separate else [L('既有次數', 'Existing duties'), L('既有加權負擔', 'Existing weighted load')])
-    _table(table_html([
-        L('姓名', 'Name'), L('班別', 'Class'), *history_headers,
-        L('A 新增次數', 'A added duties'), L('A 新增分鐘', 'A added minutes'),
-        L('A 新增加權負擔', 'A added weighted load'),
-        L('B 新增次數', 'B added duties'), L('B 新增分鐘', 'B added minutes'),
-        L('B 新增加權負擔', 'B added weighted load'),
-    ], person_rows(result), L('本次模擬新增的當值安排', 'Duties added by this simulation')), 'policy-scenario-people')
+                return L('沿用累積統計', 'Cumulative totals')
+            if summary.history_start >= summary.history_before:
+                return L('本期尚無過往日期', 'No earlier dates in this period')
+            return date_range_text(summary.history_start, summary.history_before-timedelta(days=1))
+        a, b = map(period, summaries)
+        with ui.expansion(L('以往的次數和分值怎樣計算？', 'How are prior duties and points counted?')).classes('w-full'):
+            for name, dates in ([(L('A、B', 'A & B'), a)] if a == b else [('A', a), ('B', b)]):
+                ui.label(f'{name} · {dates}').props(f'data-testid=policy-scenario-history-{name[0].lower()}')
+            ui.label(L('表內分值未乘歷史權重。排更時按當日生效的規則計算。',
+                       'Prior points are shown before weighting. Scheduling uses the rules for each duty date.'))
     for key, draft in (('A', result.baseline), ('B', result.proposed)):
         with ui.expansion(L(f'查看 {key} 方案更表', f'View scenario {key} roster')).classes('w-full').style('min-width:0;max-width:100%'):
             _table(roster_table(draft, f'Scenario {key}'), f'policy-scenario-roster-{key.lower()}')
@@ -152,13 +201,28 @@ def install_scenario_styles():
     .sy-scenario-table th{font-weight:600;background:var(--sy-ground)}
     .sy-scenario-table caption{text-align:left;padding:8px 0;color:var(--sy-muted)}
     [data-testid=policy-scenario-summary] th:not(:first-child),[data-testid=policy-scenario-summary] td:not(:first-child){white-space:nowrap;word-break:normal;text-align:right;width:4rem}
-    [data-testid=policy-scenario-people] table,[data-testid^=policy-scenario-roster-] table{min-width:780px}
-    [data-testid=policy-scenario-people]{max-height:min(55vh,480px);overflow:auto!important}
-    [data-testid=policy-scenario-people] table{width:max-content;min-width:100%}
-    [data-testid=policy-scenario-people] th,[data-testid=policy-scenario-people] td{white-space:nowrap;word-break:normal}
-    [data-testid=policy-scenario-people] th{position:sticky;top:0;z-index:2}
-    [data-testid=policy-scenario-people] th:first-child{left:0;z-index:3}
-    [data-testid=policy-scenario-people] td:first-child{position:sticky;left:0;z-index:1;background:var(--sy-surface,#fff);box-shadow:1px 0 0 var(--sy-line)}
+    .sy-scenario-actions{position:sticky;top:0;z-index:4;background:var(--sy-surface,#fff);padding:8px 0;gap:8px;box-shadow:0 -28px 0 var(--sy-surface,#fff)}
+    .sy-scenario-table{scroll-margin-top:5rem}
+    [data-testid=policy-scenario-people]{max-height:min(55vh,480px);overflow:auto!important;isolation:isolate;container-type:inline-size}
+    [data-testid=policy-scenario-people] table{width:max-content;min-width:100%;border-collapse:separate;border-spacing:0}
+    [data-testid=policy-scenario-people] :is(th,td){text-align:right;white-space:nowrap;vertical-align:middle;word-break:normal;padding:8px clamp(4px,1.15cqi,12px)}
+    [data-testid=policy-scenario-people] thead{position:sticky;top:0;z-index:2;background:var(--sy-surface,#fff)}
+    [data-testid=policy-scenario-people] thead th[scope=colgroup]{text-align:center;padding-bottom:2px;border-bottom:0}
+    [data-testid=policy-scenario-people] thead tr+tr th{padding-top:1px;font-size:.875rem}
+    [data-testid=policy-scenario-people] :is(thead tr+tr th:nth-child(odd),tbody td:nth-child(even)){border-left:1px solid var(--sy-line)}
+    [data-testid=policy-scenario-people] :is(th[rowspan]:first-child,th[scope=row]){position:sticky;left:0;text-align:left;z-index:1;max-width:min(36cqi,15rem);white-space:normal;overflow-wrap:anywhere;background:var(--sy-surface,#fff);box-shadow:1px 0 0 var(--sy-line)}
+    [data-testid=policy-scenario-people] th[scope=row]{font-weight:500}
+    [data-testid=policy-scenario-people] th[scope=row] span{font-size:.875rem;color:var(--sy-muted);white-space:nowrap}
+    [data-testid=policy-scenario-people] strong{color:var(--sy-primary);font-weight:700}
+    @container(max-width:34rem){
+        [data-testid=policy-scenario-people] th[scope=row] span{display:block}
+        [data-testid=policy-scenario-people] :is(th[rowspan]:first-child,th[scope=row]){max-width:28cqi}
+        [data-testid=policy-scenario-people] :is(th,td){font-size:.875rem;padding-block:6px}
+        [data-testid=policy-scenario-people] td{min-width:clamp(1.4rem,10.3cqi,2.1rem)}
+    }
+    @container(max-width:17rem){
+        [data-testid=policy-scenario-people] :is(th,td){padding-inline:3px}
+    }
     [data-testid^=policy-scenario-roster-]{max-height:min(55vh,480px);overflow:auto!important}
     [data-testid^=policy-scenario-roster-] table{width:max-content;min-width:100%}
     [data-testid^=policy-scenario-roster-] th,[data-testid^=policy-scenario-roster-] td{white-space:pre;word-break:normal}
@@ -189,8 +253,8 @@ def open_policy_scenarios(workflow, base, proposed, *, run_action, week_start=No
             with ui.row().classes('w-full flex-wrap').style('gap:12px'):
                 a = ui.number(L('A 歷史負擔權重', 'A history weight'), value=1.0, min=.8, max=2, step=.1).classes('grow').style('min-width:0;flex-basis:150px').props('data-testid=policy-scenario-a-weight')
                 b = ui.number(L('B 歷史負擔權重', 'B history weight'), value=1.0, min=.8, max=2, step=.1).classes('grow').style('min-width:0;flex-basis:150px').props('data-testid=policy-scenario-b-weight')
-            with ui.row().classes('w-full flex-wrap').style('position:sticky;top:0;z-index:4;background:var(--sy-surface,#fff);padding:8px 0;gap:8px'):
-                check = ui.button(L('比較方案', 'Compare scenarios'), on_click=lambda: compare()).props('data-testid=policy-scenario-compare')
+            with ui.row().classes('w-full flex-wrap sy-scenario-actions'):
+                check = ui.button(L('比較方案', 'Compare'), on_click=lambda: compare()).props('data-testid=policy-scenario-compare')
                 ui.button(L('返回設定', 'Back to settings'), on_click=modal.close).props('outline data-testid=policy-scenario-close')
             status = ui.label().props('role=status aria-live=polite data-testid=policy-scenario-status')
             results = ui.column().classes('w-full').style('min-width:0;max-width:100%').props('data-testid=policy-scenario-results')
@@ -259,7 +323,7 @@ def open_policy_scenarios(workflow, base, proposed, *, run_action, week_start=No
                 results.clear()
                 with results:
                     render_comparison(result)
-                status.set_text(L('比較完成；本頁設定保留。', 'Comparison ready; your editor inputs remain.'))
+                status.set_text(L('比較完成，設定維持不變。', 'Comparison ready. Settings are unchanged.'))
     def closed():
         modal.delete()
         if return_focus_id is not None:

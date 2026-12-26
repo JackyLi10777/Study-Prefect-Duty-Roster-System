@@ -94,9 +94,9 @@ def _render_configuration_summary(args, schedule, exceptions, calendar=ActivityC
     post_count = len({row.business for row in open_rows})
     slot_count = sum(seat.state is SeatState.REQUIRED for row in open_rows for seat in row.seats)
     ui.label(L(f"{len(dates)} 個當值日期 · {post_count} 個開放崗位",
-               f"{len(dates)} duty dates · {post_count} open posts")).classes("font-semibold")
+               f"{len(dates)} duty {'date' if len(dates) == 1 else 'dates'} · {post_count} open {'post' if post_count == 1 else 'posts'}")).classes("font-semibold")
     ui.label(L(f"所選日期合計須安排 {slot_count} 人次。全天停開的日期仍會顯示。",
-               f"{slot_count} duties to fill across the selected dates. Dates closed all day are still shown."))
+               f"{slot_count} {'duty' if slot_count == 1 else 'duties'} to fill. Full-day closures are also shown."))
     ui.label(date_selection_text(dates)).classes("w-full").style('white-space: pre-line')
     if calendar.versions or calendar.events:
         from nicegui_app.ui.dated_rosters import _event_summary
@@ -113,7 +113,7 @@ def _render_configuration_summary(args, schedule, exceptions, calendar=ActivityC
         label = business_label(post.business, post.display_name, post.display_name_zh)
         ui.label(L(
             f"{label} · {post.room or '無需房間'} · {state}（所需人數 {post.capacity}）",
-            f"{label} · {post.room or 'No room required'} · {state} ({post.capacity} prefects required)"))
+            f"{label} · {post.room or 'No room required'} · {state} ({post.capacity} {'prefect' if post.capacity == 1 else 'prefects'} required)"))
         for index, name, location in post.seat_display:
             detail = " · ".join(value for value in (name, location) if value)
             ui.label(L(f"第 {index} 項 · {detail}", f"Duty {index} · {detail}")).classes("text-sm")
@@ -332,8 +332,10 @@ def render_creation(workflow, *, reviewed=None, custom_profile=None, copy_source
                         reasons = date_reasons(day)
                         ui.button(label, icon="lock" if reasons else "close", on_click=remove).props(
                             f"outline aria-label=\"{L('核對保留原因', 'Review retention reason') if reasons else L('移除日期', 'Remove date')} {full}\"")
-            date_summary.set_text(L(f"會顯示 {len(state['dates'])} 個實際日期（包括全天停開）。",
-                f"{len(state['dates'])} actual dates will be displayed, including full-day closures."))
+            count = len(state["dates"])
+            date_summary.set_text(L(f"已選 {count} 日（包括全天停開的日子）",
+                                    "1 date selected (including closures)" if count == 1 else
+                                    f"{count} dates selected (including closures)"))
             show_closures()
 
         def calendar_changed(event):
