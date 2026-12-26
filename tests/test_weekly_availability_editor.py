@@ -1,13 +1,11 @@
-"""Synthetic weekday interactions for the source-only test environment."""
-import ast
+"""Synthetic weekday interactions with the same editor and review helpers as the application."""
 import asyncio
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, Mock
-from uuid import uuid4
 
 import pytest
-from roster_core.member_availability import rebase_weekday_intent
+
+from nicegui_app.ui import member_availability_editor as weekdays
 
 
 class Field:
@@ -22,17 +20,13 @@ class Field:
 
 
 @pytest.fixture
-def editor():
-    # Load the real editor without starting NiceGUI or importing its optional runtime.
-    path = Path(__file__).resolve().parents[1] / 'nicegui_app/ui/member_availability_editor.py'
-    tree = ast.parse(path.read_text(encoding='utf-8'))
-    cls = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == 'AvailabilityEditor')
+def editor(monkeypatch):
     ui = Mock()
-    env = dict(ui=ui, L=lambda zh, en: en, days_label=', '.join, uuid4=uuid4,
-               rebase_weekday_intent=rebase_weekday_intent,
-               run=SimpleNamespace(io_bound=AsyncMock(side_effect=lambda read: read())))
-    exec(compile(ast.Module(body=[cls], type_ignores=[]), str(path), 'exec'), env)
-    page = object.__new__(env['AvailabilityEditor'])
+    monkeypatch.setattr(weekdays, 'ui', ui)
+    monkeypatch.setattr(weekdays, 'L', lambda zh, en: en)
+    monkeypatch.setattr(weekdays, 'days_label', ', '.join)
+    monkeypatch.setattr(weekdays, 'run', SimpleNamespace(io_bound=AsyncMock(side_effect=lambda read: read())))
+    page = object.__new__(weekdays.AvailabilityEditor)
     for name in ('actions', 'preview', 'recovery', 'reconcile_button', 'edit_status', 'effective',
                  'receipt', 'waiting_label', 'client', 'save_button', 'reset_button', 'portal'):
         setattr(page, name, MagicMock())
@@ -90,6 +84,7 @@ def test_mixed_edit_needs_reason_and_explicit_confirmation(editor):
     editor.weekdays_changed()
     asyncio.run(editor.timer.call_args.args[1]())
     editor.save_button.set_enabled.assert_called_with(False)
+    editor.save_button.set_text.assert_called_with('Save and submit')
     asyncio.run(editor.save())
     editor.mutation.submit.assert_not_awaited()
     editor.reason.value = 'Schedule change'
