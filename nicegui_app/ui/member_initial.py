@@ -55,8 +55,8 @@ def render(snapshot, wording, *, shell_navigation=False):
     footer = '' if shell_navigation else (
         '<footer>' + link('/members/security', l["security"], 'member-security') +
         link('/members/devotional', l["reading"], 'optional-reading') + '</footer>')
-    if s.get("joiningMessage"):
-        return ''.join(parts) + p(s["joiningMessage"]) + footer
+    if s.get("membershipMessage"):
+        return ''.join(parts) + p(s["membershipMessage"]) + footer
     if not s["membershipActive"]:
         parts.append(p(l["departed"]))
     has_more = len(s["ownDuties"]) > (1 if upcoming else 0)

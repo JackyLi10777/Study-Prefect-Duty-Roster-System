@@ -30,6 +30,7 @@
 .member-workbench .member-live>.member-live-links [data-testid=member-notifications] {font-weight:600;text-decoration:none}
 .member-workbench .member-live>.member-live-links [data-testid=member-notifications]:hover {text-decoration:underline}
 .member-workbench .member-live>:is([role=status],[role=alert],.member-task-grid) {width:100%}
+.member-workbench .member-live:has(>.member-quick-refresh)>p[role=status] {max-width:none;margin-block:12px 0}
 .member-workbench .member-live .member-task-main>[role=status] {font-size:15px;color:var(--sy-muted);text-wrap:pretty}
 .member-workbench .member-duty-views {display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}
 .workbench-controls .member-live .member-duty-views h2 {margin:0 auto 0 0}
