@@ -47,7 +47,7 @@
     const roster = initial?.querySelector('[data-b-roster]');
     vm.rosterOpen = !!roster?.open;
     const grid = vm.rosterOpen && roster.querySelector('.member-live-table');
-    if (grid && grid.scrollLeft > 0) {
+    if (grid && grid.scrollWidth > grid.clientWidth) {
       const edge = grid.querySelector('thead th').getBoundingClientRect().right;
       const current = [...grid.querySelectorAll('th[data-day]')].find(cell => cell.getBoundingClientRect().right > edge + 1);
       if (current) vm.rosterDate = current.dataset.day;
