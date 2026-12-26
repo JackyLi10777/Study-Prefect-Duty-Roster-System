@@ -62,7 +62,7 @@ def _pending_reader_lookup(session, principal):
         TeacherReaderRecord.account_id.is_(None), TeacherReaderRecord.active.is_(True)))
 
 
-def activate_reader(portal, session, row, principal, command_id):
+def activate_reader(portal, session, row, principal, command_id, payload):
     before = state(row)
     if (not row.active or row.account_id is not None
             or row.mailbox_subject != (principal.verified_mailbox or principal.subject)
@@ -81,7 +81,7 @@ def activate_reader(portal, session, row, principal, command_id):
         provider_subject=principal.identity_subject or principal.subject, subject=principal.subject,
         verified_at=now, command_id=command_id))
     row.account_id, row.version, row.command_id = account_id, row.version + 1, command_id
-    record(session, portal._workflow, row, before, 'member_activated', {'actor': principal.subject},
+    record(session, portal._workflow, row, before, 'member_activated', payload,
         {'subject': principal.subject, 'issuer': row.issuer,
          'providerSubject': principal.identity_subject or principal.subject,
          'mailbox': principal.verified_mailbox or principal.subject, 'loginId': login_id})

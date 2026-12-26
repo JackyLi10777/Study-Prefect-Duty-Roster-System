@@ -45,15 +45,17 @@ def labels():
         ("unknownTime", "學校時區尚未設定，未能判定下一次當值。", "School timezone is not configured; next duty is unknown."),
         ("roster", "最新已發布常規更表", "Latest Published Duty Roster"),
         ("viewRoster", "查看全隊常規更表", "View the team's weekly roster"),
-        ("noticeRoster", "這份通知所屬的常規更表", "Weekly roster for this notice"),
+        ("noticeRoster", "常規更表", "Weekly duty roster"),
         ("viewNoticeRoster", "查看這份更表的全隊安排", "View the whole team on this roster"),
         ("distribution", "請以網站的最新安排為準；已下載的圖片及 PDF 不會自動更新。", "Follow the latest roster on the website. Downloaded images and PDFs do not update automatically."),
         ("shareRoster", "分享更表", "Share roster"),
-        ("caption", "產生群組分享文字", "Prepare text to share with the group"),
-        ("captionCopy", "複製分享文字", "Copy sharing text"),
-        ("captionSnapshot", "快照核對時間（學校時區）", "Snapshot checked (school time)"),
+        ("caption", "預覽群組訊息", "Preview group message"),
+        ("hideCaption", "收起訊息", "Hide message"),
+        ("groupMessage", "群組訊息", "Group message"),
+        ("captionCopy", "複製訊息", "Copy message"),
+        ("captionSnapshot", "核對時間", "Checked"),
         ("captionCopyFailed", "請選取以下文字手動複製。", "Select the text below and copy manually."),
-        ("captionCopied", "已複製；尚未傳送。", "Copied; not sent."),
+        ("captionCopied", "已複製訊息。", "Message copied."),
         ("captionPolicy", "如需 Head 協助調更，須在當值週前的星期六中午十二時前提出。其後請在 WhatsApp 私訊可當值的風紀議定互調，再通知 Head。", "If you need the Head to arrange a change, please ask before 12:00 noon on the Saturday before your duty week. After that, please arrange a swap by private message with another available Study Prefect and inform the Head."),
         ("noRoster", "目前沒有可查看的已發布常規更表。", "No published Regular roster is available."),
         ("requests", "我的申請與回覆", "My requests and replies"), ("noRequests", "目前沒有與你有關的申請。", "There are no requests involving you yet."),
@@ -185,6 +187,9 @@ class MemberLive(Element, component="member_live.js"):
         super().__init__()
         self._props.update({"initial": projected if projected is not None else present(snapshot) if home else snapshot,
                             "labels": wording if wording is not None else labels(), "home": home})
+        if home:
+            from nicegui_app.services.member_communications import configured_member_origin
+            self._props['shareOrigin'] = configured_member_origin() or ''
         self._props['trialNavigation'] = bool(getattr(app.state, 'service_weave_owner_trial', None))
         if home:
             self._props['shellNavigation'] = shell_navigation

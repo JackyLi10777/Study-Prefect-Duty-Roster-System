@@ -424,7 +424,7 @@ def _member_home_support(status):
                 guarded_navigation_link(link)
 
 
-def render_member_activation(surface, portal, status, heading, *, initial=False, questionnaire=None):
+def render_member_activation(surface, portal, status, heading, *, initial=False, questionnaire=None, publication=None):
     """Use one account review and receipt from the home page or the original questionnaire."""
     from nicegui_app.services.member_portal import activation_review
     appointment = status.get('headAppointment')
@@ -459,8 +459,11 @@ def render_member_activation(surface, portal, status, heading, *, initial=False,
     mutation = MemberMutation(surface, receipt,
         describe=lambda _: L("帳戶已啟用。", "Account activated."),
         validator=_activation_receipt_matches, test_id="member-activation", concise=True)
+    selected = '/members?' + urlencode({'publication': publication}) if publication is not None else None
     if questionnaire:
         title, target = L('開啟問卷', 'Open questionnaire'), questionnaire
+    elif selected:
+        title, target = L('查看這份更表', 'View this roster'), selected
     elif registration and registration.get('openForm'):
         title = L('填寫可當值日問卷', 'Complete the availability questionnaire')
         target = '/members/availability-collections/' + registration['openForm']
@@ -476,7 +479,7 @@ def render_member_activation(surface, portal, status, heading, *, initial=False,
     if review:
         destination.classes('member-home-action member-home-action--secondary')
     destination.set_visibility(False)
-    check_again = ui.link(L('重新核對資料', 'Check details again'), questionnaire or '/members').classes(
+    check_again = ui.link(L('重新核對資料', 'Check details again'), questionnaire or selected or '/members').classes(
         'member-home-action member-home-action--secondary').props('data-testid=member-review-again')
     check_again.set_visibility(False)
     command = f"member-activate:{uuid4().hex}"
@@ -541,11 +544,17 @@ async def member_home():
             return
         if surface.is_deleted:
             return
+        pairs = ui.context.client.request.query_params.multi_items()
+        queries = [value for key, value in pairs if key == 'publication']
+        # An ambiguous or empty link must not quietly open a different week.
+        publication = queries[0] if len(queries) == 1 else '' if queries else None
         if status['status'] == 'reader':
-            ui.run_javascript("window.location.replace('/members/rosters')")
+            target = '/members/rosters'
+            if publication is not None:
+                target += '?' + urlencode({'identity': publication})
+            ui.run_javascript(f"window.location.replace('{target}')")
             return
-        entry_query = ui.context.client.request.query_params
-        initial = entry_query.multi_items() == [('start', '1')]
+        initial = pairs == [('start', '1')]
         if initial and status['status'] == 'active':
             if status.get('head') is True:
                 ui.run_javascript("window.location.replace('/members/head')")
@@ -569,11 +578,9 @@ async def member_home():
                 ui.label(L("請用校內帳戶登入。如仍未能啟用，請聯絡 Head 核對登記資料。",
                     "Sign in with your school account. If you still cannot activate it, ask the Head to check your details."))
                 return
-            render_member_activation(surface, portal, status, heading, initial=initial)
+            render_member_activation(surface, portal, status, heading, initial=initial, publication=publication)
             return
         from nicegui_app.ui.member_live import MemberLive, notice_arrangements
-        queries = entry_query.getlist('publication')
-        publication = queries[0] if len(queries) == 1 else '' if queries else None
         try:
             snapshot = await run.io_bound(portal.home_snapshot)
             notice = await notice_arrangements(portal, publication) if publication is not None else None

@@ -1,4 +1,6 @@
 """One saved revision, a private preview and a deliberate device handoff."""
+from urllib.parse import urlencode
+
 from nicegui import run
 from nicegui.element import Element
 
@@ -59,7 +61,7 @@ class ShareImage(Element, component='head_sharing.js'):
             ('manual', '請手動複製已選取的訊息。', 'Copy the selected message manually.'),
             ('original', '還原建議文字', 'Restore original'),
             ('onlineSwap', '改用網上互調', 'Suggest an online swap'),
-            ('addLink', '加入登入連結', 'Add sign-in link'),
+            ('addLink', '加入更表連結', 'Add roster link'),
             ('reviewText', '已保留你的修改。請核對日期和時限。', 'Your edits are here. Check the dates and deadline.'),
             ('checkTime', '請重新核對更表日期和調更時限。', 'Check the dates and deadline again.'),
             ('imageOnly', '只分享圖片', 'Share image only'),
@@ -96,8 +98,9 @@ class ShareImage(Element, component='head_sharing.js'):
                         caption += f' · {page}/{pages}'
                     from nicegui_app.services.member_communications import configured_member_origin
                     origin = configured_member_origin() if not draft else None
+                    link = origin + '/members?' + urlencode({'publication': identity}) if origin else ''
                     self.run_method('receive', sequence, dict(caption=caption, pages=pages, private=private, message=message,
-                                                             link=origin + '/members' if origin else '', file=file))
+                                                             link=link, file=file))
             except PermissionError:
                 dialog.run_method('close')
                 denied()

@@ -508,7 +508,8 @@ class MemberPortal(StudyWorkAccess):
             prepared = _pending_reader_lookup(session, principal)
             if prepared is not None:
                 require_review('reader')
-                return activate_reader(self, session, prepared, principal, command_id)
+                return activate_reader(self, session, prepared, principal, command_id,
+                                       {**payload, 'actor': principal.subject})
             pending = session.scalar(select(LoginIdentityRecord).where(
                 LoginIdentityRecord.mailbox_subject == (principal.verified_mailbox or principal.subject),
                 LoginIdentityRecord.issuer == (principal.identity_issuer or "synthetic"),

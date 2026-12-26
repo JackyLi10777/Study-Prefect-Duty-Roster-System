@@ -90,6 +90,9 @@ async def teacher_rosters(identity: str | None = None):
                 with ui.row().classes('teacher-reader-actions w-full') as reader_actions:
                     ui.label(snapshot['name']).classes('teacher-reader-name').props('data-testid=reader-name')
                     from nicegui_app.ui.trial_navigation import guarded_navigation_link
+                    if identity is not None:
+                        guarded_navigation_link(ui.link(L('所有更表', 'All rosters'),
+                            '/members/rosters')).classes('min-h-11').props('data-testid=reader-all-rosters')
                     if can_record:
                         guarded_navigation_link(ui.link(L('記錄出席例外', 'Record attendance exceptions'),
                             '/members/attendance')).classes('min-h-11')

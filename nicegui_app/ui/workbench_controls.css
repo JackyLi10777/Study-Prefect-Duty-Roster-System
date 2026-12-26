@@ -307,7 +307,10 @@ body:has(.workbench-controls) .workbench-receipt[data-receipt-state=backup-pendi
   .workbench-controls .attendance-duty-line {grid-template-columns:minmax(0,2fr) minmax(0,3fr) auto;column-gap:20px}
   .workbench-controls .attendance-place {grid-area:auto}
 }
-.workbench-controls .member-live textarea[readonly] {width:100%;font:inherit;color:var(--sy-ink);background:var(--sy-surface);border:1px solid var(--sy-line-strong);border-radius:var(--sy-radius-control);padding:12px}
+.workbench-controls .member-group-message {display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-top:12px;scroll-margin-block:5rem}
+.workbench-controls .member-live .member-group-message button {box-sizing:border-box;padding:8px 12px}
+.workbench-controls .member-group-message textarea {flex:0 0 100%;min-width:0;max-height:60svh;overflow-wrap:anywhere;resize:vertical}
+.workbench-controls .member-live textarea[readonly] {box-sizing:border-box;width:100%;font:inherit;color:var(--sy-ink);background:var(--sy-surface);border:1px solid var(--sy-line-strong);border-radius:var(--sy-radius-control);padding:12px}
 .workbench-controls :is(.member-live-toolbar,.member-live-links) {display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap}
 .workbench-controls .member-live-muted {font-size:var(--sy-text-small);color:var(--sy-muted)}
 .workbench-controls .member-live-duty {padding:16px 0;border-bottom:1px solid var(--sy-line)}
