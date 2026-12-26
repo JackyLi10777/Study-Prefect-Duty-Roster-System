@@ -359,10 +359,11 @@ def correct_publication(current, changes, *, reason, command_id, people, leaves=
             or len({item.seat for item in retained_weekdays}) != len(retained_weekdays)):
         raise PublicationError("Retained weekday input must identify unique typed assignments.")
     people = continuing_questionnaire_people(current, changes, people)
-    # One person has one label in a roster. Keep it while any of their
-    # existing duties stays in place, even if they take another one.
-    retained_ids = {cell.prefect_id for cell in current.plan.cells
-                    if cell.state == "assigned" and cell.key not in changes}
+    # Reopening or filling an empty post must leave all other labels intact.
+    # A replacement on an occupied post keeps the reviewed directory name.
+    assigned = {cell.key: cell.prefect_id for cell in current.plan.cells if cell.state == "assigned"}
+    replacements = {person_id for key, person_id in changes.items() if key in assigned}
+    retained_ids = set(assigned.values()) - replacements
     previous = {p.id: p for p in current.plan.people if p.id in retained_ids}
     live_people = tuple(
         replace(person, name=previous[person.id].name, class_name=previous[person.id].class_name)
@@ -454,7 +455,7 @@ def publication_candidate_review(current, seat, *, people, leaves=(), occupied=(
         raise PublicationError("Choose a published seat in the expected state for candidate review.")
     plan = _reopen_plan(current.plan, (seat,)) if reopen else current.plan
     review = review_candidates(plan, seat, people=people, leaves=leaves, occupied=occupied,
-                               ordinary_history=ordinary_history, friday_history=friday_history)
+                               ordinary_history=ordinary_history, friday_history=friday_history, published=True)
     candidates, excluded = [], list(review.excluded)
     for person in review.eligible:
         try:

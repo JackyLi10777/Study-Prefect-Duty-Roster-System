@@ -164,3 +164,77 @@ def test_reopening_another_duty_preserves_the_name_used_on_this_roster(roster):
     validate_transition(first, second, closed.draft)
     assert [c for c in second.plan.cells if c.key != seat] == [c for c in first.plan.cells if c.key != seat]
     assert next(c for c in second.plan.cells if c.key == seat).prefect_id == selected.id
+
+
+def test_replacement_on_an_occupied_post_uses_the_reviewed_name_in_the_new_version(roster):
+    from roster_core.publication import correct_publication, publication_candidate_review, validate_transition
+
+    op, _, _, _ = roster
+    draft = op.create_dated_weekly_draft(2026, 1, MONDAY, command_id="draft").snapshot
+    first = op.publish_dated_draft(draft.schedule_id, expected_draft_version=1, command_id="issue").snapshot
+    seat = next(c.key for c in first.plan.cells if c.key.business is BusinessId.STUDY_ROOM
+                and c.key.duty_date == MONDAY and c.state == "assigned")
+    assigned = {c.prefect_id for c in first.plan.cells if c.state == "assigned"}
+    eligible = publication_candidate_review(first, seat, people=first.plan.people).eligible
+    selected = next(p for p in eligible if p.id in assigned)
+    directory = tuple(replace(p, name="新姓名", class_name="4C") if p.id == selected.id else p for p in first.plan.people)
+    updated = correct_publication(first, {seat: selected.id}, reason="Replacement", command_id="replace",
+                                  people=directory)
+    validate_transition(first, updated, draft.draft)
+    duties = [c for c in updated.plan.cells if c.prefect_id == selected.id]
+    assert len(duties) >= 2 and all(c.prefect_name == "新姓名" for c in duties)
+    assert all(c.prefect_name == selected.name for c in first.plan.cells if c.prefect_id == selected.id)
+
+
+def test_later_roster_protects_its_own_rolling_limit_when_an_earlier_week_changes(roster):
+    op, _, policy, _ = roster
+    policy = replace(policy, businesses=tuple(replace(post, enabled=post.business is BusinessId.STUDY_ROOM)
+        for post in policy.businesses), allocation=OrdinaryAllocation(
+            history_window="rolling_weeks", rolling_weeks=2, max_duties_per_period=1))
+    op.save_policy(2026, policy, expected_revision=1, command_id="limit")
+
+    def issue(day, tag):
+        draft = op.create_dated_weekly_draft(2026, 2, day, command_id=tag).snapshot
+        return op.publish_dated_draft(draft.schedule_id, expected_draft_version=draft.version,
+                                       command_id="issue-" + tag).snapshot
+
+    first = issue(MONDAY, "earlier")
+    later = issue(MONDAY + timedelta(weeks=1), "later")
+    duty = next(c for c in first.plan.cells if c.state == "assigned")
+    other = next(c for c in later.plan.cells if c.state == "assigned")
+    review = op.publication_candidate_review(first.identity, duty.key, expected_version=1)
+    blocked = next(item for item in review.excluded if item.person.id == other.prefect_id)
+    assert "period_limit" in blocked.reasons
+    assert op.publication_snapshot(first.identity) == first
+    assert op.publication_snapshot(later.identity) == later
+
+
+def test_same_week_experience_tracks_only_published_uncorrected_earlier_duties(roster):
+    from roster_core.candidate_review import review_candidates
+
+    op, head, policy, clock = roster
+    policy = replace(policy, businesses=tuple(replace(post, enabled=post.business is BusinessId.STUDY_ROOM)
+        for post in policy.businesses), allocation=OrdinaryAllocation(
+            priorities=("same_service_experience", "duties"), history_window="rolling_weeks", rolling_weeks=1))
+    op.save_policy(2026, policy, expected_revision=1, command_id="experience")
+    draft = op.create_dated_weekly_draft(2026, 2, MONDAY, command_id="draft").snapshot
+    earlier, *_, later = [cell for cell in draft.draft.cells if cell.state == "assigned"]
+
+    def evidence(review):
+        return dict(dict(review.ranking_evidence)[earlier.prefect_id])
+
+    assert evidence(review_candidates(draft.draft, later.key)) == {"same_service_experience": 0, "duties": 1}
+    issued = op.publish_dated_draft(draft.schedule_id, expected_draft_version=draft.version,
+                                    command_id="publish").snapshot
+    clock[0] = datetime(2026, 9, 7, 12)
+
+    def review():
+        return evidence(op.publication_candidate_review(issued.identity, later.key, expected_version=1))
+
+    assert review() == {"same_service_experience": 1, "duties": 1}
+    for revision, missed in enumerate((True, False)):
+        head.nonservice_corrections().record(issued.identity.value, earlier.key.value, earlier.prefect_id,
+            publication_version=1, expected_revision=revision, not_served=missed, reason="",
+            command_id=f"correction-{revision}")
+        assert review() == {"same_service_experience": revision, "duties": revision}
+    assert op.publication_snapshot(issued.identity) == issued

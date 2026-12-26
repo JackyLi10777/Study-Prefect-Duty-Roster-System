@@ -160,11 +160,13 @@ class MemberDepartures:
             value = self.workflow._read_publication(session, PublicationId(publication_id))
             if value.status != "published" or value.version != publication_version or not plan_in_year(value.plan, member.year_start):
                 raise WorkflowConflictError("Publication changed; review again.")
-            people, leaves, occupied = self.workflow._publication_inputs(session, value.plan, exclude=value.identity)
-            history = ranking_history_arguments(value.plan, self.workflow._current_publications(session),
+            publications = self.workflow._current_publications(session)
+            people, leaves, occupied = self.workflow._publication_inputs(session, value.plan, exclude=value.identity, publications=publications)
+            history = ranking_history_arguments(value.plan, publications,
                 exclude=value.identity, session=session)
             return {cell.key.value: [{"id": person.id, "name": person.name, "className": person.class_name}
-                for person in review_candidates(value.plan, cell.key, people=people, leaves=leaves, occupied=occupied, **history).eligible
+                for person in review_candidates(value.plan, cell.key, people=people, leaves=leaves, occupied=occupied,
+                                                published=True, **history).eligible
                 if person.id != member.person_id] for cell in value.plan.cells if cell.prefect_id == member.person_id}
 
     def _pending_people(self, session, value, changes, people):

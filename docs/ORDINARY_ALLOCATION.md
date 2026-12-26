@@ -38,8 +38,9 @@ keeps the previous codec and scheduling path; CP rules remain independent.
   replacement. Existing workload limits still apply.
 - An optional same-service experience criterion gives priority to people with
   more published assignments to the same stable service before the duty date
-  within the selected history window. Unpublished choices, other services,
-  future duties and recorded non-service are excluded from this criterion.
+  within the selected history window. When replacing someone, earlier days
+  of this same published roster count once. Draft choices, other services,
+  later duties and recorded non-service do not count as experience.
   It measures documented arrangements. Training, availability and caps still apply.
 - “同崗師徒支援優先” (mentoring support) is optional. Use it for services
   with several people working in the same place. It favours a partner for a
@@ -60,6 +61,12 @@ keeps the previous codec and scheduling path; CP rules remain independent.
   already-published future assignments and the proposed draft. Supervisor duties
   contribute to those counts, but these caps do not replace fixed/rotating
   Supervisor rules. They constrain ordinary candidates and final arrangements.
+  When planning or amending an earlier week, also check overlapping limits on
+  the person's other published ordinary duties. Each rolling limit keeps the
+  number of weeks and maximum set for that duty. A later week can limit a new
+  assignment without increasing earlier experience or workload scores.
+  The search for people to fill gaps uses the remaining capacity after
+  published and locked duties. A partial week does not limit the whole week.
 - Missing dated history is not evidence that somebody has never served. Undated
   legacy balances are not invented as dated assignments. Longest-wait ranking
   does not give an unknown last-assignment date automatic first priority.
