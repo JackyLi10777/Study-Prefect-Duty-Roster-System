@@ -596,7 +596,17 @@ def _assist_schedule(
     locked: Mapping[SchoolDay, Prefect] | None = None,
     candidate_prefects: list[Prefect] | None = None,
     override_days: frozenset[SchoolDay] = frozenset(), choice_seed: str | None = None,
+    allow_unstaffed: bool = False,
 ) -> dict[SchoolDay, Prefect]:
+    if allow_unstaffed:
+        # A dated draft can show individual vacancies. Preserve the full directory
+        # for recurring ownership, and solve the other dates together as usual.
+        directory = candidate_prefects if candidate_prefects is not None else prefects
+        scheduled_days = tuple(day for day in scheduled_days if (locked and day in locked)
+                               or _eligible_assist_candidates(directory, day=day, leave_days=leave_days))
+        override_days = override_days.intersection(scheduled_days)
+        if not scheduled_days:
+            return {}
     if override_days:
         locked = locked or {}
         inherited = set(scheduled_days) - override_days

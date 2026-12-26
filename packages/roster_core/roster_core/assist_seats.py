@@ -281,6 +281,7 @@ def solve_effective_assist(policy_for_date, history_for_date, keys, people, excl
                 history_priority_multiplier=multiplier, rotation_key=next(iter(weeks)).isoformat(),
                 previous_assist_assignments=previous_assist,
                 scheduled_days=tuple(SchoolDay(key.duty_date.weekday()) for key in keys), locked=fixed_week,
+                allow_unstaffed=not any(choice.mode == 'fixed' for choice in choices.values()),
                 candidate_prefects=[replace(person, available_days=frozenset(
                     SchoolDay(key.duty_date.weekday()) for key in keys if eligible(person, key, excluded))) for person in people],
                 override_days=frozenset(SchoolDay(key.duty_date.weekday()) for key in keys if key in choices),
