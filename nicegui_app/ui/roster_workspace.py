@@ -282,22 +282,28 @@ def reader_workspace_model(roster):
             'busy': False, 'days': days, 'rows': rows, 'cells': cells}
 
 
-def published_open_seat_actions(plan):
-    """Expose only the individual closures and the vacancies reopened by Head."""
-    from datetime import datetime, time
+def published_started_seats(plan, *, checked_at=None):
+    """Use each published duty's actual start, including timetable exceptions."""
+    from datetime import datetime, time, timezone
     from zoneinfo import ZoneInfo
 
     zone = ZoneInfo("Asia/Hong_Kong")
-    now = datetime.now(zone)
-    service = {key: time.fromisoformat(row.service.start)
-               for key, row in rows_by_seat(plan.schedule).items()}
+    now = datetime.now(zone) if checked_at is None else checked_at.replace(tzinfo=timezone.utc).astimezone(zone)
+    return {seat_id(key) for key, row in rows_by_seat(plan.schedule).items()
+            if datetime.combine(key.duty_date, time.fromisoformat(row.service.start), zone) <= now}
+
+
+def published_open_seat_actions(plan, *, started=None):
+    """Expose only the individual closures and the vacancies reopened by Head."""
+    if started is None:
+        started = published_started_seats(plan)
     opened = frozenset(plan.exceptions.reopened)
     return {
         seat_id(cell.key): "reopen" if cell.state != "vacant" else "assign"
         for cell in plan.cells
         if (cell.state in {"business_closed", "unavailable"} or (cell.state == "vacant" and cell.key in opened))
         and cell.key not in plan.locks
-        and datetime.combine(cell.key.duty_date, service[cell.key], zone) > now
+        and seat_id(cell.key) not in started
     }
 
 

@@ -270,7 +270,7 @@ async def panel(portal,parent, *, workbench=False, initial_identity=''):
                 try:
                     if mutation.blocked() or panel_busy() or state['needs_reload']:return
                     if packet['action']=='open-seat':
-                        opening = published_open_seat_actions(publication.plan).get(packet['key'])
+                        opening = state['openings'].get(packet['key'])
                         if not opening:
                             return
 
@@ -411,6 +411,7 @@ async def panel(portal,parent, *, workbench=False, initial_identity=''):
                         else:
                             if drag_swap:model['dragSwap']=True
                             model['openSeatActions'] = published_open_seat_actions(value.plan)
+                        state['openings'] = model.get('openSeatActions', {})
                         state['workspace']=RosterWorkspace(model,on_action=action)
                         if workbench:render_weekly_preview(value,
                             read_current=lambda: portal.head_roster_publication(identity),

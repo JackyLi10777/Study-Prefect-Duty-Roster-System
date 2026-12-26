@@ -11,6 +11,10 @@ HEAD_REGISTRATION_BASIS = 'head_recorded_offline_agreement'
 HEAD_REGISTRATION_REASON = 'Head registration of an offline-reported agreement'
 
 
+class RegistrationClosed(PublicationError):
+    """An affected duty has started since the roster was opened."""
+
+
 def registration_seat(value):
     from datetime import date
     from roster_policy.configurable import BusinessId
@@ -91,7 +95,7 @@ def require_head_registration_before_start(workflow, deadline):
     if now.tzinfo is not None:
         raise PublicationError('The workflow UTC clock is inconsistent.')
     if now >= deadline:
-        raise PublicationError('New Head registration must commit before the earliest affected duty starts.')
+        raise RegistrationClosed('New Head registration must commit before the earliest affected duty starts.')
 
 
 def require_head_registration_deadline(workflow, session, captured):

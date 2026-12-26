@@ -724,5 +724,8 @@ section:has(> .duty-change-totals) {container-type:inline-size}
 .sy-open-seat .sy-opening-actions button {min-height:44px}
 .sy-open-seat .sy-opening-actions button:disabled::before {box-shadow:none}
 @media (max-width:600px) {
+  .sy-open-seat .q-dialog__inner > .sy-dialog {padding:16px;gap:8px}
+  .sy-open-seat .sy-dialog-content {gap:6px}
+  .sy-open-seat .sy-opening-actions button {font-size:.9375rem;padding-inline:10px}
   .sy-open-seat .sy-opening-actions button:first-child {flex:1 0 auto;max-width:100%}
 }

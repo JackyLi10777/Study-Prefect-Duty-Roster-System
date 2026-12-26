@@ -874,14 +874,14 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
             else:
                 _open_roster_export_dialog(identity if editor else PublicationId(identity))
         from nicegui_app.ui.roster_workspace import (
-            RosterWorkspace, candidate_choices, candidate_details, draft_range_changes, published_open_seat_actions,
+            RosterWorkspace, candidate_choices, candidate_details, draft_range_changes, published_open_seat_actions, published_started_seats,
             seat_id, workspace_model, valid_action,
         )
         event_state = {"sequence": 0, "candidates": {}, "batch": None}
         reviewing_publication = False
         from nicegui_app.services.dated_candidates import CandidateCache
         candidate_cache = CandidateCache()
-        from nicegui_app.ui.head_open_seat import open_published_seat_dialog, opening_unsettled
+        from nicegui_app.ui.head_open_seat import open_published_seat_dialog, opening_unsettled, report_unavailable
         policy_label = None
         # Re-read durable recovery state when opening/reloading, not only when
         # this browser happened to witness the failed snapshot operation.
@@ -1211,7 +1211,13 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
             if publication:
                 if export_owner is not None:
                     opening = state.get("openSeatActions", {}).get(packet["key"])
-                    if kind == "open-seat" and opening:
+                    if kind == "open-seat" and not opening:
+                        workspace.present(model())
+                        if not opening_unsettled(receipt):
+                            elapsed = packet["key"] in published_started_seats(publication.plan)
+                            report_unavailable(receipt, started=elapsed)
+                        return
+                    if kind == "open-seat":
                         reviewed = publication
                         async def reload_opening():
                             nonlocal reviewed, snapshot, publication, draft, publication_recovery_pending
@@ -1516,27 +1522,31 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
             if editor:
                 return
             if publication.status == "published":
-                ui.button(L("下載更表", "Download roster"), icon="download", on_click=download_saved).props("data-testid=dated-download")
+                download = ui.button(L("下載更表", "Download roster"), icon="download", on_click=download_saved).props("data-testid=dated-download")
                 if export_owner is not None:
-                    from nicegui_app.ui.head_sharing import published_sharing
-                    published_sharing(workflow.portal, export_owner, publication)
-                    from nicegui_app.ui.head_publication_comparison import open_head_comparison
-                    ui.button(L("比較版本", "Compare versions"),
-                        on_click=lambda event: open_head_comparison(workflow.portal, publication.identity.value, export_owner,
-                            return_focus_id=event.sender.id)).props(
-                            "outline data-testid=head-publication-compare")
-                    if publication.plan.schedule.mode.value == 'weekly':
-                        from nicegui_app.ui.nonservice_corrections import open_nonservice_corrections
-                        ui.button(L('未當值更正', 'Non-service corrections'),
-                            on_click=lambda event: open_nonservice_corrections(workflow.portal, publication.identity.value,
-                                export_owner, return_focus_id=event.sender.id)).props('outline data-testid=head-nonservice-corrections')
-                    if kind == 'weekly':
-                        from urllib.parse import urlencode
-                        ui.button(L('登記已議定代崗／互調', 'Record agreed coverage / swap'),
-                            on_click=lambda: navigate_to('/members/head?' + urlencode({'publication': identity}))).props(
-                                'outline data-testid=head-published-registration')
-                    else:
-                        ui.label(L('這份更表可供查閱及下載。', 'This roster is available to view and download.'))
+                    with ui.row().classes('head-desk-publication-meta'):
+                        with ui.row().classes('head-published-files') as files:
+                            download.move(files)
+                            from nicegui_app.ui.head_sharing import published_sharing
+                            published_sharing(workflow.portal, export_owner, publication)
+                        with ui.row().classes('head-published-review'):
+                            from nicegui_app.ui.head_publication_comparison import open_head_comparison
+                            ui.button(L("比較版本", "Compare versions"),
+                                on_click=lambda event: open_head_comparison(workflow.portal, publication.identity.value, export_owner,
+                                    return_focus_id=event.sender.id)).props(
+                                    "flat data-testid=head-publication-compare")
+                            if publication.plan.schedule.mode.value == 'weekly':
+                                from nicegui_app.ui.nonservice_corrections import open_nonservice_corrections
+                                ui.button(L('未當值更正', 'Non-service corrections'),
+                                    on_click=lambda event: open_nonservice_corrections(workflow.portal, publication.identity.value,
+                                        export_owner, return_focus_id=event.sender.id)).props('flat data-testid=head-nonservice-corrections')
+                            if kind == 'weekly':
+                                from urllib.parse import urlencode
+                                ui.button(L('登記已議定代崗／互調', 'Record agreed coverage / swap'),
+                                    on_click=lambda: navigate_to('/members/head?' + urlencode({'publication': identity}))).props(
+                                        'flat data-testid=head-published-registration')
+                            else:
+                                ui.label(L('這份更表可供查閱及下載。', 'This roster is available to view and download.'))
                     return
                 if draft_kind(publication.plan) == "weekly":
                     from nicegui_app.ui.lazy_sections import lazy_expansion
@@ -1555,10 +1565,10 @@ def render_detail(identity: str, *, adjustment=False, from_task='', page=1):
                 ui.label(L("如需重新發布，請先重建草稿。", "Rebuild a draft before publishing again."))
                 rebuild_button = ui.button(L("重建草稿", "Rebuild draft"), on_click=lambda: render_rebuild(workflow, publication, entry, receipt, from_task=from_task, page=page))
                 rebuild_button.set_enabled(not publication_recovery_pending)
-        publication_actions()
         outcomes = draft_actions if editor else work_area
         if not publication_recovery_pending:
             receipt.move(outcomes)
+        publication_actions()
         if editor:
             review_button.move(outcomes)
         vacancy_actions.move(outcomes)

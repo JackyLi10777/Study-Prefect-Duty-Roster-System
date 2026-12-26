@@ -359,11 +359,11 @@ def correct_publication(current, changes, *, reason, command_id, people, leaves=
             or len({item.seat for item in retained_weekdays}) != len(retained_weekdays)):
         raise PublicationError("Retained weekday input must identify unique typed assignments.")
     people = continuing_questionnaire_people(current, changes, people)
-    # Keep the published labels of untouched assignees. A directory change
-    # alone must not create a duty notice when another seat is revised.
-    selected = {identity for identity in changes.values() if identity is not None}
-    untouched = {cell.prefect_id for cell in current.plan.cells if cell.state == "assigned"} - selected
-    previous = {p.id: p for p in current.plan.people if p.id in untouched}
+    # One person has one label in a roster. Keep it while any of their
+    # existing duties stays in place, even if they take another one.
+    retained_ids = {cell.prefect_id for cell in current.plan.cells
+                    if cell.state == "assigned" and cell.key not in changes}
+    previous = {p.id: p for p in current.plan.people if p.id in retained_ids}
     live_people = tuple(
         replace(person, name=previous[person.id].name, class_name=previous[person.id].class_name)
         if person.id in previous else person for person in people)
@@ -494,8 +494,10 @@ def validate_transition(previous, current, source_draft):
     origin = source_draft if previous is None or current.operation == "republished" else previous.plan
     if isinstance(current.plan, WeeklyDraft):
         from .daily_assist import supersede_choices
-        original = {cell.key: cell.prefect_id for cell in origin.cells}
-        changes = {cell.key: cell.prefect_id for cell in current.plan.cells if original.get(cell.key) != cell.prefect_id}
+        # Reopening a closed duty as a vacancy also replaces a fixed choice.
+        original = {cell.key: (cell.state, cell.prefect_id) for cell in origin.cells}
+        changes = {cell.key: cell.prefect_id for cell in current.plan.cells
+                   if original.get(cell.key) != (cell.state, cell.prefect_id)}
         if (current.plan.assist_choices != supersede_choices(origin.assist_choices, changes)
                 or current.plan.generation_seed != origin.generation_seed):
             raise PublicationError("Publication cannot rewrite daily Assist planning provenance without an explicit assignment transition.")
