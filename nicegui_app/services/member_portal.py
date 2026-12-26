@@ -665,6 +665,12 @@ class MemberPortal(StudyWorkAccess):
         return read_month(self, month)
 
     def publication_duties(self, schedule_ids, *, include_roster=False):
+        return self._publication_data(schedule_ids, include_roster=include_roster, landing=False)
+
+    def publication_landing(self, schedule_id):
+        return self._publication_data([schedule_id], include_roster=True, landing=True)[schedule_id]
+
+    def _publication_data(self, schedule_ids, *, include_roster, landing):
         from nicegui_app.services.member_home import project_publication_duties
         from nicegui_app.services.member_notifications import publication_notice_contexts
         self._guard()
@@ -675,7 +681,8 @@ class MemberPortal(StudyWorkAccess):
             self._workflow._begin_consistent_read(session)
             actor = resolve_actor(session, self._guard(), require_team=False)
             return project_publication_duties(self._workflow, session, actor, set(schedule_ids),
-                                               publication_notice_contexts(session), include_roster=include_roster)
+                                               publication_notice_contexts(session), include_roster=include_roster,
+                                               landing=landing)
 
     def home_revision(self):
         from nicegui_app.services.member_home import read_home

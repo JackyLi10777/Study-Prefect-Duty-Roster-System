@@ -75,6 +75,11 @@ def _metadata(session):
     return rows
 
 
+def _latest_weekly(metadata):
+    eligible = (m for m in metadata if m[3:5] == ("weekly", "published"))
+    return max(eligible, key=lambda m: (m[5], m[0]), default=None)
+
+
 def _occupancy_key(row):
     return (row.schedule_id, row.version, row.person_id, row.duty_date, row.business,
             row.seat_index, row.team_id, row.start_minute, row.end_minute, row.mode)
@@ -258,8 +263,7 @@ def read_home(portal, *, revision_only=False):
             duties = upcoming + past[::-1]
         duties = duties[:50]
         own_duty_status(session, actor.person.id, duties, now=now, publications=publications)
-        eligible = [m for m in metadata if m[3:5] == ("weekly", "published")]
-        selected = max(eligible, key=lambda m: (m[5], m[0])) if eligible and active else None
+        selected = _latest_weekly(metadata) if active else None
         projection = _roster(by_id[selected[0]], selected[2]) if selected else None
         requests = ([{"type": "exchange", "id": r.id, "version": r.version, "status": r.status,
             "needsRecheck": r.needs_recheck, "role": "applicant" if r.applicant_id == actor.account.id else "recipient",
@@ -356,12 +360,17 @@ def read_duty_concern(portal, identity, seat, version):
         return {"status": "ok", "duty": duty, "email": contact['email'] if contact else None}
 
 
-def project_publication_duties(workflow, session, actor, schedules, contexts, *, include_roster=False):
-    """Read current own seats only for series with a verified notice addressed to this person."""
+def project_publication_duties(workflow, session, actor, schedules, contexts, *, include_roster=False, landing=False):
+    """Inbox reads require a personal notice. A link can also open the team's home roster."""
     result = {identity: dict(scheduleId=identity, status="unavailable", version=None, dates=[], duties=[])
               for identity in schedules}
     visible = {event['scheduleId'] for event in contexts.values()
                if event['scheduleId'] in schedules and actor.person.id in event['recipients']}
+    if (landing and not visible and actor.membership and actor.membership.active
+            and actor.membership.team_id == "study_prefects"):
+        current = _latest_weekly(_metadata(session))
+        if current and current[0] in schedules:
+            visible.add(current[0])
     if not visible:
         return result
     publications = [workflow._read_publication(session, PublicationId(identity)) for identity in sorted(visible)]
@@ -441,6 +450,14 @@ def _roster(publication, created):
     from nicegui_app.services.dated_document import ordered_roster_rows
     plan = publication.plan
     people = {p.id: p for p in plan.people}
+    assigned = {c.prefect_id for c in plan.cells if c.prefect_id}
+    counts = Counter(people[person].name for person in assigned)
+
+    def display_name(person):
+        if counts[person.name] > 1 and person.class_name:
+            return f"{person.name} ({person.class_name})"
+        return person.name
+
     result = {"scheduleId": publication.identity.value, "version": publication.version, "status": publication.status,
         "publishedAt": created.isoformat() + "Z", "dates": [d.isoformat() for d in plan.schedule.dates],
         "rows": [{"post": r.business.value, "seatIndex": r.seat_index, "room": r.room,
@@ -450,7 +467,7 @@ def _roster(publication, created):
             "serviceStart": r.service.start, "serviceEnd": r.service.end} for r in ordered_roster_rows(plan)],
         "cells": [{"date": c.key.duty_date.isoformat(), "post": c.key.business.value,
             "seatIndex": c.key.seat_index, "state": c.state,
-            "name": people[c.prefect_id].name if c.prefect_id else None,
+            "name": display_name(people[c.prefect_id]) if c.prefect_id else None,
             "className": people[c.prefect_id].class_name if c.prefect_id else None,
             "exception": any(g.anchor.seat == c.key for g in (*plan.assignment_exceptions, *plan.occupancy_exceptions))}
             for c in plan.cells]}
