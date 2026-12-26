@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from uuid import uuid4
 
 from nicegui import run, ui
+from roster_core.assist_seats import AssistOwnershipError
 from roster_core.dated_draft import DraftError
 from roster_core.policy_settings import PolicyVersionConflict
 from roster_policy.configurable import row_for_seat
@@ -12,14 +13,20 @@ from nicegui_app.services.workflow_types import WorkflowConflictError, WorkflowM
 from nicegui_app.ui.components import bind_dialog_keyboard, dialog
 from nicegui_app.ui.daily_assist_controls import DailyAssistControls
 from nicegui_app.ui.date_display import date_range_text
-from nicegui_app.ui.page_shared import _OPERATION_FAILED
+from nicegui_app.ui.page_shared import _OPERATION_FAILED, supervisor_choice_message
 from nicegui_app.ui.roster_ui_common import L, read_original_roster_result, run_roster_action, show_command_reference, show_receipt
 
 
 @dataclass(frozen=True)
 class SelectionRejected:
-    reason: str
+    reason: str | tuple[str, str]
     denied: bool = False
+    ownership: AssistOwnershipError | None = None
+
+    def guidance(self):
+        if self.ownership is not None:
+            return supervisor_choice_message(self.ownership)
+        return self.reason if isinstance(self.reason, str) else L(*self.reason)
 
 
 @dataclass(frozen=True)
@@ -36,32 +43,48 @@ def guarded_selection(call):
         return call()
     except PermissionError:
         return SelectionRejected("", denied=True)
-    except (DailySelectionError, DraftError, PolicyVersionConflict, WorkflowConflictError, WorkflowMaintenanceError) as error:
-        return SelectionRejected(str(error))
+    except WorkflowMaintenanceError:
+        return SelectionRejected(("暫時未能儲存，請待系統恢復後再試。", "Saving is temporarily unavailable. Try again later."))
+    except (PolicyVersionConflict, WorkflowConflictError):
+        return SelectionRejected(("請重新載入最新安排，再核對人選。", "Reload the latest arrangements and review your choices."))
+    except (DailySelectionError, DraftError) as error:
+        if isinstance(error.__cause__, AssistOwnershipError):
+            return SelectionRejected("", ownership=error.__cause__)
+        return SelectionRejected(("請核對日期及人選，尤其是請假、重複當值或已鎖定的安排。",
+                                  "Check the dates and your choices for leave, overlapping duties or locked assignments."))
 
 
 def selection_description():
-    return L("固定人選須符合當日要求。隨機選人會考慮過往當值，重開時會保留原有選擇。",
-             "Choose an eligible prefect or use a draw that takes past duties into account. Reopening keeps your choices.")
+    return L("可按日指定人選，其他席位沿用當日規則。",
+             "Choose a prefect for any seat or follow the rules for that day.")
 
 
-def dispose_sheet(owner):
+def dispose_sheet(owner, *, kept=False):
     owner.delete()
     # Explicit logical-trigger focus is needed on touch browsers, where clicking
     # the trigger does not necessarily make it the active element for Quasar.
-    ui.run_javascript("document.querySelector('[data-testid=dated-daily-assist]')?.focus({preventScroll:true})")
+    ui.run_javascript("""
+        const generate = %s && document.querySelector('[data-testid=dated-generate]:enabled');
+        if (generate && generate.getClientRects().length) {
+            generate.focus({preventScroll: true});
+            generate.scrollIntoView({block: 'center'});
+        } else {
+            document.querySelector('[data-testid=dated-daily-assist]')?.focus({preventScroll: true});
+        }
+    """ % ("true" if kept else "false"))
 
 
 def assignment_diff(before, after):
-    from nicegui_app.ui.business_labels import display_business_name
+    from nicegui_app.services.roster_presentation import draft_post_title
+    from roster_core.schedule_draft import draft_kind
     old = {cell.key: cell for cell in before.cells}
     changed = []
     for cell in after.cells:
         previous = old.get(cell.key)
         if previous is None or (previous.prefect_id, previous.state) != (cell.prefect_id, cell.state):
             row = row_for_seat(after.schedule, cell.key)
-            title = display_business_name(row.business, row.business_name, custom_display=row.custom_display)
-            changed.append(f"{date_range_text(cell.key.duty_date, cell.key.duty_date)} · {title} · {L(f'第 {cell.key.seat_index} 項', f'Duty {cell.key.seat_index}')}: "
+            title = draft_post_title(row, weekly=draft_kind(after) == "weekly")
+            changed.append(f"{date_range_text(cell.key.duty_date, cell.key.duty_date)} · {title} · {L(f'第 {cell.key.seat_index} 席', f'Seat {cell.key.seat_index}')}: "
                            f"{previous.prefect_name or '—' if previous else '—'} → {cell.prefect_name or '—'}")
     return "\n".join(changed) or L("安排沒有改變。", "No assignment changes.")
 
@@ -127,13 +150,15 @@ async def _people(workflow, dates):
     return people
 
 
-async def open_generation_choices(workflow, schedule, choices, on_apply):
+async def open_generation_choices(workflow, schedule, choices, on_apply, *, policies):
     people = await _people(workflow, schedule.dates)
-    with ui.element("div").classes("hidden") as lifetime_owner, dialog(title=L("選擇每日 Duty Supervisor 人選", "Choose daily Duty Supervisor assignees"), description=selection_description(), presentation="sheet", test_id="daily-assist-dialog") as modal:
-        controls = DailyAssistControls(schedule, choices, people)
+    with ui.element("div").classes("hidden") as lifetime_owner, dialog(title=L("每日主管人選", "Daily supervisors"), description=selection_description(), presentation="sheet", test_id="daily-assist-dialog") as modal:
+        controls = DailyAssistControls(schedule, choices, people, policies=policies)
         status = ui.label().props("role=status aria-live=polite data-testid=daily-assist-status")
         capturing = [False]
+        kept = False
         async def apply():
+            nonlocal kept
             if capturing[0]:
                 return
             capturing[0] = True
@@ -150,12 +175,13 @@ async def open_generation_choices(workflow, schedule, choices, on_apply):
             if modal.is_deleted:
                 return
             on_apply(proposed)
+            kept = True
             modal.close()
-        with ui.row().classes("w-full items-center gap-2 mt-3"):
-            ui.button(L("保留選擇，返回生成", "Keep choices for generation"), on_click=apply).props("data-testid=daily-assist-keep")
-            ui.button(L("取消本次修改", "Cancel these changes"), on_click=modal.close).props("flat")
+        with ui.row().classes("sy-daily-actions w-full items-center gap-2"):
+            ui.button(L("保留選擇", "Keep choices"), on_click=apply).props("no-caps data-testid=daily-assist-keep")
+            ui.button(L("取消", "Cancel"), on_click=modal.close).props("flat no-caps")
     bind_dialog_keyboard(modal)
-    modal.on("hide", lambda: dispose_sheet(lifetime_owner))
+    modal.on("hide", lambda: dispose_sheet(lifetime_owner, kept=kept))
     modal.open()
 
 
@@ -170,12 +196,15 @@ async def open_daily_editor(workflow, editor, receipt, refresh, *, unresolved, o
     previous = next(((item.choices, command) for command, item in unresolved.items()
                      if item.source == reviewed), None)
     with ui.element("div").classes("hidden") as lifetime_owner, dialog(
-                title=L("每日人選", "Daily Duty Supervisor"),
+                title=L("每日主管人選", "Daily supervisors"),
                 description=selection_description() if not previous else L("重試會沿用上次提交的人選。", "Retrying uses the same choices."),
                 consequence=L("儲存時會重排未鎖定的當值，其他日子的人選也可能改變。", "Saving will reassign unlocked duties, including those on other days."),
                 presentation="sheet", test_id="daily-assist-dialog") as modal:
+        from roster_core.assist_seats import plan_policy
+        policies = ({day: plan_policy(reviewed.draft, day) for day in reviewed.draft.schedule.dates}
+                    if reviewed.draft.custom is None else {})
         controls = DailyAssistControls(reviewed.draft.schedule,
-            previous[0] if previous else reviewed.draft.assist_choices, people, cells=reviewed.draft.cells,
+            previous[0] if previous else reviewed.draft.assist_choices, people, cells=reviewed.draft.cells, policies=policies,
             saved=True, pending=previous is not None)
         status = ui.label().classes("sy-dated-receipt").props("role=status aria-live=polite data-testid=daily-assist-status")
         intent = [previous]
@@ -217,7 +246,7 @@ async def open_daily_editor(workflow, editor, receipt, refresh, *, unresolved, o
             elif not modal.is_deleted:
                 command = intent[0][1]
                 if isinstance(result, SelectionRejected) and command not in unresolved:
-                    status.set_text(L("已拒絕，未儲存。固定選擇及原草稿保留；請核對當值資格、請假、其他當值、鎖定及草稿版本。", "Rejected; not saved. Fixed choices and the original draft remain. Review eligibility, leave, occupancy, locks and version.") + "\n" + result.reason)
+                    status.set_text(L("原草稿未有更改。", "The saved draft is unchanged.") + "\n" + result.guidance())
                 else:
                     if command not in unresolved:
                         with receipt.parent_slot:
@@ -306,8 +335,8 @@ async def open_daily_editor(workflow, editor, receipt, refresh, *, unresolved, o
             lookup = ui.button(L("查閱儲存結果", "Check save result"), on_click=lambda: submit(check_only=True)).props(
                 "no-caps data-testid=daily-assist-check")
             lookup.set_visibility(False)
-            confirm = ui.button(L("儲存選擇並重新生成", "Save choices and regenerate"), on_click=submit).props("data-testid=daily-assist-save")
-            close = ui.button(L("取消本次修改", "Cancel these changes"), on_click=modal.close).props("flat")
+            confirm = ui.button(L("儲存選擇並重新生成", "Save choices and regenerate"), on_click=submit).props("no-caps data-testid=daily-assist-save")
+            close = ui.button(L("取消", "Cancel"), on_click=modal.close).props("flat no-caps")
         if previous:
             check_or_retry()
     bind_dialog_keyboard(modal, lambda: not editor.saving)
