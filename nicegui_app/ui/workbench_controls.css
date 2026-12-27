@@ -160,6 +160,7 @@ body:has(.workbench-controls) {background-color:var(--sy-v2-canvas,var(--sy-grou
 .workbench-controls.member-surface .q-expansion-item__content {padding-top:12px}
 .workbench-controls.member-surface .sy-status-badge {border-radius:6px;box-shadow:none;font-size:var(--sy-text-small);line-height:1.5}
 /* A receipt belongs to its action. Reserve the stronger edge for recovery. */
+.sy-seat-outcome {white-space:pre-line;word-break:keep-all;overflow-wrap:anywhere}
 .workbench-controls.member-surface :is(.workbench-receipt,[data-testid=profile-setting-status]):not(:empty) {
   display:block;width:100%;padding-block:6px;color:var(--sy-ink);font-size:var(--sy-text-body);
   line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere
