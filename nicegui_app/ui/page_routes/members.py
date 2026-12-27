@@ -424,6 +424,17 @@ def _member_home_support(status):
                 guarded_navigation_link(link)
 
 
+def render_member_setup_help():
+    from nicegui_app.contact import public_operator_contact
+    from nicegui_app.ui.handover_contacts import contact_fields
+
+    ui.label(L('請聯絡網站負責人核對校內帳戶、職位及任期，再重新登入。',
+        'Ask the site operator to check your school sign-in, role and term, then sign in again.')).props('role=alert')
+    operator = public_operator_contact()
+    if operator['configured']:
+        contact_fields(operator, 'operator')
+
+
 def render_member_activation(surface, portal, status, heading, *, initial=False, questionnaire=None, publication=None):
     """Use one account review and receipt from the home page or the original questionnaire."""
     from nicegui_app.services.member_portal import activation_review
@@ -572,14 +583,8 @@ async def member_home():
                 return
             ui.run_javascript("history.replaceState(history.state, '', '/members')")
         if status.get('setupRequired'):
-            from nicegui_app.contact import public_operator_contact
-            from nicegui_app.ui.handover_contacts import contact_fields
             heading.set_text(L('帳戶尚未啟用', 'Account not yet active'))
-            ui.label(L('請聯絡網站負責人核對校內帳戶及任期，再重新登入。',
-                'Ask the site operator to check your school sign-in and term, then sign in again.')).props('role=alert')
-            operator = public_operator_contact()
-            if operator['configured']:
-                contact_fields(operator, 'operator')
+            render_member_setup_help()
             return
         if status["status"] != "active":
             appointment = status.get('headAppointment')
