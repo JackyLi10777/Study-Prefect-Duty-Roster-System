@@ -159,7 +159,7 @@ def _swap_comparison(publication, recipient, sides):
             for side, duty, key in (("current", before[1], keys[1]), ("proposed", after[0], keys[0]))}
 
 
-def read_home(portal, *, revision_only=False):
+def read_home(portal, *, revision_only=False, documents=None):
     portal._guard()
     workflow = portal._workflow
     with workflow._session() as session:
@@ -234,7 +234,7 @@ def read_home(portal, *, revision_only=False):
             return base
         # Reuse the canonical reader: source, command, transition and exception
         # proofs are checked in this same transaction, not exposed to the browser.
-        publications = workflow._current_publications(session)
+        publications = workflow._read_publication_rows(session, documents=documents)
         assignments = effective_occupancy(publications)
         expected = {_occupancy_key_from_fact(r) for r in assignments if r.person_id == actor.person.id}
         if expected != {_occupancy_key(r) for r in occupied}:

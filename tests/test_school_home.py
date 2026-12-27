@@ -14,7 +14,11 @@ import pytest
 
 @pytest.fixture
 def enter(monkeypatch):
-    # The public source CI has pytest only. Load the handler without registering a page.
+    from nicegui_app.ui import member_live
+
+    # Load the real route and selected-roster reader without registering a page.
+    monkeypatch.setattr(member_live, 'run', SimpleNamespace(io_bound=AsyncMock(
+        side_effect=lambda fn, *args: fn(*args))))
     path = Path(__file__).resolve().parents[1] / 'nicegui_app/ui/page_routes/members.py'
     tree = ast.parse(path.read_text(encoding='utf-8'))
     route = next(node for node in tree.body if isinstance(node, ast.AsyncFunctionDef)
@@ -33,7 +37,7 @@ def enter(monkeypatch):
 
     ui.link.side_effect = link
     context = SimpleNamespace(principal=SimpleNamespace(mode='member'))
-    live = SimpleNamespace(MemberLive=Mock(), notice_arrangements=AsyncMock())
+    live = SimpleNamespace(MemberLive=Mock(), load_member_home=AsyncMock(wraps=member_live.load_member_home))
     modules = {
         'nicegui_app.services.member_portal': SimpleNamespace(activation_review=Mock()),
         'nicegui_app.ui.member_live': live,
@@ -56,6 +60,7 @@ def enter(monkeypatch):
             multi_items=lambda: pairs, getlist=lambda key: [v for k, v in pairs if k == key])
         portal.status.return_value = status
         portal.home_snapshot.return_value = portal.home_revision.return_value = {'readVersion': 1}
+        portal.home_with_notice.return_value = ({'readVersion': 1}, {'status': 'empty'})
         asyncio.run(env['member_home']())
         return ui, portal
 
@@ -149,7 +154,16 @@ def test_head_personal_duties_and_publication_links(enter, query):
     ui.run_javascript.assert_not_called()
     portal.home_snapshot.assert_called_once()
     if 'publication' in query:
-        sys.modules['nicegui_app.ui.member_live'].notice_arrangements.assert_awaited_once_with(portal, 'example')
+        sys.modules['nicegui_app.ui.member_live'].load_member_home.assert_awaited_once_with(portal, 'example')
+    portal.home_with_notice.assert_not_called()
+
+
+def test_member_opens_selected_roster_with_home(enter):
+    selected = 'ROSTER-' + '1' * 32
+    _, portal = enter('publication=' + selected, status='active', head=False)
+    portal.home_with_notice.assert_called_once_with(selected)
+    portal.home_snapshot.assert_not_called()
+    portal.home_revision.assert_called_once_with()
 
 
 @pytest.mark.parametrize('query, reader, target', [

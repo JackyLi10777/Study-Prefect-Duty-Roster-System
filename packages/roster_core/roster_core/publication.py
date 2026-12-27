@@ -10,6 +10,7 @@ from datetime import date
 import hashlib
 import json
 import re
+import zlib
 
 from roster_policy.configurable import parse_business_id
 from roster_policy.configurable import BusinessId, ScheduleMode, SeatKey, row_for_seat, rows_by_seat
@@ -671,19 +672,42 @@ def _with_source(parsed, source_document):
 
 
 class PublicationRead:
-    """Share exact revision text within one consistent inbox read, never access decisions."""
+    """Share decoded revision text within one page read, never access decisions."""
 
-    def __init__(self):
+    def __init__(self, *, landing=None):
+        self._landing = landing
         self._parsed = {}
+        self._current = {}
 
-    def capture(self, document):
-        parsed = _decode_publication(document)
-        self._parsed[document] = parsed
-        return parsed[:2]
+    def revision(self, document, *, keep):
+        if keep:
+            parsed = self._parsed.get(document)
+            if parsed is None:
+                parsed = _decode_publication(document)
+                self._parsed[document] = parsed
+            return parsed[:2]
+        if self._current:
+            value = self._current.pop(self._key(document), None)
+            if value is not None:
+                return value, document
+        return decode_publication_with_canonical(document)
+
+    @staticmethod
+    def _key(document):
+        # Keep a lossless key instead of a second copy of every frozen plan.
+        return zlib.compress(document.encode('utf-8'), 1)
 
     def publication(self, document, source_document):
         parsed = self._parsed.get(document)
-        return _with_source(parsed or _decode_publication(document), source_document)
+        if parsed is None:
+            parsed = _decode_publication(document)
+            if self._landing is not None:
+                value, canonical, _ = parsed
+                if value.identity.value == self._landing:
+                    self._parsed[document] = parsed
+                else:
+                    self._current[self._key(canonical)] = value
+        return _with_source(parsed, source_document)
 
     def previous(self, document):
         parsed = self._parsed.get(document)

@@ -157,11 +157,12 @@ def validate_history(execute, *, include_template_text=False, documents=None, sc
     contexts, latest, expected_notices = {}, {}, set()
     previous = None
     for schedule, version, document, command, created, operation, status, receipt in execute(PUBLICATION_QUERY):
-        if (documents is not None and schedule in wanted and type(version) is int
-                and current.get(schedule) in (version, version + 1)):
-            value, canonical = documents.capture(document)
-        else:
+        if documents is None:
             value, canonical = decode_publication_with_canonical(document)
+        else:
+            keep = (schedule in wanted and type(version) is int
+                    and current.get(schedule) in (version, version + 1))
+            value, canonical = documents.revision(document, keep=keep)
         result = _json(receipt)
         if (value.identity.value != schedule or value.version != version or value.command_id != command
                 or canonical != document or operation != 'publication_' + value.operation

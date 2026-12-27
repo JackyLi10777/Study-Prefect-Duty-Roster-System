@@ -670,7 +670,24 @@ class MemberPortal(StudyWorkAccess):
     def publication_landing(self, schedule_id):
         return self._publication_data([schedule_id], include_roster=True, landing=True)[schedule_id]
 
-    def _publication_data(self, schedule_ids, *, include_roster, landing):
+    def home_with_notice(self, schedule_id):
+        from nicegui_app.services.member_home import read_home
+        from roster_core.publication import PublicationRead
+
+        # Only exact document decodes survive the first read. The second read
+        # resolves the actor and checks notice history and current duties afresh.
+        documents = PublicationRead(landing=schedule_id)
+        snapshot = read_home(self, documents=documents)
+        try:
+            notice = self._publication_data([schedule_id], include_roster=True, landing=True,
+                                            documents=documents)[schedule_id]
+        except PermissionError:
+            raise
+        except Exception:
+            notice = {"status": "failed"}
+        return snapshot, notice
+
+    def _publication_data(self, schedule_ids, *, include_roster, landing, documents=None):
         from nicegui_app.services.member_home import project_publication_duties
         from nicegui_app.services.member_notifications import publication_notice_contexts
         self._guard()
@@ -681,7 +698,8 @@ class MemberPortal(StudyWorkAccess):
             self._workflow._begin_consistent_read(session)
             actor = resolve_actor(session, self._guard(), require_team=False)
             from roster_core.publication import PublicationRead
-            documents = PublicationRead()
+            if documents is None:
+                documents = PublicationRead()
             contexts = publication_notice_contexts(session, documents=documents, schedules=schedule_ids)
             return project_publication_duties(self._workflow, session, actor, set(schedule_ids),
                                                contexts, documents=documents, include_roster=include_roster,
