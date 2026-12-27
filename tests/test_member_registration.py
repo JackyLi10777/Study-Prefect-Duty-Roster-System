@@ -225,6 +225,38 @@ def _school_member(workflow, member, email, subject):
     return MemberPortal(workflow, PageContext.create(principal), identity_guard=lambda p: p.require_active())
 
 
+def test_first_mailbox_commit_can_be_checked_without_resubmitting(setup, monkeypatch):
+    from nicegui_app.services.command_outcome import failure_outcome
+
+    workflow, operator, _, member = setup
+    person = admin(workflow).create_prefect(PrefectInput(name_zh='合成首任', form='F.4', class_name='4A',
+        role_code='head', available_days=()), command_id='first-head-fixture')
+    identity, email = person['id'], 'first-head@example.test'
+    review = operator.preview_member_email(identity, email, expected_version=person['version'])
+
+    def lost_reply(_):
+        raise OSError('synthetic interruption after commit')
+
+    monkeypatch.setattr(workflow, '_settle_command_backup', lost_reply)
+    with pytest.raises(OSError) as caught:
+        operator.save_member_email(identity, email, expected_version=person['version'],
+            preview_fingerprint=review['fingerprint'], confirmed=True, command_id='first-head-mailbox')
+    outcome = failure_outcome(caught.value)
+    assert outcome.evidence == 'committed' and outcome.receipt['provisioned']
+    for _ in range(2):
+        detail = operator.setup_person(identity)
+        assert detail['status'] == 'mailbox_saved' and detail['email'] == email
+        assert detail['bindingBackup'] == {'backupPolicyVersion': 2, 'backupStatus': 'not_required'}
+        assert 'first-head-mailbox' not in str(detail)
+    with pytest.raises(PermissionError):
+        member(email).setup_person(identity)
+    with workflow._session() as session:
+        assert session.scalar(select(func.count()).select_from(OperationCommandRecord).where(
+            OperationCommandRecord.operation_type == 'member_email_provisioned')) == 1
+        assert session.get(MemberEmailRecord, identity).command_id == 'first-head-mailbox'
+        assert session.scalar(select(MemberAccountRecord)) is None
+
+
 def test_first_binding_checks_school_address_before_saving(setup, monkeypatch):
     from nicegui_app.access_context import AccessMode, PageContext, Principal
     from nicegui_app.member_identity import SchoolLoginEmailError

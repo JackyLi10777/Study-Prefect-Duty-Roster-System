@@ -5,6 +5,7 @@ from nicegui import run, ui
 
 from nicegui_app.member_identity import SchoolLoginEmailError
 from nicegui_app.runtime import get_member_portal
+from nicegui_app.services.command_outcome import failure_outcome
 from nicegui_app.services.member_setup import MemberMappingError
 from nicegui_app.services.workflow_types import WorkflowConflictError
 from nicegui_app.ui.backup_presentation import backup_label
@@ -45,6 +46,7 @@ async def member_setup():
         action_slot = ui.column().classes("w-full gap-3")
         action_slot.set_visibility(False)
         selected, review, command = None, None, None
+        checking_email = None
         busy, binding, switching = False, False, False
         editor = {}
         page_number, query_generation = 1, 0
@@ -59,7 +61,7 @@ async def member_setup():
 
         def changed():
             nonlocal review, command
-            if binding:
+            if busy or binding or checking_email:
                 return
             review, command = None, None
             editor["preview"].clear()
@@ -81,13 +83,18 @@ async def member_setup():
             if not editor:
                 return
             unbound = selected is not None and selected["status"] == "unmapped"
-            editor["email"].set_enabled(not busy and unbound)
-            for action in ("email", "review_button", "refresh", "save"):
-                editor[action].set_visibility(unbound)
-            editor["review_button"].set_enabled(not busy and unbound and bool((editor["email"].value or "").strip()))
+            editable = unbound and not checking_email
+            editor["email"].set_enabled(not busy and editable)
+            editor["email"].set_visibility(editable)
+            editor["review_button"].set_visibility(editable)
+            editor["save"].set_visibility(editable)
+            editor["refresh"].set_visibility(unbound or bool(selected and selected.get("bindingBackup")))
+            editor["refresh"].set_text(L("重新查核", "Check again") if checking_email or not unbound else
+                                       L("重新載入名冊", "Reload directory"))
+            editor["review_button"].set_enabled(not busy and editable and bool((editor["email"].value or "").strip()))
             editor["consent"].set_visibility(unbound and review is not None)
             editor["consent"].set_enabled(not busy and review is not None)
-            editor["save"].set_enabled(not busy and unbound and review is not None and editor["consent"].value is True)
+            editor["save"].set_enabled(not busy and editable and review is not None and editor["consent"].value is True)
             editor["refresh"].set_enabled(not busy and selected is not None)
 
         def dirty():
@@ -107,7 +114,7 @@ async def member_setup():
 
         async def prepare():
             nonlocal review, command, busy
-            if busy or selected is None:
+            if busy or checking_email or selected is None or selected["status"] != "unmapped":
                 return
             busy = True
             fix_address = False
@@ -147,45 +154,70 @@ async def member_setup():
             else:
                 await focus_status()
 
+        async def submit_binding():
+            if collection_mode:
+                return await run.io_bound(lambda: portal._setup_actions().save_collection_email(
+                    collection_mode, selected['id'], editor['email'].value,
+                    expected_person_version=selected['personVersion'], expected_membership_version=selected['membershipVersion'],
+                    preview_fingerprint=review['fingerprint'], confirmed=editor['consent'].value is True, command_id=command))
+            return await run.io_bound(lambda: portal.save_member_email(selected["id"], editor["email"].value,
+                    expected_version=selected["version"], preview_fingerprint=review["fingerprint"],
+                    confirmed=editor["consent"].value is True, command_id=command))
+
+        def binding_status(person):
+            backup = person.get("bindingBackup")
+            if backup is None:
+                return L("已設定的電郵只供核對。", "Existing email addresses are read-only.")
+            label = backup_label(backup, L("備份已核實", "Backup verified"),
+                                 L("備份待修復，請先處理備份", "Backup pending. Repair the backup first"))
+            return L("電郵已儲存。", "Email saved. ") + label + L("。", ".")
+
         async def save():
-            nonlocal busy, selected, review, command
-            if busy or review is None or editor["consent"].value is not True:
+            nonlocal busy, selected, review, command, checking_email, query_generation
+            if busy or checking_email or review is None or editor["consent"].value is not True:
                 return
             busy = True
             enabled()
             try:
-                if collection_mode:
-                    result = await run.io_bound(lambda: portal._setup_actions().save_collection_email(
-                        collection_mode, selected['id'], editor['email'].value,
-                        expected_person_version=selected['personVersion'], expected_membership_version=selected['membershipVersion'],
-                        preview_fingerprint=review['fingerprint'], confirmed=editor['consent'].value is True, command_id=command))
-                else:
-                    result = await run.io_bound(lambda: portal.save_member_email(selected["id"], editor["email"].value,
-                        expected_version=selected["version"], preview_fingerprint=review["fingerprint"],
-                        confirmed=editor["consent"].value is True, command_id=command))
-                selected = {**selected, "email": review["email"], "status": "mailbox_saved"}
-                review = command = None
+                try:
+                    result = await submit_binding()
+                except Exception as error:
+                    outcome = failure_outcome(error)
+                    if outcome.evidence == "committed":
+                        result = outcome.receipt
+                    elif outcome.evidence == "unknown":
+                        checking_email = review["email"]
+                        editor["state"].set_text(checking_email)
+                        status.set_text(L("正在查核電郵…", "Checking the saved address…"))
+                    else:
+                        status.set_text(explain(error))
+                        await focus_status()
+                        return
                 editor["preview"].clear()
                 editor["consent"].set_value(False)
-                editor["state"].set_text(selected["email"] + " · " + L("本人尚未啟用", "Owner has not activated"))
-                backup = backup_label(result, L("備份已核實", "Backup verified"),
-                                      L("備份待修復，請先處理備份", "Backup pending. Repair the backup first"))
-                status.set_text(L("電郵已儲存。", "Email saved. ") + backup + L("。", "."))
-                # A list refresh is separate from the committed receipt. Failed
-                # refresh never re-labels the write as uncommitted or retries it.
-                await load_results(keep_receipt=True)
-            except Exception as error:
-                status.set_text(explain(error))
+                # An older list must not describe a submitted address as still missing.
+                query_generation += 1
+                for row in data["items"]:
+                    if row["id"] == selected["id"]:
+                        row["mapped"] = None if checking_email else True
+                render_results()
+                if not checking_email:
+                    selected = {**selected, "email": review["email"], "status": "mailbox_saved", "bindingBackup": result}
+                    editor["state"].set_text(selected["email"] + " · " + L("本人尚未啟用", "Owner has not activated"))
+                    status.set_text(binding_status(selected))
+                    enabled()
+                    await load_results(keep_receipt=True)
+                review = command = None
             finally:
                 busy = False
                 enabled()
-                if selected["status"] != "unmapped":
-                    editor["save"].disable()
-                    editor["review_button"].disable()
-            await focus_status()
+            if checking_email:
+                await bind_person(selected["id"], preserve=True)
+            else:
+                await focus_status()
 
         async def bind_person(identity, *, preserve=False):
-            nonlocal selected, review, command, busy, binding
+            nonlocal selected, review, command, busy, binding, checking_email
             if busy:
                 return
             busy = True
@@ -212,6 +244,8 @@ async def member_setup():
                             value=False, on_change=lambda _: enabled()).classes("min-h-11").props("data-testid=setup-consent")
                         editor["save"] = ui.button(L("確認儲存", "Confirm and save"), on_click=save).props("data-testid=setup-save")
                 binding = True
+                if not preserve:
+                    checking_email = None
                 selected, review, command = current, None, None
                 editor["name"].set_text(current["name"])
                 editor["membership"].set_text(_membership_line(current))
@@ -224,14 +258,25 @@ async def member_setup():
                         "mailbox_saved": L("本人尚未啟用", "Owner has not activated"),
                         "active": L("成員帳戶已啟用", "Member account active"),
                         "unavailable": L("帳戶不可用，需受控處理", "Account unavailable; controlled resolution required")}[current["status"]])
-                status.set_text(L("尚未儲存。", "Not saved.") if current["status"] == "unmapped" else
-                    L("已設定的電郵只供核對。", "Existing email addresses are read-only."))
-            except Exception as error:
-                status.set_text(explain(error))
+                if current["status"] == "unmapped":
+                    status.set_text(L("尚未儲存。請核對電郵。", "Not saved. Check the address.") if checking_email else
+                                    L("尚未儲存。", "Not saved."))
+                elif checking_email and current["email"] != checking_email:
+                    status.set_text(L("名冊已記錄另一個電郵，請核對上方的地址。",
+                                      "A different address is on file. Check the address above."))
+                else:
+                    status.set_text(binding_status(current))
+                checking_email = None
+                if preserve:
+                    await load_results(keep_receipt=True)
+            except Exception:
+                status.set_text(L("暫時未能查核電郵，毋須再次儲存。",
+                                  "Could not check the address. No need to save it again.") if checking_email else
+                                L("未能載入這位成員的資料，請再試。", "Could not load this member. Try again."))
             finally:
                 binding, busy = False, False
                 enabled()
-            if selected and selected["status"] == "unmapped":
+            if selected and selected["status"] == "unmapped" and not checking_email:
                 editor["email"].run_method("focus")
             else:
                 await focus_status()
@@ -241,11 +286,13 @@ async def member_setup():
             if busy or switching:
                 return
             if selected is not None and identity == selected["id"]:
+                if checking_email or selected["status"] != "unmapped":
+                    await bind_person(identity, preserve=True)
                 return
             if dirty():
                 switching = True
                 with ui.dialog().props("role=alertdialog") as dialog, ui.card().classes("w-full max-w-md"):
-                    ui.label(L("本頁信箱尚未保存。放棄輸入並選取另一人？", "This mailbox input is unsaved. Discard it and select another person?"))
+                    ui.label(L("放棄電郵輸入並選取另一人？", "Discard this address and select another person?"))
                     ui.button(L("保留輸入", "Keep input"), on_click=lambda: dialog.submit(False)).props("outline")
                     ui.button(L("放棄並切換", "Discard and switch"), on_click=lambda: dialog.submit(True))
                 try:
@@ -310,7 +357,7 @@ async def member_setup():
             language = ui.button(L("English", "中文"), on_click=switch_language).props("flat data-testid=setup-language")
 
         async def choose_collection(event):
-            nonlocal collection_mode, selected, review, command, page_number, switching
+            nonlocal collection_mode, selected, review, command, page_number, switching, checking_email
             proposed = event.value or ''
             if proposed == collection_mode or switching:
                 return
@@ -321,7 +368,7 @@ async def member_setup():
             try:
                 if dirty():
                     with ui.dialog().props('role=alertdialog') as dialog, ui.card():
-                        ui.label(L('放棄未保存的信箱輸入並切換名冊？', 'Discard unsaved mailbox input and change directory?'))
+                        ui.label(L('放棄電郵輸入並切換名冊？', 'Discard this address and change directory?'))
                         ui.button(L('保留輸入', 'Keep input'), on_click=lambda: dialog.submit(False))
                         ui.button(L('放棄並切換', 'Discard and switch'), on_click=lambda: dialog.submit(True))
                     try:
@@ -333,7 +380,7 @@ async def member_setup():
                         return
                 clear_suggestions()
                 collection_mode = proposed
-                selected = review = command = None
+                selected = review = command = checking_email = None
                 editor_slot.clear()
                 action_slot.clear()
                 action_slot.set_visibility(False)
@@ -407,7 +454,10 @@ async def member_setup():
                     with ui.row().classes("w-full items-center justify-between border-b py-3 gap-2").props("data-testid=setup-person"):
                         with ui.column().classes("gap-1 grow min-w-0"):
                             ui.label(item["name"]).classes("font-semibold").style("overflow-wrap:anywhere")
-                            ui.label(_membership_line(item) + " · " + (L("已設定", "Mapped") if item["mapped"] else L("待設定", "Unmapped")))
+                            mapping = L("已設定", "Mapped") if item["mapped"] else L("待設定", "Unmapped")
+                            if item["mapped"] is None:
+                                mapping = L("待查核", "Unconfirmed")
+                            ui.label(_membership_line(item) + " · " + mapping)
                         row_buttons.append(ui.button(L("選取", "Select"), on_click=lambda _, identity=item["id"]: choose(identity)).props("outline").classes("min-h-11"))
             enabled()
         render_results()

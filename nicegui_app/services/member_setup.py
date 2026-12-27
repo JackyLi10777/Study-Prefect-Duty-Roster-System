@@ -7,7 +7,7 @@ from sqlalchemy import func, or_, select
 
 from nicegui_app.member_identity import member_subject, new_login_email, normalize_member_email
 from nicegui_app.persistence.models import (MemberAccountRecord, MemberEmailRecord, PrefectRecord, LoginIdentityRecord,
-    PersonRecord, TeamMembershipRecord, AvailabilityCollectionCurrentRecord, TeacherReaderRecord)
+    PersonRecord, TeamMembershipRecord, AvailabilityCollectionCurrentRecord, TeacherReaderRecord, OperationCommandRecord)
 from nicegui_app.services.workflow_types import WorkflowConflictError
 
 
@@ -54,6 +54,19 @@ class MemberSetup:
     def __init__(self, portal):
         self.portal = portal
 
+    def _binding_detail(self, session, mailbox):
+        """Report the current mapping's backup without replaying the operation."""
+        if mailbox is None:
+            return {}
+        command = session.get(OperationCommandRecord, mailbox.command_id)
+        if (command is None or command.status != "committed" or command.operation_type not in
+                ("member_email_provisioned", "availability_collection_email_provisioned")):
+            return {}
+        if self.portal._workflow._decode_operation_receipt(command.result_json).get("provisioned") is not True:
+            return {}
+        backup = self.portal._workflow._read_command_backup(command.command_id)
+        return {"bindingBackup": backup.fields()}
+
     @staticmethod
     def _collection_page(page, query=''):
         if type(page) is not int or page < 1 or type(query) is not str or len(query) > 100:
@@ -88,7 +101,8 @@ class MemberSetup:
         with self.portal._workflow._session() as session:
             self.portal._workflow._begin_consistent_read(session)
             context = self.portal.availability_collections()._context(session, collection_id)
-            return self._collection_person(session, context, person_id)
+            detail = self._collection_person(session, context, person_id)
+            return {**detail, **self._binding_detail(session, session.get(MemberEmailRecord, person_id))}
 
     def collection_directory(self, collection_id, *, query='', page=1, state='all'):
         self.portal._guard(setup=True)
@@ -163,7 +177,7 @@ class MemberSetup:
             session.add(MemberEmailRecord(prefect_id=person_id, email=email, subject=member_subject(email), command_id=command_id))
             return {'provisioned': True}
 
-        return self.portal._command('availability_collection_email_provisioned', command_id,
+        return self.portal._observed_command('availability_collection_email_provisioned', command_id,
             {'collectionId': collection_id, 'personId': person_id, 'subject': member_subject(email),
              'expectedPersonVersion': expected_person_version, 'expectedMembershipVersion': expected_membership_version,
              'reviewFingerprint': preview_fingerprint}, action, setup=True, authorize_before_claim=authorize)
@@ -203,7 +217,7 @@ class MemberSetup:
             status = "unmapped" if mailbox is None else "mailbox_saved" if account is None else "active" if account.status == "active" else "unavailable"
             return {"id": person.id, "version": person.version, "name": person.name_zh, "form": person.form,
                 "className": person.class_name, "yearStart": person.year_start, "roleCode": person.role_code,
-                "email": mailbox.email if mailbox else None, "status": status}
+                "email": mailbox.email if mailbox else None, "status": status, **self._binding_detail(session, mailbox)}
 
     def preview(self, prefect_id, email, *, expected_version):
         email = setup_email(self.portal._guard(setup=True), email)
