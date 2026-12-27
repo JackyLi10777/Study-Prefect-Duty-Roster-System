@@ -20,7 +20,7 @@ from nicegui_app.ui.page_routes.member_availability import _pager
 from nicegui_app.ui.member_mutation import MemberMutation
 from nicegui_app.ui.trial_navigation import guarded_navigation_link
 from nicegui_app.ui.availability_tasks import render_head_availability_tasks
-from nicegui_app.ui.page_routes.members import _activation_receipt_matches, render_member_activation
+from nicegui_app.ui.page_routes.members import _activation_receipt_matches, render_member_activation, render_member_setup_help
 
 INDEX = '/members/availability-collections'
 
@@ -176,6 +176,22 @@ def _form_style():
     });</script>''', shared=False)
 
 
+async def _show_setup_help(service, parent):
+    # Only check the signed-in person's own activation on a standalone fallback.
+    if service is None or getattr(parent, '_trial_navigation_enabled', False):
+        return False
+    try:
+        status = await run.io_bound(service.portal.status)
+    except PermissionError:
+        status = {}
+    if parent.is_deleted:
+        return True
+    if not status.get('setupRequired'):
+        return False
+    render_member_setup_help()
+    return True
+
+
 @ui.page(INDEX)
 async def availability_collection_index():
     title = t('member_annual_availability_questionnaire')
@@ -192,6 +208,8 @@ async def availability_collection_index():
             return
         _render_language_control(main)
         if not rows:
+            if await _show_setup_help(service, main):
+                return
             ui.label(L('暫時沒有問卷。如需登記，請聯絡 Head 核對本學年的名單。',
                 'No questionnaire is available. To register, ask the Head to check this year’s list.'))
             return
@@ -217,6 +235,7 @@ async def availability_collection_page(identifier: str):
             navigation = ui.row().classes('w-full items-center justify-between gap-2')
             with navigation:
                 back = ui.link(L('返回問卷列表', 'Back to collections'), INDEX).classes('inline-flex items-center min-h-11')
+        service = None
         try:
             collection_id(identifier)
             service = get_member_portal().availability_collections()
@@ -230,6 +249,8 @@ async def availability_collection_page(identifier: str):
             with navigation:
                 _render_language_control(protected)
         if view['state'] == 'denied':
+            if await _show_setup_help(service, protected):
+                return
             ui.label(L('未能核對本學年風紀名單。請用校內帳戶登入，或聯絡 Head 核對電郵。',
                 'Sign in with your school account, or ask the Head to check your email on this year’s list.')).props('role=alert data-testid=collection-denied')
             ui.link(L('成員登入', 'Member sign-in'), '/auth/member?' + urlencode({'returnTo': INDEX + '/' + identifier}))
