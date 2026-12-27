@@ -490,7 +490,7 @@ class MemberPortal(StudyWorkAccess):
         payload = {"person": prefect_id, "subject": subject, "version": expected_version}
         if preview_fingerprint is not None:
             payload["reviewFingerprint"] = preview_fingerprint
-        return self._command("member_email_provisioned", command_id,
+        return self._observed_command("member_email_provisioned", command_id,
             payload, action, setup=True)
 
     def activate(self, *, command_id, expected_registration=None):
