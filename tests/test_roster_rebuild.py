@@ -27,6 +27,39 @@ def roster(head_collection, monkeypatch):
     return op, head, rule.policy, clock
 
 
+def test_selected_notice_reuses_current_weeks_and_requires_the_history(roster, head_collection):
+    from unittest.mock import patch
+
+    from sqlalchemy import delete
+
+    from nicegui_app.persistence.models import PublicationNoticeEventRecord
+    from roster_core import publication
+
+    workflow, head, _ = head_collection
+    op, _, policy, _ = roster
+    rule = replace(policy, businesses=tuple(
+        replace(post, enabled=True, open_weekdays=(0,)) if post.business is BusinessId.STUDY_ROOM
+        else replace(post, enabled=False) for post in policy.businesses))
+    op.save_policy(2026, rule, expected_revision=1, command_id="weekly")
+    for week in (0, 1):
+        draft = op.create_dated_weekly_draft(2026, 2, MONDAY + timedelta(weeks=week),
+                                             command_id=f"create-{week}").snapshot
+        issued = op.publish_dated_draft(draft.schedule_id, expected_draft_version=1,
+                                        command_id=f"publish-{week}").snapshot
+    selected = issued.identity.value
+    expected = head.home_snapshot(), head.publication_landing(selected)
+    with patch.object(publication, "_decode_publication", wraps=publication._decode_publication) as decode:
+        assert head.home_with_notice(selected) == expected
+        assert len({call.args[0] for call in decode.call_args_list}) == decode.call_count == 2
+
+    with workflow._session() as session:
+        session.execute(delete(PublicationNoticeEventRecord))
+        session.commit()
+    home, notice = head.home_with_notice(selected)
+    assert home == expected[0]
+    assert notice == {"status": "failed"}
+
+
 def test_reopened_seat_history_uses_the_rules_saved_at_the_time(roster):
     from roster_core.ordinary_allocation import OrdinaryAssignmentFact, OrdinaryHistory
     from roster_core.publication import (DraftSource, PublicationError, correct_publication,

@@ -601,10 +601,9 @@ async def member_home():
                 return
             render_member_activation(surface, portal, status, heading, initial=initial, publication=publication)
             return
-        from nicegui_app.ui.member_live import MemberLive, notice_arrangements
+        from nicegui_app.ui.member_live import MemberLive, load_member_home
         try:
-            snapshot = await run.io_bound(portal.home_snapshot)
-            notice = await notice_arrangements(portal, publication) if publication is not None else None
+            snapshot, notice = await load_member_home(portal, publication)
             if publication is not None:
                 after_notice = await run.io_bound(portal.home_revision)
                 if after_notice['readVersion'] != snapshot['readVersion']:

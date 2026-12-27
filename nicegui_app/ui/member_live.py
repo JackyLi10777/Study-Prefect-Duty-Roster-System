@@ -173,8 +173,18 @@ def present(snapshot):
     return value
 
 
+_ROSTER_ID = re.compile(r'ROSTER-[a-f0-9]{32}')
+
+
+async def load_member_home(portal, publication):
+    if publication is not None and _ROSTER_ID.fullmatch(publication):
+        return await run.io_bound(portal.home_with_notice, publication)
+    notice = None if publication is None else {"status": "unavailable"}
+    return await run.io_bound(portal.home_snapshot), notice
+
+
 async def notice_arrangements(portal, publication):
-    if not re.fullmatch(r'ROSTER-[a-f0-9]{32}', publication):
+    if not _ROSTER_ID.fullmatch(publication):
         return {"status": "unavailable"}
     try:
         return await run.io_bound(portal.publication_landing, publication)
@@ -250,7 +260,10 @@ class MemberLive(Element, component="member_live.js"):
                     return
                 changed = current["readVersion"] != packet.get("readVersion")
                 if home and changed:
-                    snapshot = await run.io_bound(portal.home_snapshot)
+                    if notice_publication is None:
+                        snapshot = await run.io_bound(portal.home_snapshot)
+                    else:
+                        snapshot, selected = await load_member_home(portal, notice_publication)
                     if not self.alive():
                         return
                     current = present(snapshot)
@@ -258,7 +271,7 @@ class MemberLive(Element, component="member_live.js"):
                     await on_change(current)
                 reply = {"status": "ok", "changed": changed, "snapshot": current}
                 if home and notice_publication is not None and (changed or packet.get("checkNotice") is True):
-                    reply["notice"] = await notice_arrangements(portal, notice_publication)
+                    reply["notice"] = selected if changed else await notice_arrangements(portal, notice_publication)
                     # Home and selected-notice projections are separate reads. Do
                     # not combine them if publication or membership changed in between.
                     after_notice = await run.io_bound(portal.home_revision)
