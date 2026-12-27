@@ -20,12 +20,13 @@ class _TargetDocuments:
     """Reuse parsed text only within one Head action. No session or decisions are kept."""
 
     def __init__(self):
-        from roster_core.publication import decode_publication, decode_publication_and_source
+        from roster_core.publication import PublicationRead
         from roster_core.schedule_draft import decode_draft
 
         self.draft = lru_cache(maxsize=1, typed=True)(decode_draft)
-        self.publication = lru_cache(maxsize=1, typed=True)(decode_publication_and_source)
-        self.previous = lru_cache(maxsize=1, typed=True)(decode_publication)
+        reader = PublicationRead()
+        self.publication = lru_cache(maxsize=1, typed=True)(reader.publication)
+        self.previous = lru_cache(maxsize=1, typed=True)(reader.previous)
 
 
 class HeadRosterWorkspace:

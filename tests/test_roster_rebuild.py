@@ -566,6 +566,27 @@ def test_publication_reuses_only_an_identical_verified_source(roster):
         _, _, other = decode_publication_and_source(document, encode_draft(changed.plan))
         validate_transition(None, first, other)
 
+    from roster_core.publication import PublicationRead
+    reader = PublicationRead(landing=issued.identity.value)
+
+    def checked(current, draft_text, earlier):
+        pair = reader.publication(current, draft_text)
+        pair.validate_transition(reader.previous(earlier) if earlier is not None else None)
+        return pair.value, pair.canonical, pair.source
+
+    assert checked(document, source, None) == (issued, document, draft.draft)
+    revised = encode_publication(changed)
+    assert checked(revised, source, document) == (changed, revised, draft.draft)
+    assert checked(revised, " " + source, document) == (changed, revised, draft.draft)
+    with pytest.raises(PublicationError, match="source does not match"):
+        checked(revised, encode_draft(changed.plan), document)
+    with pytest.raises(PublicationError):
+        checked(revised, source, revised)
+    with pytest.raises(PublicationError):
+        checked(revised, source, None)
+    with pytest.raises(ValueError):
+        checked(document, source[:-1], None)
+
     raw = json.loads(document)
     for invalid in (" " + nested, '{"mode":"weekly",' + nested[1:], nested[:-1] + ',"extra":NaN}'):
         with pytest.raises(PublicationError):
