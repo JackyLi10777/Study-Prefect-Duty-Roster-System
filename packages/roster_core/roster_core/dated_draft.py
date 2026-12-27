@@ -645,7 +645,10 @@ def _solve_regular(keys, people, excluded, multiplier, *, locked=None, preferenc
     def choose(key, person):
         chosen[key] = person
         days[person.id][key.duty_date] = key
-        load[person.id] += weights[key]
+        # A correction changes the score, not the retained duty or its date.
+        added = weights[key] if allocation is None or allocation.counts(key, person.id) else 0
+        load[person.id] += added
+        return added
 
     for key, person in locked.items():
         choose(key, person)
@@ -724,14 +727,14 @@ def _solve_regular(keys, people, excluded, multiplier, *, locked=None, preferenc
         for position, person in enumerate(candidates, 1):
             if partial and key in fixed_people and seed.get(key) != person:
                 continue
-            choose(key, person)
+            added = choose(key, person)
             if solve(index + 1, gaps):
                 if selected_ranks is not None:
                     selected_ranks[key] = (position, len(candidates))
                 return True
             del chosen[key]
             del days[person.id][key.duty_date]
-            load[person.id] -= weights[key]
+            load[person.id] -= added
         if gaps and not (key in fixed_people and key in seed) and solve(index + 1, gaps - 1):
             return True
         failed.add(state)

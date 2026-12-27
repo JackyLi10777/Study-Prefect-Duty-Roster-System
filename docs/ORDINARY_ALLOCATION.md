@@ -111,6 +111,11 @@ The duty counts again only if the assignment still applies. Each action has
 its own optional reason and leaves the issued roster, download and publication
 version unchanged. Corrections remain in the append-only command history.
 
+The default order and partial repairs use the same correction as a custom
+ranking. For example, a locked Monday duty marked as not served still appears
+on the roster. It adds no workload when assigning Friday. Withdrawing the
+correction restores its weight if the same person still holds that duty.
+
 Corrections bind publication + dated duty + person. An unrelated roster version
 does not erase a correction, and a replacement person never inherits it. Active
 corrections to earlier assignments remain available for withdrawal after the

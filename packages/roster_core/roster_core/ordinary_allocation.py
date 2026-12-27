@@ -280,8 +280,11 @@ class AllocationContext:
 def uses_dated_history(dates, policy_for_date, history):
     if any(policy_for_date(day).uses_allocation for day in dates):
         return True
-    # A later published limit reaches back even into a roster with no ranking rules.
     if history is not None:
+        # Even the default order uses workload from retained duties on this roster.
+        if history.current_nonservice:
+            return True
+        # A later published limit can reach back into a roster with no ranking rules.
         for fact in history.facts:
             if fact.rolling_cap:
                 start, end = _rolling_window(fact.seat.duty_date, fact.rolling_cap[0])
