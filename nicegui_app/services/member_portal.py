@@ -53,7 +53,8 @@ def activation_offer(session, principal, mailbox, *, year=None):
 
     offer = registration_offer(session, mailbox, year=year)
     designated = principal.subject == os.getenv('SING_YIN_INITIAL_HEAD_SUBJECT', '')
-    if not offer or (not designated and principal.identity_issuer in (None, 'synthetic')):
+    school_login = principal.identity_issuer not in (None, 'synthetic')
+    if not offer or (not designated and not school_login):
         return offer
     today = member_business_time(session).membership_date
     appointment = session.execute(select(TeamMembershipRecord, PersonRecord.name_zh)
@@ -63,13 +64,13 @@ def activation_offer(session, principal, mailbox, *, year=None):
                TeamMembershipRecord.active.is_(True), TeamMembershipRecord.role_code == 'head',
                TeamMembershipRecord.ends_before > today)
         .order_by(TeamMembershipRecord.starts_on).limit(1)).first()
-    if appointment is None:
-        return offer
-    if not designated:
+    # Without an incumbent, ordinary activation would leave nobody to correct a
+    # mismatch between the designated school login and the directory appointment.
+    if school_login and designated != (appointment is not None):
         from nicegui_app.services.member_directory_guard import has_current_head
-        # A first school sign-in cannot be promoted later without an incumbent.
         if not has_current_head(session, today):
             return {'status': 'unavailable', 'setupRequired': True}
+    if not designated or appointment is None:
         return offer
     term, name = appointment
     active = term.starts_on <= today

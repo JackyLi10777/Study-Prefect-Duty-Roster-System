@@ -281,6 +281,37 @@ def test_first_binding_checks_school_address_before_saving(setup, monkeypatch):
         assert review['email'] == 'simulated@' + domain
 
 
+def test_designated_school_login_waits_for_head_role_before_creating_account(setup, monkeypatch):
+    workflow, _, add, member = setup
+    email = 'simulated.appointment@syss.edu.hk'
+    person = add('合成首任', email)
+    first = _school_member(workflow, member, email, 'appointed')
+    assert first.status() == {'status': 'eligible'}
+    monkeypatch.setenv('SING_YIN_INITIAL_HEAD_SUBJECT', first._context.principal.subject)
+
+    assert first.status() == {'status': 'unavailable', 'setupRequired': True}
+    with pytest.raises(WorkflowConflictError):
+        first.activate(command_id='stale-member-screen', expected_registration='member')
+    with workflow._session() as session:
+        assert not session.scalar(select(func.count()).select_from(MemberAccountRecord))
+        assert not session.scalar(select(func.count()).select_from(LoginIdentityRecord))
+        assert session.get(OperationCommandRecord, 'stale-member-screen') is None
+
+    corrected = PrefectInput(name_zh='合成首任', form='F.4', class_name='4A', role_code='head',
+                             available_days=('MONDAY', 'TUESDAY', 'WEDNESDAY'))
+    admin(workflow).update_prefect(person['id'], corrected, expected_version=person['version'],
+                                   command_id='correct-head-role')
+    appointment = first.status()['headAppointment']
+    assert appointment['active'] and appointment['name'] == '合成首任'
+    args = dict(command_id='appointed-head', expected_registration=appointment['fingerprint'])
+    created = first.activate(**args)
+    assert first.activate(**args) == {**created, 'replayed': True}
+    assert first.security().page()['systemAdministrator']
+    with workflow._session() as session:
+        assert session.scalar(select(func.count()).select_from(MemberAccountRecord)) == 1
+        assert session.scalar(select(func.count()).select_from(LoginIdentityRecord)) == 1
+
+
 def test_first_school_head_can_retry_after_sign_in_is_matched(setup, monkeypatch):
     workflow, _, add, member = setup
     email = 'simulated.initial@syss.edu.hk'
