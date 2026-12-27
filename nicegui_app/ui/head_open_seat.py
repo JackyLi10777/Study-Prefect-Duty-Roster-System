@@ -39,6 +39,9 @@ def opening_unsettled(receipt):
 
 async def open_published_seat_dialog(workflow, publication, seat, *, reopen, receipt, on_commit, can_submit,
                                      reload_publication, on_close=None, on_denied=None, on_return=None, backup_pending=None):
+    current = getattr(receipt, "_sy_open_seat_dialog", None)
+    if current is not None and not current.is_deleted:
+        return
     if PublicationDialogAttempt.blocked(receipt, publication):
         return
     review = None
@@ -136,11 +139,15 @@ async def open_published_seat_dialog(workflow, publication, seat, *, reopen, rec
         person.disable()
         bind_dialog_keyboard(modal, lambda: cancel.enabled and modal.value)
     def closed():
+        if receipt._sy_open_seat_dialog is modal:
+            receipt._sy_open_seat_dialog = None
         if modal.is_deleted:
             return
         modal.delete()
         if on_close is not None:
             on_close()
+    # Claim the review before loading candidates yields to another activation.
+    receipt._sy_open_seat_dialog = modal
     modal.on("hide", closed)
     modal.open()
     def operation_name():
