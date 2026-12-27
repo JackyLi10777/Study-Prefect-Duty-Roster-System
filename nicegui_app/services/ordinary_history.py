@@ -101,9 +101,16 @@ def ordinary_history_arguments(plan, publications, *, exclude=None, effective_po
         return {}
     policies = (reference.policy, *(item.policy for _, item in
         (effective_policies or getattr(plan, "effective_policies", ()))))
-    if (not any(policy.uses_allocation for policy in policies)
-            and getattr(plan, "ordinary_history", None) is None and not has_published_limits(publications)):
-        return {}
+    if not any(policy.uses_allocation for policy in policies) and not has_published_limits(publications):
+        # Default ranking already has each person's past totals. Carry only this
+        # roster's corrections, including an empty replacement after withdrawal.
+        own = ()
+        if exclude is not None:
+            exclusions = duties.exclusions if duties is not None else _nonservice(session)
+            own = _own_corrections(exclusions, getattr(exclude, "value", exclude))
+        if not own and getattr(plan, "ordinary_history", None) is None:
+            return {}
+        return {"ordinary_history": OrdinaryHistory((), current_nonservice=own)}
     history = (duties.excluding(publications, exclude) if duties is not None
                else capture_ordinary_history(publications, exclude=exclude, session=session))
     return {"ordinary_history": history}

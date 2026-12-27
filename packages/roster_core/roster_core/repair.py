@@ -116,11 +116,15 @@ def repair_draft(draft, *, people=None, leaves=None, occupied=None, history=None
     dates, load, counts = defaultdict(dict), defaultdict(float), defaultdict(int)
     cp_totals = {identity:(minutes,count) for identity,minutes,count in seed.history} if cp else {}
     minutes = {key:row.service_minutes for key,row in rows_by_seat(draft.schedule).items()}
-    def weight(key):
-        return minutes[key] if cp else ordinary_duty_weight(key.business, plan_policy(draft, key.duty_date))
+    def weight(key, person):
+        if cp:
+            return minutes[key]
+        if allocation is not None and not allocation.counts(key, person.id):
+            return 0
+        return ordinary_duty_weight(key.business, plan_policy(draft, key.duty_date))
     for key, person in assigned.items():
         dates[person.id][key.duty_date] = key
-        load[person.id] += weight(key)
+        load[person.id] += weight(key, person)
         counts[person.id] += 1
     pending = [key for key in required if key in editable and key not in locks]
     pools = {}
@@ -234,7 +238,8 @@ def repair_draft(draft, *, people=None, leaves=None, occupied=None, history=None
                 continue
             assigned[key] = person
             dates[person.id][key.duty_date] = key
-            load[person.id] += weight(key)
+            added = weight(key, person)
+            load[person.id] += added
             counts[person.id] += 1
             try:
                 if search(rest,changed+cost,limit,depth+1):
@@ -242,7 +247,7 @@ def repair_draft(draft, *, people=None, leaves=None, occupied=None, history=None
             finally:
                 del assigned[key]
                 del dates[person.id][key.duty_date]
-                load[person.id] -= weight(key)
+                load[person.id] -= added
                 counts[person.id] -= 1
         return False
     minimum = None
