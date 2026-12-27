@@ -42,9 +42,11 @@ Report the commit, local folder, Python version and observed results without per
 
 **After the school installation creates its empty database.** Check the database path against the installation record. The local `LOCAL_EMPTY` check and practice mode each use separate data. Leave those copies in place. The installer does not start a maintenance session. Continue only in the school's approved loopback maintenance session with exclusive access to the new school database. Keep sign-in checks enabled on the school gateway.
 
-1. In `/prefects`, add the designated Head. Choose the current or next school year and save. Check the name, class and term.
+1. In `/prefects`, add the designated person and select the Head role. Choose the current or next school year and save. Check the name, class, role and term.
 2. Select **Set up school email**. In `/members/setup`, select the same person, enter the school address and choose **Check email**. Review the person and term, then **Confirm and save**. Check the saved address and backup status. If the result is unclear, check **Mapped** before trying again. A wrong first link needs a controlled correction. The account still awaits activation.
 3. Match the saved address and term to the appointment and verified sign-in above. Resolve any mismatch before activation. End maintenance before starting the approved, protected service for the Head's check. Record the version, operator, time and result. School approval for live use is separate.
+
+If the first sign-in asks you to check the appointment, verify the school identity, saved email, role and dates. If the role was missed, end the signed session and stop the service before returning to exclusive maintenance. Correct the role on the original entry, keeping the verified email. End maintenance and have the Head sign in again to review the appointment.
 
 ## Set up the team
 
