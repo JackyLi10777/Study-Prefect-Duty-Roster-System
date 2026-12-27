@@ -103,6 +103,7 @@ function externalDutyMessages(duty, labels, paragraph) {
 }
 
 function displayedRoster(vm) {
+  if (vm.listRead) return null;
   if (!vm.noticeRequested) return vm.snapshot?.latestPublishedRoster;
   return vm.state === 'ok' && ['assigned', 'empty'].includes(vm.notice?.status)
     ? vm.notice.roster : null;
@@ -211,7 +212,7 @@ export default {
   props: {initial: Object, labels: Object, home: Boolean, presentation: String, trialNavigation: Boolean, shellNavigation: Boolean, shareOrigin: String, noticePublication: String, initialNotice: Object},
   emits: ["refresh", "calendar", "duty_concern", "share_roster"],
   data() {return {snapshot: this.initial, state: "ok", sequence: 0, inFlight: false,
-    dutyView: "list", calendarMonth: null, calendarDate: null, calendarSnapshot: null, calendarState: "idle", calendarSequence: 0, calendarPending: false, calendarQueued: false,
+    dutyView: "list", listRead: null, calendarMonth: null, calendarDate: null, calendarSnapshot: null, calendarState: "idle", calendarSequence: 0, calendarPending: false, calendarQueued: false,
     notice: this.initialNotice, noticeSeat: null, noticeReading: false, focusCalendar: false, revealOnLoad: null,
     concern: null, concernSequence: 0, concernReason: 'correction', concernDetail: '', concernFeedback: '', retainedNotes: [],
     queued: false, rosterOpen: this.initialNotice?.status === 'empty' && !!this.initialNotice.roster,
@@ -225,6 +226,7 @@ export default {
       clearTimeout(this.watchdog); this.inFlight = false; this.noticeReading = false; this.queued = false;
       this.state = "stale"; this.blockMutation(true);
       this.invalidateCalendarRead();
+      this.finishListRead();
       this.failPresentation('OFFLINE');
     };
     this.onPageHide = () => this.dispose();
@@ -260,6 +262,7 @@ export default {
     },
     noticeRequested() {return typeof this.noticePublication === 'string';},
     visibleDuties() {
+      if (this.listRead) return [];
       if (this.noticeRequested) return this.dutyView === 'list' && this.state === 'ok' && this.notice?.status === 'assigned' ? this.notice.duties : [];
       if (this.dutyView === "calendar") return [];
       return this.dutiesOpen ? this.snapshot.ownDuties : this.next ? [this.next] : [];
@@ -406,17 +409,25 @@ export default {
       const next = new Date(first); next.setUTCMonth(next.getUTCMonth() + 1); next.setUTCDate(0);
       return [...Array(offset).fill(null), ...Array.from({length: next.getUTCDate()}, (_, i) => `${this.calendarMonth}-${String(i + 1).padStart(2, '0')}`)];
     },
-    selectDutyView(view) {
+    selectDutyView(view, fromDuty = false) {
       if (this.dutyView === view) return;
       this.dutyView = view;
+      this.listRead = null;
       this.revealOnLoad = null;
       this.focusCalendar = false;
       if (view === 'calendar') {
         this.calendarMonth ||= this.notice?.duties?.[0]?.date.slice(0, 7) || this.snapshot?.referenceTime?.slice(0, 7) || this.snapshot?.ownDuties?.[0]?.date.slice(0, 7) || null;
         if (this.calendarMonth) this.refreshCalendar();
+      } else {
+        this.invalidateCalendarRead();
+        // The Head may have changed this roster while the calendar was open.
+        // Only a read requested after this switch can restore the links.
+        this.listRead = {sequence: this.sequence + 1, fromDuty};
+        this.refresh('list');
       }
     },
     viewDutyDate(duty) {
+      this.listRead = null;
       this.noticeSeat = duty.seat;
       this.dutyView = 'calendar';
       this.calendarMonth = duty.date.slice(0, 7);
@@ -426,7 +437,12 @@ export default {
       this.refreshCalendar();
     },
     returnToRoster() {
-      this.selectDutyView('list');
+      this.selectDutyView('list', true);
+    },
+    finishListRead() {
+      const restore = this.listRead?.fromDuty;
+      this.listRead = null;
+      if (!restore) return;
       this.$nextTick(() => {
         const origin = Array.from(this.$el.querySelectorAll('[data-testid="notice-duty-calendar"]')).find(button => button.dataset.seat === this.noticeSeat);
         (origin || this.$el.querySelector('[data-testid="trial-notice-duty-context"] h2'))?.focus();
@@ -481,6 +497,13 @@ export default {
         this.calendarState = 'stale';
         return;
       }
+      if (reply.snapshot.rosterRevision && reply.snapshot.rosterRevision !== this.snapshot?.rosterRevision) {
+        // Never show new duties under an older roster heading or share link.
+        this.calendarState = 'syncing';
+        this.revealOnLoad = reveal;
+        this.refresh('calendar');
+        return;
+      }
       this.calendarSnapshot = reply.snapshot; this.calendarState = 'ok';
       if (!this.calendarDate?.startsWith(this.calendarMonth + '-')) {
         const today = this.snapshot?.referenceTime?.slice(0, 10);
@@ -528,7 +551,7 @@ export default {
       const rows = fresh ? data.duties : [];
       const chosen = rows.filter(d => d.date === this.calendarDate);
       const countText = n => n === 1 ? l.calendarOne : n + ' ' + l.calendarCount;
-      const checking = this.calendarPending || (this.inFlight && this.state !== 'ok');
+      const checking = this.calendarPending || this.calendarState === 'syncing' || (this.inFlight && this.state !== 'ok');
       const tabDate = this.calendarDate || (this.calendarMonth ? this.calendarMonth + '-01' : null);
       return h('section', {class: 'member-calendar', 'data-testid': 'member-calendar', 'aria-label': l.calendarTitle}, [
         h('div', {class: 'member-calendar-heading'}, [
@@ -611,13 +634,14 @@ export default {
       if (this.inFlight) {if (cause !== "timer" && cause !== 'startup') this.queued = true; return;}
       if (!navigator.onLine || this.socket?.disconnected) {this.onOffline(); return;}
       this.inFlight = true;
-      this.noticeReading = this.noticeRequested && (cause !== 'timer' || this.state === 'stale'
+      this.noticeReading = this.noticeRequested && (!['timer', 'list', 'calendar'].includes(cause) || this.state === 'stale'
         || !this.notice || this.notice.status === 'failed');
       const sequence = this.sequence + 1;
       this.watchdog = setTimeout(() => {
         if (this.sequence !== sequence || this.disposed) return;
         this.inFlight = false; this.noticeReading = false; this.state = "stale"; this.blockMutation(true);
         this.invalidateCalendarRead();
+        this.finishListRead();
         this.failPresentation('REFRESH_TIMEOUT');
       }, 15000);
       this.$emit("refresh", {sequence: ++this.sequence, readVersion: this.snapshot?.readVersion, retry: this.state === "stale",
@@ -645,11 +669,12 @@ export default {
         if (reply.notice) this.notice = reply.notice;
         else if (this.noticeRequested && reply.changed) this.notice = {status: 'failed'};
         this.checkedAt = new Date().toISOString();
-        if (this.dutyView === 'calendar' && (reply.changed || this.calendarState === 'stale')) this.refreshCalendar();
+        if (this.dutyView === 'calendar' && (reply.changed || ['stale', 'syncing'].includes(this.calendarState))) this.refreshCalendar();
         if (this.presentation) this.$nextTick(() => {
           if (!this.disposed && sequence === this.sequence && this.state === 'ok') window.__syMemberPresentation?.verified(this, sequence);
         });
       }
+      if (this.listRead && sequence >= this.listRead.sequence) this.finishListRead();
       if (this.queued) {this.queued = false; this.$nextTick(() => this.refresh("queued"));}
     },
     blockMutation(blocked) {
@@ -785,12 +810,12 @@ export default {
       !row.variableContext && row.serviceStart === firstRow.serviceStart && row.serviceEnd === firstRow.serviceEnd)
       ? `${firstRow.serviceStart}–${firstRow.serviceEnd}` : null;
     const sameRoster = (d, r) => r && d.scheduleId === r.scheduleId && d.version === r.version;
-    const noticeRoster = this.noticeRequested && state === 'ok' ? this.notice : null;
+    const noticeRoster = this.noticeRequested && !this.listRead && state === 'ok' ? this.notice : null;
     const dutiesIdentifyRoster = roster && this.visibleDuties.length && this.visibleDuties.every(d => sameRoster(d, roster));
     const currentHome = state === 'ok' && this.home && !this.noticeRequested && s?.membershipActive;
     const team = currentHome ? s.dutyDistribution : null;
     const prompt = currentHome && (s.nextReply || s.checkingReply);
-    const hasOtherDuties = this.dutyView === 'list' && !this.noticeRequested
+    const hasOtherDuties = this.dutyView === 'list' && !this.listRead && !this.noticeRequested
       && s?.ownDuties?.length > (this.next ? 1 : 0);
     const noticeProblem = this.noticeRequested && (state === 'stale' || this.notice?.status === 'failed');
     const offline = noticeProblem && (!navigator.onLine || this.socket?.disconnected);
@@ -859,10 +884,11 @@ export default {
           button(l.calendarView, () => this.selectDutyView('calendar'), {'aria-pressed': this.dutyView === 'calendar', 'data-testid': 'member-duty-calendar-view'}),
         ]),
       ]),
-      this.noticeRequested || this.dutyView === 'calendar' || state !== 'ok' ? null : !s.referenceTime ? p(l.unknownTime, {role: 'status'}) : !this.next ? p(
+      this.listRead || this.noticeRequested || this.dutyView === 'calendar' || state !== 'ok' ? null : !s.referenceTime ? p(l.unknownTime, {role: 'status'}) : !this.next ? p(
         s.ownDuties.length ? (this.dutiesOpen || this.dutyView === "calendar" ? l.empty : l.emptyCollapsed)
           : s.latestPublishedRoster ? l.noAssigned : l.noPublished,
         {'data-testid': 'member-empty'}) : null,
+      this.listRead ? p(l.homeChecking, {role: 'status', 'data-testid': 'member-list-checking'}) : null,
       ...this.visibleDuties.map(d => {
         const whenAndWhere = h('span', {class: 'member-duty-info'}, [
           h('span', {class: 'member-duty-when'}, [
