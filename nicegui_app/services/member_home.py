@@ -75,6 +75,14 @@ def _metadata(session):
     return rows
 
 
+def _roster_revision(actor, metadata, coordination, temporal):
+    # A month is complete but the home list is capped. Compare their source,
+    # never their row counts or the two view-specific read versions.
+    return _token({"actor": actor.evidence(), "publications": [tuple(r) for r in metadata],
+                   "coordination": coordination, "policy": temporal.policy_revision,
+                   "schoolDate": temporal.membership_date})
+
+
 def _latest_weekly(metadata):
     eligible = (m for m in metadata if m[3:5] == ("weekly", "published"))
     return max(eligible, key=lambda m: (m[5], m[0]), default=None)
@@ -157,7 +165,7 @@ def read_home(portal, *, revision_only=False):
     with workflow._session() as session:
         workflow._begin_consistent_read(session)
         temporal_context = member_business_time(session)
-        policy_revision, policy = temporal_context.policy_revision, temporal_context.policy
+        policy = temporal_context.policy
         now, reference = temporal_context.utc_now, temporal_context.reference
         actor = resolve_actor(session, portal._guard(), require_team=False)
         active = bool(actor.membership and actor.membership.active and actor.membership.team_id == "study_prefects")
@@ -205,12 +213,13 @@ def read_home(portal, *, revision_only=False):
                 temporal.append((r.schedule_id, r.duty_date, r.business, r.seat_index,
                     r.duty_date < reference.date() or r.duty_date == reference.date() and r.end_minute <= reference.hour*60+reference.minute,
                     window([assignment], policy, now)["closed"] if not policy.missing_for("exchange") else None))
-        version = _token({"actor": actor.evidence(), "active": active, "policy": policy_revision,
-            "personVersion": actor.person.version, "publications": [tuple(r) for r in metadata],
+        roster_revision = _roster_revision(actor, metadata, coordination, temporal_context)
+        version = _token({"rosterRevision": roster_revision, "active": active,
+            "personVersion": actor.person.version,
             "own": sorted((_occupancy_key(r) for r in occupied)), "exchanges": [tuple(r) for r in exchanges],
             "availability": [tuple(r) for r in availability], "unread": unread, 'notificationRevision': notification_revision,
-            "coordination": coordination, "temporal": temporal,
-            "schoolDate": temporal_context.membership_date, "corrections": corrections, "reply": reply, "checking": checking,
+            "temporal": temporal,
+            "corrections": corrections, "reply": reply, "checking": checking,
             "membershipVersions": [tuple(r) for r in membership_versions], "availabilitySequence": availability_sequence})
         blockers = []
         if not reference:
@@ -219,7 +228,7 @@ def read_home(portal, *, revision_only=False):
             blockers.append({"code": "MEMBERSHIP_INACTIVE", "actor": "head", "action": "review_departure"})
         if policy.missing_for("exchange"):
             blockers.append({"code": "EXCHANGE_POLICY_REQUIRED", "actor": "head", "action": "configure_policy"})
-        base = {"contractVersion": "member-home/1", "readVersion": version,
+        base = {"contractVersion": "member-home/1", "readVersion": version, "rosterRevision": roster_revision,
             "referenceTime": reference.isoformat() if reference else None, "blockers": blockers}
         if revision_only:
             return base
@@ -318,11 +327,11 @@ def read_month(portal, month):
         duties = _duties_with_actions(session, actor, temporal, publications, occupied)
         duties.sort(key=lambda d: (d["date"], d["serviceStart"], d["seat"], d["scheduleId"]))
         own_duty_status(session, actor.person.id, duties, now=temporal.utc_now, publications=publications)
+        roster_revision = _roster_revision(actor, metadata, coordination_revision(session, temporal.utc_now), temporal)
         return {"contractVersion": "member-duty-month/1", "month": month,
                 "referenceTime": temporal.reference.isoformat() if temporal.reference else None,
-                "readVersion": _token({"actor": actor.evidence(), "month": month,
-                    "publications": [tuple(row) for row in metadata],
-                    "coordination": coordination_revision(session, temporal.utc_now),
+                "rosterRevision": roster_revision,
+                "readVersion": _token({"rosterRevision": roster_revision, "month": month,
                     "own": sorted(_occupancy_key(row) for row in occupied),
                     "actions": [(d["canSwap"], d["reservation"]) for d in duties]}),
                 "duties": duties}
