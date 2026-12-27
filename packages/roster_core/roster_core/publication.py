@@ -24,7 +24,7 @@ from . import occupancy_exception as occupancy_rules
 from .publication_draft_returns import (
     DraftReturnTransfer, validate_transfers, transfer_grants, preserves_initial_cells, matches_draft_grant,
 )
-from .schedule_draft import decode_draft, decode_draft_with_canonical, edit_draft, encode_draft, validate_draft
+from .schedule_draft import decode_draft_with_canonical, edit_draft, encode_draft, validate_draft
 
 
 class PublicationError(ValueError):
@@ -72,7 +72,11 @@ class DraftSource:
 
     @classmethod
     def capture(cls, identity, version, draft):
-        return cls(identity, version, hashlib.sha256(encode_draft(draft).encode("utf-8")).hexdigest())
+        return cls._from_canonical(identity, version, encode_draft(draft))
+
+    @classmethod
+    def _from_canonical(cls, identity, version, document):
+        return cls(identity, version, hashlib.sha256(document.encode("utf-8")).hexdigest())
 
 
 @dataclass(frozen=True)
@@ -218,13 +222,23 @@ def continuing_questionnaire_people(current, changes, people):
 
 
 def validate_publication(value):
+    if not isinstance(value, PublicationRevision):
+        raise PublicationError("An immutable publication requires typed identity and source.")
     try:
-        if not isinstance(value, PublicationRevision) or not isinstance(value.identity, PublicationId) or not isinstance(value.source, DraftSource):
+        validate_draft(value.plan)
+    except (ValueError, TypeError, AttributeError) as error:
+        raise PublicationError("The publication snapshot violates its frozen rules.") from error
+    _validate_publication_fields(value)
+
+
+def _validate_publication_fields(value):
+    # Both the direct caller and the canonical draft decoder check the plan first.
+    try:
+        if not isinstance(value.identity, PublicationId) or not isinstance(value.source, DraftSource):
             raise PublicationError("An immutable publication requires typed identity and source.")
         _version(value.version)
         if value.identity.value != "ROSTER-" + value.source.identity[6:]:
             raise PublicationError("Publication does not belong to its originating draft lineage.")
-        validate_draft(value.plan)
         if value.plan.exceptions.reopened and value.operation in {"published", "republished"}:
             raise PublicationError("Only a later seat correction may reopen a published seat.")
         markers = _continuing_markers(value.plan)
@@ -478,7 +492,12 @@ def publication_candidate_review(current, seat, *, people, leaves=(), occupied=(
 def validate_transition(previous, current, source_draft):
     """Validate history/source linkage, not just one independently valid document."""
     validate_publication(current)
-    if DraftSource.capture(current.source.identity, current.source.version, source_draft) != current.source:
+    _check_transition(previous, current, source_draft, encode_draft(source_draft))
+
+
+def _check_transition(previous, current, source_draft, canonical_source):
+    """Both entry points validate the current revision and the source draft first."""
+    if DraftSource._from_canonical(current.source.identity, current.source.version, canonical_source) != current.source:
         raise PublicationError("Publication source does not match immutable draft history.")
     if source_draft.exceptions.reopened:
         raise PublicationError("The reviewed source draft cannot contain published seat reopenings.")
@@ -595,13 +614,16 @@ def effective_occupancy(current_versions):
                 continue
             mode = current.plan.schedule.mode
             own = occupancy_rules.fact_for(current.plan, current.identity.value, cell)
-            for previous in people_dates[cell.prefect_id]:
-                rules = occupancy_rules.pair_rules(previous, own, plan=current.plan)
-                if rules and not occupancy_rules.accepts(grants, previous, own):
-                    if "same_day" in rules:
-                        raise PublicationError("Current publications contain duplicate dates without exact administrative exception evidence.")
-                    raise PublicationError("Current publications contain consecutive ordinary occupancy without an exact administrative exception.")
-            people_dates[cell.prefect_id].append(own)
+            # pair_rules only compares duties on the same or adjacent school dates.
+            ordinal = cell.key.duty_date.toordinal()
+            for day in (ordinal, ordinal - 1, ordinal + 1):
+                for previous in people_dates.get((cell.prefect_id, day), ()):
+                    rules = occupancy_rules.pair_rules(previous, own, plan=current.plan)
+                    if rules and not occupancy_rules.accepts(grants, previous, own):
+                        if "same_day" in rules:
+                            raise PublicationError("Current publications contain duplicate dates without exact administrative exception evidence.")
+                        raise PublicationError("Current publications contain consecutive ordinary occupancy without an exact administrative exception.")
+            people_dates[cell.prefect_id, ordinal].append(own)
             row = rows[cell.key]
             result.append(OccupiedSeat(cell.prefect_id, cell.key.duty_date, mode,
                                        current.identity, current.version, cell.key,
@@ -662,13 +684,27 @@ def decode_publication_with_canonical(document):
 
 def decode_publication_and_source(document, source_document):
     """Decode both sides of a joined row, sharing only an identical verified plan."""
-    return _with_source(_decode_publication(document), source_document)
+    row = _with_source(_decode_publication(document), source_document)
+    return row.value, row.canonical, row.source
+
+
+@dataclass(frozen=True)
+class _PublicationPair:
+    value: PublicationRevision
+    canonical: str
+    source: WeeklyDraft | CpDraft
+    source_canonical: str
+
+    def validate_transition(self, previous):
+        _check_transition(previous, self.value, self.source, self.source_canonical)
 
 
 def _with_source(parsed, source_document):
     value, canonical, plan_document = parsed
-    source = value.plan if plan_document == source_document else decode_draft(source_document)
-    return value, canonical, source
+    if plan_document == source_document:
+        return _PublicationPair(value, canonical, value.plan, plan_document)
+    source, source_canonical = decode_draft_with_canonical(source_document)
+    return _PublicationPair(value, canonical, source, source_canonical)
 
 
 class PublicationRead:
@@ -743,7 +779,7 @@ def _decode_publication(document):
                                      None if raw["rebuiltFrom"] is None else RebuildSource(*raw["rebuiltFrom"]),
                                      tuple(DraftReturnTransfer(DraftSource(*item[0]), *item[1:5], key(item[5]), *item[6:])
                                            for item in raw.get("draftReturns", [])))
-        validate_publication(value)
+        _validate_publication_fields(value)
         canonical = _json(_payload(value, plan_document))
         if canonical != _json(raw):
             raise PublicationError("Publication contains noncanonical or unknown fields.")

@@ -15,7 +15,7 @@ from roster_core.service_minutes import scheduled_service_minutes
 from roster_policy.policy_codec import encode_weekly_policy
 from roster_core.publication import (
     DraftSource, PublicationError, PublicationId, correct_publication, decode_publication,
-    decode_publication_and_source,
+    PublicationRead,
     effective_occupancy, encode_publication, ordinary_contributions, publication_candidate_review, publish_draft,
     RebuildSource, republish_draft, restore_slot, validate_transition, withdraw_publication,
 )
@@ -217,18 +217,18 @@ class PublicationWorkflowMixin:
         statement = text(query + " ORDER BY s.schedule_id")
         if "identities" in params:
             statement = statement.bindparams(bindparam("identities", expanding=True))
-        decode_pair = documents.publication if documents is not None else decode_publication_and_source
-        decode_previous = documents.previous if documents is not None else decode_publication
+        reader = documents if documents is not None else PublicationRead()
         values = []
         frozen_policy_refs = {}
         for row in session.execute(statement, params).mappings():
             if row["document"] is None:
                 raise WorkflowError("Publication current pointer or revision is missing.")
-            value, canonical, source = decode_pair(row["document"], row["draft_document"])
+            pair = reader.publication(row["document"], row["draft_document"])
+            value, source = pair.value, pair.source
             if (value.identity.value != row["schedule_id"] or value.version != row["version"]
                     or value.command_id != row["command_id"] or value.source.identity != row["source_draft_id"]
                     or value.source.identity != row["revision_draft"] or value.source.version != row["source_draft_version"]
-                    or canonical != row["document"] or row["command_status"] != "committed"
+                    or pair.canonical != row["document"] or row["command_status"] != "committed"
                     or row["operation_type"] != "publication_" + value.operation
                     or source.policy_ref.year_start != row["year_start"] or source.policy_ref.revision != row["policy_revision"]
                     or source.schedule.dates[0].isoformat() != row["week_start"]
@@ -244,10 +244,10 @@ class PublicationWorkflowMixin:
                     frozen_policy_refs[key] = PolicySettings(TransactionPolicyRepository(session, self)).revision(*key)
                 if frozen_policy_refs[key] != reference:
                     raise WorkflowError("A publication's frozen duty-date policy differs from its stored revision.")
-            previous = decode_previous(row["previous_document"]) if row["previous_document"] else None
+            previous = reader.previous(row["previous_document"]) if row["previous_document"] else None
             if value.version > 1 and previous is None:
                 raise WorkflowError("Publication history is incomplete.")
-            validate_transition(previous, value, source)
+            pair.validate_transition(previous)
             if value.rebuilt_from is not None:
                 if (value.rebuilt_from != RebuildSource(row["withdrawn_version"], row["first_draft_version"], row["rebuild_command"])
                         or row["draft_rebuild_command"] != row["rebuild_command"]
