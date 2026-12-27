@@ -38,13 +38,13 @@ Report the commit, local folder, Python version and observed results without per
 
 ### First Head setup for the operator
 
-Use the school's approved maintenance session on the new PC, accessible only on loopback. The installer does not start this session. Only one process may own the database. Keep sign-in checks enabled on the school gateway.
+**Before installation.** Check the appointment, term and school email with the school. The identity administrator matches that address to the designated person's verified [Member Access identity](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/). Use the [Access issuer and user ID](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/application-token/) with the site's `federated_subject` function to set `SING_YIN_INITIAL_HEAD_SUBJECT` in protected configuration before building the school bundle. Keep those values out of Git, chats and agent prompts. If the school cannot verify the identity, stop here.
+
+**After the school installation creates its empty database.** Check the database path against the installation record. The local `LOCAL_EMPTY` check and practice mode each use separate data. Leave those copies in place. The installer does not start a maintenance session. Continue only in the school's approved loopback maintenance session with exclusive access to the new school database. Keep sign-in checks enabled on the school gateway.
 
 1. In `/prefects`, add the designated Head. Choose the current or next school year and save. Check the name, class and term.
 2. Select **Set up school email**. In `/members/setup`, select the same person, enter the school address and choose **Check email**. Review the person and term, then **Confirm and save**. Check the saved address and backup status. If the result is unclear, check **Mapped** before trying again. A wrong first link needs a controlled correction. The account still awaits activation.
-3. End the maintenance session. Before the first activation, match the appointment to the verified school sign-in as described below. Then start the approved, protected service for the Head's check. Record the version, operator, time and result. School approval for live use is separate.
-
-The school identity administrator checks the designated person's [Member Access identity](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/). Match the verified address to the one you saved. Use the [Access issuer and user ID](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/application-token/) with the site's `federated_subject` function to set `SING_YIN_INITIAL_HEAD_SUBJECT` in protected configuration. If the school cannot verify the identity, leave activation pending. Keep these values out of Git, chats and agent prompts.
+3. Match the saved address and term to the appointment and verified sign-in above. Resolve any mismatch before activation. End maintenance before starting the approved, protected service for the Head's check. Record the version, operator, time and result. School approval for live use is separate.
 
 ## Set up the team
 
