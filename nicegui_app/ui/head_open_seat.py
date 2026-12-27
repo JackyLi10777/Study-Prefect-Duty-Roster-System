@@ -81,6 +81,16 @@ async def open_published_seat_dialog(workflow, publication, seat, *, reopen, rec
             reason.disable()
             cancel.disable()
 
+            location = place.text
+
+            def show_change(label, result):
+                cell = next(c for c in result.snapshot.plan.cells if c.key == seat)
+                outcome = (L("已開放，待安排", "Reopened, still vacant") if cell.state == "vacant"
+                           else L(f"由{cell.prefect_name}當值", f"Assigned to {cell.prefect_name}"))
+                label.classes("sy-seat-outcome")
+                date = date_range_text(day, day).replace(" ", "\u00a0")
+                show_receipt(label, result, published_change=f"{date}  {outcome}\n{location}")
+
             def accepted(result):
                 modal.close()
                 on_commit(result)
@@ -99,7 +109,7 @@ async def open_published_seat_dialog(workflow, publication, seat, *, reopen, rec
                 kwargs=dict(expected_version=publication.version, command_id=command, confirmed=True, reopen=reopen,
                             reason=note, expected_team_notice=review.notify_team_if_vacant),
                 changes={seat: chosen}, runner=partial(run_roster_action, conflict_receipt=receipt, progress="publish"),
-                show_receipt=show_receipt, after=accepted,
+                show_receipt=show_change, after=accepted,
                 close=modal.close, on_not_committed=declined, reader=workflow.publication_command_result,
                 on_denied=on_denied)
             await attempt.dispatch()

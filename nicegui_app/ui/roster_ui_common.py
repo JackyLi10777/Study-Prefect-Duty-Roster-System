@@ -97,9 +97,12 @@ def show_backup_recovery(label):
         ui.button(L("前往備份與復原", "Open backup and recovery"), on_click=lambda: navigate_to("/settings")).props("outline data-testid=dated-backup-recovery")
 
 
-def show_receipt(label, result):
-    state = L("已儲存", "Saved") if result.backup_status != "pending" else L("已儲存，但備份待修復；暫停後續寫入", "Saved; backup repair required before further changes")
-    label.set_text(f"{state} · v{result.snapshot.version}")
+def show_receipt(label, result, *, published_change=""):
+    state = L("已發布", "Published") if published_change else L("已儲存", "Saved")
+    if result.backup_status == "pending":
+        state += L("，但備份待修復；暫停後續寫入", "; backup repair required before further changes")
+    text = f"{state} · v{result.snapshot.version}"
+    label.set_text(f"{text} · {published_change}" if published_change else text)
     show_command_reference(label, result.command_id)
     if result.backup_status == "pending":
         show_backup_recovery(label)
