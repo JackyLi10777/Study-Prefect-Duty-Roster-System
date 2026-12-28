@@ -226,9 +226,7 @@ def _sanitize_png(payload: bytes) -> bytes:
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
-            with Image.open(BytesIO(payload)) as source:
-                if source.format != "PNG":
-                    raise IncidentValidationError("attachment is not a PNG image")
+            with Image.open(BytesIO(payload), formats=("PNG",)) as source:
                 width, height = source.size
                 if (
                     width <= 0
@@ -241,6 +239,7 @@ def _sanitize_png(payload: bytes) -> bytes:
                 source.load()
                 has_alpha = source.mode in {"RGBA", "LA"} or "transparency" in source.info
                 clean = source.convert("RGBA" if has_alpha else "RGB")
+                clean.info.clear()  # Pillow can carry the original ICC profile through conversion.
                 output = BytesIO()
                 clean.save(output, format="PNG", optimize=True, compress_level=9)
     except IncidentValidationError:
