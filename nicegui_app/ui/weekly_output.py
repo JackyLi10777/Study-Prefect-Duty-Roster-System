@@ -6,6 +6,7 @@ from nicegui_app.services.export_appearance import ExportAppearance
 from nicegui_app.services.head_roster_exports import HeadRosterExportOptions, prepare
 from nicegui_app.services.weekly_output import official_weekly, preview_image_svg, preview_svg
 from nicegui_app.services.workflow_types import WorkflowConflictError
+from nicegui_app.ui.html_safety import attr
 from nicegui_app.ui.member_surface import L
 from nicegui_app.ui.roster_themes import DEFAULT_THEME, roster_theme_appearance, roster_theme_select, roster_preview_zoom
 
@@ -89,7 +90,7 @@ def render_weekly_preview(snapshot, *, read_current, read_profile=None, on_denie
                         ui.label(message).props('role=status')
                     else:
                         with ui.element('div').classes('w-full sy-roster-sheet').props(
-                            f'tabindex=0 role=region aria-label="{L("更表預覽", "Roster preview")}" data-testid=weekly-output-scroll'
+                            f'tabindex=0 role=region aria-label="{attr(L("更表預覽", "Roster preview"))}" data-testid=weekly-output-scroll'
                         ):
                             ui.html(svg, sanitize=False).classes('w-full').style('min-width:0')
                         zoom.set_visibility(True)

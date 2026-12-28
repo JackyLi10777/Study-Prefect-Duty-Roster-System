@@ -2,6 +2,7 @@
 from nicegui_app.ui.date_display import date_range_text
 from nicegui import run,ui
 from nicegui_app.ui.date_display import date_selection_text
+from nicegui_app.ui.html_safety import attr
 from nicegui_app.ui.member_surface import L
 from nicegui_app.ui.downloads import single_use_download_script,DownloadFailureTarget
 from nicegui_app.services.roster_export_session import RosterExportSession
@@ -350,7 +351,7 @@ async def open_head_exports(portal,identity,version,owner, *, reload_publication
                     preview_area.clear()
                     with preview_area:
                         ui.html(markup, sanitize=False).classes('w-full').style('min-width:0')
-                    preview_area.props(f'tabindex=0 role=region aria-label="{L("更表預覽", "Roster preview")}"')
+                    preview_area.props(f'tabindex=0 role=region aria-label="{attr(L("更表預覽", "Roster preview"))}"')
                     preview_area.set_visibility(True)
                     zoom_button.set_visibility(True)
                     message(layout + ' · ' + L('預覽', 'Preview'))
