@@ -29,6 +29,12 @@
 
 :where(html) {
   scroll-padding-top: 92px;
+  /* Shared dimensions until the shell measures the visible viewport. */
+  --sy-visual-viewport-width: 100%;
+  --sy-visual-viewport-height: 100dvh;
+  --sy-visual-viewport-offset-left: 0px;
+  --sy-visual-viewport-offset-top: 0px;
+  --sy-visual-viewport-bottom-inset: 0px;
 }
 
 :where(body) {

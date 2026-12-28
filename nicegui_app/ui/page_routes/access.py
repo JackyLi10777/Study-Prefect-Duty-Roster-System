@@ -6,6 +6,7 @@ from nicegui_app.access_context import AccessMode, Capability
 from nicegui_app.runtime import current_page_context, get_workflow
 from nicegui_app.ui.access_control import render_access_control_console
 from nicegui_app.ui.date_display import history_time_text
+from nicegui_app.ui.html_safety import attr
 from nicegui_app.ui.i18n import t
 from nicegui_app.ui.member_surface import L
 from nicegui_app.ui.lazy_sections import lazy_expansion
@@ -33,7 +34,7 @@ def access_control_page() -> None:
         if principal.expires_at is not None:
             rows.append(("access_summary_session", history_time_text(principal.expires_at)))
         with ui.element("dl").classes("sw-access-summary w-full max-w-4xl").props(
-            f'data-testid=access-status-summary aria-label="{t("access_summary_title")}"'
+            f'data-testid=access-status-summary aria-label="{attr(t("access_summary_title"))}"'
         ):
             for label_key, value in rows:
                 with ui.element("div"):
